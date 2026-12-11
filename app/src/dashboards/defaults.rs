@@ -5,46 +5,49 @@
 use serde_json::json;
 use std::sync::OnceLock;
 
-use super::model::{DashboardDef, Layout, Scope};
+// ---------------------------------------------------------------------------
+// Branchement miryad-core 0.5 (`./defaults.sdd`, montée 2026-12-10)
+// ---------------------------------------------------------------------------
 
-/// Définition par défaut de l'écran : `Some` pour les trois scopes livrés (tableau Structure
-/// de `./defaults.sdd`) ; `None` est la voie d'erreur « écran sans défaut »
-/// (`VNL-APP-DSH-008` chez le consommateur) et n'arrive qu'avec un futur scope sans défaut.
-/// Le `id` rendu est `None` (un défaut n'est pas une ligne) ; l'origine est annotée par
-/// `./resolve.sdd`, pas ici.
-#[must_use]
-#[allow(clippy::unnecessary_wraps)] // `None` = voie « écran sans défaut » du contrat — defaults.sdd
-pub fn default_for(scope: Scope) -> Option<&'static DashboardDef> {
-    match scope {
-        Scope::Home => Some(home()),
-        Scope::Project => Some(project()),
-        Scope::Sandbox => Some(sandbox()),
+/// Source des tableaux par défaut pour le backend de miryad-core (`./defaults.sdd` `Must`) :
+/// `default_for(screen)` lit l'écran par [`super::screen::Screen`] et rend le défaut de sa
+/// forme, un [`miryad_core::dashboards::DashboardDef`] de la crate ; `None` pour une chaîne
+/// illisible.
+pub struct DefaultDashboards;
+
+impl miryad_core::dashboards::DashboardDefaults for DefaultDashboards {
+    fn default_for(&self, screen: &str) -> Option<miryad_core::dashboards::DashboardDef> {
+        match super::screen::Screen::parse(screen)? {
+            super::screen::Screen::Home => Some(defaut_home().clone()),
+            super::screen::Screen::Project(_) => Some(defaut_projet().clone()),
+            super::screen::Screen::Sandbox(_) => Some(defaut_sandbox().clone()),
+        }
     }
 }
 
-/// Construction contrôlée d'un défaut à partir de sa forme JSON : une construction invalide
-/// (erreur de programmation, jamais une donnée utilisateur) est JOURNALISÉE et retombe sur
-/// une définition vide — la détection de l'invalidité est faite par TEST (`Scenario` « chaque
-/// défaut respecte les bornes d'écriture »), jamais par un `expect` en production.
-fn construire(value: serde_json::Value) -> DashboardDef {
+/// Construction contrôlée d'un défaut de la crate à partir de sa forme JSON : une construction
+/// invalide (erreur de programmation, jamais une donnée utilisateur) est JOURNALISÉE et retombe
+/// sur une définition vide — la détection de l'invalidité est faite par TEST, jamais par un
+/// `expect` en production.
+fn construire_crate(value: serde_json::Value) -> miryad_core::dashboards::DashboardDef {
     serde_json::from_value(value).unwrap_or_else(|erreur| {
         tracing::error!("VNL-APP-DSH-008: définition par défaut invalide: {erreur}");
-        DashboardDef {
-            id: None,
+        miryad_core::dashboards::DashboardDef {
             title: String::new(),
-            layout: Layout::default(),
+            layout: miryad_core::dashboards::Layout {
+                columns: miryad_core::dashboards::DASHBOARD_GRID_COLUMNS,
+            },
             widgets: Vec::new(),
         }
     })
 }
 
 /// Défaut accueil — une seule construction paresseuse (`OnceLock`), tableau Structure de
-/// `./defaults.sdd` : rangée 0 deux colonnes larges, `runs` pleine largeur dessous, `chat`
-/// dernier.
-fn home() -> &'static DashboardDef {
-    static DEF: OnceLock<DashboardDef> = OnceLock::new();
+/// `./defaults.sdd` (composition reprise de l'écran actuel, `AC-7`).
+fn defaut_home() -> &'static miryad_core::dashboards::DashboardDef {
+    static DEF: OnceLock<miryad_core::dashboards::DashboardDef> = OnceLock::new();
     DEF.get_or_init(|| {
-        construire(json!({
+        construire_crate(json!({
             "title": "Accueil",
             "layout": { "columns": 12 },
             "widgets": [
@@ -57,10 +60,10 @@ fn home() -> &'static DashboardDef {
     })
 }
 
-fn project() -> &'static DashboardDef {
-    static DEF: OnceLock<DashboardDef> = OnceLock::new();
+fn defaut_projet() -> &'static miryad_core::dashboards::DashboardDef {
+    static DEF: OnceLock<miryad_core::dashboards::DashboardDef> = OnceLock::new();
     DEF.get_or_init(|| {
-        construire(json!({
+        construire_crate(json!({
             "title": "Projet",
             "layout": { "columns": 12 },
             "widgets": [
@@ -74,10 +77,10 @@ fn project() -> &'static DashboardDef {
     })
 }
 
-fn sandbox() -> &'static DashboardDef {
-    static DEF: OnceLock<DashboardDef> = OnceLock::new();
+fn defaut_sandbox() -> &'static miryad_core::dashboards::DashboardDef {
+    static DEF: OnceLock<miryad_core::dashboards::DashboardDef> = OnceLock::new();
     DEF.get_or_init(|| {
-        construire(json!({
+        construire_crate(json!({
             "title": "Sandbox",
             "layout": { "columns": 12 },
             "widgets": [
@@ -91,79 +94,98 @@ fn sandbox() -> &'static DashboardDef {
 }
 
 // ---------------------------------------------------------------------------
-// Tests
+// Tests — montée 0.5.0 (`./defaults.sdd`, Scenario sur le trait de la crate)
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
+mod trait_tests {
     use super::*;
-    use crate::dashboards::{registry, validate_definition};
+    use miryad_core::dashboards::DashboardDefaults as _;
 
-    /// Scenario: `les trois écrans ont un défaut`.
+    /// Scenario: `les trois écrans ont un défaut` — chaque forme d'écran rend un défaut, la
+    /// grille est 12 colonnes, les widgets du tableau Structure (noms et ordre), et une chaîne
+    /// illisible rend `None`.
     #[test]
     fn les_trois_ecrans_ont_un_defaut() {
-        let expected: [(Scope, &[&str]); 3] = [
-            (Scope::Home, &["projects", "sandboxes", "runs", "chat"]),
+        let defauts = DefaultDashboards;
+        let attendu: [(&str, &[&str]); 3] = [
+            ("home", &["projects", "sandboxes", "runs", "chat"]),
             (
-                Scope::Project,
+                "project/4",
                 &["sandboxes", "workflows", "runs", "dashboards", "chat"],
             ),
-            (
-                Scope::Sandbox,
-                &["code-health", "workflows", "runs", "chat"],
-            ),
+            ("sandbox/4", &["code-health", "workflows", "runs", "chat"]),
         ];
-        for (scope, widgets) in expected {
-            let def = default_for(scope).unwrap_or_else(|| panic!("{scope} doit avoir un défaut"));
-            assert_eq!(def.id, None, "un défaut n'est pas une ligne");
-            assert_eq!(def.layout.columns, 12, "{scope} doit livrer la grille 12");
-            let names: Vec<&str> = def.widgets.iter().map(|w| w.widget_type.as_str()).collect();
+        for (ecran, widgets) in attendu {
+            let def = defauts
+                .default_for(ecran)
+                .unwrap_or_else(|| panic!("{ecran} doit avoir un défaut"));
+            assert_eq!(def.layout.columns, 12, "{ecran} doit livrer la grille 12");
+            let noms: Vec<&str> = def.widgets.iter().map(|w| w.widget_type.as_str()).collect();
             assert_eq!(
-                names,
+                noms,
                 widgets.to_vec(),
-                "widgets de {scope} (noms et ordre du tableau Structure)"
+                "widgets de {ecran} (noms et ordre du tableau Structure)"
             );
-            let ids: Vec<&str> = def.widgets.iter().map(|w| w.id.as_str()).collect();
-            let expected_ids: Vec<String> = widgets.iter().map(|w| format!("w-{w}")).collect();
+        }
+        for illisible in ["", "Home", "project", "project/007", "sandbox/abc"] {
             assert_eq!(
-                ids,
-                expected_ids.iter().map(String::as_str).collect::<Vec<_>>(),
-                "ids stables `w-<nom>` pour {scope}"
+                defauts.default_for(illisible),
+                None,
+                "{illisible:?} n'est pas un écran de vanyline"
             );
         }
     }
 
-    /// Scenario: `aucun couple de widgets d'un même défaut ne se chevauche` (`./defaults.sdd`).
+    /// Scenario: `les trois écrans ont un défaut` (branche `Must` des ids stables) — chaque
+    /// widget de chaque défaut a pour `id` `w-<type>` : un utilisateur qui personnalise depuis
+    /// le défaut repart de ces ids en dur.
     #[test]
-    fn aucun_chevauchement_dans_un_defaut() {
-        for scope in [Scope::Home, Scope::Project, Scope::Sandbox] {
-            let def = default_for(scope).expect("un défaut livré existe");
-            for (i, a) in def.widgets.iter().enumerate() {
-                for b in def.widgets.iter().skip(i + 1) {
-                    let disjoint = a.x + a.w <= b.x
-                        || b.x + b.w <= a.x
-                        || a.y + a.h <= b.y
-                        || b.y + b.h <= a.y;
-                    assert!(disjoint, "{scope} : {} chevauche {}", a.id, b.id);
-                }
+    fn chaque_widget_d_un_defaut_a_pour_id_w_type() {
+        let defauts = DefaultDashboards;
+        for ecran in ["home", "project/3", "sandbox/3"] {
+            let def = defauts
+                .default_for(ecran)
+                .unwrap_or_else(|| panic!("{ecran} doit avoir un défaut"));
+            for widget in &def.widgets {
+                assert_eq!(
+                    widget.id,
+                    format!("w-{}", widget.widget_type),
+                    "l'identifiant du widget {} du défaut {ecran}",
+                    widget.widget_type
+                );
             }
         }
     }
 
-    /// Scenario: `chaque défaut respecte les bornes d'écriture`.
+    /// Scenario: `chaque défaut respecte les bornes d'écriture` — les mêmes garde-fous que le
+    /// hook : la validation de la crate (bornes, ids uniques, types enregistrés dans le
+    /// registre de `./registry.sdd` — un type inconnu y est un `MRD-DASHBOARDS-008`), sur un
+    /// écran de la forme du défaut ; et, contrôle que la crate ne contracte pas
+    /// (`validate.rs` : « aucun contrôle de chevauchement n'est contractuel ici »), l'absence
+    /// de chevauchement entre les widgets d'un même défaut.
     #[test]
     fn chaque_defaut_respecte_les_bornes_ecriture() {
-        for scope in [Scope::Home, Scope::Project, Scope::Sandbox] {
-            let def = default_for(scope).expect("un défaut livré existe");
-            validate_definition(def).unwrap_or_else(|(code, _)| {
-                panic!("le défaut {scope} doit passer les bornes FR-3, obtenu {code}")
+        crate::dashboards::configuration_garantie();
+        let defauts = DefaultDashboards;
+        for ecran in ["home", "project/3", "sandbox/3"] {
+            let def = defauts
+                .default_for(ecran)
+                .unwrap_or_else(|| panic!("{ecran} doit avoir un défaut"));
+            miryad_core::dashboards::validate_definition(&def, ecran).unwrap_or_else(|err| {
+                panic!(
+                    "le défaut {ecran} doit passer les bornes de la crate : {}",
+                    err.code()
+                )
             });
-            for widget in &def.widgets {
-                assert!(
-                    registry::known(&widget.widget_type).is_some(),
-                    "le défaut {scope} cite le type inconnu {}",
-                    widget.widget_type
-                );
+            for (i, a) in def.widgets.iter().enumerate() {
+                for b in def.widgets.iter().skip(i + 1) {
+                    let disjoint = u32::from(a.x) + u32::from(a.w) <= u32::from(b.x)
+                        || u32::from(b.x) + u32::from(b.w) <= u32::from(a.x)
+                        || u32::from(a.y) + u32::from(a.h) <= u32::from(b.y)
+                        || u32::from(b.y) + u32::from(b.h) <= u32::from(a.y);
+                    assert!(disjoint, "{ecran} : {} chevauche {}", a.id, b.id);
+                }
             }
         }
     }

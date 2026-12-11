@@ -92,12 +92,9 @@ pub enum AppError {
     DashboardScreenInvalid,
     /// Widget scripté introuvable (404, `./widgets/run.sdd`) — aucune distinction entre absent,
     /// d'un autre utilisateur, ou non scripté.
-    // Consommateurs à venir (`./widgets/run.sdd`, vague H1) : pas encore construites.
-    #[allow(dead_code)]
     #[error("VNL-APP-WDG-001: widget not found")]
     WidgetNotFound,
     /// Contexte de widget non supporté (422, première version de `app/widgets`).
-    #[allow(dead_code)]
     #[error("VNL-APP-WDG-002: widget context not supported")]
     WidgetContextUnsupported,
 }

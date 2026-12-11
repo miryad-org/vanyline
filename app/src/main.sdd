@@ -103,7 +103,7 @@ Exposes:
   - `config: @Config` — @./config.rs::@Config (clone propre par champ).
   - `busy` : RETIRÉ en C2 du chantier lymaille (2026-11-12) — verrou de tour de chat par
     `conversation_id` dont ./ws/chat.rs était le seul consommateur.
-  - `widgets: @widgets::@WidgetService` — l'exécution des widgets scriptés (./widgets/runtime.sdd) :
+  - `widgets: @widgets::@WidgetRuntime` — l'exécution des widgets scriptés (./widgets/runtime.sdd) :
     exécuteur de production (`ScriptRunner` de miryad-core, plafonds de @Config) et cache ;
     construit APRÈS l'hôte lymaille (qu'il partage, `SharedHost`) et avant l'assemblage ;
     consommateur ./widgets/run.rs.
@@ -213,7 +213,7 @@ Returns:
     ne remonte jamais ici : réessayé en arrière-plan par ./workflow/runtime.sdd).
     L'étape est insérée APRÈS les migrations (les tables `miryad_workflow_definitions`
     doivent exister) et AVANT l'assemblage.
-  10ter. @widgets::@WidgetService::new(db, hôte lymaille, config) — sans I/O ; aucune
+  10ter. @widgets::@WidgetRuntime::new(db, hôte lymaille, config) — sans I/O ; aucune
     fatalité propre (le `ScriptRunner` ne se connecte à rien à sa construction).
   11. Assemblage du router racine (table ci-dessous, sans I/O).
   12. @tokio::net::TcpListener::bind(listen_addr) — échec : log
@@ -462,8 +462,8 @@ Scenario: purge_au_demarrage_puis_quotidienne
   Then une première purge est exécutée IMMÉDIATEMENT, puis une par période de 24 h ; un échec est journalisé en `warn` avec `VNL-WF-007` sans arrêter la tâche, un succès en `info` avec `VNL-WF-008`
 
 Tasks:
-  [ ] Montée 0.5.0, tableaux de bord (2026-12-10) : appeler `dashboards::configurer()` avant le montage des routes et
-    du MCP (échec fatal, une ligne `tracing::error!`) ; la ressource `dashboards` (REST, MCP, OpenAPI) devient
+  [x] Montée 0.5.0, tableaux de bord (2026-12-10) : appeler `dashboards::configurer()` avant le montage des routes et
+    du MCP (échec fatal, une ligne `tracing::error!` `VNL-APP-DSH-013`) ; la ressource `dashboards` (REST, MCP, OpenAPI) devient
     `miryad_core::dashboards::entity::Entity`, même nom de ressource et mêmes chemins ; construire
     `widgets::runtime::WidgetRuntime` à la place du `WidgetService` maison.
   [x] 404 uniforme et 409 sur contrainte unique : fournis par miryad-core 0.4.0 (ticket #77), contournements retirés.

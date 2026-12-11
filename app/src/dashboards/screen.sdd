@@ -38,4 +38,4 @@ Scenario: formes refusées
   Then `None` pour chacune
 
 Tasks:
-  [ ] Tests d'abord, puis `screen.rs`.
+  [x] Tests d'abord, puis `screen.rs`.

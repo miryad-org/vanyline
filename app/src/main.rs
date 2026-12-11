@@ -57,9 +57,10 @@ pub struct AppState {
     pub auth: MiryadAuthState,
     /// Hub de push des phases de sandbox (`ws/sandbox_state.sdd`).
     pub shared_sandbox_state: ws::sandbox_state::SharedState,
-    /// Exécution des widgets scriptés (`widgets/runtime.sdd`) : `ScriptRunner` de production et
-    /// cache, construits au démarrage sur l'hôte lymaille partagé (`main.sdd` étape 10ter).
-    pub widgets: widgets::runtime::WidgetService,
+    /// Exécution des widgets scriptés (`widgets/runtime.sdd`) : le `WidgetService` de la crate
+    /// (exécuteur et cache partagés), construit au démarrage sur l'hôte lymaille partagé
+    /// (`main.sdd` étape 10ter).
+    pub widgets: widgets::runtime::WidgetRuntime,
     /// Handle du moteur de workflow (`workflow/runtime.sdd`) — `None` quand l'app n'est
     /// pas configurée pour un moteur (aucune `VNL_RESTATE_*`) : aucun port d'endpoint
     /// ouvert, les routes de workflow répondent `503` (W4, `api/workflows.sdd`).
@@ -177,13 +178,13 @@ async fn main() {
     let k8s: Arc<tokio::sync::Mutex<Option<vanyline_lib::k8s::VnlK8sClient>>> =
         Arc::new(tokio::sync::Mutex::new(None));
     // L'hôte lymaille est construit avant l'état (il ne le lit pas) et partagé avec le
-    // `WidgetService`, comme avec les sessions (`main.sdd` étape 10ter).
+    // `WidgetRuntime`, comme avec les sessions (`main.sdd` étape 10ter).
     let hote: miryad_core::lymaille::SharedHost = sessions::lymaille_shared_host_des(
         auth_state.db.clone(),
         Arc::clone(&k8s),
         config.k8s_namespace.clone(),
     );
-    let widgets = widgets::runtime::WidgetService::new(auth_state.db.clone(), Some(hote), &config);
+    let widgets = widgets::runtime::WidgetRuntime::new(auth_state.db.clone(), Some(hote), &config);
     let mut state = AppState {
         config,
         cookie_key,
@@ -222,6 +223,16 @@ async fn main() {
             std::process::exit(1);
         }
     }
+
+    // Backend de tableaux de bord de miryad-core (`dashboards/mod.sdd`, montée 2026-12-10) :
+    // registre, défauts et bornes posés UNE fois AVANT le montage des routes et du MCP — une
+    // écriture avant configuration est refusée par la crate (`MRD-DASHBOARDS-012`). Panne =
+    // refus fermé, l'app ne démarre pas : identifiant `VNL-APP-DSH-013`, suite des
+    // identifiants du montage.
+    dashboards::configurer().unwrap_or_else(|e| {
+        tracing::error!("VNL-APP-DSH-013: backend de tableaux de bord non configuré: {e}");
+        std::process::exit(1);
+    });
 
     let app = build_router(state, &static_dir).unwrap_or_else(|e| {
         tracing::error!("VNL-APP-SES-109: assemblage du routeur refusé: {e}");
@@ -304,7 +315,10 @@ fn resources_router() -> Router<AppState> {
             db::entities::app_settings::Entity,
             AppState,
         >())
-        .merge(resource_router::<db::entities::dashboards::Entity, AppState>())
+        .merge(resource_router::<
+            miryad_core::dashboards::entity::Entity,
+            AppState,
+        >())
 }
 
 /// `POST /mcp` : CRUD de la configuration (les onze entités du `resource_router`) par le
@@ -325,7 +339,7 @@ pub(crate) fn mcp_config_router() -> Router<AppState> {
         .register::<definitions::user_context::Entity>()
         .register::<definitions::mcp_server::Entity>()
         .register::<db::entities::app_settings::Entity>()
-        .register::<db::entities::dashboards::Entity>();
+        .register::<miryad_core::dashboards::entity::Entity>();
     mcp_router(registry)
 }
 
@@ -352,7 +366,7 @@ fn openapi_spec() -> utoipa::openapi::OpenApi {
     spec.merge(resource_openapi::<d::user_context::Entity>());
     spec.merge(resource_openapi::<d::mcp_server::Entity>());
     spec.merge(resource_openapi::<db::entities::app_settings::Entity>());
-    spec.merge(resource_openapi::<db::entities::dashboards::Entity>());
+    spec.merge(resource_openapi::<miryad_core::dashboards::entity::Entity>());
     spec.info = utoipa::openapi::Info::new("vanyline", env!("CARGO_PKG_VERSION"));
     spec
 }
@@ -449,7 +463,7 @@ mod tests {
                 d::user_context::Entity,
                 d::mcp_server::Entity,
                 db::entities::app_settings::Entity,
-                db::entities::dashboards::Entity,
+                miryad_core::dashboards::entity::Entity,
             );
         }
         let mut doc_schemas: Vec<String> = spec
@@ -514,7 +528,7 @@ mod tests {
             auth: crate::auth::test_support::test_auth_state_with_db(db),
             shared_sandbox_state: ws::sandbox_state::SharedState::new(),
             workflow: None,
-            widgets: crate::widgets::runtime::WidgetService::pour_tests(),
+            widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
         }
     }
 

@@ -272,9 +272,10 @@ Hors périmètre :
 
 Specs à créer ou à amender (une spec par fichier) :
 
-- `app/src/widgets/{mod,runtime,output,cache}.sdd` : route d'exécution (`FR-2`), appel du `ScriptRunner` et configuration des plafonds
-  (`FR-3`, `FR-5`), validation de la sortie (`FR-4`), cache (`FR-6`), erreurs (`FR-7`).
-- `app/src/dashboards/{registry,mod,model}.sdd` : `scripted` devient un type connu (source `Scripted`) ; nouveau type `mermaid` ; indicateur
+- `app/src/widgets/{mod,model,runtime,run}.sdd` : route d'exécution (`FR-2`), appel du `ScriptRunner` et configuration des
+  plafonds (`FR-3`, `FR-5`). La validation de la sortie (`FR-4`), le cache (`FR-6`) et les erreurs (`FR-7`) sont dans la
+  crate (amendement du 2026-12-10 : les codes `VNL-APP-WDG-*` cités plus haut deviennent `MRD-DASHBOARDS-*`).
+- `app/src/dashboards/{registry,mod}.sdd` : `scripted` devient un type connu (source `Scripted`) ; nouveau type `mermaid` ; indicateur
   scriptable des graphiques ; règles de `config` de `FR-1` ; refus de `scripted` dans un éphémère (`FR-9`) ; grammaire des types
   inline (`DEC-1`).
 - `app/src/sessions/catalog.sdd` : `script_grants` des types de contexte publiés (`OI-3`).

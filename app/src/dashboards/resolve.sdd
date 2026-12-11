@@ -72,5 +72,5 @@ Depends on:
   @axum, @sea_orm, AuthUser, miryad-core (`dashboards::resolve`), ./screen.rs, ../error.rs.
 
 Tasks:
-  [ ] Montée 0.5.0 (2026-12-10) : tests des Scenario, puis réécrire `resolve.rs` sur la crate. La réponse change de
+  [x] Montée 0.5.0 (2026-12-10) : tests des Scenario, puis réécrire `resolve.rs` sur la crate. La réponse change de
     forme : `screen` remplace `scope`, `project` et `sandbox`.

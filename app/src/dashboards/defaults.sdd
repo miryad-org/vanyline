@@ -15,18 +15,15 @@ Owns:
 
 References:
   /dsd/app/dashboards.md — `FR-2`, `FR-6`, `FR-7`, `DEC-2`, `AC-2`, `AC-3`, `AC-7`
-  ./model.sdd — les types ; ./registry.sdd — les types cités doivent être `known()`
+  ./screen.sdd — la forme des écrans ; ./registry.sdd — les types cités doivent être enregistrés
   ./resolve.sdd — consommateur unique
   ../../../frontend/src/components/dashboards/dashboards.sdd — comportements à reproduire
     (états vides, clone en cours, 503 du moteur) via les widgets, pas ici
 
 Exposes:
-  @default_for(@scope: @Scope) -> `Option<&'static @DashboardDef>` — la définition par
-    défaut de l'écran : `Some` pour les trois scopes (tableau ci-dessous), `None` est la
-    voie d'erreur « écran sans défaut » (`VNL-APP-DSH-008` chez le consommateur) et
-    n'arrive qu'avec un futur scope sans défaut — jamais pour les trois actuels.
-    Le `id` de la définition rendue est `None` (un défaut n'est pas une ligne) et son
-    `kind` n'est pas porté (c'est `./resolve.sdd` qui annote l'origine).
+  @DefaultDashboards — l'implémentation de `miryad_core::dashboards::DashboardDefaults` : la définition par défaut
+    de l'écran pour les trois formes de `./screen.sdd`, `None` pour une chaîne illisible. Une définition
+    par défaut n'est pas une ligne : elle n'a ni identifiant ni origine (c'est `./resolve.sdd` qui l'annote).
 
 Structure:
   Composition livrée — reprise des écrans actuels (`AC-7`, `FR-7`) :
@@ -54,14 +51,15 @@ Must:
     actuels, que `AC-7` conserve.
   Faire lister au widget `workflows` du défaut sandbox les workflows du PROJET de la sandbox
     (la vue d'ensemble de sandbox connaît son projet ; `./registry.sdd` déclare ce besoin).
-  Ajouter à l'écran projet le widget `artifacts` (`id` `"w-artifacts"`, `dsd/app/artifacts.md#P-4`).
-  Composer UNIQUEMENT des types `./registry.sdd::known()` (le test de cohérence est le
+  Composer UNIQUEMENT des types enregistrés par `./registry.sdd` (le test de cohérence est le
     garde-fou : une suppression de type du registre casse ce test, pas la production).
   Versionner le FICHIER, pas les lignes : une montée d'app fait évoluer les défauts sans
     jamais toucher les personnalisations (`DEC-2` — c'est tout l'objet de la Solution).
   Donner aux widgets des `id` stables en dur (`"w-projects"`, `"w-sandboxes"`, …) : un
     utilisateur qui personnalise depuis le défaut repart de ces ids, et l'édition par
     l'agent de configuration les lit sans surprise.
+  Journaliser `VNL-APP-DSH-008` si la construction d'un défaut échoue, et rendre alors une définition vide
+    (faute de programmation, que les tests interceptent).
 
 Must not:
   Lire ou écrire la base, ni embarquer `sea_orm` : ces définitions sont `const`-like
@@ -72,24 +70,23 @@ Must not:
     (le comportement est dans les composants, `FR-7`).
 
 Scenario: les trois écrans ont un défaut
-  Given chaque `@Scope` livré
+  Given les écrans `home`, `project/1` et `sandbox/1`
   When `default_for` est appelé
-  Then `Some` est rendu, avec `id` `None`, la grille 12 colonnes, et les widgets du
-    tableau Structure (noms et ordre)
+  Then `Some` est rendu, avec la grille 12 colonnes et les widgets du tableau Structure (noms et ordre) ;
+    chaque widget a pour `id` `w-<type>`
 
 Scenario: chaque défaut respecte les bornes d'écriture
   Given les trois définitions livrées
-  When chacune est passée aux mêmes garde-fous que le hook de
-    `../db/entities/dashboards.sdd` (fonction de validation partagée, `Must` de la dite
-    spec)
-  Then aucune limite n'est franchie, chaque `widget_type` est `known()` et aucun couple de
-    widgets d'un même défaut ne se chevauche
+  When chacune est passée à la validation de la crate avec le registre de `./registry.sdd`
+  Then elle est acceptée, et aucun couple de widgets d'un même défaut ne se chevauche
 
 Depends on:
-  ./model.sdd, ./registry.sdd — types et known().
+  miryad-core (`dashboards`), ./screen.sdd, ./registry.sdd.
 
 Tasks:
-  [ ] Montée 0.5.0 (2026-12-10) : tests, puis passer `defaults.rs` sur le trait et les types de la crate ; la
+  [ ] Artefacts : ajouter à l'écran projet le widget `artifacts` (`id` `"w-artifacts"`, `dsd/app/artifacts.md#P-4`).
+  [x] Test : chaque widget d'un défaut a pour `id` `w-<type>`.
+  [x] Montée 0.5.0 (2026-12-10) : tests, puis passer `defaults.rs` sur le trait et les types de la crate ; la
     composition des trois tableaux ne change pas.
   [x] `defaults.rs` : ajouter `sandboxes` au défaut projet et `runs` au défaut sandbox ; les
     deux Scenarios restent verts (noms et ordre du tableau Structure).

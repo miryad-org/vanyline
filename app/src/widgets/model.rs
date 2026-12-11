@@ -1,6 +1,8 @@
 //! Types de la requête et de la réponse d'exécution d'un widget scripté — contrat :
-//! `./model.sdd` (`dsd/app/widgets.md` `FR-2`, `FR-4`, `FR-7`, `FR-10`). Données pures
+//! `./model.sdd` (`dsd/app/widgets.md` `FR-7`, `FR-10`, `DEC-6`). Données pures
 //! uniquement : aucune exécution, aucune validation, aucun accès base (`Must` de `./model.sdd`).
+//! La sortie d'un widget est le type de la crate (`miryad_core::dashboards::WidgetOutput`) ; ce
+//! fichier ne porte que l'enveloppe HTTP.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,29 +17,17 @@ pub struct RunRequest {
     /// Relance malgré un résultat encore valide (`FR-6`, « actualiser »).
     #[serde(default)]
     pub refresh: bool,
-    /// Nom de la sandbox affichée — exigé pour un tableau d'écran `sandbox`.
+    /// Nom K8s de la sandbox affichée — exigé pour un tableau d'écran `sandbox`.
     #[serde(default)]
     pub sandbox: Option<String>,
 }
 
-/// Déclaration d'un widget graphique rendue par un script, déjà validée (`FR-4`).
-#[derive(Debug, Clone, Serialize)]
-#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
-pub struct WidgetOutput {
-    /// Type du widget (`bar`, `pie`) ; clé JSON `type`.
-    #[serde(rename = "type")]
-    pub widget_type: String,
-    /// Données et configuration d'affichage du graphique (grammaire de `./output.sdd`).
-    /// `any` côté TypeScript, comme `dashboards` : aucun `JsonValue` à importer.
-    #[cfg_attr(feature = "ts-rs", ts(type = "any"))]
-    pub config: serde_json::Value,
-}
-
-/// Erreur structurée d'un widget (`FR-7`) — message borné, sans source ni jeton.
+/// Erreur structurée d'un widget (`FR-7`) — code et message REPRIS de la crate, qui les rend
+/// sans source de script, jeton ni URL.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct RunError {
-    /// Identifiant `VNL-APP-WDG-NNN`.
+    /// Identifiant `MRD-DASHBOARDS-NNN` de la crate.
     pub code: String,
     /// Message borné et sans contenu interne.
     pub message: String,
@@ -48,28 +38,29 @@ pub struct RunError {
 #[serde(tag = "status", rename_all = "snake_case")]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum RunResponse {
-    /// Résultat prêt : sortie, fraîcheur et durée du dernier calcul.
+    /// Résultat prêt : sortie validée de la crate (`WidgetOutput`), fraîcheur et durée du
+    /// dernier calcul.
     Ready {
-        output: WidgetOutput,
+        output: miryad_core::dashboards::WidgetOutput,
         /// Instant du calcul, RFC 3339.
         computed_at: String,
         duration_ms: u64,
         cached: bool,
     },
-    /// Échec de script (`FR-7`).
+    /// Échec de script (`FR-7`) : codes `MRD-DASHBOARDS-*` de la crate, jamais mis en cache.
     Failed { error: RunError },
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Scenario: la réponse prête porte la sortie et sa fraîcheur.
+    /// Scenario: `la réponse prête` — une sortie `bar` de la crate : `status` vaut `ready`,
+    /// `output.type` vaut `bar`, et la fraîcheur du calcul est portée.
     #[test]
     fn la_reponse_prete_porte_la_sortie_et_sa_fraicheur() {
         let reponse = RunResponse::Ready {
-            output: WidgetOutput {
+            output: miryad_core::dashboards::WidgetOutput {
                 widget_type: "bar".to_string(),
                 config: json!({"data": [{"label": "ok", "value": 0.93}]}),
             },
@@ -95,25 +86,30 @@ mod tests {
         );
     }
 
-    /// Scenario: la réponse en échec porte un code et un message sans secret.
+    /// Scenario: `la réponse en échec` — un code de la crate (`MRD-DASHBOARDS-018`, plafond de
+    /// durée) est repris TEL QUEL : `status` vaut `failed`, `error.code` vaut ce code.
     #[test]
     fn la_reponse_en_echec_porte_un_code_et_un_message() {
         let reponse = RunResponse::Failed {
             error: RunError {
-                code: "VNL-APP-WDG-004".to_string(),
-                message: "plafond de durée atteint".to_string(),
+                code: "MRD-DASHBOARDS-018".to_string(),
+                message: "le script a dépassé sa limite de durée".to_string(),
             },
         };
 
         let v = serde_json::to_value(&reponse).expect("la réponse est sérialisable");
 
         assert_eq!(v["status"], json!("failed"));
-        assert_eq!(v["error"]["code"], json!("VNL-APP-WDG-004"));
-        assert_eq!(v["error"]["message"], json!("plafond de durée atteint"));
+        assert_eq!(v["error"]["code"], json!("MRD-DASHBOARDS-018"));
+        assert_eq!(
+            v["error"]["message"],
+            json!("le script a dépassé sa limite de durée")
+        );
     }
 
     /// `FR-2`, `DEC-6` : le script n'est jamais un champ de la requête. Un champ inconnu,
-    /// dont `script`, est ignoré ; `refresh` et `sandbox` ont leurs défauts.
+    /// dont `script`, est ignoré ; `refresh` et `sandbox` ont leurs défauts. (Non-régression :
+    /// fige l'existant, passe d'emblée — c'est son rôle.)
     #[test]
     fn la_requete_ignore_un_script_fourni_par_le_client() {
         let requete: RunRequest = serde_json::from_value(json!({
@@ -129,36 +125,37 @@ mod tests {
         assert_eq!(requete.sandbox, None);
     }
 
-    /// Scenario: export ts-rs des formes publiées (feature `ts-rs`). Régénère
-    /// `packages/protocol/src/generated/widget-domain.ts` : un seul fichier agrégé, sans
-    /// `import type`, déclarant les trois types publiés.
+    /// `Exposes` de `./model.sdd` : export ts-rs des formes publiées (feature `ts-rs`).
+    /// Régénère `packages/protocol/src/generated/widget-domain.ts` : le fichier déclare
+    /// `RunResponse` et `RunError` et importe `WidgetOutput` depuis `./dashboards/` — le
+    /// sélecteur émis par ts-rs (frère `"./WidgetOutput"`) est réécrit vers le répertoire
+    /// d'export de la crate, où l'export ts-rs des types de miryad-core les écrit. L'import
+    /// frère de `RunError` (déclaré dans CE fichier) est retiré : deux types d'un même fichier
+    /// ne s'importent pas.
     #[cfg(feature = "ts-rs")]
     #[test]
     fn export_widget_types_ts() {
         use ts_rs::{Config, TS};
         let cfg = Config::from_env();
-        // Les trois types sont agrégés dans CE fichier : les `import type` ciblant des
-        // fichiers frères sont retirés (même motif que `dashboards/model.rs`).
-        let aggregate = |decl: String| -> String {
+        // Réécriture des sélecteurs d'import ; aucune autre ligne ne change.
+        let reecrire = |decl: String| -> String {
             let mut kept = decl
                 .lines()
-                .filter(|line| !line.starts_with("import type"))
+                .filter(|line| !line.contains("from \"./RunError\""))
+                .map(|line| line.replace("\"./WidgetOutput\"", "\"./dashboards/WidgetOutput\""))
                 .collect::<Vec<_>>()
                 .join("\n");
             kept.push('\n');
             kept
         };
-        let output = aggregate(
-            <WidgetOutput as TS>::export_to_string(&cfg).expect("WidgetOutput exportable"),
-        );
         let error =
-            aggregate(<RunError as TS>::export_to_string(&cfg).expect("RunError exportable"));
+            reecrire(<RunError as TS>::export_to_string(&cfg).expect("RunError exportable"));
         let response =
-            aggregate(<RunResponse as TS>::export_to_string(&cfg).expect("RunResponse exportable"));
+            reecrire(<RunResponse as TS>::export_to_string(&cfg).expect("RunResponse exportable"));
         let out = format!(
             "// Generated by vanyline-app (ts-rs) from app/src/widgets/model.rs.\n\
              // DO NOT EDIT — regenerate: cargo test -p vanyline-app --features ts-rs\n\n\
-             {output}\n{error}\n{response}\n"
+             {error}\n{response}\n"
         );
         let target = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -167,19 +164,27 @@ mod tests {
         std::fs::write(target, out).expect("l'export s'écrit");
 
         let content = std::fs::read_to_string(target).expect("le fichier généré est relisible");
-        for name in ["RunResponse", "RunError", "WidgetOutput"] {
+        for name in ["RunResponse", "RunError"] {
             assert!(
                 content.contains(&format!("export type {name} ")),
                 "{name} doit être déclaré en export type : {content}"
             );
         }
         assert!(
-            content.contains("type: string") && !content.contains("widget_type"),
-            "WidgetOutput doit porter `type` comme clé du type de widget : {content}"
+            content.contains("import type { WidgetOutput } from \"./dashboards/WidgetOutput\";"),
+            "WidgetOutput doit être importé depuis ./dashboards/ : {content}"
         );
         assert!(
-            !content.contains("import type"),
-            "le fichier agrégé ne doit porter aucun import : {content}"
+            !content.contains("export type WidgetOutput "),
+            "WidgetOutput est celui de la crate, jamais redéclaré ici : {content}"
+        );
+        assert!(
+            !content.contains("from \"./RunError\""),
+            "RunError est déclaré dans ce fichier, jamais importé d'un frère : {content}"
+        );
+        assert!(
+            !content.contains("widget_type"),
+            "la clé du type de widget est `type`, jamais `widget_type` : {content}"
         );
     }
 }

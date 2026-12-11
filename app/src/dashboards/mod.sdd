@@ -55,6 +55,6 @@ Depends on:
   miryad-core (`dashboards`) ; les enfants.
 
 Tasks:
-  [ ] Montée 0.5.0 (2026-12-10) : tests des Scenario, puis réécrire `mod.rs` ; `validate_definition`,
+  [x] Montée 0.5.0 (2026-12-10) : tests des Scenario, puis réécrire `mod.rs` ; `validate_definition`,
     `validate_ephemeral` et les constantes de bornes disparaissent (la crate les porte). Les Scenario qui posent la
     configuration s'isolent dans un processus de test dédié (la cellule de la crate ne se pose qu'une fois).

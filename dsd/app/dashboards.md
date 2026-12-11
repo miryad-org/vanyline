@@ -59,7 +59,8 @@ Hors périmètre :
 - **Utilisateur :** consulte, personnalise et crée ses tableaux.
 - **Agent de configuration :** peut écrire les définitions de l'utilisateur (même droit que lui, `DEC-3`).
 - **Agent productif :** peut présenter un tableau éphémère, ne modifie aucune définition.
-- **Administrateur :** aucune prérogative propre sur les tableaux d'un utilisateur.
+- **Administrateur :** les règles génériques de miryad-core s'appliquent : il peut lire et modifier les tableaux d'un
+  utilisateur, scripts de widget compris (qui s'exécutent ensuite sous l'identité de cet utilisateur).
 
 ## État actuel et état cible
 
@@ -125,6 +126,9 @@ Hors périmètre :
   le widget standard `dashboards` ; l'utilisateur en crée, renomme et supprime.
     - **Source:** `app#FR-2`
     - **Verified by:** `AC-6`
+    - **Écart (2026-12-11):** le serveur ne réserve plus `complementary` aux écrans de projet et ne refuse pas une
+      chaîne `screen` mal formée portée par des widgets génériques, faute de point d'extension (sebt3/miryad-core#115).
+      Sans effet sur les droits ; à rétablir avec la correction.
 
 - **FR-6 - MUST:** Les widgets standard sont au moins : `projects` (état de clonage, nombre de sandboxes, création),
   `sandboxes` (phase en direct, création, suspension, ouverture de l'IDE et de la vue d'ensemble), `workflows` (liste, portée,
@@ -191,6 +195,8 @@ Hors périmètre :
     - **Source:** ASSUMPTION levée par l'instruction du 2026-11-12
 
 - **DEC-3 - Les définitions sont des `MiryadResource` d'un propriétaire**
+    - **Amendement (2026-12-11):** la ressource et sa table sont celles de la crate (`DEC-8`) : la clé est la chaîne
+      `screen`, sans clé étrangère ; la cascade et la sandbox « à titre d'information » ci-dessous n'existent plus.
     - **Decision:** une ressource `dashboards` de miryad-core (REST, MCP, OpenAPI, module `resources` de lymaille), lecture et
       écriture `OwnerOnly` ; la définition est stockée en colonnes de clé (`scope`, `kind`, projet référencé par identité) plus une
       colonne JSON (`miryad-core#DEC-17`). Supprimer un projet supprime ses tableaux ; supprimer une sandbox ne supprime rien
@@ -230,7 +236,8 @@ Hors périmètre :
       sa validation de sortie. Elle fournit : les sept types de domaine (schéma JSON et écrans admis), les tableaux par
       défaut, la chaîne `screen`, la route de résolution, la route d'exécution et le contexte de script.
     - **Consequences:** aucune base de production, la table `vanyline_dashboards` est abandonnée sans migration de
-      données. La crate ne pose aucune clé étrangère : supprimer un projet doit supprimer ses écrans par un appel explicite.
+      données. La crate ne pose aucune clé étrangère : supprimer un projet doit supprimer ses écrans par un appel explicite, et
+      les tableaux d'un utilisateur supprimé restent en base (sebt3/miryad-core#121).
       La règle d'écriture qui refusait le projet d'un autre utilisateur disparaît : une ligne portant un tel écran n'est
       lisible que de son auteur, et la résolution comme l'exécution revérifient la propriété.
     - **Source:** user instruction, 2026-12-10 (bascule dans ce chantier) ; `miryad-core/dashboards#DEC-2`
@@ -255,7 +262,7 @@ Specs à créer ou à amender (une spec par fichier) :
   l'origine `custom`.
 - **AC-3:** Rendre les défauts supprime la personnalisation et la résolution revient au défaut.
 - **AC-4:** Une définition de plus de 24 widgets, de plus de 64 Kio, de type inconnu, à coordonnées hors grille ou à identifiants
-  dupliqués est refusée avec `VNL-APP-DSH-*`.
+  dupliqués est refusée avec `MRD-DASHBOARDS-*`.
 - **AC-5:** Un type inconnu au rendu produit un emplacement d'erreur sans empêcher le rendu des autres widgets.
 - **AC-6:** Un projet liste, ouvre, crée, renomme et supprime ses tableaux complémentaires ; ceux d'un autre utilisateur ne sont pas
   visibles.

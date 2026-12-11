@@ -12,7 +12,7 @@ Owns:
 
 References:
   /dsd/app/widgets.md — `FR-2` à `FR-7`
-  ./model.sdd ./run.sdd ./runtime.sdd ./output.sdd ./cache.sdd — enfants
+  ./model.sdd ./run.sdd ./runtime.sdd — enfants
 
 Exposes:
   Déclarations `pub mod model; pub mod run; pub mod runtime;` (ordre alphabétique ; `pub` car `../main.rs`
@@ -24,4 +24,4 @@ Must not:
     contrat propre.
 
 Done when:
-  Le module ne contient que les cinq déclarations.
+  Le module ne contient que les trois déclarations.

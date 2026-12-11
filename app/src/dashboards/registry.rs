@@ -1,293 +1,212 @@
 //! Registre des types de widgets (`FR-4`, `DEC-1`) — contrat : `./registry.sdd`.
-//! Table statique des douze types livrés (`FR-6`) : nom, schéma JSON déclaratif de `config`,
-//! besoins de contexte, source de données et indicateur `scriptable`. Le registre ne rend rien et
-//! ne valide pas la `config` contre son schéma : seule la forme objet est exigée à l'écriture
-//! (`../db/entities/dashboards.rs`).
+//! Montée 0.5.0 : le registre est celui de miryad-core (`miryad_core::dashboards::WidgetRegistry`)
+//! — les six types génériques de la crate (`bar`, `markdown`, `mermaid`, `pie`, `scripted`,
+//! `timeseries`) et les sept types de domaine de vanyline. Ce fichier ne fait que le composer :
+//! nom, schéma JSON déclaratif de `config` (les clés inconnues sont tolérées), contrôle de
+//! contexte par forme d'écran (`./screen.sdd`). Les besoins et la source de données de l'ancien
+//! registre sont devenus le contrôle de contexte ; la validation de la `config` est celle de la
+//! crate.
 
-use serde::Serialize;
 use serde_json::{Value, json};
-use std::sync::OnceLock;
 
-/// Contexte qu'un widget exige pour être monté (`AC-7`) : le moteur frontend ne fournit
-/// jamais plus, jamais moins.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Needs {
-    /// Le widget exige le contexte projet.
-    pub project: bool,
-    /// Le widget exige le contexte sandbox.
-    pub sandbox: bool,
-}
+use crate::error::AppError;
 
-/// Source de données du widget (`FR-10` en est la documentation, pas un champ).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DataSource {
-    /// Liste des projets de l'appelant.
-    Projects,
-    /// Liste des sandboxes (du projet courant).
-    Sandboxes,
-    /// Liste des workflows (du projet courant).
-    Workflows,
-    /// Runs de workflows (rythme de sondage à la main du frontend).
-    Runs,
-    /// Santé du code de la sandbox courante.
-    CodeHealth,
-    /// Chat de l'écran courant.
-    Chat,
-    /// Tableaux complémentaires du projet (widget `dashboards`, `FR-5`).
-    Dashboards,
-    /// Données portées par `config` (markdown, mermaid, bar, pie).
-    Inline,
-    /// Donnée produite par un script de la définition (`../widgets/run.sdd`).
-    Scripted,
-}
+// ---------------------------------------------------------------------------
+// Branchement miryad-core 0.5 (`./registry.sdd`, montée 2026-12-10)
+// ---------------------------------------------------------------------------
 
-/// Entrée du registre : pour un type de widget, son nom verbatim, le schéma JSON déclaratif
-/// de sa `config` (pour le frontend — l'écriture n'exige qu'un objet), ses besoins, sa source et
-/// son aptitude à être produit par un script.
-#[derive(Clone, Debug, PartialEq)]
-pub struct WidgetType {
-    /// Nom verbatim (clé du registre, sensible à la casse).
-    pub name: &'static str,
-    /// Schéma JSON déclaratif de `config` (les clés inconnues sont TOÉRÉES à l'écriture).
-    pub config_schema: &'static Value,
-    /// Contexte exigé pour le montage.
-    pub needs: Needs,
-    /// Source de données du widget.
-    pub source: DataSource,
-    /// Vrai pour un widget graphique qu'un script peut produire : `bar` et `pie`, et eux seuls
-    /// (`../widgets/output.sdd`, `dsd/app/widgets.md#DEC-1`).
-    pub scriptable: bool,
-}
+/// Le registre du backend de miryad-core portant les six types génériques de la crate
+/// (`bar`, `markdown`, `mermaid`, `pie`, `scripted`, `timeseries` — bornes par défaut) et les
+/// types de domaine de vanyline (`./registry.sdd`, table Structure) : nom, schéma de `config`,
+/// contrôle de contexte. Les besoins deviennent le contrôle de contexte ; la source de données
+/// est l'affaire du frontend.
+///
+/// # Errors
+///
+/// Enregistrement refusé par la crate (`MRD-DASHBOARDS-011`) : nom réservé ou schéma non
+/// compilable — une erreur de programmation, jamais une donnée utilisateur.
+#[must_use = "le registre construit doit être posé ou transmis"]
+pub fn registre() -> Result<miryad_core::dashboards::WidgetRegistry, AppError> {
+    use miryad_core::dashboards::ContextCheck;
+    use miryad_core::dashboards::WidgetTypeDef;
 
-/// Schémas `config` des douze types, adressés de façon stable par la table statique (une
-/// seule initialisation paresseuse, `OnceLock`).
-struct Schemas {
-    bar: Value,
-    chat: Value,
-    code_health: Value,
-    dashboards: Value,
-    markdown: Value,
-    mermaid: Value,
-    pie: Value,
-    projects: Value,
-    runs: Value,
-    sandboxes: Value,
-    scripted: Value,
-    workflows: Value,
-}
+    let mut registry = miryad_core::dashboards::WidgetRegistry::with_generic_types(
+        miryad_core::dashboards::TimeseriesLimits::default(),
+    );
+    // Tout écran que `Screen::parse` reconnaît admis ; un écran illisible est refusé.
+    let tous: ContextCheck = std::sync::Arc::new(|screen: &str, _config: &Value| {
+        if super::screen::Screen::parse(screen).is_some() {
+            Ok(())
+        } else {
+            Err("écran non reconnu")
+        }
+    });
+    // Écrans admis par forme : `project/…` et `sandbox/…`.
+    let projet_ou_sandbox: ContextCheck = std::sync::Arc::new(|screen: &str, _config: &Value| {
+        match super::screen::Screen::parse(screen) {
+            Some(super::screen::Screen::Project(_) | super::screen::Screen::Sandbox(_)) => Ok(()),
+            _ => Err("écran non admis pour ce type"),
+        }
+    });
+    // Écran admis : `sandbox/…` seul.
+    let sandbox: ContextCheck = std::sync::Arc::new(|screen: &str, _config: &Value| {
+        match super::screen::Screen::parse(screen) {
+            Some(super::screen::Screen::Sandbox(_)) => Ok(()),
+            _ => Err("écran non admis pour ce type"),
+        }
+    });
 
-fn schemas() -> &'static Schemas {
-    static SCHEMAS: OnceLock<Schemas> = OnceLock::new();
-    SCHEMAS.get_or_init(|| Schemas {
-        bar: json!({
-            "type": "object",
-            "properties": {
-                "title": { "type": "string" },
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": { "label": { "type": "string" }, "value": {} }
-                    }
+    let objet = || json!({"type": "object"});
+    let definitions: [WidgetTypeDef; 7] = [
+        WidgetTypeDef::new("chat", objet()).with_context_check(std::sync::Arc::clone(&tous)),
+        WidgetTypeDef::new("code-health", objet())
+            .with_context_check(std::sync::Arc::clone(&sandbox)),
+        WidgetTypeDef::new("dashboards", objet())
+            .with_context_check(std::sync::Arc::clone(&projet_ou_sandbox)),
+        WidgetTypeDef::new("projects", objet()).with_context_check(std::sync::Arc::clone(&tous)),
+        WidgetTypeDef::new(
+            "runs",
+            json!({
+                "type": "object",
+                "properties": {
+                    "days": { "type": "integer", "minimum": 1 },
+                    "max": { "type": "integer", "minimum": 1 }
                 }
-            },
-            "required": ["data"]
-        }),
-        chat: json!({}),
-        code_health: json!({}),
-        dashboards: json!({}),
-        markdown: json!({
-            "type": "object",
-            "properties": { "text": { "type": "string" } },
-            "required": ["text"]
-        }),
-        mermaid: json!({
-            "type": "object",
-            "properties": { "title": { "type": "string" }, "source": { "type": "string" } },
-            "required": ["source"]
-        }),
-        pie: json!({
-            "type": "object",
-            "properties": {
-                "title": { "type": "string" },
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": { "label": { "type": "string" }, "value": {} }
-                    }
-                }
-            },
-            "required": ["data"]
-        }),
-        projects: json!({}),
-        runs: json!({
-            "type": "object",
-            "properties": {
-                "days": { "type": "integer" },
-                "max": { "type": "integer" }
-            }
-        }),
-        sandboxes: json!({}),
-        scripted: json!({
-            "type": "object",
-            "properties": {
-                "script": { "type": "string" },
-                "ttl_secs": { "type": "integer", "minimum": 0 }
-            },
-            "required": ["script"]
-        }),
-        workflows: json!({}),
-    })
-}
-
-/// Le registre complet (`FR-6` — douze types verbatims), ordre alphabétique de `name`.
-#[must_use]
-pub fn all() -> &'static [WidgetType] {
-    static ALL: OnceLock<Vec<WidgetType>> = OnceLock::new();
-    let s = schemas();
-    let needs_none = Needs {
-        project: false,
-        sandbox: false,
-    };
-    let needs_project = Needs {
-        project: true,
-        sandbox: false,
-    };
-    let needs_sandbox = Needs {
-        project: false,
-        sandbox: true,
-    };
-    // Entrée standard : aucun besoin, non scriptable.
-    let simple = |name, config_schema, needs, source| WidgetType {
-        name,
-        config_schema,
-        needs,
-        source,
-        scriptable: false,
-    };
-    ALL.get_or_init(|| {
-        vec![
-            WidgetType {
-                scriptable: true,
-                ..simple("bar", &s.bar, needs_none, DataSource::Inline)
-            },
-            simple("chat", &s.chat, needs_none, DataSource::Chat),
-            simple(
-                "code-health",
-                &s.code_health,
-                needs_sandbox,
-                DataSource::CodeHealth,
-            ),
-            simple(
-                "dashboards",
-                &s.dashboards,
-                needs_project,
-                DataSource::Dashboards,
-            ),
-            simple("markdown", &s.markdown, needs_none, DataSource::Inline),
-            simple("mermaid", &s.mermaid, needs_none, DataSource::Inline),
-            WidgetType {
-                scriptable: true,
-                ..simple("pie", &s.pie, needs_none, DataSource::Inline)
-            },
-            simple("projects", &s.projects, needs_none, DataSource::Projects),
-            simple("runs", &s.runs, needs_none, DataSource::Runs),
-            simple(
-                "sandboxes",
-                &s.sandboxes,
-                needs_project,
-                DataSource::Sandboxes,
-            ),
-            simple("scripted", &s.scripted, needs_none, DataSource::Scripted),
-            simple(
-                "workflows",
-                &s.workflows,
-                needs_project,
-                DataSource::Workflows,
-            ),
-        ]
-    })
-}
-
-/// Recherche par nom exact (sensible à la casse) — `None` ne distingue pas « futur type »
-/// de « faute de frappe » (`AC-4`).
-#[must_use]
-pub fn known(name: &str) -> Option<&'static WidgetType> {
-    all().iter().find(|widget| widget.name == name)
+            }),
+        )
+        .with_context_check(std::sync::Arc::clone(&tous)),
+        WidgetTypeDef::new("sandboxes", objet()).with_context_check(std::sync::Arc::clone(&tous)),
+        WidgetTypeDef::new("workflows", objet()).with_context_check(projet_ou_sandbox),
+    ];
+    for definition in definitions {
+        registry.register(definition).map_err(|erreur| {
+            AppError::InternalError(format!("{}: {}", erreur.code(), erreur.message()))
+        })?;
+    }
+    Ok(registry)
 }
 
 // ---------------------------------------------------------------------------
-// Tests
+// Tests — montée 0.5.0 (`./registry.sdd`, Scenario sur le registre de la crate)
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
+mod registre_tests {
     use super::*;
+    use serde_json::json;
 
-    /// Scenario: `les douze types standard sont connus` (`FR-6`, `scripted` compris).
+    /// Les six génériques de la crate et les sept types de domaine de vanyline (`artifacts`
+    /// hors périmètre du lot 2 — see report), et eux seuls.
+    const TYPES_ATTENDUS: [&str; 13] = [
+        "bar",
+        "chat",
+        "code-health",
+        "dashboards",
+        "markdown",
+        "mermaid",
+        "pie",
+        "projects",
+        "runs",
+        "sandboxes",
+        "scripted",
+        "timeseries",
+        "workflows",
+    ];
+
+    /// Scenario: `treize types sont connus` — les six génériques et les sept de la table, et
+    /// eux seuls.
     #[test]
-    fn les_douze_types_standard_sont_connus() {
-        let expected: &[(&str, bool, bool, DataSource)] = &[
-            ("bar", false, false, DataSource::Inline),
-            ("chat", false, false, DataSource::Chat),
-            ("code-health", false, true, DataSource::CodeHealth),
-            ("dashboards", true, false, DataSource::Dashboards),
-            ("markdown", false, false, DataSource::Inline),
-            ("mermaid", false, false, DataSource::Inline),
-            ("pie", false, false, DataSource::Inline),
-            ("projects", false, false, DataSource::Projects),
-            ("runs", false, false, DataSource::Runs),
-            ("sandboxes", true, false, DataSource::Sandboxes),
-            ("scripted", false, false, DataSource::Scripted),
-            ("workflows", true, false, DataSource::Workflows),
-        ];
-        for (name, project, sandbox, source) in expected {
-            let widget = known(name).unwrap_or_else(|| panic!("{name} doit être connu"));
-            assert_eq!(
-                widget.needs,
-                Needs {
-                    project: *project,
-                    sandbox: *sandbox
-                },
-                "besoins de {name}"
-            );
-            assert_eq!(widget.source, *source, "source de {name}");
-        }
-
-        let table = all();
-        assert_eq!(table.len(), 12, "exactement douze entrées");
-        let mut names: Vec<&str> = table.iter().map(|w| w.name).collect();
-        assert!(
-            names.windows(2).all(|pair| pair[0] < pair[1]),
-            "all() doit être trié alphabétiquement : {names:?}"
-        );
-        names.sort_unstable();
+    fn treize_types_sont_connus() {
+        let registry = registre().expect("le registre se construit");
+        let mut noms = registry.names();
+        noms.sort_unstable();
         assert_eq!(
-            names,
-            expected.iter().map(|(name, ..)| *name).collect::<Vec<_>>()
+            noms,
+            TYPES_ATTENDUS.to_vec(),
+            "les six génériques et les sept types de domaine, et eux seuls"
         );
     }
 
-    /// Scenario: `seuls bar et pie sont scriptables`.
+    /// Scenario: `aucun type de domaine n'est scriptable` — l'indicateur ne est vrai que pour
+    /// `bar`, `pie` et `timeseries`, sur les treize types du registre.
     #[test]
-    fn seuls_bar_et_pie_sont_scriptables() {
-        for widget in all() {
+    fn aucun_type_de_domaine_n_est_scriptable() {
+        let registry = registre().expect("le registre se construit");
+        for nom in TYPES_ATTENDUS {
+            let type_enregistre = registry
+                .get(nom)
+                .unwrap_or_else(|| panic!("{nom} doit être enregistré"));
             assert_eq!(
-                widget.scriptable,
-                matches!(widget.name, "bar" | "pie"),
-                "scriptable de {}",
-                widget.name
+                type_enregistre.is_scriptable(),
+                matches!(nom, "bar" | "pie" | "timeseries"),
+                "scriptable de {nom}"
             );
         }
     }
 
-    /// Scenario: `un nom inconnu rend None sans distinction`.
+    /// Scenario: `un type de domaine reste sur ses écrans` — `code-health` n'est admis que sur
+    /// `sandbox/1`, `workflows` sur `project/1` et `sandbox/1`, `runs` partout ; un écran que
+    /// [`super::super::screen::Screen`] ne reconnaît pas est refusé partout.
     #[test]
-    fn un_nom_inconnu_rend_none_sans_distinction() {
-        for name in ["Markdown", "", "widget/chat", "MARKDOWN", "futur-type"] {
-            assert!(known(name).is_none(), "{name:?} ne doit rien rendre");
+    fn un_type_de_domaine_reste_sur_ses_ecrans() {
+        let registry = registre().expect("le registre se construit");
+        let config = json!({});
+        let code_health = registry.get("code-health").expect("code-health");
+        assert!(
+            code_health.validate_in_context("home", &config).is_err(),
+            "code-health sur home"
+        );
+        assert!(
+            code_health
+                .validate_in_context("project/1", &config)
+                .is_err(),
+            "code-health sur project/1"
+        );
+        assert!(
+            code_health
+                .validate_in_context("sandbox/1", &config)
+                .is_ok(),
+            "code-health sur sandbox/1"
+        );
+
+        let workflows = registry.get("workflows").expect("workflows");
+        assert!(
+            workflows.validate_in_context("home", &config).is_err(),
+            "workflows sur home"
+        );
+        assert!(
+            workflows.validate_in_context("project/1", &config).is_ok(),
+            "workflows sur project/1"
+        );
+        assert!(
+            workflows.validate_in_context("sandbox/1", &config).is_ok(),
+            "workflows sur sandbox/1"
+        );
+
+        let runs = registry.get("runs").expect("runs");
+        for ecran in ["home", "project/1", "sandbox/1"] {
+            assert!(
+                runs.validate_in_context(ecran, &config).is_ok(),
+                "runs sur {ecran}"
+            );
         }
+        for type_de_domaine in ["chat", "projects", "runs", "sandboxes"] {
+            let invalide = registry
+                .get(type_de_domaine)
+                .unwrap_or_else(|| panic!("{type_de_domaine}"));
+            assert!(
+                invalide.validate_in_context("n-importe", &config).is_err(),
+                "un écran que Screen::parse ne reconnaît pas est refusé pour {type_de_domaine}"
+            );
+        }
+    }
+
+    /// Scenario: `une clé inconnue est tolérée` — un widget `projects` de config
+    /// `{"futur": 1}` se valide (pas de `additionalProperties: false`).
+    #[test]
+    fn une_cle_inconnue_est_toleree() {
+        let registry = registre().expect("le registre se construit");
+        let projects = registry.get("projects").expect("projects");
+        assert!(projects.validate_config(&json!({"futur": 1})).is_ok());
     }
 }

@@ -46,6 +46,10 @@ miryad-core = { version = "0.5.0", default-features = false, features = [
     "mcp",
     "lymaille",
     "matrix",
+    # Lot 2 du chantier miryad 0.5 (`app/src/dashboards/mod.sdd`) : backend de tableaux de
+    # bord (registre, résolution, widget scripté, table `miryad_dashboards` posée par le
+    # migrateur de la crate). Emporte `db`, `jsonschema` et `ts-rs` côté crate.
+    "dashboards",
 ] }
 # `app/src/sessions/host.sdd` — @ToolsetContext construit par @VnlLymailleHost::resolve_context
 # (lymaille 0.7, version déclarée par miryad-core 0.5.0 : le graphe résolu est

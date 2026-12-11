@@ -78,4 +78,4 @@ Depends on:
   ../dashboards/screen.rs, ../error.rs.
 
 Tasks:
-  [ ] Montée 0.5.0 (2026-12-10) : tests des Scenario, puis réécrire `run.rs` sur le service de la crate.
+  [x] Montée 0.5.0 (2026-12-10) : tests des Scenario, puis réécrire `run.rs` sur le service de la crate.

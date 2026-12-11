@@ -47,9 +47,21 @@ Scenario: le cache est commun aux requêtes
   When deux services successifs exécutent le même widget dans la durée de vie
   Then l'exécuteur n'est appelé qu'une fois
 
+Scenario: le vrai exécuteur refuse un sujet inconnu
+  Given @WidgetRuntime::new sur une base migrée, sans hôte, et un tableau portant un widget scripté
+  When son service exécute ce widget pour un sujet qui n'a aucun compte
+  Then l'exécution échoue ; pour un sujet connu, le même script rend sa sortie
+
+Scenario: le vrai exécuteur applique les plafonds
+  Given @WidgetRuntime::new avec une configuration dont le plafond d'opérations est très bas
+  When un script qui boucle longtemps est exécuté pour un sujet connu
+  Then l'exécution échoue sur ce plafond
+
 Depends on:
   miryad-core (`dashboards::scripted`, `lymaille::script_runner`) ; ../config.rs.
 
 Tasks:
-  [ ] Montée 0.5.0 (2026-12-10) : tests des Scenario, puis réécrire `runtime.rs` ; le trait `ScriptExecutor` maison,
+  [x] Montée 0.5.0 (2026-12-10) : tests des Scenario, puis réécrire `runtime.rs` ; le trait `ScriptExecutor` maison,
     la traduction `VNL-APP-WDG-003`..`010` et `WidgetService` maison disparaissent.
+  [x] Tests des deux Scenario « le vrai exécuteur » (validation du 2026-12-11 : plus rien n'exerce
+    @WidgetRuntime::new).

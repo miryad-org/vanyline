@@ -17,12 +17,11 @@ References:
 
 Exposes:
   @registre() -> `Result<WidgetRegistry, AppError>` — `WidgetRegistry::with_generic_types(TimeseriesLimits::default())`
-    plus les huit types de la table.
+    plus les sept types de la table.
 
 Structure:
   | nom         | écrans admis (contrôle de contexte) | schéma de `config`                      |
   |-------------|-------------------------------------|-----------------------------------------|
-  | artifacts   | `project/…`                         | `{"type":"object"}`                     |
   | chat        | tous                                | `{"type":"object"}`                     |
   | code-health | `sandbox/…`                         | `{"type":"object"}`                     |
   | dashboards  | `project/…`, `sandbox/…`            | `{"type":"object"}`                     |
@@ -66,6 +65,8 @@ Depends on:
   miryad-core (`WidgetRegistry`, `WidgetTypeDef`, `TimeseriesLimits`) ; ./screen.rs ; @serde_json.
 
 Tasks:
-  [ ] Montée 0.5.0 (2026-12-10) : tests des Scenario, puis réécrire `registry.rs`. `Needs`, `DataSource` et la table
+  [ ] Artefacts : enregistrer le type `artifacts`, admis sur `project/…`, schéma `{"type":"object"}` (huit types
+    de domaine, quatorze en tout).
+  [x] Montée 0.5.0 (2026-12-10) : tests des Scenario, puis réécrire `registry.rs`. `Needs`, `DataSource` et la table
     statique disparaissent : les besoins deviennent le contrôle de contexte, la source de données est l'affaire du
     frontend.

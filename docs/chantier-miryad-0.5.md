@@ -80,6 +80,8 @@ en chemin** ; la montée est fusionnée dans `main` (2026-12-11), mais **ni rele
 **Issues miryad-core ouvertes pour vanyline :** #118 (faille, bloquante), #119 (agents stockés), et pour les lots
 suivants #114 (liste des conversations), #115 (contrôle d'écriture des tableaux de bord), #116 (toolsets ajoutés à un
 contexte stocké).
+Trouvées au lot 2 : #120 (un script d'hôte peut importer des fichiers `.rhai` du serveur, sécurité) et #121 (tableaux
+d'un utilisateur supprimé conservés).
 Côté lymaille : sebt3/lymaille#40 (documentation des fonctions sur plusieurs lignes ; contournée en mettant `Usage:`
 en première ligne).
 

@@ -44,5 +44,5 @@ Scenario: la réponse en échec
   Then `status` vaut `failed` et `error.code` vaut ce code
 
 Tasks:
-  [ ] Montée 0.5.0 (2026-12-10) : tests des Scenario, puis réduire `model.rs` (le `WidgetOutput` maison et les
+  [x] Montée 0.5.0 (2026-12-10) : tests des Scenario, puis réduire `model.rs` (le `WidgetOutput` maison et les
     marqueurs `003` à `010` disparaissent).

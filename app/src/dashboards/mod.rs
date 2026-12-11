@@ -1,281 +1,248 @@
-//! Agrégation du module dashboards — contrat : `./mod.sdd`. PORTEUR de la fonction de
-//! validation FR-3 partagée entre l'écriture (hook de `../db/entities/dashboards.rs`) et la
-//! lecture (`./resolve.sdd`). Sans état : aucune fonction ne capture de connection, de
-//! config ou de registre mutable (`DEC-1`).
+//! Agrégation du module dashboards — contrat : `./mod.sdd`. Montée 0.5.0 : le backend de
+//! tableaux de bord est celui de miryad-core (`miryad_core::dashboards`) ; ce fichier ne porte
+//! que le branchement de l'hôte : la configuration posée une fois au démarrage
+//! ([`configurer`]), la suppression des écrans d'un projet ([`supprimer_tableaux_du_projet`])
+//! et la traduction des échecs de la crate ([`echec_crate`]). Sans état : aucune fonction ne
+//! capture de connection, de config ou de registre mutable (`DEC-1`).
 
 pub mod defaults;
-pub mod model;
 pub mod registry;
 pub mod resolve;
+pub mod screen;
 
-use model::DASHBOARD_GRID_COLUMNS;
+use std::sync::Arc;
 
-/// Nombre maximal de widgets par définition (`OI-2` du DSD, borne `VNL-APP-DSH-001`).
-pub const DASHBOARD_MAX_WIDGETS: usize = 24;
+use crate::error::AppError;
 
-/// Taille sérialisée maximale de la partie stockée `{layout, widgets}` (`OI-2` du DSD,
-/// borne `VNL-APP-DSH-002`).
-pub const DASHBOARD_MAX_BYTES: usize = 65_536;
+// ---------------------------------------------------------------------------
+// Branchement miryad-core 0.5 (`./mod.sdd`, montée 2026-12-10)
+// ---------------------------------------------------------------------------
 
-/// Garde-fou FR-3 partagé (`./mod.sdd`) : écriture (hook de l'entité) et lecture
-/// (`./resolve.sdd`). Évalue les règles DANS L'ORDRE contractuel — taille (`002`), nombre
-/// (`001`), ids (`005`), types (`003`), config objet (`006`), coordonnées (`004`) — et rend
-/// le PREMIER manquement seul, jamais deux marqueurs pour une définition. Ne panique pas et
-/// ne lit ni DB ni registre dynamique.
+/// Pose la configuration du backend de tableaux de bord de miryad-core : registre de
+/// [`registry`], défauts de [`defaults`], bornes par défaut de la crate. À appeler UNE fois au
+/// démarrage, avant le montage des routes et du MCP (`./mod.sdd` `Must`) — une écriture avant
+/// configuration est refusée par la crate (`MRD-DASHBOARDS-012`).
 ///
 /// # Errors
 ///
-/// Le couple `(code, message)` du premier manquement, codes `VNL-APP-DSH-001..006`.
-pub fn validate_definition(def: &model::DashboardDef) -> Result<(), (&'static str, &'static str)> {
-    // Règle 1 — taille sérialisée `{layout, widgets}` (`model::serializes_within_limit`,
-    // source unique de la mesure).
-    if !model::serializes_within_limit(def, DASHBOARD_MAX_BYTES) {
-        return Err((
-            "VNL-APP-DSH-002",
-            "définition de tableau de bord sérialisée au-delà de 64 Kio (VNL-APP-DSH-002)",
-        ));
-    }
-    // Règle 2 — nombre de widgets.
-    if def.widgets.len() > DASHBOARD_MAX_WIDGETS {
-        return Err((
-            "VNL-APP-DSH-001",
-            "définition de tableau de bord au-delà de 24 widgets (VNL-APP-DSH-001)",
-        ));
-    }
-    // Règle 3 — ids uniques.
-    let mut seen: std::collections::HashSet<&str> =
-        std::collections::HashSet::with_capacity(def.widgets.len());
-    for widget in &def.widgets {
-        if !seen.insert(widget.id.as_str()) {
-            return Err((
-                "VNL-APP-DSH-005",
-                "identifiants de widgets non uniques dans le tableau de bord (VNL-APP-DSH-005)",
-            ));
-        }
-    }
-    // Règle 4 — types connus du registre statique (`./registry.rs`).
-    for widget in &def.widgets {
-        if registry::known(&widget.widget_type).is_none() {
-            return Err((
-                "VNL-APP-DSH-003",
-                "type de widget inconnu du registre (VNL-APP-DSH-003)",
-            ));
-        }
-    }
-    // Règle 5 — config objet.
-    for widget in &def.widgets {
-        if !widget.config.is_object() {
-            return Err((
-                "VNL-APP-DSH-006",
-                "config de widget non-objet (VNL-APP-DSH-006)",
-            ));
-        }
-    }
-    // Règle 6 — coordonnées dans la grille FIXE de 12 colonnes (`FR-1`) : `columns` vaut 12,
-    // `w ≥ 1`, `x + w ≤ 12` (donc `w ≤ 12`), `h ∈ [1, 64]`, `y < 4096`.
-    let columns = def.layout.columns;
-    if columns != DASHBOARD_GRID_COLUMNS {
-        return Err((
-            "VNL-APP-DSH-004",
-            "grille différente de 12 colonnes (VNL-APP-DSH-004)",
-        ));
-    }
-    for widget in &def.widgets {
-        let within_row = widget.w >= 1
-            && widget.x < columns
-            && widget
-                .x
-                .checked_add(widget.w)
-                .is_some_and(|end| end <= columns);
-        let within_bounds = widget.h >= 1 && widget.h <= 64 && widget.y < 4096;
-        if !(within_row && within_bounds) {
-            return Err((
-                "VNL-APP-DSH-004",
-                "coordonnées de widget hors grille (VNL-APP-DSH-004)",
-            ));
-        }
-    }
-    // Règle 7 — `config` d'un widget `scripted` : `script` chaîne non vide, `ttl_secs` (s'il est
-    // présent) entier positif ou nul (`dsd/app/widgets.md#FR-1`).
-    for widget in &def.widgets {
-        if widget.widget_type == "scripted" && !scripted_config_valid(&widget.config) {
-            return Err((
-                "VNL-APP-DSH-011",
-                "config de widget scripté invalide (VNL-APP-DSH-011)",
-            ));
-        }
-    }
-    Ok(())
+/// Registre refusé ou seconde pose : `AppError::InternalError` citant le code
+/// `MRD-DASHBOARDS-*` de la crate. L'appelant de production (`../main.sdd`) en fait un échec
+/// fatal au démarrage.
+pub fn configurer() -> Result<(), AppError> {
+    let registre = registry::registre()?;
+    let configuration = miryad_core::dashboards::DashboardsConfig::new(
+        registre,
+        Arc::new(defaults::DefaultDashboards),
+    );
+    miryad_core::dashboards::configure(configuration).map_err(|erreur| echec_crate(erreur.into()))
 }
 
-/// Forme de la `config` d'un widget `scripted` (règle 7) : `script` non vide, `ttl_secs` absent
-/// ou entier positif ou nul.
-fn scripted_config_valid(config: &serde_json::Value) -> bool {
-    let script_ok = config
-        .get("script")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|script| !script.is_empty());
-    let ttl_ok = config
-        .get("ttl_secs")
-        .is_none_or(|ttl| ttl.as_u64().is_some());
-    script_ok && ttl_ok
-}
-
-/// Garde-fou des définitions ÉPHÉMÈRES (`dsd/app/dashboards.md#FR-9`, `dsd/app/widgets.md#FR-9`) :
-/// `validate_definition` puis refus de tout widget `scripted` (`VNL-APP-DSH-012`). Jamais appelée
-/// par le hook d'écriture (un éphémère n'est pas stocké).
+/// Supprime les tableaux de bord des écrans d'un projet — `project/<id>` et `sandbox/<id>`
+/// (`./screen.sdd`), tous propriétaires — et rend le nombre de lignes supprimées. À appeler par
+/// tout code supprimant une ligne de `vanyline_projects` (`./mod.sdd` `Must`) : la table de la
+/// crate n'a aucune clé étrangère vers l'application.
 ///
 /// # Errors
 ///
-/// Le couple `(code, message)` du premier manquement, codes `VNL-APP-DSH-001..006, 011, 012`.
-// Consommateur à venir : la réception d'un éphémère (`FR-9`, vague G6/H1). Aucun appelant
-// d'écriture — un éphémère n'est jamais stocké (`./mod.sdd`).
+/// Écran refusé par la crate ou panne de base (`../error.rs`).
+// Aucun code de production ne supprime ces lignes à ce jour (`./mod.sdd` `Must`) : la fonction
+// exposée attend son appelant (réconciliation, `../../../vanyline.sdd` Tasks).
 #[allow(dead_code)]
-pub fn validate_ephemeral(def: &model::DashboardDef) -> Result<(), (&'static str, &'static str)> {
-    validate_definition(def)?;
-    if def
-        .widgets
-        .iter()
-        .any(|widget| widget.widget_type == "scripted")
-    {
-        return Err((
-            "VNL-APP-DSH-012",
-            "widget scripté refusé dans un tableau éphémère (VNL-APP-DSH-012)",
-        ));
+pub async fn supprimer_tableaux_du_projet(
+    db: &sea_orm::DatabaseConnection,
+    project_id: i32,
+) -> Result<u64, AppError> {
+    let ecran_projet = screen::Screen::Project(project_id).to_string();
+    let ecran_sandbox = screen::Screen::Sandbox(project_id).to_string();
+    let supprimes = miryad_core::dashboards::delete_by_screen(db, &ecran_projet)
+        .await
+        .map_err(echec_crate)?;
+    let supprimes_ecran_sandbox = miryad_core::dashboards::delete_by_screen(db, &ecran_sandbox)
+        .await
+        .map_err(echec_crate)?;
+    // Somme de deux comptes de lignes : le débordement d'`u64` est hors d'atteinte ; pas
+    // d'opérateur `+` nu (harnais `arithmetic_side_effects`, deny).
+    let supprimes = supprimes.saturating_add(supprimes_ecran_sandbox);
+    Ok(supprimes)
+}
+
+/// Traduction d'un échec du backend de la crate en [`AppError`] : un rejet typé cite son code
+/// `MRD-DASHBOARDS-*`, une panne de base devient `InternalError` `VNL-DB-006`.
+pub(crate) fn echec_crate(erreur: miryad_core::dashboards::DashboardsFailure) -> AppError {
+    match erreur {
+        miryad_core::dashboards::DashboardsFailure::Invalid(err) => {
+            AppError::InternalError(format!("{}: {}", err.code(), err.message()))
+        }
+        miryad_core::dashboards::DashboardsFailure::Db(err) => err.into(),
     }
-    Ok(())
+}
+
+/// Pose la configuration de la crate en tolérant les secondes et ultérieures (`AlreadyConfigured`,
+/// `MRD-DASHBOARDS-013`) : la cellule ne se pose qu'une fois par processus, les tests qui ont
+/// besoin d'une configuration posée passent par ici. Réservé aux tests (`./mod.sdd` `Tasks` :
+/// le Scenario qui pose la configuration s'isole dans un processus dédié).
+#[cfg(test)]
+pub(crate) fn configuration_garantie() {
+    if let Err(AppError::InternalError(message)) = configurer() {
+        assert!(
+            message.contains("MRD-DASHBOARDS-013"),
+            "seule une seconde pose est tolérée, obtenu : {message}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
-// Tests
+// Tests — montée 0.5.0 (`./mod.sdd`, Scenario de la branche miryad-core)
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
+mod montage_tests {
     use super::*;
-    use crate::dashboards::model::{DashboardDef, Layout, Widget};
-    use serde_json::{Value, json};
+    use crate::db::test_support::real_db;
+    use miryad_core::dashboards::DashboardDefaults as _;
+    use miryad_core::dashboards::model::{DashboardBody, Layout, Widget};
+    use sea_orm::{ActiveValue::NotSet, ConnectionTrait, EntityTrait, Set, Statement};
 
-    fn widget(id: &str, widget_type: &str, config: Value, x: u16, w: u16) -> Widget {
-        Widget {
-            id: id.to_string(),
-            widget_type: widget_type.to_string(),
-            config,
-            x,
-            y: 0,
-            w,
-            h: 4,
-        }
-    }
-
-    fn def_with(widgets: Vec<Widget>) -> DashboardDef {
-        DashboardDef {
-            id: None,
-            title: String::new(),
-            layout: Layout { columns: 12 },
-            widgets,
-        }
-    }
-
-    /// Scenario: `la première borne touchée est celle rendue`.
+    /// Scenario: `la configuration accepte les types de vanyline` — première pose `Ok`, seconde
+    /// une erreur. La cellule de la crate ne se pose qu'une fois par PROCESSUS : le test se
+    /// relance lui-même dans un processus dédié (`./mod.sdd` `Tasks`), sinon sa première pose
+    /// dépendrait de l'ordre d'exécution des autres tests du binaire.
     #[test]
-    fn la_premiere_borne_touch_est_celle_rendue() {
-        // (1) 25 widgets de type connu (taille OK) → 001.
-        let many: Vec<Widget> = (0..25)
-            .map(|i| widget(&format!("w-{i}"), "chat", json!({}), 0, 1))
-            .collect();
-        let err =
-            validate_definition(&def_with(many)).expect_err("25 widgets doivent être refusés");
-        assert_eq!(err.0, "VNL-APP-DSH-001");
-
-        // (2) 25 widgets dont un `scripted` → la borne de NOMBRE prime sur le type inconnu.
-        let mut mixed: Vec<Widget> = (0..24)
-            .map(|i| widget(&format!("w-{i}"), "chat", json!({}), 0, 1))
-            .collect();
-        mixed.push(widget("w-24", "scripted", json!({}), 0, 1));
-        let err = validate_definition(&def_with(mixed))
-            .expect_err("25 widgets dont un scripted doivent être refusés");
-        assert_eq!(
-            err.0, "VNL-APP-DSH-001",
-            "le nombre prime sur le type inconnu"
+    fn la_configuration_accepte_les_types_de_vanyline() {
+        const MARQUEUR: &str = "VNL_DASHBOARDS_CONFIGURE_TEST";
+        if std::env::var_os(MARQUEUR).is_some() {
+            // Processus dédié : la cellule est neuve.
+            configurer().expect("la première pose passe");
+            assert!(
+                configurer().is_err(),
+                "une seconde pose est une erreur (MRD-DASHBOARDS-013)"
+            );
+            return;
+        }
+        let binaire = std::env::current_exe().expect("le binaire de test se nomme");
+        let statut = std::process::Command::new(binaire)
+            .args([
+                "dashboards::montage_tests::la_configuration_accepte_les_types_de_vanyline",
+                "--exact",
+            ])
+            .env(MARQUEUR, "1")
+            .status()
+            .expect("le processus dédié se lance");
+        assert!(
+            statut.success(),
+            "le Scenario passe dans le processus dédié (code {statut})"
         );
-
-        // (3) un widget x=11 w=4 sur grille 12 → 004.
-        let err = validate_definition(&def_with(vec![widget("w-a", "chat", json!({}), 11, 4)]))
-            .expect_err("x+w hors grille doit être refusé");
-        assert_eq!(err.0, "VNL-APP-DSH-004");
-
-        // (4) un widget à config scalaire `3` → 006.
-        let err = validate_definition(&def_with(vec![widget("w-a", "markdown", json!(3), 0, 6)]))
-            .expect_err("une config non-objet doit être refusée");
-        assert_eq!(err.0, "VNL-APP-DSH-006");
     }
 
-    fn def_grille(columns: u16, widgets: Vec<Widget>) -> DashboardDef {
-        DashboardDef {
-            id: None,
-            title: String::new(),
-            layout: Layout { columns },
-            widgets,
+    /// Scenario: `les défauts livrés passent la validation de la crate` — chacun des trois
+    /// défauts, validé sur un écran de sa forme.
+    #[test]
+    fn les_defauts_livres_passent_la_validation_de_la_crate() {
+        configuration_garantie();
+        let defauts = defaults::DefaultDashboards;
+        for ecran in ["home", "project/3", "sandbox/3"] {
+            let def = defauts
+                .default_for(ecran)
+                .unwrap_or_else(|| panic!("{ecran} doit avoir un défaut"));
+            let screen = screen::Screen::parse(ecran)
+                .unwrap_or_else(|| panic!("{ecran} est un écran de vanyline"));
+            assert_eq!(screen.to_string(), ecran);
+            miryad_core::dashboards::validate_definition(&def, ecran).unwrap_or_else(|err| {
+                panic!("le défaut {ecran} passe la validation : {}", err.code())
+            });
         }
     }
 
-    fn scripted(config: Value) -> Widget {
-        widget("w-s", "scripted", config, 0, 6)
+    /// Ligne de `miryad_dashboards` posée en direct (le hook n'est pas exercé ici : la forme de
+    /// la définition est libre, seul l'écran et le propriétaire comptent).
+    async fn semer_ligne(db: &sea_orm::DatabaseConnection, owner: i32, ecran: &str) {
+        let corps = DashboardBody {
+            layout: Layout { columns: 12 },
+            widgets: Vec::<Widget>::new(),
+        };
+        let maintenant = chrono::Utc::now();
+        miryad_core::dashboards::entity::Entity::insert(
+            miryad_core::dashboards::entity::ActiveModel {
+                id: NotSet,
+                owner_id: Set(owner),
+                screen: Set(ecran.to_string()),
+                kind: Set("custom".to_string()),
+                title: Set("Tableau".to_string()),
+                body: Set(corps),
+                created_at: Set(maintenant),
+                updated_at: Set(maintenant),
+            },
+        )
+        .exec(db)
+        .await
+        .expect("la ligne s'insère");
     }
 
-    /// Scenario: `la config d'un widget scripté est contrôlée` (règle 7, `VNL-APP-DSH-011`).
+    /// Nombre de lignes restantes d'un écran.
+    async fn lignes(db: &sea_orm::DatabaseConnection, ecran: &str) -> i64 {
+        let stmt = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT COUNT(*) FROM miryad_dashboards WHERE screen = ?",
+            [ecran.into()],
+        );
+        db.query_one_raw(stmt)
+            .await
+            .expect("la table se requête")
+            .expect("COUNT répond")
+            .try_get_by_index::<i64>(0)
+            .expect("le compteur se lit")
+    }
+
+    /// Scenario: `la suppression d'un projet retire ses écrans et eux seuls` — deux utilisateurs,
+    /// quatre écrans ; la suppression du projet 1 emporte `project/1` et `sandbox/1` pour tous.
+    #[tokio::test]
+    async fn la_suppression_d_un_projet_retire_ses_ecrans_et_eux_seuls() {
+        let db = real_db().await;
+        for owner in [1, 2] {
+            for ecran in ["project/1", "sandbox/1", "project/2", "home"] {
+                semer_ligne(&db, owner, ecran).await;
+            }
+        }
+
+        let supprimes = supprimer_tableaux_du_projet(&db, 1)
+            .await
+            .expect("la suppression passe");
+        assert_eq!(supprimes, 4, "deux écrans pour deux utilisateurs");
+
+        assert_eq!(lignes(&db, "project/1").await, 0);
+        assert_eq!(lignes(&db, "sandbox/1").await, 0);
+        assert_eq!(lignes(&db, "project/2").await, 2, "l'autre projet reste");
+        assert_eq!(lignes(&db, "home").await, 2, "l'accueil reste");
+    }
+
+    /// Scenario de `./mod.sdd` (`Must`) : l'export ts-rs des types publiés de la crate écrit
+    /// `packages/protocol/src/generated/dashboards/` ; le job CI `tsrs` vérifie la fraîcheur.
+    #[cfg(feature = "ts-rs")]
     #[test]
-    fn la_config_d_un_widget_scripte_est_controlee() {
-        validate_definition(&def_with(vec![scripted(json!({"script": "1"}))]))
-            .expect("un script non vide passe");
-        for config in [
-            json!({}),
-            json!({"script": "", "ttl_secs": 5}),
-            json!({"script": "1", "ttl_secs": -1}),
+    fn export_dashboard_types_ts() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../packages/protocol/src/generated/dashboards");
+        let ecrits = miryad_core::dashboards::export_typescript(&dir)
+            .expect("l'export de miryad-core s'écrit");
+        assert!(!ecrits.is_empty());
+        for attendu in [
+            "Layout.ts",
+            "Widget.ts",
+            "DashboardBody.ts",
+            "DashboardDef.ts",
+            "Kind.ts",
+            "Origin.ts",
+            "DashboardView.ts",
+            "Resolved.ts",
+            "WidgetOutput.ts",
+            // `WidgetRun` sous la feature `lymaille` (activée dans `../Cargo.toml`).
+            "WidgetRun.ts",
         ] {
-            let err = validate_definition(&def_with(vec![scripted(config.clone())]))
-                .expect_err("la config scriptée invalide doit être refusée");
-            assert_eq!(err.0, "VNL-APP-DSH-011", "config {config}");
+            assert!(
+                dir.join(attendu).exists(),
+                "{attendu} doit être écrit dans {}",
+                dir.display()
+            );
         }
-    }
-
-    /// Scenario: `un tableau éphémère refuse un widget scripté` (`VNL-APP-DSH-012`).
-    #[test]
-    fn un_tableau_ephemere_refuse_un_widget_scripte() {
-        let def = def_with(vec![scripted(json!({"script": "1", "ttl_secs": 0}))]);
-        validate_definition(&def).expect("la définition standard passe");
-        let err = validate_ephemeral(&def).expect_err("un éphémère refuse le scripté");
-        assert_eq!(err.0, "VNL-APP-DSH-012");
-    }
-
-    /// Règle 6 (`./mod.sdd`) : la grille est fixe à 12 colonnes et `w ≤ 12`.
-    #[test]
-    fn la_grille_est_fixe_a_douze_colonnes() {
-        let widgets = vec![widget("w-a", "chat", json!({}), 0, 6)];
-        for columns in [4, 11, 24] {
-            let err = validate_definition(&def_grille(columns, widgets.clone()))
-                .expect_err("une grille autre que 12 colonnes est refusée");
-            assert_eq!(err.0, "VNL-APP-DSH-004", "colonnes {columns}");
-        }
-        validate_definition(&def_grille(
-            12,
-            vec![widget("w-b", "chat", json!({}), 0, 12)],
-        ))
-        .expect("un widget pleine largeur (w=12) passe");
-        let err = validate_definition(&def_grille(
-            12,
-            vec![widget("w-c", "chat", json!({}), 0, 13)],
-        ))
-        .expect_err("w=13 déborde la grille");
-        assert_eq!(err.0, "VNL-APP-DSH-004");
-    }
-
-    /// Scenario: `une définition standard passe` — le défaut accueil, même appel que le test
-    /// de `./defaults.sdd` (source unique de la vérification).
-    #[test]
-    fn une_definition_standard_passe() {
-        let def = defaults::default_for(model::Scope::Home).expect("le défaut accueil existe");
-        validate_definition(def).expect("le défaut accueil passe les bornes");
     }
 }
