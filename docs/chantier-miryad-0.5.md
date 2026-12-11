@@ -59,7 +59,7 @@ comment un test détecte qu'un outil de la sandbox manque au toolset.
 **Bloquant : faille dans miryad-core 0.5.0.** Un utilisateur non administrateur peut déclarer le module brut `host`
 en dépendance d'un toolset privé et lire l'environnement du processus `app`. La correction est en amont
 (sebt3/miryad-core#118). **La montée se livre avec une version de miryad-core qui corrige toutes les issues trouvées
-en chemin** ; ni fusion ni déploiement avant. Ensuite : monter la version, ajouter un test qu'un non-admin ne peut pas assembler un toolset dépendant de `host`.
+en chemin** ; la montée est fusionnée dans `main` (2026-12-11), mais **ni release ni déploiement avant**. Ensuite : monter la version, ajouter un test qu'un non-admin ne peut pas assembler un toolset dépendant de `host`.
 
 **Accès nouveau.** L'agent de l'écran sandbox n'avait pas, en 0.4, accès à la sandbox. Il l'a désormais en entier
 (`dsd/app/sessions.md#DEC-12`).
