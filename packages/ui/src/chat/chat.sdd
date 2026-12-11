@@ -25,6 +25,20 @@ Must:
   La barre de session (sélecteur, « + », « × ») garde sa hauteur de 34 px et ses contrôles de
     22 px : elle est déjà aux normes bureau.
   Ne dépend d'aucune fonctionnalité payante de Nuxt UI (Pro).
+  Rendre les parties du flux lymaille (`./lymailleTransport.sdd`) : `data-script` en ligne repliée (fonctions appelées,
+    durée, échec signalé ; résultat ou erreur au dépli), `data-notice` en ligne d'avertissement visible,
+    `data-tool_call_summary` en ligne discrète. Les autres parties de données ne s'affichent pas.
+  Signaler un changement de fichiers (`notifyFsChange`) une fois pour chaque nouvelle partie `data-script` : un script
+    peut avoir écrit dans la sandbox, et l'explorateur de l'IDE doit se rafraîchir.
+
+  Bouton « + » : un échec de création s'affiche sous la barre de session (texte de l'erreur, `role="alert"`), la session
+    active reste ; le message s'efface à la création ou au changement de session suivant. Le bouton est inactif tant
+    qu'une création est en cours.
+
+Scenario: echec_de_creation_visible
+  Given un `ChatBackend` dont la création échoue avec un message
+  When on clique « + »
+  Then le message est affiché et aucun `update:activeConversationId` n'est émis
 
 Scenario: champ_de_saisie_compact
   Given `ChatSession` monté
@@ -32,6 +46,18 @@ Scenario: champ_de_saisie_compact
   Then `UChatPrompt` reçoit des paddings réduits (emplacement `ui`), `UChatPromptSubmit` une
     taille `xs` ou `sm`, et aucun style global ne force une hauteur supérieure à 44 px
 
+Scenario: script_et_notice_visibles
+  Given un message d'assistant portant une partie `data-script` en échec et une partie `data-notice`
+  When `ChatSession` le rend
+  Then la ligne du script nomme ses fonctions et signale l'échec, et la notice est lisible
+
+Scenario: un_script_rafraichit_les_fichiers
+  Given `notifyFsChange` observé
+  When une partie `data-script` apparaît dans un message, puis le message change encore
+  Then il est appelé exactement une fois
+
 Tasks:
+  [x] Échec de création affiché par `ChatWindow` (seconde validation du 2026-12-11, tests d'abord).
+  [x] Rendu des parties lymaille et rafraîchissement des fichiers (validation du 2026-12-11, tests d'abord).
   [x] Compacter le champ de saisie et le bouton d'envoi ; test des props/`ui` passées (vert). La
     hauteur réelle au repos (≤ 44 px) n'est pas mesurée par ce test : à confirmer au navigateur.

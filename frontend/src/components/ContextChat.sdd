@@ -23,7 +23,9 @@ Can read:
 Exposes:
   ContextChat — props : `kind: 'settings' | 'home' | 'project' | 'sandbox'`, `data` (`{}` pour `settings`/`home`, `{ project_name }`
     pour `project`, `{ owner, sandbox }` pour `sandbox` : l'Owner K8s de l'utilisateur et le nom K8s de la CR de la sandbox,
-    `../api/contextChatBackend.sdd`). Émet `turn-finished` à la fin de chaque tour (l'appelant recharge ses listes). Plus
+    `../api/contextChatBackend.sdd`), et `session` facultative (`v-model:session`) : l'identifiant de la session à montrer.
+    Absente ou nulle, le composant trouve ou ouvre la session du contexte ; il émet `update:session` quand la session
+    montrée change, et suit `session` quand l'appelant la change. Émet `turn-finished` à la fin de chaque tour (l'appelant recharge ses listes). Plus
     d'en-tête de sélection : l'agent découle du contexte (`app/sessions#DEC-6`, `DEC-7`), le profil de modèle est celui du réglage
     `default_profile` (administrateur). Corps : `ChatWindow` sur le transport lymaille (`lymailleTransport` de `@vanyline/ui`).
     Les exécutions de script sont des lignes repliées (`ChatWindow`).
@@ -55,6 +57,16 @@ Scenario: creation_de_la_conversation_du_contexte
   Then `POST /api/v1/lymaille/conversations` est émis avec `context: "H_project_demo"` et l'agent
     `G_vanyline_project`
 
+Scenario: session_imposee_par_l_appelant
+  Given `session` valant l'identifiant d'une session existante, puis un autre
+  When ContextChat s'affiche puis que la prop change
+  Then il montre la première sans en créer, puis la seconde
+
+Scenario: fermer_la_session
+  Given un ContextChat affichant une session
+  When l'utilisateur la ferme (« × » de ChatWindow, qui émet `null`)
+  Then `update:session` est émis avec `null` (le panneau de l'IDE se ferme sur ce signal)
+
 Scenario: reutilisation_de_la_conversation
   Given une session du contexte `H_project_demo` mémorisée et présente sur le serveur
   When ContextChat s'affiche
@@ -72,7 +84,7 @@ Scenario: aucun_profil_de_modele
 
 Scenario: fin_de_tour_notifie_l_appelant
   Given un tour qui se termine
-  When l'événement de fin arrive
+  When l'événement de fin arrive, que le tour ait réussi ou échoué
   Then `turn-finished` est émis une fois
 
 Scenario: erreur_d_un_tour
@@ -91,4 +103,7 @@ Scenario: feuille_plein_ecran_sous_md
   Then il occupe tout l'écran, aucun défilement horizontal
 
 Tasks:
-  [ ] Adapter `./ContextChat.vue` et ses tests (un test par Scenario, taggé par son titre) au chat lymaille (D2) ; retirer les imports `httpChatBackend`, `chatTransport`, `httpConfigRepo` (D3).
+  [x] `update:session` avec `null` à la fermeture ; état « aucun profil » sur liste de profils vide (validation du
+    2026-12-11).
+  [x] `v-model:session` (Scenario `session_imposee_par_l_appelant`).
+  [x] Adapter `./ContextChat.vue` et ses tests (un test par Scenario, taggé par son titre) au chat lymaille (D2) ; retirer les imports `httpChatBackend`, `chatTransport`, `httpConfigRepo` (D3).

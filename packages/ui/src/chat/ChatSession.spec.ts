@@ -7,9 +7,8 @@ import ChatSession from './ChatSession.vue';
 
 // La stack AI SDK est mockée au point `useChat` : on pilote `messages`
 // directement depuis les tests (le flux transport/streaming complet est
-// couvert par ChatWindow.spec.ts — ici seul le watch
-// FS_MUTATING_TOOLS → notify-fs-change nous intéresse, cf. tâche 08d de
-// `lsp-agent-interface` qui y ajoute `edit_and_check`).
+// couvert par ChatWindow.spec.ts et lymailleTransport.spec.ts — ici le rendu
+// des parties lymaille et le rafraîchissement des fichiers, cf. `chat.sdd`).
 vi.mock('@ai-sdk/vue', async () => {
   const { ref } = await import('vue');
   return {
@@ -22,23 +21,6 @@ vi.mock('@ai-sdk/vue', async () => {
     })),
   };
 });
-
-function toolMessage(toolName: string): UIMessage {
-  return {
-    id: `msg-${toolName}`,
-    role: 'assistant',
-    parts: [
-      {
-        type: 'dynamic-tool',
-        toolName,
-        toolCallId: `call-${toolName}`,
-        state: 'output-available',
-        input: {},
-        output: 'ok',
-      },
-    ],
-  } as unknown as UIMessage;
-}
 
 function mountSession() {
   const notifyFsChange = vi.fn();
@@ -57,14 +39,10 @@ function mountSession() {
         },
         'notify-fs-change': notifyFsChange,
       },
-      stubs: {
-        UChatMessages: true,
-        UChatReasoning: true,
-        UChatTool: true,
-        UChatPrompt: true,
-        UChatPromptSubmit: true,
-        Markdown: true,
-      },
+      // Les composants Nuxt UI sont auto-importés à la compilation : les stubs
+      // ne s'y appliquent pas — les vrais composants tournent (cf. le test du
+      // champ de saisie ci-dessous) et rendent le slot `#content` : c'est ce
+      // rendu qui est testé ici.
     },
   });
   return { wrapper, notifyFsChange };
@@ -81,30 +59,98 @@ async function flush() {
   await nextTick();
 }
 
-describe('ChatSession — FS_MUTATING_TOOLS → notify-fs-change', () => {
-  it('edit_and_check (tâche 08d) déclenche le refresh FS comme les autres outils mutateurs', async () => {
+describe('ChatSession — rendu des parties lymaille', () => {
+  // Scenario: script_et_notice_visibles
+  it('script_et_notice_visibles', async () => {
+    const { wrapper } = mountSession();
+    // Le montage charge l'historique (vide) et écrase `messages` pendant le
+    // premier flush : l'affectation suivante est la seule source du rendu.
+    await flush();
+    latestMessages().value = [
+      {
+        id: 'msg-1',
+        role: 'assistant',
+        parts: [
+          { type: 'text', text: "Voici ce que j'ai trouvé." },
+          {
+            type: 'data-script',
+            id: 'script-1',
+            data: {
+              agent: 'G_vanyline_project',
+              duration_ms: 1234,
+              result: '',
+              truncated: false,
+              error: 'shell a rendu 127',
+              calls: [
+                { role: 'config', function: 'read_file', status: 'ok', duration_ms: 10 },
+                { role: 'config', function: 'write_file', status: 'ok', duration_ms: 20 },
+              ],
+            },
+          },
+          { type: 'data-notice', id: 'notice-1', data: { text: 'Réponse tronquée.' } },
+          {
+            type: 'data-tool_call_summary',
+            id: 'tcs-1',
+            data: { tool: 'recherche', call_id: 'c1', has_result: true },
+          },
+        ],
+      },
+    ] as unknown as UIMessage[];
+    await flush();
+
+    // La ligne du script nomme ses fonctions, sa durée et signale l'échec.
+    const script = wrapper.find('details.chat-script');
+    expect(script.exists()).toBe(true);
+    const summary = script.find('summary').text();
+    expect(summary).toContain('read_file');
+    expect(summary).toContain('write_file');
+    expect(summary).toContain('1234 ms');
+    expect(summary).toContain('⚠️ échec');
+    // Au dépli : l'erreur (le contenu d'un <details> reste dans le DOM).
+    expect(script.text()).toContain('shell a rendu 127');
+    // La notice est lisible.
+    expect(wrapper.find('.chat-notice').text()).toContain('Réponse tronquée.');
+    // Le résumé d'appel d'outil est une ligne discrète.
+    expect(wrapper.find('.tool-call-summary').text()).toContain('recherche');
+    wrapper.unmount();
+  });
+
+  // Scenario: un_script_rafraichit_les_fichiers
+  it('un_script_rafraichit_les_fichiers', async () => {
     const { wrapper, notifyFsChange } = mountSession();
-    latestMessages().value = [toolMessage('edit_and_check')];
+    // Le montage charge l'historique (vide) et écrase `messages` pendant le
+    // premier flush : les affectations suivantes sont les seules sources du
+    // rendu et du watch testés.
+    await flush();
+    const scriptPart = (id: string) => ({
+      type: 'data-script',
+      id,
+      data: { agent: '', duration_ms: 5, result: 'ok', truncated: false, error: null, calls: [] },
+    });
+
+    latestMessages().value = [
+      { id: 'msg-1', role: 'assistant', parts: [{ type: 'text', text: 'a' }, scriptPart('s-1')] },
+    ] as unknown as UIMessage[];
     await flush();
     expect(notifyFsChange).toHaveBeenCalledTimes(1);
-    wrapper.unmount();
-  });
 
-  it('les outils mutateurs historiques déclenchent toujours le refresh', async () => {
-    const { wrapper, notifyFsChange } = mountSession();
-    for (const toolName of ['write_file', 'edit_file', 'delete_file', 'execute_command']) {
-      latestMessages().value = [toolMessage(toolName)];
-      await flush();
-    }
-    expect(notifyFsChange).toHaveBeenCalledTimes(4);
-    wrapper.unmount();
-  });
-
-  it('un outil en lecture seule ne déclenche pas le refresh', async () => {
-    const { wrapper, notifyFsChange } = mountSession();
-    latestMessages().value = [toolMessage('read_file')];
+    // Le message change encore (le texte suit) : pas un second rappel.
+    latestMessages().value = [
+      { id: 'msg-1', role: 'assistant', parts: [{ type: 'text', text: 'ab' }, scriptPart('s-1')] },
+    ] as unknown as UIMessage[];
     await flush();
-    expect(notifyFsChange).not.toHaveBeenCalled();
+    expect(notifyFsChange).toHaveBeenCalledTimes(1);
+
+    // Un second script (autre identifiant) : un second rappel.
+    latestMessages().value = [
+      {
+        id: 'msg-1',
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'ab' }, scriptPart('s-1'), scriptPart('s-2')],
+      },
+    ] as unknown as UIMessage[];
+    await flush();
+    expect(notifyFsChange).toHaveBeenCalledTimes(2);
     wrapper.unmount();
   });
 });
@@ -129,7 +175,7 @@ describe('ChatSession — champ de saisie compact (champ_de_saisie_compact)', ()
           },
           'notify-fs-change': vi.fn(),
         },
-        stubs: { UChatMessages: true, UChatReasoning: true, UChatTool: true, Markdown: true },
+        stubs: { UChatMessages: true, UChatReasoning: true, Markdown: true },
       },
     });
   }

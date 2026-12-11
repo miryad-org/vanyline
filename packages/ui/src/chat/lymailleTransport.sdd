@@ -22,18 +22,25 @@ References:
   /dsd/cli/chat.md — `FR-4`, `FR-5` (même vocabulaire d'événements côté terminal)
 
 Exposes:
-  `LymailleChatPort` : `sendMessage(id, text)`, `cancel(id)`, `openEvents(id, signal)` -> flux de `SessionStreamItem`
+  `LymailleChatPort` : `sendMessage(id, text)`, `cancel(id)`, `openEvents(id, signal)` -> promesse d'un flux de
+    `SessionStreamItem`, résolue quand l'abonnement est actif
     (implémenté par `frontend/src/api/lymailleClient.sdd`, injecté ; le type est déclaré ici).
-  `lymailleTransport(port, sessionId, options?: { onHostEvent? })` -> `ChatTransport` : `sendMessages` ouvre le flux d'événements, PUIS envoie le
+  `lymailleTransport(port, sessionId, options?: { onHostEvent? })` -> `ChatTransport` : `sendMessages` attend l'ouverture du flux d'événements, PUIS envoie le
     DERNIER message utilisateur, et rend `sessionEventsToUIStream(...)` ; `reconnectToStream` rend `null` (rien à
     reprendre : l'appelant relit l'historique).
   `sessionEventsToUIStream(items, options?)` -> `ReadableStream<UIMessageChunk>`, clos après le premier `turn_ended`.
 
 Handles:
   Correspondance des événements (`kind.type` du `SessionEvent` exporté, en `snake_case`) : `turn_started` → `start` ; `text_delta` → `text-start` (une fois) puis `text-delta` ;
-    `turn_ended` → `text-end` puis `finish` (le `response` complet fait foi si aucun fragment n'est arrivé) ; `script`
-    → une partie « script » repliée (fonctions MCP appelées, durée, succès ou erreur ; script complet et sortie à la demande) ;
-    `mcp_call` complète la ligne du script en cours ; `inference_retry`, `mcp_reconnect`, `overrun`, `empty_response`,
+    `turn_ended` selon son `outcome` : `valid` → `text-end` puis `finish` (le `response` complet fait foi si aucun
+    fragment n'est arrivé) ; `cancelled` → de même, sans erreur ; `failed` → le texte déjà reçu est clos puis un morceau
+    `error` lisible, et `response` n'est jamais affiché comme réponse. Pour `response` valant `session assembly failed`
+    (texte fixe de miryad-core, sans code : sebt3/miryad-core#124), le message dit que la session n'a pas pu être
+    préparée et invite à vérifier le profil de modèle par défaut.
+    Les `mcp_call` arrivent AVANT l'événement `script` qui les a provoqués : ils sont retenus et joints à la partie
+    « script » du prochain `script` ; ceux qui restent à la fin du tour forment une partie « script » sans résultat.
+    `script` → une partie `data-script` repliée (fonctions MCP appelées, durée, résultat ou erreur, troncature ;
+    l'événement ne porte pas le source du script, sebt3/miryad-core#125) ; `inference_retry`, `mcp_reconnect`, `overrun`, `empty_response`,
     `response_truncated`, `turn_lease_lost` → partie « notice » visible ; `token_usage` → métadonnées d'usage ; `title_changed` →
     titre de la conversation ; `todo_changed` → événement d'hôte pour le panneau des tâches ; `host` (`HostEvent` `{ kind, payload }`,
     ex. `dashboard.show`) → transmis à l'hôte de l'écran tel quel ; `tool_call_summary` → ligne de résumé repliée ; `user_message`
@@ -42,6 +49,8 @@ Handles:
     pas) ignorés. Un élément `lagged` → partie « notice » « des événements ont été perdus » ; un élément `failed` → partie
     « notice ». Toute autre variante est ignorée sans erreur. Le raisonnement du modèle n'est pas affiché (aucun événement de
     flux).
+  Fin de flux, quelle qu'en soit la cause (`turn_ended`, annulation, erreur) : l'abonnement est abandonné et la
+    connexion HTTP fermée (le serveur ne clôt pas le flux de lui-même).
   Erreur de transport (SSE coupé, HTTP ≥ 400) : un morceau `error` lisible, le flux se ferme proprement ; une annulation par
     l'utilisateur (`abort`) appelle `port.cancel(id)` puis ferme le flux sans erreur.
   Pas de reprise de flux : `app` ne branche pas de journal d'événements, un événement émis hors abonnement est perdu
@@ -62,9 +71,19 @@ Scenario: événement d'hôte transmis
   Then `onHostEvent` reçoit `{ kind, payload }` une fois, et le texte du message n'est pas modifié
 
 Scenario: abonnement avant envoi
-  Given un port espion
+  Given un port dont l'ouverture du flux ne se résout que plus tard
   When `sendMessages`
-  Then `openEvents` est résolu avant que `sendMessage` soit appelé
+  Then `sendMessage` n'est pas appelé tant que l'ouverture n'est pas résolue
+
+Scenario: la connexion est fermée après le tour
+  Given un flux qui ne se termine pas de lui-même
+  When `turn_ended` arrive
+  Then le signal donné à `openEvents` est abandonné et l'itérateur est fermé
+
+Scenario: tour en échec
+  Given `turn_ended` d'`outcome` `failed`, une fois avec `response` vide, une fois avec `session assembly failed`
+  When le flux est traduit
+  Then un morceau `error` lisible en français dans les deux cas, aucun texte d'assistant, pas de `finish`
 
 Scenario: tour déjà actif
   Given un `sendMessage` refusé `409`
@@ -82,9 +101,9 @@ Scenario: tour de texte
   Then `start`, `text-start`, trois `text-delta`, `text-end`, `finish`
 
 Scenario: script replié
-  Given un événement `Script` puis un `McpCall`
+  Given deux `mcp_call` PUIS un `script`
   When le flux est traduit
-  Then une partie « script » avec fonctions et durée, script et sortie conservés
+  Then une partie « script » avec les deux fonctions, la durée et le résultat
 
 Scenario: annulation
   Given un tour en cours et un `abort` de l'appelant
@@ -97,11 +116,13 @@ Scenario: SSE coupé
   Then un morceau `error` lisible, flux clos
 
 Scenario: séquence inattendue
-  Given un `McpCall` sans script, puis `TurnEnded` sans fragment
+  Given un `McpCall` sans `Script` ensuite, puis `TurnEnded` valide sans fragment
   When le flux est traduit
-  Then aucun plantage, le texte vient de `response`
+  Then aucun plantage, le texte vient de `response`, l'appel apparaît dans une partie « script » sans résultat
 
 Tasks:
-  [ ] `lymailleTransport.ts`, `sessionEventsToUIStream.ts` et leurs tests (D2).
-  [ ] Retrait de `chatEventsToUIStream.ts` (+ `.spec.ts`, `chat-event.conformance.spec.ts`, `generated/chat-event.ts`) après
+  [x] Corrections de la validation du 2026-12-11 : ouverture attendue avant l'envoi, fermeture de la connexion, tour en
+    échec, ordre `mcp_call` / `script` (Scenario ci-dessus, tests d'abord).
+  [x] `lymailleTransport.ts`, `sessionEventsToUIStream.ts` et leurs tests (D2).
+  [x] Retrait de `chatEventsToUIStream.ts` (+ `.spec.ts`, `chat-event.conformance.spec.ts`, `generated/chat-event.ts`) après
     bascule (D3).

@@ -43,6 +43,10 @@ Must:
     refusé sans hôte, plafond `subagent` hors plage refusé au registre (./../main.rs,
     ./../workflow/runtime.rs) ; `109` est toujours une fatalité de démarrage, jamais une réponse
     à une requête.
+  Ne poser aucun plafond de sessions ouvertes par utilisateur (`Limits::max_open_per_user` = `usize::MAX`, décision
+    du 2026-12-11) : une session chargée ne coûte presque rien, la reprise ne compte pas contre ce plafond, et il
+    bloquait l'usage normal du web (un écran = une session ; sebt3/miryad-core#126, #127). Le déchargement après 30 min
+    d'inactivité (`idle_ttl` par défaut) reste.
   Ne fonctionner qu'en une réplique d'`app` : le montage ne câble aucune porte de tour partagée
     (`ManagerDeps::turn_lock` absent, hub d'événements sans journal ni relais ; la feature
     `lymaille-pg` n'est pas activée) et n'affiche aucun avertissement multiréplique — la contrainte est portée par le déploiement
@@ -64,6 +68,11 @@ Scenario: le module `ui` est enregistré
   When une session d'accueil est assemblée
   Then `G_vanyline_ui` n'est pas omis et un appel `open` publie un événement dans cette session
 
+Scenario: pas de plafond de sessions
+  Given le `SessionManager` construit par l'app et un utilisateur non administrateur
+  When il ouvre neuf sessions d'accueil sans en fermer
+  Then les neuf ouvertures réussissent
+
 Scenario: montage refusé sans hôte
   Given un montage de l'état miryad-core où l'hôte n'est pas fourni
   When l'app démarre
@@ -84,6 +93,7 @@ Scenario: chaque écran agit par ses toolsets (`AC-9`)
     sandbox, et n'existe pas sur les deux autres ; aucune des trois n'a d'avis « toolset omitted »
 
 Tasks:
+  [x] Lever le plafond de sessions ouvertes (2026-12-11, test d'abord).
   [x] Montée 0.5.0 (2026-12-10) : bump des dépendances, compilation, puis test du Scenario `AC-9` (le premier qui
     assemble une vraie session : sans lui des agents sans aucun outil passent la batterie au vert). Dépend de
     `./toolsets.sdd`, `./catalog.sdd`, `./host.sdd`.

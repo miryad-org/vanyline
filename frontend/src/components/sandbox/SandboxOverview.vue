@@ -7,6 +7,7 @@ import { openInVsCode } from '../../api/vscode';
 import { createWorkflowsClient, EngineUnavailable } from '../../api/workflowsClient';
 import type { WorkflowsClient } from '../../api/workflowsClient';
 import { useSandboxState } from '../../composables/useSandboxState';
+import { useSandboxChatData } from '../../composables/useSandboxChatData';
 import ContextChat from '../ContextChat.vue';
 import ErrorCard from '../common/ErrorCard.vue';
 import LoadingSkeleton from '../common/LoadingSkeleton.vue';
@@ -33,6 +34,13 @@ const router = useRouter();
 const api = createApiClient();
 const workflows: WorkflowsClient = createWorkflowsClient(api);
 const { phases } = useSandboxState();
+
+// Données du chat (panels/Chat.sdd) : l'Owner de l'utilisateur + le nom de la
+// CR, par le même composable que le panneau de l'IDE. Tant que les données ne
+// sont pas là, le chat n'est pas monté ; l'erreur s'affiche s'il y en a une.
+const { data: chatData, error: chatDataError } = useSandboxChatData(
+  () => props.sandboxName,
+);
 
 const segment = (s: string) => encodeURIComponent(s);
 
@@ -700,7 +708,15 @@ onBeforeUnmount(() => {
     title="Assistant de la sandbox"
     @close="closeAssistant"
   >
-    <ContextChat kind="sandbox" :data="{ sandbox_name: sandboxName }" @turn-finished="onTurnFinished" />
+    <!-- Le chat n'est monté que lorsque les données du contexte sont là
+         (`panels/Chat.sdd`) ; l'erreur s'affiche s'il y en a une. -->
+    <ContextChat
+      v-if="chatData"
+      kind="sandbox"
+      :data="chatData"
+      @turn-finished="onTurnFinished"
+    />
+    <ErrorCard v-else-if="chatDataError" :message="chatDataError" />
   </AssistantPanel>
   </div>
 </template>

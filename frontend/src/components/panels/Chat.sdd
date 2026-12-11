@@ -1,0 +1,86 @@
+Spec: Chat de l'IDE — le panneau assistant d'une sandbox
+
+Platform: TypeScript/Vue
+
+Purpose:
+  Le panneau « chat » de l'IDE est le chat du contexte sandbox, le même que celui de la vue d'ensemble
+  (`../ContextChat.sdd`), sur la sandbox ouverte. Il remplace l'ancien chat par WebSocket, dont le serveur n'existe
+  plus. L'entrée de menu « nouvelle session d'agent » ouvre une session neuve de ce contexte et fait apparaître le
+  panneau.
+
+Owns:
+  ./Chat.vue
+  ../../composables/useSandboxChatData.ts
+
+Can modify:
+  ../MenuBar.vue — l'action `start-agent-session`, et ses tests
+  ../sandbox/SandboxOverview.vue — les données passées au chat, et ses tests
+  ./ChatSession.vue — suppression (plus rien ne l'importe), avec son test
+
+References:
+  ../ContextChat.sdd
+  ../../api/contextChatBackend.sdd
+  /dsd/app/sessions.md — `FR-2`, `FR-5`, `DEC-6`
+
+Exposes:
+  `useSandboxChatData(sandboxName)` -> `{ data, error }` réactifs : `data` vaut `{ owner, sandbox }` une fois
+    `GET /api/me` répondu (`owner` = `k8s_owner_name`, `sandbox` = `sandboxName`, nom K8s de la CR), `null` avant ;
+    `error` porte un message lisible si la requête échoue ou si l'utilisateur n'a pas d'Owner.
+  Chat — panneau sans prop : lit la sandbox par `inject('sandbox-name')` et rend
+    `<ContextChat kind="sandbox">` sur ces données, lié à la session active de l'IDE
+    (`v-model:session` sur `activeConversationId` de `useIdeSession`).
+
+Handles:
+  Menu « nouvelle session d'agent » : pose `startingSession`, obtient les données de la sandbox de la route, crée une
+    session par `contextChatBackend('sandbox', data).createConversation()`, la place dans `activeConversationId`.
+    Un échec (pas d'Owner, aucun profil de modèle, refus du serveur) pose `sessionError` avec un message lisible et
+    laisse `activeConversationId` inchangé. `startingSession` retombe à faux dans tous les cas, y compris si
+    l'utilisateur quitte la sandbox avant la réponse.
+
+Must:
+  La vue d'ensemble de sandbox passe `{ owner, sandbox }` à son chat par le même composable ; tant que les données ne
+    sont pas là, elle ne monte pas le chat et affiche l'erreur s'il y en a une.
+  Passer par `../../api/`, aucun `fetch` direct.
+
+Must not:
+  Réimplémenter une partie du chat ; proposer un choix d'agent.
+
+Scenario: le panneau ouvre le chat de la sandbox
+  Given la sandbox `web-dev` ouverte par une utilisatrice dont l'Owner est `ana`
+  When le panneau chat s'affiche
+  Then un `ContextChat` de `kind` `sandbox` reçoit `{ owner: "ana", sandbox: "web-dev" }`
+
+Scenario: utilisateur sans Owner
+  Given `GET /api/me` rendant `k8s_owner_name: null`
+  When le panneau chat s'affiche
+  Then un message l'explique et aucune conversation n'est demandée
+
+Scenario: nouvelle session depuis le menu
+  Given la route d'une sandbox `web-dev` et l'Owner `ana`
+  When l'action « nouvelle session d'agent » est choisie
+  Then une conversation est créée avec le contexte `H_sandbox_ana_web-dev` et l'agent `G_vanyline_sandbox`, son
+    identifiant devient `activeConversationId`
+
+Scenario: échec de la nouvelle session
+  Given un serveur qui refuse la création
+  When l'action est choisie
+  Then `sessionError` porte un message, `startingSession` est faux, `activeConversationId` n'a pas changé
+
+Scenario: la vue d'ensemble parle à la bonne sandbox
+  Given la vue d'ensemble de la sandbox `web-dev` et l'Owner `ana`
+  When elle est affichée
+  Then son chat reçoit `{ owner: "ana", sandbox: "web-dev" }`
+
+Scenario: fermer le chat de l'IDE
+  Given le panneau chat ouvert sur une session
+  When son chat émet `update:session` avec `null`
+  Then `activeConversationId` vaut `null`
+
+Depends on:
+  ../ContextChat.vue, ../../api/contextChatBackend.ts, ../../composables/useIdeSession.ts.
+
+Tasks:
+  [x] Fermeture du panneau et départ de la route pendant le chargement (validation du 2026-12-11).
+  [x] Tests d'abord (un par Scenario), puis `useSandboxChatData.ts`, `Chat.vue`, le menu et la vue d'ensemble.
+  [x] Retrait de l'ancien chat : `chatWs.ts`, `chatTransport.ts`, `httpChatBackend.ts`, `chatEventsToUIStream.ts`,
+    `generated/chat-event.ts`, `ChatSession.vue` du frontend, leurs tests et leurs specs.

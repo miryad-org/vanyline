@@ -119,24 +119,56 @@ describe('ChatWindow', () => {
     wrapper.unmount();
   });
 
-  it('échec createConversation ignoré (catch silencieux)', async () => {
-    vi.mocked(backend.createConversation).mockRejectedValue(new Error('fail'));
-
-    let errorCaught = false;
-    const original = console.error;
-    console.error = (...args: unknown[]) => { errorCaught = true; original(...args); };
-
-    const wrapper = host();
+  // Scenario: echec_de_creation_visible (chat.sdd) — le message s'affiche sous
+  // la barre de session, la session active reste, aucun
+  // `update:activeConversationId` n'est émis.
+  it('echec_de_creation_visible', async () => {
+    vi.mocked(backend.createConversation).mockRejectedValue(new Error('boom'));
+    const wrapper = host({ activeConversationId: 'conv-1' });
     await tick();
 
     wrapper.find('[title="Nouvelle session"]').trigger('click');
     await tick();
+    await tick();
 
-    const emitted = wrapper.emitted('update:activeConversationId');
-    expect(emitted).toBeUndefined();
-    expect(errorCaught).toBe(false);
+    const alert = wrapper.find('[role="alert"]');
+    expect(alert.exists()).toBe(true);
+    expect(alert.text()).toContain('boom');
+    // Aucun changement de session émis ; la session active reste affichée.
+    expect(wrapper.emitted('update:activeConversationId')).toBeUndefined();
+    expect(wrapper.find('.chat-session-slot').exists()).toBe(true);
+    wrapper.unmount();
+  });
 
-    console.error = original;
+  // Must (chat.sdd) : le bouton est inactif tant qu'une création est en cours,
+  // et le message d'échec s'efface à la création ou au changement de session.
+  it('échec affiché puis effacé : création en cours inactive, succès ou changement de session', async () => {
+    let rejectCreate: ((err: Error) => void) | undefined;
+    vi.mocked(backend.createConversation).mockReturnValue(
+      new Promise<string>((_resolve, reject) => {
+        rejectCreate = reject;
+      }),
+    );
+    const wrapper = host({ activeConversationId: 'conv-1' });
+    await tick();
+
+    wrapper.find('[title="Nouvelle session"]').trigger('click');
+    await tick();
+    // Création en cours : bouton inactif.
+    const btn = wrapper.find('[title="Nouvelle session"]');
+    expect(btn.attributes('disabled')).toBeDefined();
+
+    // Échec : le message s'affiche.
+    rejectCreate?.(new Error('boom'));
+    await tick();
+    await tick();
+    expect(wrapper.find('[role="alert"]').text()).toContain('boom');
+    expect(btn.attributes('disabled')).toBeUndefined();
+
+    // Changement de session suivant : le message s'efface.
+    await wrapper.setProps({ activeConversationId: 'conv-2' });
+    await tick();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
     wrapper.unmount();
   });
 });

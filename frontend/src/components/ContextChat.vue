@@ -1,131 +1,204 @@
 <script setup lang="ts">
-import { computed, onMounted, provide, ref, watch } from 'vue';
-import { ChatWindow } from '@vanyline/ui';
-import { VanylineChatTransport } from '../api/chatTransport';
+import { onMounted, provide, ref, watch } from 'vue';
+import type { ChatTransport, UIMessage, UIMessageChunk } from 'ai';
+import { ChatWindow, lymailleTransport, type LymailleChatPort } from '@vanyline/ui';
+import { createApiClient } from '../api/client';
+import { createLymailleClient } from '../api/lymailleClient';
 import {
   contextChatBackend,
-  contextChatErrorMessage,
-  createContextConversation,
-  findOrCreateContextConversation,
-  isNoModelProfileError,
-  isNoModelProfileMessage,
-  listAgents,
-  listModelProfiles,
-  observeTurns,
-  setConfigAgentModel,
-  systemAgentName,
-  type AgentRow,
+  findOrOpenSession,
+  isNoProfileError,
+  sendMessageWithResume,
   type ContextData,
   type ContextKind,
-  type ModelProfileRow,
 } from '../api/contextChatBackend';
 
-const props = withDefaults(defineProps<{ kind: ContextKind; data?: ContextData }>(), {
-  data: () => ({}),
-});
-const emit = defineEmits<{ 'turn-finished': [] }>();
+const props = withDefaults(
+  defineProps<{ kind: ContextKind; data?: ContextData; session?: string | null }>(),
+  {
+    data: () => ({}),
+    session: null,
+  },
+);
+const emit = defineEmits<{ 'turn-finished': []; 'update:session': [id: string | null] }>();
 
 type Phase = 'loading' | 'ready' | 'no-model-profile' | 'error';
 
 const phase = ref<Phase>('loading');
 const errorMessage = ref<string | null>(null);
 const activeConversationId = ref<string | null>(null);
-const selectedAgent = ref('');
-const ordinaryAgents = ref<AgentRow[]>([]);
-const configAgent = ref<AgentRow | null>(null);
-const profiles = ref<ModelProfileRow[]>([]);
+/** Session à laquelle le transport est lié. Le transport est lié à une session :
+ *  tout changement d'identifiant le reconstruit et remonte `ChatWindow`. */
+const transportSessionId = ref<string | null>(null);
 
-const isSettings = computed(() => props.kind === 'settings');
-const defaultAgent = computed(() => systemAgentName(props.kind));
+const client = createLymailleClient(createApiClient());
 
-const backend = contextChatBackend({
-  kind: () => props.kind,
-  data: () => props.data,
-  agent: () => selectedAgent.value || defaultAgent.value,
-});
+/** Port de conversation exposé au transport lymaille (REST + flux d'événements).
+ *  L'envoi sur une session fermée (`404`) est repris une fois —
+ *  `sendMessageWithResume` (`contextChatBackend.sdd`). */
+const port: LymailleChatPort = {
+  sendMessage: (id, text) => sendMessageWithResume(client, id, text),
+  cancel: (id) => client.cancel(id),
+  openEvents: (id, signal) => client.openEvents(id, signal),
+};
 
-provide('vanyline.chatBackend', backend);
-provide(
-  'vanyline.chatTransport',
-  observeTurns(new VanylineChatTransport(), {
-    onTurnFinished: () => emit('turn-finished'),
-    onTurnError: (message) => {
-      if (isNoModelProfileMessage(message)) phase.value = 'no-model-profile';
-    },
-  }),
-);
+/** Backend du contexte courant — réadapté aux props à chaque ouverture. */
+const backend = ref(contextChatBackend(props.kind, props.data));
+/** Transport courant, lié à `transportSessionId`. */
+const transport = ref<ChatTransport<UIMessage> | null>(null);
 
-/** Agents et profils : listes d'aide. Un échec ne bloque pas le chat ; le défaut reste utilisable. */
-async function loadContextLists() {
-  try {
-    const agents = await listAgents();
-    ordinaryAgents.value = agents.filter((a) => a.system_key === null);
-    configAgent.value = agents.find((a) => a.system_key === 'config') ?? null;
-  } catch {
-    // Liste optionnelle : le sélecteur ne propose que le défaut.
-  }
-  if (isSettings.value) {
-    try {
-      profiles.value = await listModelProfiles();
-    } catch {
-      // Sans liste, le sélecteur de modèle reste vide.
-    }
-  }
+/** Événements d'hôte du flux : destination `handleHostEvent` (`../uiActions.sdd`).
+ *  Ce module n'existe pas encore (tâche ultérieure) : les événements d'hôte sont
+ *  reçus sans effet — le chat continue, jamais d'erreur. */
+function handleHostEvent(_host: { kind: string; payload: unknown }): void {
+  // Brancher `handleHostEvent` de `frontend/src/uiActions.ts` dès que ce module
+  // existe (spec `frontend/src/uiActions.sdd`).
 }
 
-async function init() {
+function bindTransport(id: string): void {
+  transportSessionId.value = id;
+  transport.value = lymailleTransport(port, id, { onHostEvent: handleHostEvent });
+}
+
+/** Facades stables : `ChatWindow`/`ChatSession` injectent ces objets une fois ;
+ *  ils délèguent au backend et au transport courants (reconstruits à chaque
+ *  ouverture), sans jamais remonter la politique de contexte dans les composants. */
+provide('vanyline.chatBackend', {
+  listConversations: () => backend.value.listConversations(),
+  loadMessages: (id: string) => backend.value.loadMessages(id),
+  createConversation: () => backend.value.createConversation(),
+});
+provide('vanyline.chatTransport', {
+  sendMessages: (options: Parameters<ChatTransport<UIMessage>['sendMessages']>[0]) => {
+    const current = transport.value;
+    if (!current) return Promise.reject(new Error("La session de chat n'est pas prête."));
+    return observeTurn(current.sendMessages(options));
+  },
+  reconnectToStream: (options: Parameters<ChatTransport<UIMessage>['reconnectToStream']>[0]) => {
+    const current = transport.value;
+    return current ? current.reconnectToStream(options) : Promise.resolve(null);
+  },
+});
+
+/** Enveloppe le flux d'un tour : `turn-finished` est émis une fois à la fin du
+ *  tour, qu'il réussisse (morceau `finish`) ou échoue (morceau `error`, flux
+ *  rompu, promesse rejetée) — l'appelant recharge ses listes dans les deux cas
+ *  (Scenario `fin_de_tour_notifie_l_appelant`). */
+function observeTurn(
+  stream: Promise<ReadableStream<UIMessageChunk>>,
+): Promise<ReadableStream<UIMessageChunk>> {
+  return stream.then(
+    (inner) => {
+      const reader = inner.getReader();
+      let emitted = false;
+      const notify = () => {
+        if (emitted) return;
+        emitted = true;
+        emit('turn-finished');
+      };
+      return new ReadableStream<UIMessageChunk>({
+        async pull(controller) {
+          let result: ReadableStreamReadResult<UIMessageChunk>;
+          try {
+            result = await reader.read();
+          } catch (err) {
+            // Tour échoué : la fin de tour est quand même notifiée.
+            notify();
+            controller.error(err);
+            return;
+          }
+          if (result.done) {
+            controller.close();
+            return;
+          }
+          const chunk = result.value;
+          if (chunk.type === 'finish' || chunk.type === 'error') {
+            notify();
+          }
+          controller.enqueue(chunk);
+        },
+        cancel(reason) {
+          return reader.cancel(reason);
+        },
+      });
+    },
+    (err: unknown) => {
+      // Le tour échoue avant même le flux : fin de tour notifiée, l'erreur se
+      // propage au consommateur.
+      emit('turn-finished');
+      throw err;
+    },
+  );
+}
+
+/** Session déjà annoncée à l'appelant via `update:session` — évite les
+ *  doubles émissions quand la prop change puis reclie la même session. */
+let lastEmittedSession: string | null = null;
+
+async function init(): Promise<void> {
   phase.value = 'loading';
   errorMessage.value = null;
   activeConversationId.value = null;
+  transport.value = null;
+  transportSessionId.value = null;
+  backend.value = contextChatBackend(props.kind, props.data);
   try {
-    const conv = await findOrCreateContextConversation(props.kind, props.data, defaultAgent.value);
-    activeConversationId.value = String(conv.id);
-    selectedAgent.value = conv.agent_name ?? defaultAgent.value;
-    await loadContextLists();
+    // Session imposée par l'appelant (`v-model:session`) : montrée telle
+    // quelle, jamais recréée. Absente ou nulle : la session du contexte est
+    // trouvée ou ouverte.
+    const sessionId = props.session ?? (await findOrOpenSession(props.kind, props.data));
+    bindTransport(sessionId);
+    activeConversationId.value = sessionId;
     phase.value = 'ready';
   } catch (err) {
-    if (isNoModelProfileError(err)) {
+    if (isNoProfileError(err)) {
+      // Refus faute de profil par défaut : état explicite, jamais une erreur brute.
       phase.value = 'no-model-profile';
     } else {
       phase.value = 'error';
-      errorMessage.value = contextChatErrorMessage(err);
+      errorMessage.value = err instanceof Error ? err.message : String(err);
     }
-  }
-}
-
-async function onAgentChange(event: Event) {
-  const name = (event.target as HTMLSelectElement).value;
-  if (name === selectedAgent.value) return;
-  errorMessage.value = null;
-  try {
-    // L'agent d'une conversation est fixé à sa création : changer d'agent ouvre une
-    // nouvelle conversation du même contexte avec l'agent choisi.
-    const conv = await createContextConversation(props.kind, props.data, name);
-    selectedAgent.value = conv.agent_name ?? name;
-    activeConversationId.value = String(conv.id);
-  } catch (err) {
-    if (isNoModelProfileError(err)) {
-      phase.value = 'no-model-profile';
-    } else {
-      errorMessage.value = contextChatErrorMessage(err);
-    }
-  }
-}
-
-async function onProfileChange(event: Event) {
-  const agent = configAgent.value;
-  const profileId = Number((event.target as HTMLSelectElement).value);
-  if (!agent || profileId === agent.model_profile_id) return;
-  errorMessage.value = null;
-  try {
-    configAgent.value = await setConfigAgentModel(agent, profileId);
-  } catch (err) {
-    errorMessage.value = contextChatErrorMessage(err);
   }
 }
 
 onMounted(() => {
   void init();
+});
+
+// L'appelant change la session imposée (`v-model:session`) : le composant suit,
+// sans jamais recréer. `null` : écho de la fermeture émise par le composant —
+// le chat reste fermé ; sinon l'appelant veut la session du contexte.
+watch(
+  () => props.session,
+  (id) => {
+    if (id === null) {
+      if (lastEmittedSession !== null) void init();
+      return;
+    }
+    if (id === transportSessionId.value) return;
+    phase.value = 'ready';
+    bindTransport(id);
+    activeConversationId.value = id;
+  },
+);
+
+// La session montrée change (init, ou changement interne via `ChatWindow`) :
+// le transport se reclie à la nouvelle session et `update:session` est émis.
+// `null` (fermeture par « × ») : l'appelant est informé une seule fois et le
+// chat reste fermé — il ne rouvre pas de session tout seul.
+watch(activeConversationId, (id) => {
+  if (id === null) {
+    if (lastEmittedSession !== null) {
+      lastEmittedSession = null;
+      emit('update:session', null);
+    }
+    return;
+  }
+  if (id !== transportSessionId.value) bindTransport(id);
+  if (id !== lastEmittedSession) {
+    lastEmittedSession = id;
+    emit('update:session', id);
+  }
 });
 
 watch(
@@ -146,7 +219,7 @@ watch(
       <p class="context-chat__no-profile-title">Aucun profil de modèle</p>
       <p>
         L’assistant a besoin d’un profil de modèle pour répondre. Crée d’abord un fournisseur
-        et un profil de modèle dans les réglages, puis reviens ici.
+        et un profil de modèle dans la configuration, puis reviens ici.
       </p>
     </div>
 
@@ -154,31 +227,12 @@ watch(
       {{ errorMessage }}
     </div>
 
-    <template v-else>
-      <header class="context-chat__header">
-        <label v-if="isSettings && configAgent" class="context-chat__field">
-          <span>Modèle</span>
-          <select
-            aria-label="Modèle de l'assistant"
-            :value="configAgent.model_profile_id"
-            @change="onProfileChange"
-          >
-            <option v-for="p in profiles" :key="p.id" :value="p.id">{{ p.name }}</option>
-          </select>
-        </label>
-        <label v-else-if="!isSettings" class="context-chat__field">
-          <span>Agent</span>
-          <select aria-label="Agent" :value="selectedAgent" @change="onAgentChange">
-            <option :value="defaultAgent">Agent du contexte (défaut)</option>
-            <option v-for="a in ordinaryAgents" :key="a.id" :value="a.name">{{ a.name }}</option>
-          </select>
-        </label>
-      </header>
-
-      <p v-if="errorMessage" class="context-chat__error" role="alert">{{ errorMessage }}</p>
-
-      <ChatWindow v-model:activeConversationId="activeConversationId" class="context-chat__chat" />
-    </template>
+    <ChatWindow
+      v-else
+      :key="transportSessionId ?? 'aucune-session'"
+      v-model:activeConversationId="activeConversationId"
+      class="context-chat__chat"
+    />
   </div>
 </template>
 
@@ -203,27 +257,6 @@ watch(
 
 .context-chat__no-profile-title {
   font-weight: 600;
-}
-
-.context-chat__header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px 12px;
-}
-
-.context-chat__field {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  min-width: 0;
-}
-
-.context-chat__field select {
-  min-height: var(--ctl-h);
-  max-width: 100%;
-  min-width: 0;
 }
 
 .context-chat__chat {

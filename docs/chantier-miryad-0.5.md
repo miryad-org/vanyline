@@ -82,6 +82,9 @@ suivants #114 (liste des conversations), #115 (contrôle d'écriture des tableau
 contexte stocké).
 Trouvées au lot 2 : #120 (un script d'hôte peut importer des fichiers `.rhai` du serveur, sécurité) et #121 (tableaux
 d'un utilisateur supprimé conservés).
+Trouvées au lot 3 (chat web) : #122 (plusieurs `turn_ended` par tour), #123 (liste d'un administrateur limitée avant le
+filtre), #124 (échec d'assemblage sans code), #125 (événement script sans source), #126 (plafond de sessions inutile ;
+`app` le lève), #127 (refus au plafond indiscernable d'un autre 403).
 Côté lymaille : sebt3/lymaille#40 (documentation des fonctions sur plusieurs lignes ; contournée en mettant `Usage:`
 en première ligne).
 

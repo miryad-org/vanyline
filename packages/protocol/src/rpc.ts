@@ -1,5 +1,3 @@
-import type { ChatEvent, ToolCallRecord } from './generated/chat-event';
-
 /** Version de protocole supportée par le serveur CLI (`cli/src/rpc/protocol.rs`). */
 export const PROTOCOL_VERSION = 1 as const;
 
@@ -79,15 +77,4 @@ export interface ChatSendParams {
   conversationId: string;
   message: string;
   agent?: string;
-}
-
-export interface ChatSendResult {
-  text: string;
-  toolCalls: ToolCallRecord[];
-}
-
-export interface ChatEventNotificationParams {
-  conversationId: string;
-  seq: number;
-  event: ChatEvent;
 }

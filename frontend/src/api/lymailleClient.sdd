@@ -8,7 +8,7 @@ Purpose:
   l'historique, annuler, reprendre, fermer, lister, et lire le flux d'événements. Il porte les types exportés par
   miryad-core 0.5.0 (`@vanyline/protocol`, `generated/lymaille/` : `CreateBody`, `TextBody`, `SessionBody`, `ResumeBody`,
   `HistoryBody`, `ListBody`, `SessionItem`, `CancelledBody`, `SessionEvent`) et
-  remplace l'ancien accès au chat (`chatWs.ts`, `chatTransport.ts`, `httpChatBackend.ts`, `contextChatBackend.ts`).
+  remplace l'ancien accès au chat (`chatWs.ts`, `chatTransport.ts`, `httpChatBackend.ts`).
   Aucune logique d'interface, aucun `fetch` direct hors de `client.ts`.
 
 Owns:
@@ -33,9 +33,10 @@ Exposes:
   `sendMessage(id, text)` : `POST …/{id}/messages` `{ text }`, réponse `202` sans attendre le tour ; `409` si un tour est
     déjà actif ; `history(id)` -> `HistoryBody` : `GET …/{id}/history` ; `cancel(id)` -> `CancelledBody` :
     `POST …/{id}/cancel` ; `resume(id)` -> `ResumeBody` : `POST …/{id}/resume` ; `close(id)` : `DELETE …/{id}`.
-  `openEvents(id, signal)` -> `AsyncIterable<SessionStreamItem>` : lit le flux SSE
-    `GET /api/v1/lymaille/conversations/{id}/events`. La promesse d'ouverture est résolue quand la réponse HTTP est reçue
-    (l'abonnement est alors actif). `SessionStreamItem` = `{ event: SessionEvent }` pour un événement de session (le nom
+  `openEvents(id, signal)` -> `Promise<AsyncIterable<SessionStreamItem>>` : lit le flux SSE
+    `GET /api/v1/lymaille/conversations/{id}/events`. La promesse est résolue quand la réponse HTTP est reçue
+    (l'abonnement est alors actif) et rejetée si le serveur refuse. Abandonner `signal` ou fermer l'itérateur ferme la
+    connexion (lecteur annulé). `SessionStreamItem` = `{ event: SessionEvent }` pour un événement de session (le nom
     SSE est `kind.type`), `{ lagged: number }` pour `event: lagged` (`{"missed": n}`), `{ failed: true }` pour
     `event: error` (panne de sérialisation côté serveur). Les commentaires `: keepalive` sont ignorés.
   `LymailleError` { status, code, message } : lue du corps d'erreur de miryad-core (`MRD-*`) ; un 404 est « session
@@ -75,5 +76,11 @@ Scenario: envoi, annulation, fermeture
   When `sendMessage`, `cancel`, `close`
   Then `POST …/messages`, `POST …/cancel`, `DELETE …` sur le bon identifiant
 
+Scenario: fermer l'itérateur ferme la connexion
+  Given un flux SSE qui reste ouvert
+  When l'appelant ferme l'itérateur
+  Then le lecteur de la réponse est annulé
+
 Tasks:
-  [ ] `lymailleClient.ts` et ses tests (D2).
+  [x] Ouverture en promesse et fermeture de la connexion (validation du 2026-12-11).
+  [x] `lymailleClient.ts` et ses tests (D2).

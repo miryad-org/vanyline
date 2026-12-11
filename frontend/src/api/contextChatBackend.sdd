@@ -27,17 +27,26 @@ Exposes:
   `contextChatBackend(kind, data)` -> `ChatBackend` : liste des sessions mémorisées du contexte (plus récentes d'abord,
     titre du serveur, date de la mémoire locale), historique (`HistoryBody` → messages), création (nouvelle session du
     contexte, mémorisée).
-  `NoProfileError` et `isNoProfileError(err)` : une ouverture refusée parce que le profil par défaut (`default_profile`,
-    `app_settings`) n'existe pas est rendue comme un état explicite « aucun profil de modèle » (jamais une erreur brute).
+  `listModelProfiles()` -> les profils de modèle (`GET /api/v1/lymaille_profiles`, la ressource de miryad-core, lisible par tous) ; `ModelProfileRow`.
+  `NoProfileError` et `isNoProfileError(err)` : levée AVANT toute ouverture de session (par `findOrOpenSession` comme par
+    la création de `contextChatBackend`) quand `listModelProfiles()` ne rend aucun profil (le serveur, lui, ouvre sans
+    broncher et n'échoue qu'au premier tour). Le serveur n'ayant pas de refus propre à ce cas, il n'y a pas d'autre
+    détection.
+    Si la liste des profils ne peut pas être lue, l'ouverture est tentée quand même.
 
 Handles:
   Mémoire des sessions par contexte : la liste de miryad-core ne porte pas le contexte d'une session ; le navigateur le
     retient dans `localStorage`, clé `vanyline.chat.<contextId>`, liste `{ id, createdAt }` d'au plus 20 entrées (la plus
-    ancienne sort). À la lecture, les identifiants absents de `listConversations()` sont retirés. Un stockage absent,
+    ancienne sort). La liste est demandée avec `limit: 200` ; les identifiants absents sont retirés, sauf si la réponse est pleine
+    (200 éléments : une absence ne prouve plus rien). Un stockage absent,
     refusé ou illisible vaut une mémoire vide (nouvelle session, aucune erreur). Conséquence assumée : sur un autre
     navigateur, l'écran ouvre une session neuve.
   Historique → messages, dans l'ordre des événements : `user_message` → message `user` ; `turn_ended` → message
-    `assistant` portant `response` (omis s'il est vide) ; identifiant `<rôle>-<turn>` ; les autres variantes sont ignorées.
+    `assistant` portant `response` (omis s'il est vide) ; identifiant `<rôle>-<turn>-<rang>` (le serveur rend un `turn_ended` par message d'assistant, donc plusieurs
+    par tour : sebt3/miryad-core#122) ; les autres variantes sont ignorées.
+  Envoi sur une session fermée (`404` alors qu'elle figure dans la liste) : `resume`, puis un seul nouvel essai.
+  Aucun plafond de sessions côté web : `app` n'en pose pas (`../../../app/src/sessions/mod.sdd`). Une création refusée
+    (`403` compris) se propage telle quelle ; le chat ne ferme jamais une session de lui-même.
 
 Must:
   Passer par `./lymailleClient.ts` ; ne jamais appeler la sandbox ni lire un jeton.
@@ -79,9 +88,24 @@ Scenario: historique en messages
   Then deux messages, `user` puis `assistant`
 
 Scenario: aucun profil
-  Given une ouverture refusée parce que le profil par défaut n'existe pas
+  Given `GET /api/v1/lymaille_profiles` qui rend une page vide, toute autre route répondant la page HTML de l'application
+  When `findOrOpenSession`, puis la création de `contextChatBackend`
+  Then chaque fois `NoProfileError`, que `isNoProfileError` reconnaît, et aucune conversation n'est créée
+
+Scenario: création refusée
+  Given une création refusée `403` et deux sessions mémorisées
+  When `findOrOpenSession` sur un autre contexte
+  Then l'erreur se propage, une seule tentative de création et aucun `close`
+
+Scenario: deux réponses dans un même tour
+  Given un historique avec deux `turn_ended` valides de même `turn`
+  When `loadMessages`
+  Then deux messages d'assistant aux identifiants différents
+
+Scenario: longue liste
+  Given une réponse de 200 sessions qui ne contient pas la session mémorisée
   When `findOrOpenSession`
-  Then `NoProfileError`, que `isNoProfileError` reconnaît
+  Then la mémoire n'est pas purgée
 
 Scenario: donnée de contexte invalide
   Given un écran `sandbox` sans `owner`, puis un nom `Web_Dev`
@@ -91,8 +115,9 @@ Scenario: donnée de contexte invalide
 Tasks:
   [?] Mémoire locale des sessions : à remplacer par un filtre serveur quand miryad-core rendra le contexte (et une date)
     dans `SessionItem`.
-  [ ] Réécriture de `contextChatBackend.ts` et tests (D2) ; retrait de `chatWs.ts`, `chatTransport.ts`, `httpChatBackend.ts` et
+  [x] Réécriture de `contextChatBackend.ts` et tests (D2) ; retrait de `chatWs.ts`, `chatTransport.ts`, `httpChatBackend.ts` et
     de leurs tests (D3).
-  [?] Reconnaître l'ouverture refusée faute de profil : le code d'erreur exact que miryad-core/lymaille rend quand le
-    profil par défaut est absent (`HostError` de `default_profile`, marqueur `VNL-APP-SES-111` côté app, erreur de session
-    côté REST) est à relever sur un cluster ; départ : un statut ≥ 400 dont le message nomme un profil.
+  [x] Corrections de la validation du 2026-12-11 : profil vérifié avant l'ouverture, reprise,
+    identifiants d'historique, liste longue (tests d'abord).
+  [x] Seconde validation du 2026-12-11 : route des profils, vérification aussi à la création, retrait du repli
+    `isMissingProfileRefusal` et de la fermeture automatique de sessions (tests d'abord).

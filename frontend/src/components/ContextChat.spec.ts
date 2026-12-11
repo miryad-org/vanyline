@@ -1,54 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
+import type { lymaille } from '@vanyline/protocol';
 import { ChatWindow } from '@vanyline/ui';
 import ContextChat from './ContextChat.vue';
 
-const { wsInstances } = vi.hoisted(() => ({
-  wsInstances: [] as Array<{
-    listeners: Record<string, Array<(ev: { data?: unknown }) => void>>;
-    sent: string[];
-    close: () => void;
-    send: (data: string) => void;
-    emit: (type: string, data?: unknown) => void;
-  }>,
-}));
-
-vi.mock('../api/chatWs', () => ({
-  openChatWs: vi.fn(() => {
-    const listeners: Record<string, Array<(ev: { data?: unknown }) => void>> = {};
-    const instance = {
-      listeners,
-      sent: [] as string[],
-      close: vi.fn(),
-      send: vi.fn(function (this: { sent: string[] }, data: string) {
-        this.sent.push(data);
-      }),
-      addEventListener(type: string, cb: (ev: { data?: unknown }) => void) {
-        (listeners[type] ??= []).push(cb);
-      },
-      emit(type: string, data?: unknown) {
-        for (const cb of [...(listeners[type] ?? [])]) cb({ data });
-      },
-    };
-    wsInstances.push(instance as unknown as (typeof wsInstances)[number]);
-    return Promise.resolve(instance);
-  }),
-}));
+// Un test par Scenario de ContextChat.sdd — taggé par son titre.
+// Le composant passe exclusivement par `./api/` : le stub porte le `fetch`
+// global et le vrai client lymaille + backend de contexte tournent dans le test.
 
 const { fetchSpy } = vi.hoisted(() => ({ fetchSpy: vi.fn() }));
 vi.stubGlobal('fetch', fetchSpy);
-
-// Éléments de scénario ---------------------------------------------------
 
 interface Call {
   method: string;
   url: string;
   body?: Record<string, unknown>;
 }
-type Responder = (call: Call) => Response | undefined;
+type Responder = (call: Call) => Response;
 
 const calls: Call[] = [];
 let routes: Responder[] = [];
+/** Sessions « créées » côté serveur pendant le test (réponses dynamiques). */
+let created: Array<{ id: string; context: string; agent: string | undefined }> = [];
+let sessionCounter = 0;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -57,52 +31,54 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+function sse(text: string): Response {
+  return new Response(text, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
+
 /** Route ajoutée en tête : la dernière déclarée l'emporte sur les défauts. */
-function on(method: string, url: string, respond: (call: Call) => Response) {
-  routes.unshift((call) => (call.method === method && call.url === url ? respond(call) : undefined));
+function on(method: string, url: string | RegExp, respond: Responder): void {
+  const match = (call: Call): boolean =>
+    call.method === method && (typeof url === 'string' ? call.url === url : url.test(call.url));
+  routes.unshift((call) => (match(call) ? respond(call) : undefined as unknown as Response));
 }
 
 function calledWith(method: string, url: string): Call[] {
   return calls.filter((c) => c.method === method && c.url === url);
 }
 
-/** Laisse passer les promesses et les macrotâches (fetch mocké, WS mocké). */
-async function settle() {
-  for (let i = 0; i < 6; i += 1) {
+/** Laisse passer les promesses et les macrotâches (fetch mocké). */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 10; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
 }
 
-function convOut(id: number, agentName: string | null, kind: string, data: Record<string, unknown>) {
-  return {
-    id,
-    agent_name: agentName,
-    context: { id: id * 10, kind, data, created_at: '2026-10-01T10:00:00Z' },
-    title: null,
-    todo: null,
-    created_at: '2026-10-01T10:00:00Z',
-    updated_at: '2026-10-01T10:00:00Z',
-  };
+function sessionItem(id: string, title = 'Session'): lymaille.SessionItem {
+  return { id, title, agent: '', kind: 'work', turns: 0, review: null, armed: false };
 }
 
-const CONFIG_ROW = {
-  id: 10,
-  owner_id: 1,
-  name: 'system-config',
-  description: 'Agent de configuration',
-  mode: 'primary',
-  model_profile_id: 1,
-  toolsets: [],
-  skills: 'auto',
-  system_prompt: 'PROMPT SYSTÈME',
-  system_key: 'config',
-  system_version: 2,
-};
+/** Trames SSE d'un tour de texte complet. */
+function turnSse(sessionId: string, text: string): string {
+  return [
+    'event: turn_started',
+    `data: {"session":"${sessionId}","at":"2026-12-01T00:00:00Z","kind":{"type":"turn_started","turn":1}}`,
+    '',
+    'event: text_delta',
+    `data: {"session":"${sessionId}","at":"2026-12-01T00:00:01Z","kind":{"type":"text_delta","turn":1,"text":"${text}"}}`,
+    '',
+    'event: turn_ended',
+    `data: {"session":"${sessionId}","at":"2026-12-01T00:00:02Z","kind":{"type":"turn_ended","turn":1,"outcome":"valid","response":"${text}"}}`,
+    '',
+    '',
+  ].join('\n');
+}
 
 beforeEach(() => {
   calls.length = 0;
-  wsInstances.length = 0;
   routes = [];
+  created = [];
+  sessionCounter = 0;
+  localStorage.clear();
   fetchSpy.mockReset();
   fetchSpy.mockImplementation(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
@@ -110,16 +86,43 @@ beforeEach(() => {
     const body = init?.body ? (JSON.parse(init.body as string) as Record<string, unknown>) : undefined;
     const call: Call = { method, url, body };
     calls.push(call);
+    // Routes identifiées par leur chemin : la liste des sessions porte un query
+    // posé par le client (`?limit=…`).
+    const path = url.split('?')[0];
     for (const route of routes) {
-      const res = route(call);
+      const res = route({ ...call, url: path });
       if (res) return res;
     }
-    // Défauts : listes vides, historique vide. Toute autre URL échoue bruyamment.
-    if (method === 'GET' && url === '/api/conversations') return json([]);
-    if (method === 'GET' && url === '/api/v1/agents') return json([]);
-    if (method === 'GET' && url === '/api/v1/model-profiles') return json([]);
-    if (method === 'GET' && /^\/api\/conversations\/[^/]+\/messages$/.test(url)) return json([]);
-    return json({ error: `route non prévue : ${method} ${url}` }, 500);
+    // Défauts lymaille : profils de modèle (vérification avant ouverture —
+    // `GET /api/v1/lymaille_profiles`), création, liste, envoi 202, historique
+    // vide, flux vide.
+    if (method === 'GET' && path === '/api/v1/lymaille_profiles') {
+      return json([{ id: 1, name: 'petit' }]);
+    }
+    if (method === 'POST' && path === '/api/v1/lymaille/conversations') {
+      sessionCounter += 1;
+      const id = `sess-${sessionCounter}`;
+      created.push({ id, context: String(body?.context ?? ''), agent: body?.agent as string | undefined });
+      return json({ id, kind: 'work', agent_id: body?.agent ?? '', context: body?.context ?? '' });
+    }
+    if (method === 'GET' && path === '/api/v1/lymaille/conversations') {
+      return json({ items: created.map((c) => sessionItem(c.id)) });
+    }
+    if (method === 'POST' && /^\/api\/v1\/lymaille\/conversations\/[^/]+\/messages$/.test(path)) {
+      return new Response(null, { status: 202 });
+    }
+    if (method === 'GET' && /^\/api\/v1\/lymaille\/conversations\/[^/]+\/history$/.test(path)) {
+      return json({ events: [] });
+    }
+    if (method === 'GET' && /^\/api\/v1\/lymaille\/conversations\/[^/]+\/events$/.test(path)) {
+      return sse('');
+    }
+    // Toute autre route : la page HTML de l'application en 200, comme le vrai
+    // serveur (SPA same-origin) — jamais une erreur inventée.
+    return new Response('<!doctype html><html><body>vanyline</body></html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html' },
+    });
   });
 });
 
@@ -127,103 +130,91 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-// Tests ------------------------------------------------------------------
-
 describe('ContextChat', () => {
+  // Scenario: creation_de_la_conversation_du_contexte
   it('creation_de_la_conversation_du_contexte', async () => {
-    on('POST', '/api/conversations', () =>
-      json(convOut(5, 'system-project', 'project', { project_name: 'demo' }), 201),
-    );
-
     mount(ContextChat, { props: { kind: 'project', data: { project_name: 'demo' } } });
     await settle();
 
-    const posts = calledWith('POST', '/api/conversations');
+    const posts = calledWith('POST', '/api/v1/lymaille/conversations');
     expect(posts).toHaveLength(1);
-    expect(posts[0].body).toEqual({
-      agent_name: 'system-project',
-      context: { kind: 'project', data: { project_name: 'demo' } },
-    });
+    expect(posts[0].body).toEqual({ context: 'H_project_demo', agent: 'G_vanyline_project' });
   });
 
+  // Scenario: session_imposee_par_l_appelant
+  it('session_imposee_par_l_appelant', async () => {
+    const wrapper = mount(ContextChat, {
+      props: { kind: 'project', data: { project_name: 'demo' }, session: 'sess-a' },
+    });
+    await settle();
+
+    // La session imposée est montrée telle quelle : aucune création.
+    expect(calledWith('POST', '/api/v1/lymaille/conversations')).toHaveLength(0);
+    expect(
+      calls.filter((c) => c.url === '/api/v1/lymaille/conversations/sess-a/history'),
+    ).toHaveLength(1);
+
+    // La prop change : le composant suit vers la seconde session, sans créer.
+    await wrapper.setProps({ session: 'sess-b' });
+    await settle();
+    expect(
+      calls.filter((c) => c.url === '/api/v1/lymaille/conversations/sess-b/history'),
+    ).toHaveLength(1);
+    expect(calledWith('POST', '/api/v1/lymaille/conversations')).toHaveLength(0);
+  });
+
+  // Scenario: fermer_la_session
+  it('fermer_la_session', async () => {
+    const wrapper = mount(ContextChat, { props: { kind: 'project', data: { project_name: 'demo' } } });
+    await settle();
+
+    // Garde anti-vacuité : une session est ouverte et annoncée à l'appelant.
+    expect(wrapper.emitted('update:session')?.at(-1)).toEqual(['sess-1']);
+
+    // L'utilisateur la ferme (« × » de ChatWindow).
+    await wrapper.find('button[title="Fermer la session"]').trigger('click');
+    await settle();
+
+    // `update:session` est émis avec `null` (le panneau de l'IDE se ferme sur
+    // ce signal) — et le composant ne rouvre pas de session tout seul.
+    expect(wrapper.emitted('update:session')?.at(-1)).toEqual([null]);
+    expect(wrapper.emitted('update:session')).toHaveLength(2);
+  });
+
+  // Scenario: reutilisation_de_la_conversation
   it('reutilisation_de_la_conversation', async () => {
-    on('GET', '/api/conversations', () =>
-      json([
-        convOut(8, 'system-project', 'project', { project_name: 'autre' }),
-        convOut(7, 'system-project', 'project', { project_name: 'demo' }),
-      ]),
+    localStorage.setItem(
+      'vanyline.chat.H_project_demo',
+      JSON.stringify([{ id: 'sess-7', createdAt: '2026-12-01T00:00:00Z' }]),
     );
+    on('GET', '/api/v1/lymaille/conversations', () => json({ items: [sessionItem('sess-7')] }));
 
     mount(ContextChat, { props: { kind: 'project', data: { project_name: 'demo' } } });
     await settle();
 
-    expect(calledWith('POST', '/api/conversations')).toHaveLength(0);
-    expect(calledWith('GET', '/api/conversations/7/messages')).toHaveLength(1);
-    expect(calledWith('GET', '/api/conversations/8/messages')).toHaveLength(0);
+    // Aucune création : la session mémorisée existe côté serveur.
+    expect(calledWith('POST', '/api/v1/lymaille/conversations')).toHaveLength(0);
+    // L'historique de la session existante est chargé.
+    expect(calls.filter((c) => c.url === '/api/v1/lymaille/conversations/sess-7/history')).toHaveLength(1);
   });
 
-  it('settings_choix_du_modele_seul', async () => {
-    on('GET', '/api/conversations', () => json([convOut(3, 'system-config', 'settings', {})]));
-    on('GET', '/api/v1/agents', () => json([CONFIG_ROW]));
-    on('GET', '/api/v1/model-profiles', () =>
-      json([
-        { id: 1, name: 'petit', provider_id: 4, model: 'm1' },
-        { id: 2, name: 'grand', provider_id: 4, model: 'm2' },
-      ]),
-    );
-    on('PUT', '/api/v1/agents/10', (call) => json({ ...CONFIG_ROW, ...call.body }));
-
-    const wrapper = mount(ContextChat, { props: { kind: 'settings', data: {} } });
+  // Scenario: aucun_selecteur
+  it('aucun_selecteur', async () => {
+    const wrapper = mount(ContextChat, { props: { kind: 'project', data: { project_name: 'demo' } } });
     await settle();
 
+    // Garde anti-vacuité : le chat est bien rendu.
+    expect(wrapper.findComponent(ChatWindow).exists()).toBe(true);
+    // Ni sélecteur d'agent, ni sélecteur de profil de modèle.
     expect(wrapper.find('select[aria-label="Agent"]').exists()).toBe(false);
-    const modelSelect = wrapper.find('select[aria-label="Modèle de l\'assistant"]');
-    expect(modelSelect.exists()).toBe(true);
-
-    await modelSelect.setValue('2');
-    await settle();
-
-    const puts = calledWith('PUT', '/api/v1/agents/10');
-    expect(puts).toHaveLength(1);
-    expect(puts[0].body).toEqual({ ...CONFIG_ROW, model_profile_id: 2 });
-    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1);
+    expect(wrapper.find('select[aria-label^="Modèle"]').exists()).toBe(false);
   });
 
-  it('choix_d_un_agent_ordinaire', async () => {
-    const sandboxData = { sandbox_name: 's1' };
-    on('POST', '/api/conversations', (call) =>
-      json(
-        convOut(call.body?.agent_name === 'alpha' ? 11 : 9, call.body?.agent_name as string, 'sandbox', sandboxData),
-        201,
-      ),
-    );
-    on('GET', '/api/v1/agents', () =>
-      json([
-        { ...CONFIG_ROW, id: 20, name: 'system-sandbox', system_key: 'sandbox' },
-        { ...CONFIG_ROW, id: 21, name: 'alpha', system_key: null },
-        { ...CONFIG_ROW, id: 22, name: 'beta', system_key: null },
-      ]),
-    );
-
-    const wrapper = mount(ContextChat, { props: { kind: 'sandbox', data: sandboxData } });
-    await settle();
-
-    expect(calledWith('POST', '/api/conversations')[0].body?.agent_name).toBe('system-sandbox');
-
-    const options = wrapper.findAll('select[aria-label="Agent"] option').map((o) => (o.element as HTMLOptionElement).value);
-    expect(options).toEqual(['system-sandbox', 'alpha', 'beta']);
-
-    await wrapper.find('select[aria-label="Agent"]').setValue('alpha');
-    await settle();
-
-    const posts = calledWith('POST', '/api/conversations');
-    expect(posts).toHaveLength(2);
-    expect(posts[1].body).toEqual({ agent_name: 'alpha', context: { kind: 'sandbox', data: sandboxData } });
-    expect(calledWith('GET', '/api/conversations/11/messages')).toHaveLength(1);
-  });
-
+  // Scenario: aucun_profil_de_modele
   it('aucun_profil_de_modele', async () => {
-    on('POST', '/api/conversations', () => json({ error: 'VNL-LLM-008: No model configured' }, 422));
+    // La ressource des profils rend une page vide : le refus porte avant toute
+    // création.
+    on('GET', '/api/v1/lymaille_profiles', () => json([]));
 
     const wrapper = mount(ContextChat, { props: { kind: 'settings', data: {} } });
     await settle();
@@ -231,14 +222,17 @@ describe('ContextChat', () => {
     const state = wrapper.find('.context-chat__no-profile');
     expect(state.exists()).toBe(true);
     expect(state.text()).toContain('Aucun profil de modèle');
+    expect(state.text()).toContain('configuration');
+    // Aucune conversation n'est créée : le refus porte avant l'ouverture.
+    expect(calledWith('POST', '/api/v1/lymaille/conversations')).toHaveLength(0);
+    // Le chat n'est pas monté : la saisie est désactivée (aucune saisie du tout).
     expect(wrapper.findComponent(ChatWindow).exists()).toBe(false);
     expect(wrapper.find('textarea').exists()).toBe(false);
   });
 
+  // Scenario: fin_de_tour_notifie_l_appelant
   it('fin_de_tour_notifie_l_appelant', async () => {
-    on('GET', '/api/conversations', () =>
-      json([convOut(5, 'system-project', 'project', { project_name: 'demo' })]),
-    );
+    on('GET', /\/events$/, () => sse(turnSse('sess-1', 'salut')));
 
     const wrapper = mount(ContextChat, { props: { kind: 'project', data: { project_name: 'demo' } } });
     await settle();
@@ -247,19 +241,46 @@ describe('ContextChat', () => {
     await wrapper.find('form').trigger('submit');
     await settle();
 
-    const ws = wsInstances[0];
-    expect(ws).toBeDefined();
-    ws.emit('message', JSON.stringify({ type: 'token', content: 'salut' }));
-    ws.emit('message', JSON.stringify({ type: 'done' }));
-    await settle();
-
     expect(wrapper.emitted('turn-finished')).toHaveLength(1);
   });
 
+  // Couverture (validation du 2026-12-11) : envoi sur une session fermée
+  // (`404` alors qu'elle figure dans la liste) — le port reprise la session et
+  // réessaie une seule fois (`sendMessageWithResume`, `contextChatBackend.sdd`).
+  it('envoi sur une session fermée : resume puis un seul réessai', async () => {
+    let resumeCalls = 0;
+    let messagePosts = 0;
+    on('POST', /^\/api\/v1\/lymaille\/conversations\/[^/]+\/messages$/, () => {
+      messagePosts += 1;
+      if (messagePosts === 1) {
+        return new Response('MRD-LYMAILLE-004: session not found', { status: 404 });
+      }
+      return new Response(null, { status: 202 });
+    });
+    on('POST', /^\/api\/v1\/lymaille\/conversations\/[^/]+\/resume$/, () => {
+      resumeCalls += 1;
+      return json({ id: 'sess-1', kind: 'work', agent_id: '', context: '', notices: [] });
+    });
+
+    const wrapper = mount(ContextChat, { props: { kind: 'project', data: { project_name: 'demo' } } });
+    await settle();
+
+    await wrapper.find('textarea').setValue('bonjour');
+    await wrapper.find('form').trigger('submit');
+    await settle();
+
+    // Le premier envoi reçoit un `404` ; la session est reprise et le réessai
+    // unique passe — pas de troisième envoi.
+    expect(messagePosts).toBe(2);
+    expect(resumeCalls).toBe(1);
+  });
+
+  // Scenario: erreur_d_un_tour
   it('erreur_d_un_tour', async () => {
-    on('GET', '/api/conversations', () =>
-      json([convOut(5, 'system-project', 'project', { project_name: 'demo' })]),
-    );
+    // Le flux du tour tombe en route : le tour échoue.
+    on('GET', /\/events$/, () => {
+      throw new Error('connexion perdue');
+    });
 
     const wrapper = mount(ContextChat, { props: { kind: 'project', data: { project_name: 'demo' } } });
     await settle();
@@ -268,58 +289,44 @@ describe('ContextChat', () => {
     await wrapper.find('form').trigger('submit');
     await settle();
 
-    const ws = wsInstances[0];
-    ws.emit('message', JSON.stringify({ type: 'error', message: 'fournisseur injoignable' }));
-    await settle();
-
-    expect(wrapper.find('.chat-error').text()).toContain('fournisseur injoignable');
+    // Un message lisible dans le chat…
+    const errorEl = wrapper.find('.chat-error');
+    expect(errorEl.exists()).toBe(true);
+    expect(errorEl.text()).toContain('connexion perdue');
+    // Le composant reste utilisable.
     expect(wrapper.find('.context-chat__no-profile').exists()).toBe(false);
-    const textarea = wrapper.find('textarea').element as HTMLTextAreaElement;
-    expect(textarea.disabled).toBe(false);
+    const textarea = wrapper.find('textarea');
+    expect(textarea.exists()).toBe(true);
+    expect((textarea.element as HTMLTextAreaElement).disabled).toBe(false);
+    // Le tour a échoué mais il s'est terminé : `turn-finished` est émis une
+    // fois (Scenario `fin_de_tour_notifie_l_appelant`).
     expect(wrapper.emitted('turn-finished')).toHaveLength(1);
   });
 
-  it('erreur_de_tour_sans_profil_passe_en_etat_explicite', async () => {
-    on('GET', '/api/conversations', () =>
-      json([convOut(5, 'system-project', 'project', { project_name: 'demo' })]),
-    );
-
-    const wrapper = mount(ContextChat, { props: { kind: 'project', data: { project_name: 'demo' } } });
-    await settle();
-
-    await wrapper.find('textarea').setValue('bonjour');
-    await wrapper.find('form').trigger('submit');
-    await settle();
-
-    wsInstances[0].emit('message', JSON.stringify({ type: 'error', message: 'VNL-LLM-008: No model configured' }));
-    await settle();
-
-    expect(wrapper.find('.context-chat__no-profile').exists()).toBe(true);
-    expect(wrapper.find('textarea').exists()).toBe(false);
-  });
-
+  // Scenario: aucun_secret_affiche
   it('aucun_secret_affiche', async () => {
-    on('GET', '/api/conversations', () => json([convOut(3, 'system-config', 'settings', {})]));
-    on('GET', '/api/v1/agents', () => json([CONFIG_ROW]));
-    on('GET', '/api/v1/model-profiles', () =>
-      json([{ id: 1, name: 'petit', provider_id: 4, model: 'm1', api_key: 'sk-test-SECRET-123' }]),
-    );
+    // Une configuration contenant une clé d'API : la ressource des profils de
+    // modèle est lue (vérification avant ouverture) et la route des agents ne
+    // l'est pas.
+    const secret = 'sk-test-SECRET-123';
+    on('GET', '/api/v1/lymaille_profiles', () => json([{ id: 1, name: 'petit', api_key: secret }]));
+    on('GET', '/api/v1/agents', () => json([{ id: 1, name: 'system-config', api_key: secret }]));
 
     const wrapper = mount(ContextChat, { props: { kind: 'settings', data: {} } });
     await settle();
 
-    // Garde anti-vacuité : le contenu sensible est bien chargé et le chat rendu.
-    expect(calledWith('GET', '/api/v1/model-profiles')).toHaveLength(1);
+    // Garde anti-vacuité : le chat est bien rendu.
     expect(wrapper.findComponent(ChatWindow).exists()).toBe(true);
-    expect(wrapper.html()).not.toContain('sk-test-SECRET-123');
-    expect(wrapper.text()).not.toContain('sk-test-SECRET-123');
+    // Aucune requête vers les agents : la clé ne peut pas les atteindre.
+    expect(calls.filter((c) => c.url.includes('/api/v1/agents'))).toHaveLength(0);
+    // La clé n'atteint pas le DOM, même présente dans la réponse du serveur.
+    expect(wrapper.html()).not.toContain(secret);
+    expect(wrapper.text()).not.toContain(secret);
   });
 
+  // Scenario: feuille_plein_ecran_sous_md
   it('feuille_plein_ecran_sous_md', async () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 });
-    on('GET', '/api/conversations', () =>
-      json([convOut(5, 'system-project', 'project', { project_name: 'demo' })]),
-    );
 
     const wrapper = mount(ContextChat, { props: { kind: 'project', data: { project_name: 'demo' } } });
     await settle();

@@ -111,13 +111,14 @@ Specs (parallélisables après B9), puis code séquentiel :
 
 ## D — Frontend (après B8 pour les types, B9 pour le serveur)
 
-- [ ] **D1 — Specs TS** : adaptateur REST + SSE du port `ChatTransport` de `@vanyline/ui` (historique puis SSE, `FR-10`,
+- [x] **D1 — Specs TS** : adaptateur REST + SSE du port `ChatTransport` de `@vanyline/ui` (historique puis SSE, `FR-10`,
   `DEC-5`) ; types générés dans `@vanyline/protocol` ; `packages/ui/chat/` sur les événements de lymaille (fin de
   `chatEventsToUIStream.ts` sur `ChatEvent`).
-- [ ] **D2 — Code** : l'adaptateur, le chat, et l'ouverture d'une session depuis chaque écran de contexte par `(contexte, agent
+- [x] **D2 — Code** : l'adaptateur, le chat, et l'ouverture d'une session depuis chaque écran de contexte par `(contexte, agent
   optionnel)` sans sélecteur d'agent (`FR-5`).
 - [ ] **D3 — Retrait** (après C2 et C3) : `frontend/src/api/chatTransport.ts`, `chatWs.ts`, `generated/chat-event.ts`, écrans de
-  configuration `packages/ui/config/` et leurs appels, devenus sans backend.
+  configuration `packages/ui/config/` et leurs appels, devenus sans backend. Le chat est retiré (2026-12-11) ; restent les écrans de configuration, dont celui des
+  profils qui appelle encore l'ancienne route `/api/v1/model-profiles`.
 
 ## E — CLI : hôte lymaille autonome (`dsd/cli*.md`) — indépendant de miryad-core, parallèle à B, C et D
 

@@ -14,6 +14,7 @@ function mockClient(overrides: Partial<ApiClient> = {}): ApiClient {
     post: vi.fn(),
     put: vi.fn(),
     delete: vi.fn(),
+    open: vi.fn(),
     ...overrides,
   };
 }

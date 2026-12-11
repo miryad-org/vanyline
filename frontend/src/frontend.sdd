@@ -40,15 +40,9 @@ Exposes:
   Garde de route : l'accès à l'IDE sur une fenêtre plus étroite que `lg` (1024 px) redirige vers
     `/overview` de la même sandbox ; l'écran `/overview` propose le lien vers l'IDE (désactivé,
     avec explication, sous `lg`).
-  Chat contextuel : un composant unique, `ContextChat`, prend un type de contexte (`settings`,
-    `home`, `project`, `sandbox`) et ses données, crée/réutilise la conversation correspondante
-    (POST `/api/conversations` avec ce contexte) et affiche le chat de l'agent système associé
-    (/app/src/system_agents.sdd). Contexte `settings` : l'agent de configuration est imposé et
-    l'en-tête ne permet que de choisir son MODÈLE (profils de l'utilisateur, `PUT` du
-    `model_profile_id` de l'agent système). Contextes `home`, `project`, `sandbox` : l'agent
-    système du contexte est le défaut et l'utilisateur peut choisir un de SES agents ordinaires
-    (sélecteur d'agent dans l'en-tête) ; quel que soit l'agent, il reçoit les outils de
-    l'application du contexte (`context_tools`).
+  Chat contextuel : un composant unique, `ContextChat`, prend un type de contexte (`settings`, `home`, `project`,
+    `sandbox`) et ses données, retrouve ou ouvre la session lymaille de ce contexte et affiche le chat. L'agent découle
+    du contexte, sans sélecteur (./components/ContextChat.sdd, ./api/contextChatBackend.sdd).
   Accès aux deux écrans de sandbox : chaque sandbox d'une liste porte DEUX actions, « IDE » et
     « Vue d'ensemble » ; l'action IDE est désactivée, avec explication, sous `lg`.
 

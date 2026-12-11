@@ -9,8 +9,10 @@ import {
   MenubarSeparator,
 } from 'reka-ui';
 import { useRoute, useRouter } from 'vue-router';
-import { httpChatBackend } from '../api/httpChatBackend';
+import { watch } from 'vue';
+import { contextChatBackend } from '../api/contextChatBackend';
 import { useIdeSession } from '../composables/useIdeSession';
+import { useSandboxChatData } from '../composables/useSandboxChatData';
 
 interface Item {
   label: string;
@@ -33,7 +35,61 @@ interface Sep {
 
 const router = useRouter();
 const route = useRoute();
-const { ideActions, activeConversationId } = useIdeSession();
+const { ideActions, activeConversationId, startingSession, sessionError } = useIdeSession();
+
+/** Nom de la sandbox de la route, ou `''` si la route n'a pas de sandbox. */
+function currentSandboxName(): string {
+  const name = route.params.sandboxName;
+  return typeof name === 'string' ? name : '';
+}
+
+// Données du chat de la sandbox de la route (`GET /api/me`) : l'action
+// « nouvelle session d'agent » les lit au choix (panels/Chat.sdd).
+const { data: chatData, error: chatDataError } = useSandboxChatData(currentSandboxName);
+
+/** Résout dès que le composable a une réponse (`data` ou `error` posée),
+ *  immédiatement si elle l'a déjà. Résout aussi si la route n'a plus de
+ *  sandbox : le composable ne répond alors jamais, et l'action ne doit pas
+ *  rester bloquée (`startingSession` doit retomber à faux). */
+function whenChatDataReady(): Promise<void> {
+  if (chatData.value !== null || chatDataError.value !== null) return Promise.resolve();
+  if (currentSandboxName() === '') return Promise.resolve();
+  return new Promise((resolve) => {
+    const stop = watch([chatData, chatDataError, currentSandboxName], () => {
+      if (chatData.value !== null || chatDataError.value !== null || currentSandboxName() === '') {
+        stop();
+        resolve();
+      }
+    });
+  });
+}
+
+/** « Nouvelle session d'agent » (panels/Chat.sdd) : crée une session du
+ *  contexte de la sandbox de la route et la pose comme session active de
+ *  l'IDE. Un échec (pas d'Owner, aucun profil de modèle, refus du serveur)
+ *  pose `sessionError` avec un message lisible et laisse `activeConversationId`
+ *  inchangé ; `startingSession` retombe à faux dans tous les cas. */
+async function startAgentSession(): Promise<void> {
+  startingSession.value = true;
+  sessionError.value = null;
+  try {
+    await whenChatDataReady();
+    if (chatDataError.value !== null) {
+      sessionError.value = chatDataError.value;
+      return;
+    }
+    if (chatData.value === null) return;
+    const id = await contextChatBackend('sandbox', chatData.value).createConversation();
+    // La route a pu changer pendant la création : plus sur une sandbox, pas
+    // de session à poser.
+    if (currentSandboxName() === '') return;
+    activeConversationId.value = id;
+  } catch (err) {
+    sessionError.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    startingSession.value = false;
+  }
+}
 
 // Uniquement les entrées réellement câblées (un `action` géré par onSelect) —
 // pas d'items décoratifs qui ne font rien au clic. Menu "Aide" supprimé en
@@ -92,15 +148,8 @@ function onSelect(item: Item) {
       break;
     }
     case 'start-agent-session': {
-      const sandboxName = route.params.sandboxName;
-      if (typeof sandboxName === 'string') {
-        void httpChatBackend(sandboxName).createConversation()
-          .then((id) => {
-            activeConversationId.value = id;
-          })
-          .catch(() => {
-            // l'impl a posé sessionError (affiché par IdeShell.vue)
-          });
+      if (currentSandboxName() !== '') {
+        void startAgentSession();
       }
       break;
     }

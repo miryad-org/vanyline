@@ -15,11 +15,25 @@ export class ApiError extends Error {
   }
 }
 
+export interface OpenOptions {
+  /** Verbe HTTP ; `GET` par défaut. */
+  method?: string;
+  /** Corps sérialisé en JSON (`Content-Type: application/json` posé si défini). */
+  body?: unknown;
+  /** Annulation de la requête. */
+  signal?: AbortSignal;
+}
+
 export interface ApiClient {
   get<T>(path: string): Promise<T>;
   post<T>(path: string, body?: unknown): Promise<T>;
   put<T>(path: string, body?: unknown): Promise<T>;
   delete(path: string): Promise<void>;
+  /** Requête brute rendant la `Response` telle quelle — y compris non-ok — pour la
+   *  lecture en flux (SSE) et les corps d'erreur non JSON. Contrat :
+   *  `lymailleClient.sdd` (lecture d'une réponse en flux). Les rejets de `fetch`
+   *  (réseau, `AbortError`) se propagent tels quels ; le 401 renvoie vers le login. */
+  open(path: string, init?: OpenOptions): Promise<Response>;
 }
 
 /** Crée un client HTTP vers l'app. `baseUrl` vide (défaut) → chemins relatifs `/api/…`,
@@ -40,6 +54,28 @@ export function createApiClient(baseUrl?: string): ApiClient {
 
     async delete(path: string): Promise<void> {
       return requestVoid('DELETE', path, undefined, baseUrl);
+    },
+
+    async open(path: string, init?: OpenOptions): Promise<Response> {
+      const headers: Record<string, string> = {};
+      const requestInit: RequestInit = {
+        method: init?.method ?? 'GET',
+        credentials: 'include',
+        headers,
+      };
+      if (init?.body !== undefined) {
+        headers['Content-Type'] = 'application/json';
+        requestInit.body = JSON.stringify(init.body);
+      }
+      if (init?.signal !== undefined) {
+        requestInit.signal = init.signal;
+      }
+      const url = baseUrl ? `${baseUrl}${path}` : path;
+      const response = await globalThis.fetch(url, requestInit);
+      if (response.status === 401) {
+        redirectToLogin();
+      }
+      return response;
     },
   };
 }

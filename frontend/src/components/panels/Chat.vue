@@ -1,21 +1,35 @@
 <script setup lang="ts">
-import { provide, inject } from 'vue';
-import { ChatWindow } from '@vanyline/ui';
-import { VanylineChatTransport } from '../../api/chatTransport';
-import { httpChatBackend } from '../../api/httpChatBackend';
+import { inject } from 'vue';
+import ContextChat from '../ContextChat.vue';
 import { useIdeSession } from '../../composables/useIdeSession';
+import { useSandboxChatData } from '../../composables/useSandboxChatData';
 
+// La sandbox de l'IDE est fournie par `IdeShell.vue` via provide/inject (même
+// pattern qu'Explorer.vue). Le panneau est le chat du contexte sandbox
+// (`../ContextChat.sdd`), lié à la session active de l'IDE : l'entrée de menu
+// « nouvelle session d'agent » crée la session et fait apparaître ce panneau.
 const sandboxName = inject<string>('sandbox-name', '');
-
-provide('vanyline.chatBackend', httpChatBackend(sandboxName));
-provide('vanyline.chatTransport', new VanylineChatTransport());
-
-const { activeConversationId, startingSession } = useIdeSession();
+const { data, error } = useSandboxChatData(sandboxName);
+const { activeConversationId } = useIdeSession();
 </script>
 
 <template>
-  <ChatWindow
-    v-model:activeConversationId="activeConversationId"
-    :starting-session="startingSession"
+  <!-- Tant que les données ne sont pas là, le chat n'est pas monté ; l'erreur
+       s'affiche s'il y en a une (`panels/Chat.sdd`). -->
+  <ContextChat
+    v-if="data"
+    kind="sandbox"
+    :data="data"
+    v-model:session="activeConversationId"
   />
+  <div v-else-if="error" class="chat-panel-error" role="alert">
+    {{ error }}
+  </div>
 </template>
+
+<style scoped>
+.chat-panel-error {
+  padding: 12px 16px;
+  font-size: 13px;
+}
+</style>

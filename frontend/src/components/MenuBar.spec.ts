@@ -117,22 +117,27 @@ describe('MenuBar', () => {
     expect(newTerminal).toHaveBeenCalledTimes(1);
   });
 
-  it('Nouvelle session agent déclenche httpChatBackend.createConversation', async () => {
-    const fetchSpy = vi.fn().mockImplementation((url: string) => {
-      if (url === '/api/v1/agents') {
-        return Promise.resolve(
-          new Response(JSON.stringify({ items: [{ name: 'default' }], page: 1, per_page: 100, total_items: 1, total_pages: 1 }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          }),
-        );
-      }
-      return Promise.resolve(
-        new Response(JSON.stringify({ id: 42 }), {
+  // Scenario: nouvelle session depuis le menu (panels/Chat.sdd)
+  it('nouvelle_session_depuis_le_menu', async () => {
+    let createdBody: Record<string, unknown> | undefined;
+    const fetchSpy = vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+      if (method === 'GET' && url === '/api/me') {
+        return new Response(JSON.stringify({ k8s_owner_name: 'ana' }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
-        }),
-      );
+        });
+      }
+      if (method === 'POST' && url === '/api/v1/lymaille/conversations') {
+        createdBody = body;
+        return new Response(
+          JSON.stringify({ id: 'sess-9', kind: 'work', agent_id: body?.agent ?? '', context: body?.context ?? '' }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } });
     });
     vi.stubGlobal('fetch', fetchSpy);
 
@@ -143,20 +148,178 @@ describe('MenuBar', () => {
       ],
     });
     const wrapper = mount(MenuBar, { global: { plugins: [router] } });
-    await router.push('/p/demo/s/main');
+    await router.push('/p/demo/s/web-dev');
     await router.isReady();
 
     await openMenuAndClick(wrapper, 'Exécution', 'Nouvelle session agent');
-    await new Promise((r) => setTimeout(r, 0));
+    // La création attend la réponse à `GET /api/me` : laisser les promesses s'écouler.
+    for (let i = 0; i < 10; i += 1) await new Promise((r) => setTimeout(r, 0));
 
-    expect(useIdeSession().activeConversationId.value).toBe('42');
-    const createCall = fetchSpy.mock.calls.find(([url]) => url === '/api/conversations');
-    expect(JSON.parse((createCall?.[1] as RequestInit).body as string)).toEqual({
-      agent_name: 'default',
-      context: { kind: 'sandbox', data: { sandbox_name: 'main' } },
-    });
+    expect(createdBody).toEqual({ context: 'H_sandbox_ana_web-dev', agent: 'G_vanyline_sandbox' });
+    expect(useIdeSession().activeConversationId.value).toBe('sess-9');
+    expect(useIdeSession().startingSession.value).toBe(false);
+    expect(useIdeSession().sessionError.value).toBeNull();
     vi.unstubAllGlobals();
   });
+
+  // Scenario: échec de la nouvelle session (panels/Chat.sdd)
+  it('echec_de_la_nouvelle_session', async () => {
+    const fetchSpy = vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (method === 'GET' && url === '/api/me') {
+        return new Response(JSON.stringify({ k8s_owner_name: 'ana' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (method === 'POST' && url === '/api/v1/lymaille/conversations') {
+        return new Response('panne serveur', { status: 500, headers: { 'content-type': 'text/plain' } });
+      }
+      return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/p/:projectName/s/:sandboxName', component: { template: '<div>Sandbox</div>' } },
+      ],
+    });
+    const wrapper = mount(MenuBar, { global: { plugins: [router] } });
+    await router.push('/p/demo/s/web-dev');
+    await router.isReady();
+
+    const { activeConversationId, sessionError, startingSession } = useIdeSession();
+    activeConversationId.value = 'conv-keep';
+
+    await openMenuAndClick(wrapper, 'Exécution', 'Nouvelle session agent');
+    for (let i = 0; i < 10; i += 1) await new Promise((r) => setTimeout(r, 0));
+
+    // `sessionError` porte un message lisible, `startingSession` retombe à
+    // faux et `activeConversationId` n'a pas changé.
+    expect(sessionError.value).toBeTruthy();
+    expect(sessionError.value).toContain('panne serveur');
+    expect(startingSession.value).toBe(false);
+    expect(activeConversationId.value).toBe('conv-keep');
+    vi.unstubAllGlobals();
+  });
+
+  // Couverture Handles (panels/Chat.sdd) : `startingSession` retombe à faux
+  // même si l'utilisateur quitte la sandbox avant la réponse — la route change
+  // pendant l'attente de `GET /api/me`, qui ne peut plus jamais répondre.
+  it('départ de la route pendant le chargement : startingSession ne reste pas bloqué', async () => {
+    let resolveMe: ((value: Response) => void) | undefined;
+    const fetchSpy = vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (method === 'GET' && url === '/api/me') {
+        return new Promise<Response>((resolve) => {
+          resolveMe = resolve;
+        });
+      }
+      return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/start', component: { template: '<div>Start</div>' } },
+        { path: '/p/:projectName/s/:sandboxName', component: { template: '<div>Sandbox</div>' } },
+      ],
+    });
+    const wrapper = mount(MenuBar, { global: { plugins: [router] } });
+    await router.push('/p/demo/s/web-dev');
+    await router.isReady();
+
+    const { activeConversationId, startingSession } = useIdeSession();
+    activeConversationId.value = null;
+
+    await openMenuAndClick(wrapper, 'Exécution', 'Nouvelle session agent');
+    for (let i = 0; i < 10; i += 1) await new Promise((r) => setTimeout(r, 0));
+    // L'action attend la réponse à `GET /api/me`.
+    expect(startingSession.value).toBe(true);
+
+    // L'utilisateur quitte la route de la sandbox avant la réponse…
+    await router.push('/start');
+    await new Promise((r) => setTimeout(r, 0));
+    // …la réponse arrive quand même, tard.
+    resolveMe?.(
+      new Response(JSON.stringify({ k8s_owner_name: 'ana' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    for (let i = 0; i < 10; i += 1) await new Promise((r) => setTimeout(r, 0));
+
+    // `startingSession` retombe à faux et aucune session n'est posée.
+    expect(startingSession.value).toBe(false);
+    expect(activeConversationId.value).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  // Couverture Handles (panels/Chat.sdd) : la session créée tardivement n'est
+  // pas posée comme active si l'utilisateur a quitté la route de la sandbox
+  // entre le clic et la réponse du serveur.
+  it('départ de la route pendant la création : pas de session posée', async () => {
+    let resolvePost: ((value: Response) => void) | undefined;
+    const fetchSpy = vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (method === 'GET' && url === '/api/me') {
+        return new Response(JSON.stringify({ k8s_owner_name: 'ana' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (method === 'POST' && url === '/api/v1/lymaille/conversations') {
+        return new Promise<Response>((resolve) => {
+          resolvePost = resolve;
+        });
+      }
+      return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/start', component: { template: '<div>Start</div>' } },
+        { path: '/p/:projectName/s/:sandboxName', component: { template: '<div>Sandbox</div>' } },
+      ],
+    });
+    const wrapper = mount(MenuBar, { global: { plugins: [router] } });
+    await router.push('/p/demo/s/web-dev');
+    await router.isReady();
+
+    const { activeConversationId, startingSession } = useIdeSession();
+    activeConversationId.value = null;
+
+    await openMenuAndClick(wrapper, 'Exécution', 'Nouvelle session agent');
+    for (let i = 0; i < 10; i += 1) await new Promise((r) => setTimeout(r, 0));
+    // La création est en vol (le serveur tarde).
+    expect(resolvePost).toBeDefined();
+    expect(startingSession.value).toBe(true);
+
+    // L'utilisateur quitte la route de la sandbox…
+    await router.push('/start');
+    await new Promise((r) => setTimeout(r, 0));
+    // …la réponse arrive tard, avec une session.
+    resolvePost?.(
+      new Response(JSON.stringify({ id: 'sess-x', kind: 'work', agent_id: '', context: '' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    for (let i = 0; i < 10; i += 1) await new Promise((r) => setTimeout(r, 0));
+
+    // La session tardive n'est pas posée comme active.
+    expect(activeConversationId.value).toBeNull();
+    expect(startingSession.value).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
   it('navigue vers /settings quand on clique sur Configuration', async () => {
     // Route initiale ≠ /settings : le test échoue si le clic ne déclenche pas
     // la navigation (pas de faux positif via un redirect initial).

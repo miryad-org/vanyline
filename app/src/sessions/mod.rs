@@ -90,7 +90,16 @@ pub(crate) fn lymaille_session_manager(
         assemble,
         gate: TurnGate::new(),
         turn_lock: None,
-        limits: Limits::default(),
+        // Aucun plafond de sessions ouvertes par utilisateur (`mod.sdd` `Must`,
+        // décision du 2026-12-11) : une session chargée ne coûte presque rien, la
+        // reprise ne compte pas contre ce plafond, et le défaut (8) bloquait
+        // l'usage normal du web (un écran = une session,
+        // sebt3/miryad-core#126, #127). Le déchargement après 30 min d'inactivité
+        // (`idle_ttl` par défaut) reste.
+        limits: Limits {
+            max_open_per_user: usize::MAX,
+            ..Limits::default()
+        },
     })
 }
 
@@ -197,6 +206,28 @@ mod tests {
                     Err(HostGatewayError::Refused)
                 }
             })
+        }
+    }
+
+    /// Scenario : « pas de plafond de sessions » (`mod.sdd`) — l'app ne pose aucun
+    /// plafond (`Limits::max_open_per_user` = `usize::MAX`) : un utilisateur non
+    /// administrateur ouvre neuf sessions d'accueil sans en fermer ; les neuf
+    /// ouvertures réussissent.
+    #[tokio::test]
+    async fn pas_de_plafond_de_sessions() {
+        let db = real_db().await;
+        ensure_catalog(&db).await.expect("catalogue publié");
+        miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("utilisateur miryad résolu");
+
+        let manager = lymaille_session_manager(None, db.clone());
+
+        for rang in 1..=9 {
+            manager
+                .open("sub-ana", G_HOME, None)
+                .await
+                .unwrap_or_else(|erreur| panic!("ouverture {rang} : {erreur}"));
         }
     }
 

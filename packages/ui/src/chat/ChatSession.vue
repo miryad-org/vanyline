@@ -42,26 +42,72 @@ watch(
   { deep: true },
 );
 
-const FS_MUTATING_TOOLS = new Set(['write_file', 'edit_file', 'delete_file', 'execute_command', 'edit_and_check']);
-const seenToolResults = new Set<string>();
+/** Identifiants des parties `data-script` déjà signalées : un script peut avoir
+ *  écrit dans la sandbox, l'explorateur de l'IDE se rafraîchit une fois par
+ *  nouvelle partie (`chat.sdd`). */
+const seenScriptIds = new Set<string>();
 watch(
   messages,
   (msgs) => {
     for (const m of msgs) {
       for (const p of m.parts as Array<Record<string, unknown>>) {
-        if (p.type !== 'dynamic-tool') continue;
-        if (p.state !== 'output-available') continue;
-        const toolCallId = p.toolCallId as string | undefined;
-        if (toolCallId && seenToolResults.has(toolCallId)) continue;
-        const toolName = p.toolName as string | undefined;
-        if (!toolName || !FS_MUTATING_TOOLS.has(toolName)) continue;
-        if (toolCallId) seenToolResults.add(toolCallId);
+        if (p.type !== 'data-script') continue;
+        const id = p.id;
+        if (typeof id !== 'string' || seenScriptIds.has(id)) continue;
+        seenScriptIds.add(id);
         notifyFsChange();
       }
     }
   },
   { deep: true },
 );
+
+/** Forme d'une partie `data-script` (`lymailleTransport.sdd`) — lue de façon
+ *  défensive : une partie malformée rend une ligne vide, jamais d'erreur. */
+interface ScriptPart {
+  agent: string;
+  durationMs: number;
+  result: string;
+  error: string | null;
+  calls: Array<{ function: string }>;
+}
+
+function asScriptPart(part: unknown): ScriptPart {
+  const data = (part as { data?: unknown } | null | undefined)?.data;
+  const d = (data !== null && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+  const rawCalls = Array.isArray(d.calls) ? (d.calls as unknown[]) : [];
+  return {
+    agent: typeof d.agent === 'string' ? d.agent : '',
+    durationMs: typeof d.duration_ms === 'number' ? d.duration_ms : 0,
+    result: typeof d.result === 'string' ? d.result : '',
+    error: typeof d.error === 'string' ? d.error : null,
+    calls: rawCalls
+      .map((c) => (c !== null && typeof c === 'object' ? (c as Record<string, unknown>) : {}))
+      .map((c) => ({ function: typeof c.function === 'string' ? c.function : '' })),
+  };
+}
+
+/** La ligne repliée d'un script : fonctions appelées, durée, échec signalé. */
+function scriptSummary(script: ScriptPart): string {
+  const names = script.calls.map((c) => c.function).filter((name) => name !== '');
+  const label = names.length > 0 ? names.join(', ') : script.agent !== '' ? script.agent : 'Script';
+  const duration = `${script.durationMs} ms`;
+  return script.error !== null ? `${label} · ${duration} · ⚠️ échec` : `${label} · ${duration}`;
+}
+
+/** Texte d'une partie `data-notice` (défensif). */
+function noticeText(part: unknown): string {
+  const data = (part as { data?: unknown } | null | undefined)?.data;
+  const text = data !== null && typeof data === 'object' ? (data as Record<string, unknown>).text : undefined;
+  return typeof text === 'string' ? text : '';
+}
+
+/** Nom d'un outil d'un `data-tool_call_summary` (défensif). */
+function toolCallText(part: unknown): string {
+  const data = (part as { data?: unknown } | null | undefined)?.data;
+  const tool = data !== null && typeof data === 'object' ? (data as Record<string, unknown>).tool : undefined;
+  return typeof tool === 'string' ? tool : '';
+}
 
 onUnmounted(() => {
   void stop();
@@ -114,11 +160,13 @@ function onSubmit(e: Event) {
               :streaming="part.state === 'streaming'"
             />
             <Markdown v-else-if="part.type === 'text'" :value="part.text" streaming class="chat-markdown" />
-            <UChatTool
-              v-else-if="part.type === 'dynamic-tool'"
-              :text="part.toolName"
-              :loading="part.state === 'input-streaming' || part.state === 'input-available'"
-            />
+            <details v-else-if="part.type === 'data-script'" class="chat-script">
+              <summary>{{ scriptSummary(asScriptPart(part)) }}</summary>
+              <pre v-if="asScriptPart(part).error !== null" class="chat-script__error">{{ asScriptPart(part).error }}</pre>
+              <pre v-else-if="asScriptPart(part).result !== ''" class="chat-script__result">{{ asScriptPart(part).result }}</pre>
+            </details>
+            <div v-else-if="part.type === 'data-notice'" class="chat-notice">⚠️ {{ noticeText(part) }}</div>
+            <div v-else-if="part.type === 'data-tool_call_summary'" class="tool-call-summary">{{ toolCallText(part) }}</div>
             <div v-else-if="part.type === 'data-tool_unavailable'" class="tool-unavailable">
               ⚠️ Outils indisponibles ({{ (part as { data: { server: string } }).data.server }}) :
               {{ (part as { data: { reason: string } }).data.reason }}
@@ -170,5 +218,39 @@ function onSubmit(e: Event) {
   font-size: 12px;
   color: #d9a441;
   padding: 4px 0;
+}
+
+.chat-script {
+  font-size: 12px;
+  padding: 4px 0;
+}
+
+.chat-script summary {
+  cursor: pointer;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.chat-script__error,
+.chat-script__result {
+  margin: 4px 0 0;
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-script__error {
+  color: #e85d5d;
+}
+
+.chat-notice {
+  font-size: 12px;
+  color: #d9a441;
+  padding: 4px 0;
+}
+
+.tool-call-summary {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.45);
+  padding: 2px 0;
 }
 </style>

@@ -23,14 +23,24 @@ vi.mock('../../composables/useSandboxState', () => ({
   useSandboxState: () => ({ phases: sandboxPhases, connected: { value: true } }),
 }));
 
-// ContextChat est en cours d'écriture par un autre agent : stub minimal.
+// ContextChat est en cours d'écriture par un autre agent : stub minimal qui
+// expose les données reçues (contrat testé par `panels/Chat.sdd`).
 vi.mock('../ContextChat.vue', async () => {
   const { defineComponent, h } = await import('vue');
   return {
     default: defineComponent({
-      props: ['kind', 'data'],
+      name: 'ContextChat',
+      props: {
+        kind: { type: String, required: true },
+        data: { type: Object, default: () => ({}) },
+      },
+      emits: ['turn-finished'],
       render() {
-        return h('div', { 'data-testid': 'context-chat' });
+        return h('div', {
+          'data-testid': 'context-chat',
+          'data-kind': this.kind,
+          'data-data': JSON.stringify(this.data),
+        });
       },
     }),
   };
@@ -563,5 +573,93 @@ describe('SandboxOverview — VS Code (sandbox-overview.sdd)', () => {
     expect(narrowBtn.attributes('title')).toContain('1024');
     w.unmount();
     wrapper = undefined;
+  });
+});
+
+// ---------------------------------------------------------------------------
+// panels/Chat.sdd — le chat de la vue d'ensemble : données `{ owner, sandbox }`
+// par le même composable que le panneau de l'IDE ; pas de chat tant que les
+// données ne sont pas là, erreur affichée s'il y en a une.
+// ---------------------------------------------------------------------------
+
+describe('SandboxOverview — chat (panels/Chat.sdd)', () => {
+  /** Ouvre l'assistant (colonne à partir de md) et laisse passer les promesses. */
+  async function openAssistant(w: VueWrapper): Promise<void> {
+    await w.find('[data-testid="assistant-toggle"]').trigger('click');
+    await flushPromises();
+  }
+
+  // Scenario: la vue d'ensemble parle à la bonne sandbox
+  it('la_vue_en_sensemble_parle_a_la_bonne_sandbox', async () => {
+    mockApi((method, url, body) => {
+      if (method === 'GET' && url === '/api/me') return { body: { k8s_owner_name: 'ana' } };
+      return baseHandler(() => passedHealth())(method, url, body);
+    });
+    const w = await mountOverview();
+    await openAssistant(w);
+
+    const chat = w.find('[data-testid="context-chat"]');
+    expect(chat.exists()).toBe(true);
+    expect(chat.attributes('data-kind')).toBe('sandbox');
+    expect(JSON.parse(String(chat.attributes('data-data')))).toEqual({
+      owner: 'ana',
+      sandbox: 's1',
+    });
+  });
+
+  // Must : pas de chat tant que les données ne sont pas là.
+  it('le_chat_n_est_pas_monte_tant_que_les_donnees_n_y_sont_pas', async () => {
+    let releaseMe: ((response: Response) => void) | undefined;
+    const meResponse = new Promise<Response>((resolve) => {
+      releaseMe = resolve;
+    });
+    const base = baseHandler(() => passedHealth());
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url === '/api/me') return meResponse;
+      const reply = base(method, url, undefined) ?? { status: 404, body: { error: 'non mocké' } };
+      const status = reply.status ?? 200;
+      return {
+        ok: status < 400,
+        status,
+        headers: new Map([['content-type', 'application/json']]),
+        json: () => Promise.resolve(reply.body),
+      } as unknown as Response;
+    });
+
+    const w = await mountOverview();
+    await flushPromises();
+    await openAssistant(w);
+    // `GET /api/me` sans réponse : le chat n'est pas monté.
+    expect(w.find('[data-testid="context-chat"]').exists()).toBe(false);
+
+    // Réponse reçue : le chat monte avec les données.
+    releaseMe?.({
+      ok: true,
+      status: 200,
+      headers: new Map([['content-type', 'application/json']]),
+      json: () => Promise.resolve({ k8s_owner_name: 'ana' }),
+    } as unknown as Response);
+    await flushPromises();
+    const chat = w.find('[data-testid="context-chat"]');
+    expect(chat.exists()).toBe(true);
+    expect(JSON.parse(String(chat.attributes('data-data')))).toEqual({
+      owner: 'ana',
+      sandbox: 's1',
+    });
+  });
+
+  // Must : affiche l'erreur s'il y en a une.
+  it('affiche_erreur_si_les_donnees_du_chat_echouent', async () => {
+    mockApi((method, url, body) => {
+      if (method === 'GET' && url === '/api/me') return { status: 500, body: { error: 'boom' } };
+      return baseHandler(() => passedHealth())(method, url, body);
+    });
+    const w = await mountOverview();
+    await openAssistant(w);
+
+    expect(w.find('[data-testid="context-chat"]').exists()).toBe(false);
+    expect(w.find('.assistant-panel').text()).toContain('boom');
   });
 });

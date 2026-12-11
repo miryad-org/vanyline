@@ -16,6 +16,11 @@ const emit = defineEmits<Emits>();
 
 const chatBackend = inject<ChatBackend>('vanyline.chatBackend');
 const conversations = ref<ChatConversation[]>([]);
+/** Message d'échec de la dernière création (« + »), affiché sous la barre de
+ *  session ; effacé à la création ou au changement de session suivant. */
+const createError = ref<string | null>(null);
+/** Une création est en cours : le bouton « + » est inactif. */
+const creating = ref(false);
 
 async function loadConversations() {
   try {
@@ -23,6 +28,23 @@ async function loadConversations() {
   } catch {
     // Liste optionnelle pour le sélecteur — un échec ne bloque pas
     // la session déjà active.
+  }
+}
+
+/** Crée une session et l'active. Un échec s'affiche sous la barre de session
+ *  (texte de l'erreur, `role="alert"`) ; la session active reste (`chat.sdd`,
+ *  Scenario `echec_de_creation_visible`). */
+async function onCreateConversation() {
+  if (creating.value) return;
+  creating.value = true;
+  createError.value = null;
+  try {
+    const id = await chatBackend!.createConversation();
+    emit('update:activeConversationId', id);
+  } catch (err) {
+    createError.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    creating.value = false;
   }
 }
 
@@ -38,6 +60,8 @@ function onSelectConversation(event: Event) {
 }
 
 watch(() => props.activeConversationId, () => {
+  // Changement de session : le message d'échec éventuel s'efface.
+  createError.value = null;
   void loadConversations();
 });
 
@@ -61,15 +85,18 @@ onMounted(() => {
       </select>
       <button
         class="session-btn"
-        :disabled="props.startingSession"
+        :disabled="props.startingSession || creating"
         title="Nouvelle session"
-        @click="void chatBackend!.createConversation().then((id) => emit('update:activeConversationId', id)).catch(() => {})"
+        @click="void onCreateConversation()"
       >
         +
       </button>
       <button class="session-btn" title="Fermer la session" @click="emit('update:activeConversationId', null)">
         ×
       </button>
+    </div>
+    <div v-if="createError" class="create-error" role="alert">
+      {{ createError }}
     </div>
     <ChatSession
       v-if="activeConversationId"
@@ -100,6 +127,14 @@ onMounted(() => {
   height: 34px;
   padding: 0 6px;
   background: var(--dv-color-abyss-light);
+  border-bottom: 1px solid var(--dv-color-abyss-lighter);
+}
+
+.create-error {
+  flex: none;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  color: #e85d5d;
   border-bottom: 1px solid var(--dv-color-abyss-lighter);
 }
 

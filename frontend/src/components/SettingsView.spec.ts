@@ -118,7 +118,12 @@ function configFetch(profiles: unknown[]) {
   const spy = vi.spyOn(globalThis, 'fetch');
   spy.mockImplementation(async (url: string | URL | Request) => {
     const u = String(url);
-    if (u.startsWith('/api/v1/model-profiles')) return jsonRes(profiles);
+    // `model-profiles` : CRUD des écrans de configuration (httpConfigRepo) ;
+    // `lymaille_profiles` : ressource lue par la vérification de profil de
+    // `SettingsView` (`listModelProfiles`, contextChatBackend.sdd).
+    if (u.startsWith('/api/v1/model-profiles') || u.startsWith('/api/v1/lymaille_profiles')) {
+      return jsonRes(profiles);
+    }
     return jsonRes([]);
   });
   return spy;

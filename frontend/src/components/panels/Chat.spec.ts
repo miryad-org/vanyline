@@ -1,96 +1,73 @@
-import { createMemoryHistory, createRouter } from 'vue-router';
 import { mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChatBackend } from '@vanyline/ui';
 import Chat from './Chat.vue';
 import { clearIdeActions, useIdeSession } from '../../composables/useIdeSession';
-import { httpChatBackend } from '../../api/httpChatBackend';
 
-// La sandbox courante est fournie par `IdeShell.vue` via provide/inject
-// (même pattern qu'Explorer.vue) — sans elle Chat.vue ne peut ni filtrer
-// la liste des conversations ni poser le contexte à la création.
-const provideSandboxName = { 'sandbox-name': 'my-sandbox' };
+// Un test par Scenario de `panels/Chat.sdd` (celui du panneau) — taggé par
+// son titre. Le contrat testé est celui des données reçues par `ContextChat` :
+// stub qui les expose, `fetch` mocké, le vrai composable tourne.
 
-function router() {
-  return createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: {} }] });
-}
-
-const { wsInstances } = vi.hoisted(() => ({
-  wsInstances: [] as Array<{
-    listeners: Record<string, Array<(ev: { data?: unknown }) => void>>;
-    sent: string[];
-    close: () => void;
-    send: (data: string) => void;
-    emit: (type: string, data?: unknown) => void;
-  }>,
-}));
-
-vi.mock('../../api/chatWs', () => ({
-  openChatWs: vi.fn(() => {
-    const listeners: Record<string, Array<(ev: { data?: unknown }) => void>> = {};
-    const instance = {
-      listeners,
-      sent: [] as string[],
-      close: vi.fn(),
-      send: vi.fn(function (this: { sent: string[] }, data: string) {
-        this.sent.push(data);
-      }),
-      addEventListener(type: string, cb: (ev: { data?: unknown }) => void) {
-        (listeners[type] ??= []).push(cb);
+vi.mock('../ContextChat.vue', async () => {
+  const { defineComponent, h } = await import('vue');
+  return {
+    default: defineComponent({
+      name: 'ContextChat',
+      props: {
+        kind: { type: String, required: true },
+        data: { type: Object, default: () => ({}) },
+        session: { type: String, default: null },
       },
-      emit(type: string, data?: unknown) {
-        for (const cb of [...(listeners[type] ?? [])]) cb({ data });
+      emits: ['update:session', 'turn-finished'],
+      render() {
+        return h('div', { 'data-testid': 'context-chat' });
       },
-    };
-    wsInstances.push(instance as unknown as (typeof wsInstances)[number]);
-    return Promise.resolve(instance);
-  }),
-}));
-
-const mockBackend = vi.mocked<ChatBackend>({
-  listConversations: vi.fn(async () => []),
-  loadMessages: vi.fn(async () => []),
-  createConversation: vi.fn(async () => '42'),
+    }),
+  };
 });
-
-vi.mock('../../api/httpChatBackend', () => ({
-  httpChatBackend: vi.fn(() => mockBackend),
-}));
 
 const { fetchSpy } = vi.hoisted(() => ({ fetchSpy: vi.fn() }));
 vi.stubGlobal('fetch', fetchSpy);
 
-function jsonResponse(body: unknown) {
-  return Promise.resolve(
-    new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }),
-  );
+interface Call {
+  method: string;
+  url: string;
 }
+const calls: Call[] = [];
 
-/** Route par URL plutôt que par ordre d'appel. `messagesByConv` : historique
- *  par id de conversation, vide par défaut. */
-function mockFetchRouting(messagesByConv: Record<string, unknown[]> = {}) {
-  fetchSpy.mockImplementation((url: string) => {
-    if (url.startsWith('/api/conversations?')) return jsonResponse([]);
-    const match = url.match(/^\/api\/conversations\/([^/]+)\/messages$/);
-    if (match) return jsonResponse(messagesByConv[match[1]] ?? []);
-    return jsonResponse([]);
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
   });
 }
 
-/** Macrotask flush plutôt qu'un nombre fixe de microtasks — cf. la même
- *  leçon dans sandboxWs.spec.ts / l'ancien Chat.spec.ts. */
-async function flush() {
-  await new Promise((resolve) => setTimeout(resolve, 0));
+/** `owner` : valeur de `k8s_owner_name` (`null` = pas d'Owner). */
+function mockMe(owner: string | null): void {
+  fetchSpy.mockImplementation(async (input: unknown, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    calls.push({ method, url });
+    if (method === 'GET' && url === '/api/me') {
+      return jsonResponse({ k8s_owner_name: owner });
+    }
+    if (method === 'POST' && url === '/api/v1/lymaille/conversations') {
+      return jsonResponse({ id: 'sess-1', kind: 'work', agent_id: '', context: '' });
+    }
+    return jsonResponse({ error: `route non prévue : ${method} ${url}` }, 500);
+  });
 }
 
-describe('Chat.vue — session réelle', () => {
+/** Laisse passer les promesses et les macrotâches (fetch mocké). */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 10; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+describe('Chat.vue — panneau de l’IDE', () => {
   beforeEach(() => {
-    wsInstances.length = 0;
+    calls.length = 0;
     fetchSpy.mockReset();
-    mockBackend.listConversations.mockReset();
-    mockBackend.loadMessages.mockReset();
-    mockBackend.createConversation.mockReset();
-    vi.mocked(httpChatBackend).mockClear();
     clearIdeActions();
   });
 
@@ -98,127 +75,62 @@ describe('Chat.vue — session réelle', () => {
     clearIdeActions();
   });
 
-  it("charge l'historique quand une conversation est active", async () => {
-    mockFetchRouting({
-      'conv-1': [
-        {
-          id: 1,
-          role: 'user',
-          payload: { content: 'salut' },
-          created_at: '2026-01-01T10:00:00Z',
-        },
-      ],
-    });
+  // Scenario: le panneau ouvre le chat de la sandbox
+  it('le_panneau_ouvre_le_chat_de_la_sandbox', async () => {
+    mockMe('ana');
 
-    const { activeConversationId } = useIdeSession();
-    activeConversationId.value = 'conv-1';
+    const wrapper = mount(Chat, { global: { provide: { 'sandbox-name': 'web-dev' } } });
+    await settle();
 
-    const wrapper = mount(Chat, { global: { plugins: [router()], provide: provideSandboxName } });
-    await flush();
-    await flush();
-
-    expect(mockBackend.loadMessages).toHaveBeenCalledWith('conv-1');
-    // Contrairement à l'ancien vue-advanced-chat, le WS n'est plus ouvert
-    // par avance à l'activation de la conversation — le transport AI SDK
-    // (`VanylineChatTransport`) n'ouvre une connexion qu'au moment d'un
-    // envoi réel (cf. le test "envoie ... sur le WS" ci-dessous). Le backend
-    // ne pousse rien sans un message entrant, donc rien n'est perdu.
-    expect(wsInstances.length).toBe(0);
+    const chat = wrapper.findComponent({ name: 'ContextChat' });
+    expect(chat.exists()).toBe(true);
+    expect(chat.props('kind')).toBe('sandbox');
+    expect(chat.props('data')).toEqual({ owner: 'ana', sandbox: 'web-dev' });
     wrapper.unmount();
   });
 
-  it('liste les conversations filtrées par sandbox_name', async () => {
-    mockFetchRouting();
-    const wrapper = mount(Chat, { global: { plugins: [router()], provide: provideSandboxName } });
-    await flush();
+  // Scenario: utilisateur sans Owner
+  it('utilisateur_sans_owner', async () => {
+    mockMe(null);
 
-    // Le wrapper injecte sandbox-name et construit httpChatBackend avec elle :
-    // la liste est scopée à la sandbox courante.
-    expect(vi.mocked(httpChatBackend)).toHaveBeenCalledWith('my-sandbox');
-    expect(mockBackend.listConversations).toHaveBeenCalled();
+    const wrapper = mount(Chat, { global: { provide: { 'sandbox-name': 'web-dev' } } });
+    await settle();
+
+    // Un message l'explique…
+    const alert = wrapper.find('[role="alert"]');
+    expect(alert.exists()).toBe(true);
+    expect(alert.text()).toMatch(/owner/i);
+    // …et aucune conversation n'est demandée.
+    expect(wrapper.find('[data-testid="context-chat"]').exists()).toBe(false);
+    expect(
+      calls.filter((c) => c.method === 'POST' && c.url === '/api/v1/lymaille/conversations'),
+    ).toHaveLength(0);
+    // La session active de l'IDE est inchangée.
+    expect(useIdeSession().activeConversationId.value).toBeNull();
     wrapper.unmount();
   });
 
-  it("soumettre le prompt ouvre le WS et envoie {type:'message', content}", async () => {
-    mockFetchRouting();
-    mockBackend.listConversations.mockResolvedValueOnce([]);
-    const { activeConversationId } = useIdeSession();
-    activeConversationId.value = 'conv-3';
+  // Scenario: fermer le chat de l'IDE
+  it('fermer_le_chat_de_l_ide', async () => {
+    mockMe('ana');
 
-    const wrapper = mount(Chat, { global: { plugins: [router()], provide: provideSandboxName } });
-    await flush();
-    await flush();
+    const wrapper = mount(Chat, { global: { provide: { 'sandbox-name': 'web-dev' } } });
+    await settle();
 
-    const textarea = wrapper.find('textarea');
-    expect(textarea.exists()).toBe(true);
-    await textarea.setValue('hello agent');
-    await wrapper.find('form').trigger('submit');
-    await flush();
+    const chat = wrapper.findComponent({ name: 'ContextChat' });
+    expect(chat.exists()).toBe(true);
 
-    expect(wsInstances.length).toBe(1);
-    expect(wsInstances[0].sent).toEqual([
-      JSON.stringify({ type: 'message', content: 'hello agent' }),
-    ]);
+    // Une session ouverte…
+    useIdeSession().activeConversationId.value = 'sess-1';
+    await settle();
+    expect(chat.props('session')).toBe('sess-1');
 
-    // Le flux d'événements jusqu'au bout (token/done) est couvert en détail
-    // par chatTransport.spec.ts — ici on vérifie seulement que ça ne casse
-    // pas la stack Chat.vue/ChatSession/AI SDK.
-    wsInstances[0].emit('message', JSON.stringify({ type: 'token', content: 'salut' }));
-    wsInstances[0].emit('message', JSON.stringify({ type: 'done' }));
-    await flush();
+    // …fermée par le chat : `update:session` avec `null`.
+    chat.vm.$emit('update:session', null);
+    await settle();
 
-    wrapper.unmount();
-  });
-
-  it('le sélecteur de session liste les conversations et change activeConversationId', async () => {
-    mockBackend.listConversations.mockResolvedValueOnce([
-      { id: '1', title: 'Session A', createdAt: '2026-01-01T10:00:00Z' },
-      { id: '2', title: 'Session B', createdAt: '2026-01-02T10:00:00Z' },
-    ] as import('@vanyline/ui').ChatConversation[]);
-
-    const { activeConversationId } = useIdeSession();
-    activeConversationId.value = '1';
-
-    const wrapper = mount(Chat, { global: { plugins: [router()], provide: provideSandboxName } });
-    await flush();
-    await flush();
-
-    const options = wrapper.findAll('option');
-    expect(options.map((o) => o.text())).toEqual(['Session A', 'Session B']);
-
-    await wrapper.find('.session-select').setValue('2');
-
-    expect(activeConversationId.value).toBe('2');
-    wrapper.unmount();
-  });
-
-  it('"Fermer la session" désactive activeConversationId', async () => {
-    mockFetchRouting();
-    const { activeConversationId } = useIdeSession();
-    activeConversationId.value = 'conv-x';
-
-    const wrapper = mount(Chat, { global: { plugins: [router()], provide: provideSandboxName } });
-    await flush();
-    await flush();
-
-    await wrapper.find('.session-btn[title="Fermer la session"]').trigger('click');
-
-    expect(activeConversationId.value).toBeNull();
-    wrapper.unmount();
-  });
-
-  it('"Nouvelle session" appelle httpChatBackend.createConversation', async () => {
-    mockFetchRouting();
-    mockBackend.createConversation.mockClear();
-
-    const wrapper = mount(Chat, { global: { plugins: [router()], provide: provideSandboxName } });
-    await flush();
-
-    await wrapper.find('.session-btn[title="Nouvelle session"]').trigger('click');
-    await flush();
-
-    expect(mockBackend.createConversation).toHaveBeenCalledTimes(1);
-    expect(useIdeSession().activeConversationId.value).toBe('42');
+    // Le panneau se ferme sur ce signal : la session active redevient nulle.
+    expect(useIdeSession().activeConversationId.value).toBeNull();
     wrapper.unmount();
   });
 });
