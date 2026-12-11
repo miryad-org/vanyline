@@ -1,132 +1,97 @@
 <script setup lang="ts">
-import type { Component } from 'vue';
-import { computed, defineComponent, h, onMounted, provide, ref } from 'vue';
-import {
-  ConfigShell,
-  LlmProvidersScreen,
-  ModelProfilesScreen,
-  McpServersScreen,
-  ToolsetsScreen,
-  AgentsScreen,
-  SkillsScreen,
-  CONFIG_REPO_KEY,
-  type ConfigNavGroup,
-} from '@vanyline/ui';
+import { computed, onMounted, ref } from 'vue';
+import { ConfigShell, provideResourceRepo } from '@vanyline/ui';
 import AccountScreen from './settings/AccountScreen.vue';
-import ContextChat from './ContextChat.vue';
-import AssistantPanel from './shell/AssistantPanel.vue';
-import { httpConfigRepo } from '../api/httpConfigRepo';
-import { listModelProfiles } from '../api/contextChatBackend';
-import { isAdmin } from '../api/appSettingsClient';
 import GlobalSettingsScreen from './settings/GlobalSettingsScreen.vue';
 import { activeNav } from './settings/navState';
+import ContextChat from './ContextChat.vue';
+import AssistantPanel from './shell/AssistantPanel.vue';
+import { createResourceClient } from '../api/resourceClient';
+import { getDefaultProfile, isAdmin, listProfileOptions } from '../api/appSettingsClient';
 import { MD_MIN_WIDTH, useViewportWidth } from './dashboards/viewport';
 
-provide(CONFIG_REPO_KEY, httpConfigRepo());
+// Contrat : ./SettingsView.sdd. La coque de configuration est `ConfigShell`
+// (`@vanyline/ui`) monté sur la table `resources.ts` : le frontend ne fournit que le
+// dépôt (`resourceClient`), le compte et l'écran « Global ». L'assistant est un
+// `ContextChat` de contexte `settings` — aucun choix d'agent ni de modèle n'est proposé.
 
-const baseGroups: ConfigNavGroup[] = [
-  {
-    id: 'modeles',
-    label: 'Modèles',
-    icon: '✦',
-    accent: 'var(--accent)',
-    sub: [
-      { id: 'llm-providers', label: 'Fournisseurs LLM' },
-      { id: 'model-profiles', label: 'Profils de modèle' },
-    ],
-  },
-  {
-    id: 'outils',
-    label: 'Outils',
-    icon: '⚙',
-    accent: 'var(--accent)',
-    sub: [
-      { id: 'mcp-servers', label: 'Serveurs MCPs' },
-      { id: 'toolsets', label: 'Toolsets' },
-    ],
-  },
-  { id: 'agents', label: 'Agents', icon: '✦', accent: 'var(--accent)' },
-  { id: 'skills', label: 'Skills', icon: '⚡', accent: 'var(--accent)' },
-  { id: 'account', label: 'Compte', icon: '●', accent: 'var(--accent)' },
-];
+provideResourceRepo(createResourceClient());
 
-/** Groupe « Global » (modèle par défaut, app-settings) : administrateurs seulement. */
-const globalGroup: ConfigNavGroup = { id: 'global', label: 'Global', icon: '◎', accent: 'var(--accent)' };
-
+/** L'utilisateur est-il administrateur (groupe `admin`, `GET /api/v1/me`) ? */
 const adminUser = ref(false);
 
-onMounted(async () => {
-  adminUser.value = await isAdmin();
-});
+/** Coque de configuration : son `reload()` recharge l'écran ouvert (fin de tour). */
+const shellRef = ref<InstanceType<typeof ConfigShell> | null>(null);
 
-const groups = computed<ConfigNavGroup[]>(() =>
-  adminUser.value ? [...baseGroups.slice(0, -1), globalGroup, baseGroups[baseGroups.length - 1]] : baseGroups,
-);
+/** Raison de refus d'ouverture de l'assistant (`null` : rien à signaler). */
+type BlockReason = { kind: 'no-profiles' } | { kind: 'missing-default'; profile: string } | null;
+const block = ref<BlockReason>(null);
 
-/**
- * Fin de tour de l'assistant : chaque écran de configuration est remonté (clé qui change),
- * donc il recharge sa liste (contrat SettingsView.sdd, « Cohérence »).
- */
-const reloadKey = ref(0);
-
-function reloadable(screen: Component): Component {
-  const name = (screen as { __name?: string }).__name ?? screen.name;
-  return defineComponent({
-    name,
-    setup: () => () => h(screen, { key: reloadKey.value }),
-  });
-}
-
-// Écrans de config extraits dans @vanyline/ui (backend-agnostiques via
-// ConfigRepo) ; `account` reste local (pas de notion de compte côté CLI/F4).
-const screens: Record<string, Component> = {
-  'llm-providers': reloadable(LlmProvidersScreen),
-  'model-profiles': reloadable(ModelProfilesScreen),
-  'mcp-servers': reloadable(McpServersScreen),
-  toolsets: reloadable(ToolsetsScreen),
-  agents: reloadable(AgentsScreen),
-  skills: reloadable(SkillsScreen),
-  account: AccountScreen,
-  global: GlobalSettingsScreen,
-};
-
-/** Écran affiché, piloté par SettingsView (forcé sur les fournisseurs sans profil). */
-const activeScreen = ref<string | undefined>(undefined);
-
-function onScreenChange(screenId: string) {
-  activeScreen.value = screenId;
-}
-
-// --- Assistant de configuration (ContextChat, contexte `settings`) -----------
-
-/** Nombre de profils de modèle : `null` tant que inconnu (chargement ou erreur). */
-const profileCount = ref<number | null>(null);
-
-/** Sans profil, l'assistant est désactivé et l'écran met en avant fournisseurs et profils. */
-const assistantReady = computed(() => profileCount.value !== 0);
-
-async function refreshProfiles() {
-  const wasUnknown = profileCount.value === null;
+/** Amorçage : tant qu'aucun profil de modèle n'existe ou que `default_profile` désigne
+ *  un profil absent, l'assistant est désactivé avec une explication adaptée au rôle.
+ *  Une vérification impossible (liste illisible) ne bloque pas — l'ouverture est tentée
+ *  quand même (`contextChatBackend.sdd`). */
+async function checkBootstrap(): Promise<void> {
   try {
-    const rows = await listModelProfiles();
-    profileCount.value = rows.length;
-    if (rows.length === 0 && wasUnknown) {
-      activeScreen.value = 'llm-providers';
-      activeNav.value = { groupLabel: 'Modèles', screenLabel: 'Fournisseurs LLM' };
+    const profiles = await listProfileOptions();
+    if (profiles.length === 0) {
+      block.value = { kind: 'no-profiles' };
+      return;
     }
+    const setting = await getDefaultProfile();
+    if (setting !== null && !profiles.some((p) => p.name === setting.value.profile)) {
+      block.value = { kind: 'missing-default', profile: setting.value.profile };
+      return;
+    }
+    block.value = null;
   } catch {
-    profileCount.value = null;
+    // Vérification impossible : aucune décision de blocage n'est prise ici.
   }
 }
 
-function onNavChange(payload: { groupLabel: string; screenLabel: string }) {
-  activeNav.value = { groupLabel: payload.groupLabel, screenLabel: payload.screenLabel };
-  void refreshProfiles();
+/** L'assistant est utilisable tant qu'aucun refus n'est établi. */
+const assistantReady = computed(() => block.value === null);
+
+/** Explication du refus, adaptée au rôle (utilisateur ordinaire / administrateur). */
+function explanation(): string {
+  const reason = block.value;
+  if (reason === null) return '';
+  if (reason.kind === 'no-profiles') {
+    return adminUser.value
+      ? "Aucun profil de modèle n'existe : l'assistant n'est pas utilisable. Créez d'abord un " +
+          'fournisseur LLM puis un profil de modèle (groupe Administration), puis réglez le ' +
+          'profil par défaut dans l\'écran « Global ».'
+      : 'Aucun profil de modèle n\'est disponible : demandez à votre administrateur de créer ' +
+          'un fournisseur LLM puis un profil de modèle.';
+  }
+  return adminUser.value
+    ? `Le profil par défaut « ${reason.profile} » n'existe pas : créez-le, ou choisissez un ` +
+        'autre profil par défaut dans l\'écran « Global ».'
+    : `Le profil par défaut « ${reason.profile} » n'existe pas : demandez à votre administrateur ` +
+        'de le créer ou de régler un autre profil par défaut.';
 }
 
-function onTurnFinished() {
-  reloadKey.value += 1;
-  void refreshProfiles();
+onMounted(async () => {
+  adminUser.value = await isAdmin();
+  await checkBootstrap();
+  // Premier démarrage sans profil (SettingsView.sdd, Scenario
+  // `premier_demarrage_sans_profil`) : pour un administrateur, l'écran « Fournisseurs »
+  // est ouvert UNE fois au montage — il reste libre d'en changer ensuite.
+  if (block.value?.kind === 'no-profiles' && adminUser.value) {
+    shellRef.value?.open('lymaille_providers');
+  }
+});
+
+/** Chaque `nav-change` de ConfigShell est écrit dans le fil d'Ariane (`navState.ts`). */
+function onNavChange(nav: { groupLabel: string; screenLabel: string }): void {
+  activeNav.value = nav;
+}
+
+/** Fin de tour de l'agent : l'écran ouvert est rechargé et l'amorçage revérifié
+ *  (l'agent peut avoir créé le profil manquant). */
+function onTurnFinished(): void {
+  shellRef.value?.reload();
+  void checkBootstrap();
 }
 
 const settingsChatData = {};
@@ -175,13 +140,14 @@ const mobileTab = ref<'config' | 'assistant'>('config');
 
     <div class="settings-body">
       <div class="settings-main" v-show="!narrow || mobileTab === 'config'">
-        <ConfigShell
-          :groups="groups"
-          :screens="screens"
-          :active-screen="activeScreen"
-          @update:active-screen="onScreenChange"
-          @nav-change="onNavChange"
-        />
+        <ConfigShell ref="shellRef" :is-admin="adminUser" @nav-change="onNavChange">
+          <template #account>
+            <AccountScreen />
+          </template>
+          <template #global>
+            <GlobalSettingsScreen />
+          </template>
+        </ConfigShell>
       </div>
 
       <AssistantPanel
@@ -191,8 +157,7 @@ const mobileTab = ref<'config' | 'assistant'>('config');
         @close="panelOpen = false"
       >
         <p v-if="!assistantReady" class="settings-assistant__disabled" role="alert">
-          Aucun profil de modèle : l'assistant n'est pas utilisable. Crée d'abord un fournisseur LLM
-          puis un profil de modèle dans les formulaires de configuration, puis reviens ici.
+          {{ explanation() }}
         </p>
         <ContextChat
           v-else
@@ -209,8 +174,7 @@ const mobileTab = ref<'config' | 'assistant'>('config');
         aria-label="Assistant de configuration"
       >
         <p v-if="!assistantReady" class="settings-assistant__disabled" role="alert">
-          Aucun profil de modèle : l'assistant n'est pas utilisable. Crée d'abord un fournisseur LLM
-          puis un profil de modèle dans les formulaires de configuration, puis reviens ici.
+          {{ explanation() }}
         </p>
         <ContextChat
           v-else
@@ -225,8 +189,8 @@ const mobileTab = ref<'config' | 'assistant'>('config');
 
 <style scoped>
 /* Contrat : ./SettingsView.sdd (refonte 2026-10-21) et ./shell/shell.sdd. La page ne défile
-   jamais : seules la navigation de configuration et la liste de messages défilent (layout.sdd).
-   Couleurs uniquement via les jetons de theme.css ; hauteurs de contrôle via --ctl-h. */
+   jamais : seule la zone d'écran de ConfigShell défile en interne (layout.sdd). Couleurs
+   uniquement via les jetons de theme.css ; hauteurs de contrôle via --ctl-h. */
 .settings-view {
   display: flex;
   flex-direction: column;

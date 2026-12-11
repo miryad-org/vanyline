@@ -42,7 +42,7 @@ Handles:
   le compte du run (`users::user::Entity::find_by_id(user_id)` pour le `subject`,
   `users::group::is_admin`) ; jamais de décision d'accès propre à vanyline.
   L'authentification est celle du modèle lymaille (`build_auth` avec le
-  @miryad_core::lymaille::EnvSecretResolver de `../sessions/mod.sdd`) : `none` sans
+  @AppSecretResolver de `../../secrets.sdd`) : `none` sans
   en-tête, `static` en porteur résolu à l'appel (jamais figé au montage), `forward` sans
   session interactive donc inutilisable en batch : un serveur `forward` reste ÉNUMÉRÉ par
   `mcp_servers()` et lève `Forbidden` (erreur Rhai) à l'appel, plutôt que de disparaître de la

@@ -4,89 +4,11 @@ import { mount } from '@vue/test-utils';
 import SettingsView from './SettingsView.vue';
 import { activeNav } from './settings/navState';
 
-describe('SettingsView', () => {
-  it('affiche 5 groupes sans Projets ni Sandboxes', () => {
-    const wrapper = mount(SettingsView);
-    const items = wrapper.findAll('.nav-item');
-    expect(items).toHaveLength(5);
-    expect(wrapper.text()).toContain('Modèles');
-    expect(wrapper.text()).toContain('Outils');
-    expect(wrapper.text()).toContain('Agents');
-    expect(wrapper.text()).toContain('Skills');
-    expect(wrapper.text()).toContain('Compte');
-    expect(wrapper.text()).not.toContain('Projets');
-    expect(wrapper.text()).not.toContain('Sandboxes');
-  });
-
-  it('révèle 2 sous-items quand on clique sur "Modèles"', async () => {
-    const wrapper = mount(SettingsView);
-    const modelesItem = wrapper.find('[data-group="modeles"]');
-    await modelesItem.trigger('click');
-    await wrapper.vm.$nextTick();
-
-    const subItems = wrapper.findAll('.nav-sub-item');
-    expect(subItems).toHaveLength(2);
-    expect(wrapper.text()).toContain('Fournisseurs LLM');
-    expect(wrapper.text()).toContain('Profils de modèle');
-  });
-
-  it('révèle 2 sous-items quand on clique sur "Outils"', async () => {
-    // D'abord cliquer sur un autre groupe pour reset
-    const wrapper = mount(SettingsView);
-    await wrapper.find('[data-group="agents"]').trigger('click');
-    await wrapper.vm.$nextTick();
-
-    // Maintenant cliquer Outils
-    await wrapper.find('[data-group="outils"]').trigger('click');
-    await wrapper.vm.$nextTick();
-
-    const subItems = wrapper.findAll('.nav-sub-item');
-    expect(subItems).toHaveLength(2);
-    expect(wrapper.text()).toContain('Serveurs MCPs');
-    expect(wrapper.text()).toContain('Toolsets');
-  });
-
-  it('monte les écrans Agents, Skills et Account', async () => {
-    const wrapper = mount(SettingsView);
-
-    const navItems = wrapper.findAll('.nav-item');
-
-    // Agents → AgentsScreen
-    await navItems[2].trigger('click');
-    await wrapper.vm.$nextTick();
-    expect(wrapper.findComponent({ name: 'AgentsScreen' }).exists()).toBe(true);
-
-    // Skills → SkillsScreen
-    await navItems[3].trigger('click');
-    await wrapper.vm.$nextTick();
-    expect(wrapper.findComponent({ name: 'SkillsScreen' }).exists()).toBe(true);
-
-    // Compte → AccountScreen
-    await navItems[4].trigger('click');
-    await wrapper.vm.$nextTick();
-    expect(wrapper.findComponent({ name: 'AccountScreen' }).exists()).toBe(true);
-  });
-
-  it('synchronise activeNav après clic sur Outils', async () => {
-    const wrapper = mount(SettingsView);
-
-    // Cliquer Outils
-    await wrapper.find('[data-group="outils"]').trigger('click');
-    await wrapper.vm.$nextTick();
-
-    expect(activeNav.value).toEqual({
-      groupLabel: 'Outils',
-      screenLabel: 'Serveurs MCPs',
-    });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// SettingsView.sdd — assistant de configuration (ContextChat stubé, émet
-// `turn-finished`), premier démarrage sans profil, mise en page 360 px.
-// Le groupe « Global » (administrateurs) n'est PAS livré : l'API `/api/me`
-// ne porte pas les groupes (cf. rapport G2a).
-// ---------------------------------------------------------------------------
+// Scenarios de SettingsView.sdd (réécriture lot C : ConfigShell sur `resources.ts`,
+// `ContextChat` `settings` sans sélecteur, amorçage par `NoProfileError`). Le mock
+// imite le VRAI serveur (miryad-core 0.5.0) : listes paginées
+// {items, page, per_page, total_items, total_pages}, et toute route inconnue rend
+// une page HTML en 200 (fallback SPA de l'app).
 
 const ContextChatStub = defineComponent({
   name: 'ContextChat',
@@ -102,125 +24,235 @@ function setWidth(width: number) {
 }
 
 async function flush() {
-  for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
+  for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
 }
 
-function jsonRes(body: unknown) {
-  return {
-    ok: true,
-    status: 200,
-    headers: new Map([['content-type', 'application/json']]),
-    json: () => Promise.resolve(body),
-  } as unknown as Response;
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+/** Page miryad-core (`query::PagedResult`). */
+function paged(items: unknown[]): unknown {
+  return { items, page: 1, per_page: 100, total_items: items.length, total_pages: 1 };
 }
 
-function configFetch(profiles: unknown[]) {
-  const spy = vi.spyOn(globalThis, 'fetch');
-  spy.mockImplementation(async (url: string | URL | Request) => {
-    const u = String(url);
-    // `model-profiles` : CRUD des écrans de configuration (httpConfigRepo) ;
-    // `lymaille_profiles` : ressource lue par la vérification de profil de
-    // `SettingsView` (`listModelProfiles`, contextChatBackend.sdd).
-    if (u.startsWith('/api/v1/model-profiles') || u.startsWith('/api/v1/lymaille_profiles')) {
-      return jsonRes(profiles);
-    }
-    return jsonRes([]);
+function mockServer(routes: Record<string, () => Response>) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown, init?: RequestInit) => {
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const url = typeof input === 'string' ? input : String(input);
+    const route = routes[`${method} ${url.split('?')[0]}`];
+    if (route) return route();
+    // Route inconnue : page HTML en 200 (fallback SPA de l'app).
+    return new Response('<!doctype html><html></html>', {
+      status: 200,
+      headers: { 'Content-Type': 'text/html' },
+    });
   });
-  return spy;
 }
 
-function countCalls(spy: { mock: { calls: unknown[][] } }, prefix: string) {
-  return spy.mock.calls.filter((call) => String(call[0]).startsWith(prefix)).length;
+function countCalls(spy: { mock: { calls: unknown[][] } }, prefix: string, method?: string) {
+  return spy.mock.calls.filter(([url, init]) => {
+    if (!String(url).startsWith(prefix)) return false;
+    return method === undefined || (init as RequestInit | undefined)?.method === method;
+  }).length;
 }
 
-describe('SettingsView — SettingsView.sdd (G2a)', () => {
+const QWEN = { id: 1, name: 'qwen', profile: { name: 'qwen' }, created_at: '2026-12-01T00:00:00Z' };
+const LENT = { id: 2, name: 'lent', profile: { name: 'lent' }, created_at: '2026-12-01T00:00:00Z' };
+const GRAFANA = { id: 3, name: 'grafana', url: 'http://grafana:3000', auth_mode: 'none', active: true };
+
+/** Routes communes : identité (`/api/v1/me` miryad-core, `/api/me` app), profils,
+ *  réglages et serveurs MCP. */
+function commonRoutes(
+  groups: string[],
+  overrides: Record<string, () => Response> = {},
+): Record<string, () => Response> {
+  return {
+    'GET /api/v1/me': () => json({ subject: 'u', email: null, groups }),
+    'GET /api/me': () => json({ email: 'u@example.org', k8s_owner_name: 'owner' }),
+    'GET /api/v1/lymaille_profiles': () => json(paged([QWEN, LENT])),
+    'GET /api/v1/app-settings': () => json(paged([])),
+    'GET /api/v1/lymaille_mcp_servers': () => json(paged([GRAFANA])),
+    ...overrides,
+  };
+}
+
+describe('SettingsView — SettingsView.sdd (lot C)', () => {
   afterEach(() => {
     setWidth(1024);
+    // `activeNav` est un état de module : remis à sa valeur initiale (écran Compte).
+    activeNav.value = { groupLabel: 'Compte', screenLabel: 'Compte' };
     vi.restoreAllMocks();
   });
 
-  it('configuration_par_l_assistant', async () => {
+  // Scenario: `fil_d_ariane_suit_l_ecran` (SettingsView.sdd) — chaque `nav-change` de
+  // ConfigShell est écrit dans `settings/navState.ts` (`activeNav`).
+  it('fil_d_ariane_suit_l_ecran : chaque nav-change écrit activeNav', async () => {
     setWidth(1280);
-    const spy = configFetch([{ id: 1, name: 'profil' }]);
+    activeNav.value = { groupLabel: 'Compte', screenLabel: 'Compte' };
+    mockServer(commonRoutes(['admin']));
     const wrapper = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
     await flush();
-    await wrapper.find('[data-group="outils"]').trigger('click');
+
+    // Au montage : ConfigShell annonce l'écran ouvert (Compte).
+    expect(activeNav.value).toEqual({ groupLabel: 'Compte', screenLabel: 'Compte' });
+
+    // L'utilisateur ouvre l'écran « Agents » : activeNav suit.
+    await wrapper.get('[data-screen="res:lymaille_agents"]').trigger('click');
     await flush();
-    const before = countCalls(spy, '/api/v1/mcp-servers');
-    expect(wrapper.findComponent({ name: 'ContextChat' }).exists()).toBe(true);
+    expect(activeNav.value).toEqual({ groupLabel: 'Configuration', screenLabel: 'Agents' });
+    wrapper.unmount();
+  });
+
+  // Test d'intégration : la VRAIE chaîne — ConfigShell réel, formulaire réel
+  // (McpServerForm) et resourceClient réel ; seul `fetch` est mocké.
+  it('configuration_par_l_assistant : la liste est rechargée à la fin du tour', async () => {
+    setWidth(1280);
+    const spy = mockServer(commonRoutes(['admin']));
+    const wrapper = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
+    await flush();
+
+    // Écran « Serveurs MCP » (administration) : la liste réelle affiche la ligne.
+    await wrapper.get('[data-screen="res:lymaille_mcp_servers"]').trigger('click');
+    await flush();
+    expect(wrapper.text()).toContain('grafana');
+
+    // Le formulaire réel s'ouvre sur la ligne (ligne complète portée).
+    await wrapper.get('[data-testid="edit"]').trigger('click');
+    await flush();
+    const nameInput = wrapper.findAll('input').find((i) => i.element.value === 'grafana');
+    expect(nameInput).toBeDefined();
+    await wrapper.get('[data-testid="cancel"]').trigger('click');
+    await flush();
+
+    // Fin de tour de l'agent : la liste ouverte est rechargée (GET à nouveau).
+    const before = countCalls(spy, '/api/v1/lymaille_mcp_servers', 'GET');
     wrapper.findComponent({ name: 'ContextChat' }).vm.$emit('turn-finished');
     await flush();
-    expect(countCalls(spy, '/api/v1/mcp-servers')).toBeGreaterThan(before);
+    expect(countCalls(spy, '/api/v1/lymaille_mcp_servers', 'GET')).toBeGreaterThan(before);
   });
 
-  it('premier_demarrage_sans_profil', async () => {
+  it('premier_demarrage_sans_profil : assistant désactivé, explication selon le rôle', async () => {
     setWidth(1280);
-    configFetch([]);
-    const wrapper = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
-    await flush();
-    expect(wrapper.findComponent({ name: 'ContextChat' }).exists()).toBe(false);
-    expect(wrapper.text()).toContain('Aucun profil de modèle');
-    expect(activeNav.value.screenLabel).toBe('Fournisseurs LLM');
-  });
+    activeNav.value = { groupLabel: 'Compte', screenLabel: 'Compte' };
 
-  it('mise_en_page_mobile', async () => {
-    setWidth(360);
-    configFetch([{ id: 1, name: 'profil' }]);
-    const wrapper = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
+    // Utilisateur ordinaire : on lui demande de voir son administrateur ; aucun écran
+    // n'est ouvert pour lui (l'écran « Fournisseurs » est réservé aux administrateurs).
+    const spy = mockServer(commonRoutes([], { 'GET /api/v1/lymaille_profiles': () => json(paged([])) }));
+    const ordinary = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
     await flush();
-    expect(wrapper.find('[data-layout="tab"]').exists()).toBe(false);
-    const tab = wrapper.findAll('[role="tab"]').find((b) => b.text() === 'Assistant');
-    expect(tab).toBeDefined();
-    await tab!.trigger('click');
-    await flush();
-    expect(wrapper.find('[data-layout="tab"]').exists()).toBe(true);
-    expect(wrapper.findComponent({ name: 'ContextChat' }).exists()).toBe(true);
-  });
-});
+    expect(ordinary.findComponent({ name: 'ContextChat' }).exists()).toBe(false);
+    const alertOrdinary = ordinary.get('[role="alert"]');
+    expect(alertOrdinary.text().toLowerCase()).toContain('administrateur');
+    expect(activeNav.value).toEqual({ groupLabel: 'Compte', screenLabel: 'Compte' });
+    ordinary.unmount();
 
-describe('SettingsView — Global (G2a, SettingsView.sdd)', () => {
-  afterEach(() => {
-    setWidth(1024);
-    vi.restoreAllMocks();
-  });
-
-  it('reglages_globaux_pour_les_admins', async () => {
-    setWidth(1280);
-    const spy = vi.spyOn(globalThis, 'fetch');
-    spy.mockImplementation(async (url: string | URL | Request) => {
-      const u = String(url);
-      if (u === '/api/v1/me') return jsonRes({ subject: 'a', email: null, groups: ['admin'] });
-      if (u.startsWith('/api/v1/model-profiles')) return jsonRes([{ id: 1, name: 'p' }]);
-      return jsonRes([]);
+    // Administrateur : on lui indique fournisseur, profil, puis l'écran « Global » — et
+    // l'écran « Fournisseurs » est OUVERT une fois au montage (il reste libre d'en changer).
+    spy.mockImplementation(async (input: unknown, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const url = typeof input === 'string' ? input : String(input);
+      const routes = commonRoutes(['admin'], {
+        'GET /api/v1/lymaille_profiles': () => json(paged([])),
+        // « Fournisseurs » est ouvert au montage : sa liste (vide) doit se charger.
+        'GET /api/v1/lymaille_providers': () => json(paged([])),
+      });
+      const route = routes[`${method} ${url.split('?')[0]}`];
+      if (route) return route();
+      return new Response('<!doctype html><html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
     });
     const admin = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
     await flush();
-    expect(admin.findAll('.nav-item')).toHaveLength(6);
-    expect(admin.text()).toContain('Global');
+    expect(admin.findComponent({ name: 'ContextChat' }).exists()).toBe(false);
+    const alertAdmin = admin.get('[role="alert"]');
+    expect(alertAdmin.text().toLowerCase()).toContain('fournisseur');
+    expect(alertAdmin.text()).toContain('Global');
+    // « Fournisseurs » ouvert au montage : nav-change porté, écran actif dans la coque.
+    expect(activeNav.value).toEqual({ groupLabel: 'Administration', screenLabel: 'Fournisseurs' });
+    expect(admin.get('[data-screen="res:lymaille_providers"]').classes()).toContain('active');
+    // Une fois au montage : il reste libre d'en changer.
+    await admin.get('[data-screen="res:lymaille_mcp_servers"]').trigger('click');
+    await flush();
+    expect(activeNav.value).toEqual({ groupLabel: 'Administration', screenLabel: 'Serveurs MCP' });
     admin.unmount();
 
-    spy.mockImplementation(async (url: string | URL | Request) => {
-      const u = String(url);
-      if (u === '/api/v1/me') return jsonRes({ subject: 'u', email: null, groups: [] });
-      if (u.startsWith('/api/v1/model-profiles')) return jsonRes([{ id: 1, name: 'p' }]);
-      return jsonRes([]);
+    // `default_profile` désigne un profil absent : refus aussi (amorçage complet).
+    spy.mockImplementation(async (input: unknown, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const url = typeof input === 'string' ? input : String(input);
+      const routes = commonRoutes(['admin'], {
+        'GET /api/v1/app-settings': () =>
+          json(paged([{ id: 7, key: 'default_profile', value: { profile: 'gpt' } }])),
+      });
+      const route = routes[`${method} ${url.split('?')[0]}`];
+      if (route) return route();
+      return new Response('<!doctype html><html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
     });
+    const staleDefault = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
+    await flush();
+    expect(staleDefault.findComponent({ name: 'ContextChat' }).exists()).toBe(false);
+    expect(staleDefault.get('[role="alert"]').text()).toContain('gpt');
+    staleDefault.unmount();
+
+    // Vérification impossible (liste illisible) : l'ouverture est tentée quand même.
+    spy.mockImplementation(async (input: unknown, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const url = typeof input === 'string' ? input : String(input);
+      if (url.split('?')[0] === '/api/v1/lymaille_profiles') {
+        return new Response('<!doctype html><html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+      }
+      const routes = commonRoutes(['admin']);
+      const route = routes[`${method} ${url.split('?')[0]}`];
+      if (route) return route();
+      return new Response('<!doctype html><html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    });
+    const unreadable = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
+    await flush();
+    expect(unreadable.findComponent({ name: 'ContextChat' }).exists()).toBe(true);
+    unreadable.unmount();
+  });
+
+  it('reglages_globaux_pour_les_admins : le groupe « Global » n\'existe que pour l\'administrateur', async () => {
+    setWidth(1280);
+    mockServer(commonRoutes(['admin']));
+    const admin = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
+    await flush();
+    expect(admin.find('[data-group="administration"]').exists()).toBe(true);
+    // Écran « Global » réel (slot) : le réglage `default_profile` est proposé.
+    await admin.get('[data-screen="res:app-settings"]').trigger('click');
+    await flush();
+    expect(admin.find('select[aria-label="Profil par défaut"]').exists()).toBe(true);
+    admin.unmount();
+    vi.restoreAllMocks();
+
+    mockServer(commonRoutes([]));
     const ordinary = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
     await flush();
-    expect(ordinary.findAll('.nav-item')).toHaveLength(5);
+    expect(ordinary.find('[data-group="administration"]').exists()).toBe(false);
+    expect(ordinary.find('[data-screen="res:app-settings"]').exists()).toBe(false);
     expect(ordinary.text()).not.toContain('Global');
+    ordinary.unmount();
   });
-});
 
-describe('SettingsView — refonte 2026-10-21 (SettingsView.sdd)', () => {
-  afterEach(() => {
-    setWidth(1024);
-    vi.restoreAllMocks();
+  it('aucun_choix_pour_l_assistant : aucun sélecteur d\'agent ni de modèle', async () => {
+    setWidth(1280);
+    mockServer(commonRoutes(['admin']));
+    const wrapper = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
+    await flush();
+    const chat = wrapper.findComponent({ name: 'ContextChat' });
+    expect(chat.exists()).toBe(true);
+    // Le chat reçoit le contexte `settings` et rien d'autre : pas d'agent, pas de profil.
+    expect(chat.props('kind')).toBe('settings');
+    expect(chat.props('data')).toEqual({});
+    // `session` n'est déclaré ni en prop ni en attribut : aucun choix n'est imposé au chat.
+    expect(chat.props('session')).toBeUndefined();
+    expect(chat.attributes('session')).toBeUndefined();
+    expect(wrapper.findAll('select')).toHaveLength(0);
+    wrapper.unmount();
   });
 
   it('controle_segmente_sous_md', async () => {
     setWidth(390);
-    configFetch([{ id: 1, name: 'profil' }]);
+    mockServer(commonRoutes(['admin']));
     const wrapper = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
     await flush();
 
@@ -242,7 +274,7 @@ describe('SettingsView — refonte 2026-10-21 (SettingsView.sdd)', () => {
 
   it('panneau_assistant_a_partir_de_md', async () => {
     setWidth(1280);
-    configFetch([{ id: 1, name: 'profil' }]);
+    mockServer(commonRoutes(['admin']));
     const wrapper = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
     await flush();
 
@@ -250,5 +282,133 @@ describe('SettingsView — refonte 2026-10-21 (SettingsView.sdd)', () => {
     const panel = wrapper.findComponent({ name: 'AssistantPanel' });
     expect(panel.exists()).toBe(true);
     expect(panel.findComponent({ name: 'ContextChat' }).exists()).toBe(true);
+  });
+
+  it('mise_en_page_mobile : navigation repliable, assistant en onglet plein écran', async () => {
+    setWidth(360);
+    mockServer(commonRoutes(['admin']));
+    const wrapper = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
+    await flush();
+
+    // Navigation de ConfigShell repliable sous md.
+    expect(wrapper.find('[data-testid="nav-toggle"]').exists()).toBe(true);
+    const tab = wrapper.findAll('[role="tab"]').find((b) => b.text() === 'Assistant');
+    expect(tab).toBeDefined();
+    await tab!.trigger('click');
+    await flush();
+    // Assistant en section plein contenu (et non la feuille fixe d'AssistantPanel).
+    expect(wrapper.find('[data-layout="tab"]').exists()).toBe(true);
+    expect(wrapper.findComponent({ name: 'ContextChat' }).exists()).toBe(true);
+  });
+
+  // Scenarios manquants de SettingsView.sdd (ajoutés 2026-12-11).
+  it('secret_jamais_affiche : la clé d\'API n\'apparaît ni dans les écrans ni dans les messages', async () => {
+    setWidth(1280);
+    // Le fournisseur a une clé d'API définie : le VRAI serveur ne rend jamais la
+    // valeur — la référence `VNL_SECRET_…` seulement. Garde anti-vacuité du même
+    // calibre que `ContextChat.spec` (`aucun_secret_affiche`) : même si la valeur
+    // fuit dans une réponse, elle n'atteint pas le DOM.
+    const secret = 'sk-live-SECRET-42';
+    mockServer(
+      commonRoutes(['admin'], {
+        'GET /api/v1/lymaille_providers': () =>
+          json(
+            paged([
+              {
+                id: 4,
+                name: 'moteur',
+                kind: 'openai',
+                level: 'user',
+                provider: {
+                  name: 'moteur',
+                  kind: 'openai',
+                  address: 'https://api.example.test/v1',
+                  auth: 'VNL_SECRET_MOTEUR',
+                  level: 'user',
+                  api_key: secret,
+                },
+                created_at: '2026-12-01T00:00:00Z',
+              },
+            ]),
+          ),
+      }),
+    );
+    const wrapper = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
+    await flush();
+
+    // Garde anti-vacuité : l'assistant est rendu.
+    expect(wrapper.findComponent({ name: 'ContextChat' }).exists()).toBe(true);
+
+    // Écran « Fournisseurs » : la liste, puis le formulaire — `auth` est une
+    // référence en clair, jamais une valeur de secret.
+    await wrapper.get('[data-screen="res:lymaille_providers"]').trigger('click');
+    await flush();
+    await wrapper.get('[data-testid="edit"]').trigger('click');
+    await flush();
+    const auth = wrapper.get('#provider-auth');
+    expect((auth.element as HTMLInputElement).value).toBe('VNL_SECRET_MOTEUR');
+    // Aucun champ de valeur de secret (pas de `password`) dans la vue.
+    expect(wrapper.findAll('input[type="password"]')).toHaveLength(0);
+    // La clé n'atteint pas le DOM, même présente dans la réponse du serveur.
+    expect(wrapper.html()).not.toContain(secret);
+    expect(wrapper.text()).not.toContain(secret);
+    wrapper.unmount();
+  });
+
+  it('erreur_de_l_agent : un tour qui échoue affiche un message lisible dans le chat, la vue reste utilisable', async () => {
+    setWidth(1280);
+    localStorage.clear();
+    // Le VRAI ContextChat est monté : seul `fetch` est mocké, comme dans
+    // `ContextChat.spec` (scenario `erreur_d_un_tour`). Le flux du tour tombe
+    // en route : le tour échoue (fournisseur injoignable).
+    let sessionCount = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const url = typeof input === 'string' ? input : String(input);
+      const path = url.split('?')[0];
+      const routes = commonRoutes(['admin']);
+      if (method === 'GET' && /^\/api\/v1\/lymaille\/conversations\/[^/]+\/events$/.test(path)) {
+        throw new Error('fournisseur injoignable');
+      }
+      if (method === 'POST' && path === '/api/v1/lymaille/conversations') {
+        sessionCount += 1;
+        return json({ id: `sess-${sessionCount}`, kind: 'work', agent_id: '', context: 'G_settings' });
+      }
+      if (method === 'GET' && path === '/api/v1/lymaille/conversations') {
+        return json({ items: [] });
+      }
+      if (method === 'POST' && /^\/api\/v1\/lymaille\/conversations\/[^/]+\/messages$/.test(path)) {
+        return new Response(null, { status: 202 });
+      }
+      if (method === 'GET' && /^\/api\/v1\/lymaille\/conversations\/[^/]+\/history$/.test(path)) {
+        return json({ events: [] });
+      }
+      const route = routes[`${method} ${path}`];
+      if (route) return route();
+      return new Response('<!doctype html><html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    });
+
+    const wrapper = mount(SettingsView); // ContextChat réel (pas de stub).
+    await flush();
+
+    // Un tour : saisie puis envoi dans le chat.
+    const textarea = wrapper.find('textarea');
+    expect(textarea.exists(), 'le chat est prêt').toBe(true);
+    await textarea.setValue('ajoute le serveur MCP grafana');
+    await wrapper.find('form').trigger('submit');
+    await flush();
+
+    // Un message d'erreur lisible dans le chat…
+    const erreur = wrapper.find('.chat-error');
+    expect(erreur.exists()).toBe(true);
+    expect(erreur.text()).toContain('fournisseur injoignable');
+    // …et la vue reste utilisable : la navigation répond, la saisie du chat
+    // reste disponible.
+    await wrapper.get('[data-screen="res:lymaille_mcp_servers"]').trigger('click');
+    await flush();
+    expect(wrapper.text()).toContain('grafana');
+    expect(wrapper.find('textarea').exists()).toBe(true);
+    expect((wrapper.find('textarea').element as HTMLTextAreaElement).disabled).toBe(false);
+    wrapper.unmount();
   });
 });

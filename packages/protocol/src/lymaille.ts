@@ -1,8 +1,6 @@
 // Types de la configuration lymaille, générés par miryad-core 0.5
 // (`cargo test -p vanyline-app --features ts-rs`, contrat `app/src/sessions/events.sdd`) —
-// exposés par le paquet sous l'espace de nom `lymaille` (`export * as lymaille`) : le
-// domaine de configuration de l'app porte déjà les noms `Provider`, `ModelProfile` et
-// `Toolset` (`./config-domain`), une exportation à plat les masquerait silencieusement.
+// exposés par le paquet sous l'espace de nom `lymaille` (`export * as lymaille`).
 // NE PAS ÉDITER À LA MAIN : régénérer par miryad-core, puis aligner cette liste.
 
 export type { ActivationBody } from './generated/lymaille/ActivationBody';

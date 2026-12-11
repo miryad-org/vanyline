@@ -27,6 +27,15 @@ Handles:
   États : chargement (squelette), vide (message et bouton Créer), erreur (message et Réessayer).
   Responsive : sous `md`, les lignes passent en pile, la page ne défile jamais (`layout.sdd`).
 
+  Suppression : elle vise la ressource de l'ESPACE de la ligne (une ligne du catalogue → la ressource de catalogue de la
+    paire, jamais la ressource privée de même identifiant) et demande une confirmation qui nomme l'entrée et son espace.
+  Création sur une liste à deux espaces : l'administrateur a deux actions, « Créer » (privé) et « Créer dans le
+    catalogue » ; `create` porte l'espace choisi.
+  Recherche : un champ filtre les lignes affichées par leur libellé, sans requête.
+
+  « Créer dans le catalogue » est réservé à l'administrateur, et proposé aussi quand la liste est vide. Une recherche sans
+    résultat le dit, sans reprendre l'état « liste vide ».
+
 Must:
   Ne jamais afficher de secret (une référence de secret est une chaîne lisible, pas un secret).
   Passer exclusivement par `useResourceRepo()`.
@@ -61,5 +70,21 @@ Scenario: mobile
   When la liste s'affiche
   Then aucun défilement horizontal ni de la page
 
+Scenario: supprimer une entrée du catalogue
+  Given un administrateur, un agent privé et un agent du catalogue de même identifiant 1
+  When il supprime la ligne du catalogue et confirme
+  Then `remove("lymaille_catalog_agents", 1)`, et rien d'autre
+
+Scenario: suppression annulée
+  Given une ligne
+  When l'utilisateur annule la confirmation
+  Then aucun `remove`
+
+Scenario: catalogue réservé à l'administrateur
+  Given une liste à deux espaces vide
+  When un utilisateur ordinaire puis un administrateur l'affichent
+  Then seul l'administrateur voit « Créer dans le catalogue »
+
 Tasks:
-  [ ] `ResourceListScreen.vue` et ses tests (un test par Scenario).
+  [x] Seconde passe (validation du 2026-12-11, tests d'abord) : espace de la ligne à la suppression, confirmation, création au catalogue, recherche.
+  [x] `ResourceListScreen.vue` et ses tests (un test par Scenario).

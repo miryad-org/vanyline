@@ -32,10 +32,15 @@ Exposes:
     un champ vidé est transmis vidé (`null`, `[]`, `{}` ou `""` selon son type), jamais omis ; aucun champ n'est fabriqué.
   `duplicateToPrivate(catalogResource, row)` -> corps de création de la ressource privée équivalente (`lymaille_catalog_agents` →
     `lymaille_agents`, `…_toolsets` → `…_toolsets`, `…_contexts` → `lymaille_contexts`) : identifiant sans préfixe `G_`, colonnes
-    de gestion (`managed_*`, `id`, dates) retirées ; `lymaille_catalog_context_types` n'a pas d'équivalent privé (refus).
+    de gestion (`managed_*`, `id`, dates) retirées ;
+    le préfixe est retiré AUSSI des noms portés par les définitions (`definition.id`, `active.name`, `draft.name`,
+    `context.name`) et un contexte dupliqué a `context.level = "user"` (le serveur refuse le reste) ; `lymaille_catalog_context_types` n'a pas d'équivalent privé (refus).
   `me()` -> `{ isAdmin }` : `GET /api/v1/me`, vrai ssi le groupe `admin` y figure ; toute erreur ⇒ faux.
   `probeProviderModels(id)` -> `string[]` : `POST /api/v1/probes/providers/{id}/models` ; `probeMcpTools(id)` -> `{ name, description }[]` :
     `POST /api/v1/probes/mcp-servers/{id}/tools` (administrateur seulement, `app/src/api/probes.sdd`).
+  `activateToolset(name)` -> `{ name, version, previous_version }` : `POST /api/v1/lymaille/toolsets/{name}/activate` ;
+    `discardToolsetDraft(name)` : `DELETE /api/v1/lymaille/toolsets/{name}/draft` (204 ; 404 sans brouillon). Les deux valent
+    pour un toolset privé comme pour un `G_…` (administrateur).
   `ResourceError` { status, code, message } : le code `MRD-*` ou `VNL-*` du corps d'erreur, message verbatim ; `isForbidden(err)` pour le 403 ;
     `isUnique(err)` pour le 409 (doublon).
 
@@ -77,5 +82,11 @@ Scenario: refus du serveur
   When une écriture échoue
   Then `ResourceError` portant statut et code ; `isForbidden` vrai pour le premier, `isUnique` pour le deuxième
 
+Scenario: activer et abandonner un brouillon
+  Given un toolset avec un brouillon
+  When `activateToolset("ops")` puis `discardToolsetDraft("ops")`
+  Then `POST …/toolsets/ops/activate` puis `DELETE …/toolsets/ops/draft`
+
 Tasks:
-  [ ] `resourceClient.ts` et ses tests (D2 de la configuration) ; retrait de `httpConfigRepo.ts` (+ spec, sdd) après bascule.
+  [x] Duplication : renommer dans les définitions (2026-12-11, test d'abord). La création elle-même attend sebt3/miryad-core#128.
+  [x] `resourceClient.ts` et ses tests (D2 de la configuration) ; retrait de `httpConfigRepo.ts` (+ spec, sdd) après bascule.

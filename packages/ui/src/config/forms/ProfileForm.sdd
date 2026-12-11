@@ -23,6 +23,11 @@ Handles:
   sinon), `context_size`, `max_response`, `tools` (oui/non/défaut), `sampling` (`temperature`, `top_p`, `top_k`), `tokenization_hint`,
   `concurrency`, `replay` (`none` | `intra_turn` | `all_turns`). Réservé à l'administrateur. Une taille de contexte inconnue est signalée : lymaille
   refuse d'ouvrir une session sans elle.
+  Le nom n'est pas modifiable après la création (le serveur le refuse).
+
+  Les clés de `sampling` que le formulaire n'édite pas (`extra`) sont conservées telles quelles.
+  Les champs numériques acceptent la valeur que rend un `<input type="number">` (nombre ou chaîne vide).
+
 Must:
   Ne jamais saisir ni afficher de valeur de secret : seules des références de secret (noms) sont éditables.
   Présenter un refus du serveur (403, 409, 422 avec son code) sans le deviner.
@@ -46,5 +51,16 @@ Scenario: taille de contexte absente
   When le formulaire s'affiche
   Then un avertissement indique que les sessions refuseront de s'ouvrir sans elle
 
+Scenario: saisir un nombre
+  Given un profil
+  When l'administrateur tape 32000 dans la taille de contexte (champ numérique réel) et enregistre
+  Then la requête part avec le nombre 32000
+
+Scenario: les options non éditées survivent
+  Given un profil dont `sampling.extra` vaut `{ min_p: 0.1 }`
+  When il vide la température et enregistre
+  Then `extra` est inchangé
+
 Tasks:
-  [ ] `ProfileForm.vue` et ses tests (un test par Scenario).
+  [x] Seconde passe (2026-12-11, tests d'abord) : champs numériques, `sampling.extra` conservé, nom figé.
+  [x] `ProfileForm.vue` et ses tests (un test par Scenario).

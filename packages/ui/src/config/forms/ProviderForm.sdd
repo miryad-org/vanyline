@@ -23,6 +23,8 @@ Handles:
   champ de texte lisible, jamais une clé d'API), `level` (`user` | `shared`). Réservé à l'administrateur (`resources.sdd`).
   Action « Lister les modèles » : appelle `probeProviderModels(id)` (administrateur, `app/src/api/probes.sdd`) et affiche la liste ; un échec
   (502/504/422) est présenté avec son message, la liste n'est jamais persistée.
+  La référence de secret nomme une variable `VNL_SECRET_…` de l'application (`app/src/secrets.sdd`) : le champ le dit et refuse un autre nom avant l'envoi.
+
 Must:
   Ne jamais saisir ni afficher de valeur de secret : seules des références de secret (noms) sont éditables.
   Présenter un refus du serveur (403, 409, 422 avec son code) sans le deviner.
@@ -46,5 +48,11 @@ Scenario: création puis modification
   When il enregistre
   Then `create`, puis `update` avec la ligne complète fusionnée
 
+Scenario: référence sans le préfixe
+  Given une référence `COOKIE_SECRET`
+  When l'administrateur enregistre
+  Then rien n'est envoyé et un message demande un nom `VNL_SECRET_…`
+
 Tasks:
-  [ ] `ProviderForm.vue` et ses tests (un test par Scenario).
+  [x] Référence de secret au préfixe `VNL_SECRET_` (2026-12-11, test d'abord).
+  [x] `ProviderForm.vue` et ses tests (un test par Scenario).

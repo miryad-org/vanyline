@@ -48,25 +48,24 @@ describe('AppBreadcrumb', () => {
     expect(wrapper.find('.current').text()).toBe('foo');
   });
 
-  it('affiche Accueil / Paramètres / Modèles / Fournisseurs LLM sur /settings', async () => {
-    // Reset activeNav aux valeurs par défaut
-    activeNav.value = { groupLabel: 'Modèles', screenLabel: 'Fournisseurs LLM' };
+  it('affiche Accueil / Paramètres / Compte / Compte sur /settings', async () => {
+    // Reset activeNav aux valeurs par défaut (écran Compte de ConfigShell, resources.ts)
+    activeNav.value = { groupLabel: 'Compte', screenLabel: 'Compte' };
 
     const wrapper = mountBreadcrumb();
     await wrapper.vm.$router.push('/settings');
     await wrapper.vm.$router.isReady();
     expect(wrapper.text()).toContain('Accueil');
     expect(wrapper.text()).toContain('Paramètres');
-    expect(wrapper.text()).toContain('Modèles');
-    expect(wrapper.text()).toContain('Fournisseurs LLM');
+    expect(wrapper.text()).toContain('Compte');
 
-    // 3 liens (Accueil, Paramètres, Modèles) — le dernier segment "Fournisseurs LLM" n'est pas un lien
+    // 3 liens (Accueil, Paramètres, Compte) — le dernier segment "Compte" n'est pas un lien
     const links = wrapper.findAll('a');
     expect(links.length).toBe(3);
     expect(links[0].attributes('href')).toBe('/');
     expect(links[1].attributes('href')).toBe('/settings');
     expect(links[2].attributes('href')).toBe('/settings');
-    expect(wrapper.find('.current').text()).toBe('Fournisseurs LLM');
+    expect(wrapper.find('.current').text()).toBe('Compte');
   });
 
   it('affiche Accueil / projectName / sandboxName sur /p/:projectName/s/:sandboxName', async () => {
@@ -86,11 +85,12 @@ describe('AppBreadcrumb', () => {
   });
 
   it('affiche Agents quand activeNav est modifié', async () => {
-    activeNav.value = { groupLabel: 'Agents', screenLabel: 'Agents' };
+    activeNav.value = { groupLabel: 'Configuration', screenLabel: 'Agents' };
 
     const wrapper = mountBreadcrumb();
     await wrapper.vm.$router.push('/settings');
     await wrapper.vm.$router.isReady();
+    expect(wrapper.text()).toContain('Configuration');
     expect(wrapper.text()).toContain('Agents');
     expect(wrapper.find('.current').text()).toBe('Agents');
   });

@@ -134,6 +134,12 @@ Exposes:
         ou non scripté — aucune distinction)
       @AppError::WidgetContextUnsupported — `"VNL-APP-WDG-002: widget context not supported"`
         (écran projet ou sandbox, première version de `app/widgets`)
+      Essais de connexion (`./api/probes.sdd`, 2026-12-11) — messages sans URL, corps de la cible ni valeur de secret :
+      @AppError::ProbeTargetUnreachable — 502 `"VNL-APP-PRB-001: probe target unreachable or invalid answer"`
+      @AppError::ProbeTimedOut — 504 `"VNL-APP-PRB-002: probe timed out"`
+      @AppError::ProbeKindUnsupported(String) — 422 `"VNL-APP-PRB-003: {0}"` (phrase fixe du handler)
+      @AppError::ProbeSecretUnresolved(String) — 422 `"VNL-APP-PRB-004: unresolved secret reference: {0}"` (le NOM)
+      @AppError::ProbeResourceNotFound — 404 `"VNL-APP-PRB-005: probe target not found"`
     Famille `VNL-WFA-*` complétée W4b 2026-10-11 (011..017, routes runs de
     ./api/workflows.sdd) ; `VNL-WFA-009` n'a jamais existé (la conversion W4a a réutilisé
     @InternalError).
@@ -512,7 +518,7 @@ Scenario: marqueurs_propres_de_apperror_uniques_dans_le_fichier
     `VNL-SBX-003`, `VNL-SBX-017`, `VNL-WFA-002`, `VNL-WFA-003`, `VNL-WFA-004`, `VNL-WFA-005`,
     `VNL-WFA-006`, `VNL-WFA-007`, `VNL-WFA-008`, `VNL-WFA-011`, `VNL-WFA-012`,
     `VNL-WFA-013`, `VNL-WFA-014`, `VNL-WFA-015`, `VNL-WFA-016`,
-    `VNL-WFA-017`) est dénombré hors du module de tests
+    `VNL-WFA-017`, `VNL-APP-PRB-001` à `005`) est dénombré hors du module de tests
   Then chacun apparaît exactement une fois, dans son gabarit `#[error(...)]`, et deux
     variantes n'y partagent jamais le même marqueur ; le seul marqueur compté deux fois est
     `VNL-DB-006` (une fois dans le commentaire d'@doc du @From, une fois dans le `format!`)

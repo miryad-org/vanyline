@@ -24,6 +24,12 @@ Handles:
   `requirements`, `dependencies`. Source ACTIVE et BROUILLON distincts (`lymaille#DEC-18`) : le formulaire écrit le brouillon ; « Activer » appelle
   `POST /api/v1/lymaille/toolsets/{name}/activate`, « Abandonner le brouillon » `DELETE …/draft`. Un toolset du catalogue est modifiable
   par l'administrateur seulement.
+  Espace : prop `space` (`private` par défaut, `catalog`) pour une création ; `catalog` vise la ressource de catalogue et
+    impose un identifiant `G_…`, `private` le refuse avec un message avant l'envoi. En modification, l'espace est celui de
+    la ligne. Le nom n'est pas modifiable après la création (le serveur le refuse).
+
+  « Activer » est inactif tant qu'une modification n'est pas enregistrée, et sa réussite est affichée avec la version.
+
 Must:
   Ne jamais saisir ni afficher de valeur de secret : seules des références de secret (noms) sont éditables.
   Présenter un refus du serveur (403, 409, 422 avec son code) sans le deviner.
@@ -47,5 +53,16 @@ Scenario: skills sans écran propre
   When le formulaire s'affiche
   Then les deux skills sont éditables dans le formulaire du toolset
 
+Scenario: création au catalogue
+  Given un administrateur et `space = catalog`
+  When il enregistre un nom `G_ops`, puis un nom `ops`
+  Then `create` de la ressource de catalogue, puis un refus avant envoi
+
+Scenario: pas d'activation d'une saisie non enregistrée
+  Given un toolset enregistré
+  When on modifie la description sans enregistrer, puis on enregistre
+  Then « Activer » est inactif, puis redevient actif
+
 Tasks:
-  [ ] `ToolsetForm.vue` et ses tests (un test par Scenario).
+  [x] Seconde passe (2026-12-11, tests d'abord) : `space`, nom figé en modification, retour d'activation.
+  [x] `ToolsetForm.vue` et ses tests (un test par Scenario).

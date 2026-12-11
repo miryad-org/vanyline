@@ -36,8 +36,8 @@ Returns:
   200 avec la liste (vide si la cible n'en annonce aucune).
 
 Raises:
-  @AppError::Forbidden (403, `VNL-AUTH-003` hérité) : l'appelant n'est pas administrateur.
-  404 : définition absente, ou d'un niveau que l'appelant ne peut pas lire (aucune distinction, comme miryad-core).
+  @AppError::Forbidden (403, `VNL-AUTH-004`) : l'appelant n'est pas administrateur.
+  404 (`VNL-APP-PRB-005`) : définition absente, ou d'un niveau que l'appelant ne peut pas lire (aucune distinction, comme miryad-core).
   502 (`VNL-APP-PRB-001`) : cible injoignable ou réponse invalide, message borné SANS corps de la cible, SANS URL
     d'authentification, SANS valeur de secret ; 504 (`VNL-APP-PRB-002`) : délai de 10 s dépassé ;
   422 (`VNL-APP-PRB-003`) : type de fournisseur non pris en charge par l'essai ; (`VNL-APP-PRB-004`) : référence de secret non résolue
@@ -50,7 +50,9 @@ Handles:
   Serveur MCP : lecture de la définition ; connexion par le connecteur MCP de lymaille (HTTP streamable), en-têtes d'authentification
     résolus par l'hôte, `list_tools` ; rend nom et description de chaque outil. Un serveur en mode `forward` (jeton de l'utilisateur) est
     essayé avec le jeton disponible (`forward_token`, `None` aujourd'hui) : sans jeton, 422 `003` explicite.
-  Délai de 10 s par essai ; un essai est borné en taille de réponse (256 Kio).
+  Délai de 10 s par essai ; la réponse d'un fournisseur est bornée à 256 Kio. Pour un serveur
+    MCP, le connecteur de lymaille ne permet pas de borner les octets reçus : la réponse rendue est bornée à 200 outils,
+    noms coupés à 200 caractères et descriptions à 2000 (le délai de 10 s borne la lecture).
   Aucune valeur de secret n'est journalisée ni rendue ; la cible n'est interrogée qu'à la demande de l'administrateur.
 
 Must:
@@ -87,8 +89,14 @@ Scenario: secret non résolu
   When la route est appelée
   Then 422 `VNL-APP-PRB-004` nommant le secret, jamais sa valeur
 
+Scenario: serveur MCP bavard
+  Given un serveur MCP simulé annonçant 300 outils aux descriptions de 10 000 caractères
+  When l'essai répond
+  Then 200 outils au plus, chaque description d'au plus 2000 caractères
+
 Tasks:
-  [ ] `probes.rs` et ses tests (cibles simulées par axum local) ; montage des deux routes dans `./mod.rs` (amender `./mod.sdd`) ;
+  [x] Bornes de la réponse MCP et `AppSecretResolver` (2026-12-11, tests d'abord).
+  [x] `probes.rs` et ses tests (cibles simulées par axum local) ; montage des deux routes dans `./mod.rs` (amender `./mod.sdd`) ;
     marqueurs `VNL-APP-PRB-001..004` dans `../error.sdd` si l'app type ces erreurs (sinon `InternalError` à message fixe).
   [?] Type(s) de fournisseur à prendre en charge au départ (compatible OpenAI seulement ?) et forme exacte de l'authentification du
-    connecteur MCP de lymaille : à relever dans `lymaille` (`modules/mcp_client.rs`, `McpAuth`) à l'écriture.
+    connecteur MCP de lymaille : à relever dans `lymaille` (`modules/mcp_client.rs`, `McpAuth`) à l'écriture. Les bornes en octets côté MCP attendent sebt3/lymaille#41.

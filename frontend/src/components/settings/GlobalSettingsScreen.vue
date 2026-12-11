@@ -1,24 +1,24 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { ApiError, createApiClient } from '../../api/client';
-import type { ApiClient } from '../../api/client';
+import { ApiError } from '../../api/client';
 import {
-  getDefaultModel,
-  listProviderOptions,
-  saveDefaultModel,
-  type DefaultModelValue,
-  type ProviderOption,
+  getDefaultProfile,
+  listProfileOptions,
+  saveDefaultProfile,
+  type DefaultProfileSetting,
+  type ProfileOption,
 } from '../../api/appSettingsClient';
 
-const props = withDefaults(defineProps<{ client?: ApiClient }>(), {
-  client: () => createApiClient(),
-});
+/** Contrat : ./GlobalSettingsScreen.sdd — écran « Global » de `/settings`
+ *  (administrateurs) : édite le réglage `default_profile` de `app-settings`, le profil
+ *  de modèle des agents sans profil explicite. Remplace l'ancien réglage
+ *  `default_model` (fournisseur, modèle, options), retiré. */
 
-const providers = ref<ProviderOption[]>([]);
-const providerId = ref('');
-const model = ref('');
-const optionsText = ref('');
-const current = ref<{ id: number } | null>(null);
+const profiles = ref<ProfileOption[]>([]);
+/** Ligne `default_profile` existante (`null` : réglage absent). */
+const current = ref<DefaultProfileSetting | null>(null);
+const selected = ref('');
+const noProfiles = ref(false);
 const loadError = ref<string | null>(null);
 const error = ref<string | null>(null);
 const saved = ref(false);
@@ -30,61 +30,35 @@ function describe(err: unknown): string {
 
 async function load() {
   try {
-    providers.value = await listProviderOptions(props.client);
-    const existing = await getDefaultModel(props.client);
-    current.value = existing ? { id: existing.id } : null;
-    if (existing) {
-      providerId.value = String(existing.value.provider_id);
-      model.value = existing.value.model;
-      optionsText.value = existing.value.options ? JSON.stringify(existing.value.options) : '';
+    profiles.value = await listProfileOptions();
+    if (profiles.value.length === 0) {
+      noProfiles.value = true;
+      return;
     }
+    const setting = await getDefaultProfile();
+    current.value = setting;
+    selected.value = setting?.value.profile ?? '';
   } catch (err) {
     loadError.value = describe(err);
-  }
-}
-
-/** Options facultatives : un objet JSON, ou rien. */
-function parseOptions(raw: string): { ok: true; options?: Record<string, unknown> } | { ok: false } {
-  const text = raw.trim();
-  if (!text) return { ok: true };
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false };
-    return { ok: true, options: parsed as Record<string, unknown> };
-  } catch {
-    return { ok: false };
   }
 }
 
 async function save() {
   error.value = null;
   saved.value = false;
-  const name = model.value.trim();
-  if (!providerId.value) {
-    error.value = 'Choisis un fournisseur.';
+  if (!selected.value) {
+    error.value = 'Choisis un profil de modèle.';
     return;
   }
-  if (!name) {
-    error.value = 'Le nom du modèle est requis.';
-    return;
-  }
-  const opts = parseOptions(optionsText.value);
-  if (!opts.ok) {
-    error.value = 'Options : un objet JSON est attendu (JSON invalide).';
-    return;
-  }
-  const value: DefaultModelValue = {
-    provider_id: Number(providerId.value),
-    model: name,
-    ...(opts.options ? { options: opts.options } : {}),
-  };
   saving.value = true;
   try {
-    await saveDefaultModel(current.value, value, props.client);
-    const existing = await getDefaultModel(props.client);
-    current.value = existing ? { id: existing.id } : null;
+    // POST à la création de la ligne, PUT /{id} ensuite (appSettingsClient.sdd).
+    await saveDefaultProfile(current.value, selected.value);
+    current.value = await getDefaultProfile();
     saved.value = true;
   } catch (err) {
+    // Un 422 VNL-SET-001/002 du serveur (clé inconnue, valeur mal formée) est
+    // présenté tel quel.
     error.value = describe(err);
   } finally {
     saving.value = false;
@@ -96,38 +70,46 @@ onMounted(load);
 
 <template>
   <section class="global-settings">
-    <h2>Modèle par défaut</h2>
+    <h2>Profil par défaut</h2>
     <p class="global-settings__hint">
-      Modèle utilisé pour amorcer les agents système des utilisateurs qui n'ont encore aucun profil
-      de modèle.
+      Profil de modèle utilisé par les agents sans profil explicite.
     </p>
     <p v-if="loadError" class="global-settings__error" role="alert">{{ loadError }}</p>
 
-    <label class="global-settings__field">
-      <span>Fournisseur global</span>
-      <select aria-label="Fournisseur global" v-model="providerId">
-        <option value="">— choisir —</option>
-        <option v-for="p in providers" :key="p.id" :value="String(p.id)">{{ p.name }}</option>
-      </select>
-    </label>
-    <label class="global-settings__field">
-      <span>Nom du modèle</span>
-      <input aria-label="Nom du modèle" v-model="model" type="text" />
-    </label>
-    <label class="global-settings__field">
-      <span>Options (JSON, facultatif)</span>
-      <textarea aria-label="Options (JSON)" v-model="optionsText" rows="4"></textarea>
-    </label>
+    <div v-else-if="noProfiles" class="global-settings__none" data-testid="no-profiles" role="alert">
+      <p>
+        Aucun profil de modèle : créez d'abord un fournisseur, puis un profil de modèle
+        (groupe Administration), puis revenez régler le profil par défaut ici.
+      </p>
+    </div>
 
-    <p v-if="error" class="global-settings__error" role="alert">{{ error }}</p>
-    <p v-if="saved" class="global-settings__ok" role="status">Enregistré.</p>
-    <button type="button" class="global-settings__save" :disabled="saving" @click="save">
-      Enregistrer
-    </button>
+    <template v-else>
+      <label class="global-settings__field">
+        <span>Profil par défaut</span>
+        <select aria-label="Profil par défaut" v-model="selected">
+          <option value="">— choisir —</option>
+          <option v-for="p in profiles" :key="p.id" :value="p.name">{{ p.name }}</option>
+        </select>
+      </label>
+
+      <p v-if="current === null" class="global-settings__hint">
+        Réglage absent : le profil effectif est «&nbsp;default&nbsp;» (nom que l'application
+        attend).
+      </p>
+
+      <p v-if="error" class="global-settings__error" role="alert">{{ error }}</p>
+      <p v-if="saved" class="global-settings__ok" role="status">Enregistré.</p>
+
+      <button type="button" class="global-settings__save" :disabled="saving" @click="save">
+        Enregistrer
+      </button>
+    </template>
   </section>
 </template>
 
 <style scoped>
+/* Contrats : layout.sdd (contrôles à var(--ctl-h), jetons de thème) et
+   GlobalSettingsScreen.sdd. */
 .global-settings {
   display: flex;
   flex-direction: column;
@@ -150,9 +132,7 @@ onMounted(load);
   min-width: 0;
 }
 
-.global-settings__field input,
-.global-settings__field select,
-.global-settings__field textarea {
+.global-settings__field select {
   min-height: var(--ctl-h);
   max-width: 100%;
 }

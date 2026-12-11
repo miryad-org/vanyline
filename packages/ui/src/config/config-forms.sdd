@@ -42,5 +42,5 @@ Scenario: la création omet les champs vides
   Then le corps ne contient pas la clé `description`
 
 Tasks:
-  [ ] `config-forms.ts` et ses tests ; les cinq Scenarios de l'ancienne `config-screens.sdd` (agents, outils, modèles) sont repris par les
+  [x] `config-forms.ts` et ses tests ; les cinq Scenarios de l'ancienne `config-screens.sdd` (agents, outils, modèles) sont repris par les
     tests des formulaires correspondants.

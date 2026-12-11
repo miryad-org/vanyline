@@ -15,10 +15,10 @@ use miryad_core::dashboards::scripted::ScriptExecutor;
 use miryad_core::dashboards::scripted::WidgetCache;
 use miryad_core::dashboards::scripted::WidgetService;
 use miryad_core::dashboards::scripted::WidgetServiceOptions;
+use miryad_core::lymaille::SharedHost;
 use miryad_core::lymaille::host_module::HostModules;
 use miryad_core::lymaille::resource_module::ResourceRegistry;
 use miryad_core::lymaille::script_runner::{ScriptDeps, ScriptLimits, ScriptRunner};
-use miryad_core::lymaille::{EnvSecretResolver, SharedHost};
 
 /// Contexte de script d'un appel (`./runtime.sdd`) : la crate demande l'écran du tableau, la
 /// réponse est celle d'un appel — un service par requête porte le contexte calculé par
@@ -62,8 +62,9 @@ pub struct WidgetRuntime {
 
 impl WidgetRuntime {
     /// Runtime de production : exécuteur de crate sur un `ScriptRunner` (registre de
-    /// ressources vide, aucun module d'hôte, `EnvSecretResolver`, l'hôte fourni) avec les
-    /// `ScriptLimits` de la configuration, et un `MemoryWidgetCache` à l'horloge système.
+    /// ressources vide, aucun module d'hôte, `AppSecretResolver` de `../secrets.sdd`, l'hôte
+    /// fourni) avec les `ScriptLimits` de la configuration, et un `MemoryWidgetCache` à
+    /// l'horloge système.
     #[must_use]
     pub fn new(
         db: sea_orm::DatabaseConnection,
@@ -74,7 +75,7 @@ impl WidgetRuntime {
             db,
             Arc::new(ResourceRegistry::new()),
             Arc::new(HostModules::new()),
-            Arc::new(EnvSecretResolver),
+            Arc::new(crate::secrets::AppSecretResolver),
         );
         deps.host = host;
         let runner = ScriptRunner::new(deps);

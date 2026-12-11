@@ -1,198 +1,245 @@
-import { describe, expect, it } from "vitest";
-import { h, nextTick, type Component } from "vue";
-import { mount } from "@vue/test-utils";
-import ConfigShell from "./ConfigShell.vue";
-import type { ConfigNavGroup } from "./config-nav";
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RESOURCE_REPO_KEY } from './resourceRepo';
+import type { ResourceName, ResourceRepo } from './resourceRepo';
+import ConfigShell from './ConfigShell.vue';
 
-const groupA: ConfigNavGroup = {
-  id: "group-a",
-  label: "Groupe A",
-  icon: "✦",
-  accent: "#5b1ecf",
-  sub: [
-    { id: "a-1", label: "Écran A1" },
-    { id: "a-2", label: "Écran A2" },
-  ],
-};
+// Scenarios de ConfigShell.sdd. La coque monte le VRAI ResourceListScreen et les
+// formulaires du lot B (selon le champ `form` de resources.ts) ; le dépôt simulé a
+// le contrat du port `ResourceRepo`.
 
-const groupB = {
-  id: "group-b",
-  label: "Groupe B",
-  icon: "⚙",
-  accent: "#4c90f0",
-};
-
-const groups: ConfigNavGroup[] = [groupA, groupB];
-
-const stubA: Component = { render: () => h("div", { class: "stub-a" }, "A") };
-const stubB: Component = { render: () => h("div", { class: "stub-b" }, "B") };
-
-const screens: Record<string, Component> = {
-  "a-1": stubA,
-  "a-2": stubB,
-};
-
-function host(extraProps: Record<string, unknown> = {}) {
-  return mount(ConfigShell, {
-    props: { groups, screens, ...extraProps },
-  });
+function fakeRepo(overrides: Partial<ResourceRepo> = {}): ResourceRepo {
+  return {
+    // Mock générique casté vers le port : `vi.fn` perd la signature générique de `list`.
+    list: vi.fn(async (resource: ResourceName) => {
+      if (resource === 'lymaille_agents') {
+        const items = [{
+          id: 1,
+          agent_id: 'mine',
+          kind: 'work',
+          profile: 'default',
+          definition: { id: 'mine', kind: 'work', profile: 'default' },
+          created_at: '2026-12-01T00:00:00Z',
+        }];
+        return { items, total: items.length };
+      }
+      return { items: [], total: 0 };
+    }) as unknown as ResourceRepo['list'],
+    get: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    remove: vi.fn(),
+    duplicateToPrivate: vi.fn(),
+    me: vi.fn().mockResolvedValue({ isAdmin: false }),
+    probeProviderModels: vi.fn().mockResolvedValue([]),
+    probeMcpTools: vi.fn().mockResolvedValue([]),
+    activateToolset: vi.fn(),
+    discardToolsetDraft: vi.fn(),
+    ...overrides,
+  };
 }
 
-// Attendre le cycle de rendu Vue (sync dans VTU)
-async function tick() {
-  await nextTick();
+const montes: ReturnType<typeof mount>[] = [];
+
+function monter(repo: ResourceRepo, props: Record<string, unknown> = {}) {
+  const wrapper = mount(ConfigShell, {
+    props: { isAdmin: false, ...props },
+    slots: {
+      account: '<div data-testid="account-slot">Mon compte</div>',
+      global: '<div data-testid="global-slot">Réglages globaux</div>',
+    },
+    attachTo: document.body,
+    global: {
+      provide: { [RESOURCE_REPO_KEY]: repo },
+    },
+  });
+  montes.push(wrapper);
+  return wrapper;
 }
 
-describe("ConfigShell", () => {
-  describe("cas 1 — rendu nav", () => {
-    it("les labels de groupes sont rendus ; le premier écran (première feuille de groups[0]) est actif", async () => {
-      const wrapper = host();
-      await tick();
+function countListCalls(repo: ResourceRepo, resource: ResourceName): number {
+  return vi.mocked(repo.list).mock.calls.filter(([name]) => name === resource).length;
+}
 
-      // Labels groupes
-      expect(wrapper.text()).toContain("Groupe A");
-      expect(wrapper.text()).toContain("Groupe B");
+afterEach(() => {
+  montes.splice(0).forEach((wrapper) => wrapper.unmount());
+  vi.restoreAllMocks();
+});
 
-      // Sous-labels apparaissent quand l'accordéon est déplié
-      const arrows = wrapper.findAll(".nav-arrow");
-      expect(arrows.length).toBe(1); // seul groupA a un sub
+describe('ConfigShell', () => {
+  it('groupes visibles : deux groupes pour un utilisateur ordinaire, trois pour un administrateur', async () => {
+    const ordinaire = monter(fakeRepo(), { isAdmin: false });
+    await flushPromises();
+    expect(ordinaire.findAll('[data-group]')).toHaveLength(2);
+    expect(ordinaire.text()).toContain('Compte');
+    expect(ordinaire.text()).toContain('Configuration');
+    expect(ordinaire.text()).not.toContain('Administration');
 
-      // Écran actif : premier sub de groups[0]
-      expect(wrapper.find(".stub-a").exists()).toBe(true);
-
-      wrapper.unmount();
-    });
+    const admin = monter(fakeRepo(), { isAdmin: true });
+    await flushPromises();
+    expect(admin.findAll('[data-group]')).toHaveLength(3);
+    expect(admin.text()).toContain('Administration');
   });
 
-  describe("cas 2 — feuille (sans sub)", () => {
-    it("clique → update:activeScreen + nav-change cohérent", async () => {
-      const wrapper = host();
-      await tick();
+  it('ouvrir puis enregistrer : retour à la liste rechargée', async () => {
+    const repo = fakeRepo();
+    const wrapper = monter(repo, { isAdmin: false });
+    await flushPromises();
 
-      wrapper.find('[data-group="group-b"]').trigger("click");
-      await tick();
+    // Ouvrir la liste « Agents » (ressource de configuration).
+    await wrapper.get('[data-screen="res:lymaille_agents"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="resource-row"]').exists()).toBe(true);
+    const before = countListCalls(repo, 'lymaille_agents');
 
-      const update = wrapper.emitted("update:activeScreen");
-      expect(update).toHaveLength(1);
-      expect((update![0] as string[])[0]).toBe("group-b");
+    // Ouvrir une ligne : le formulaire de la ressource (AgentForm, champ `form`).
+    await wrapper.get('[data-testid="edit"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('#agent-id').exists()).toBe(true);
 
-      const nav = wrapper.emitted("nav-change");
-      const last = nav![nav!.length - 1][0] as Record<string, string>;
-      expect(last.groupId).toBe("group-b");
-      expect(last.screenId).toBe("group-b");
-      expect(last.groupLabel).toBe("Groupe B");
-      expect(last.screenLabel).toBe("Groupe B");
-
-      // group-b pas dans screens → pending slot (donc pas de stub-b)
-      // Vérifier plutôt que le nav-change était cohérent
-      wrapper.unmount();
+    // Enregistrer : la mise à jour passe par le dépôt, puis retour à la liste
+    // rechargée.
+    vi.mocked(repo.update).mockResolvedValue({
+      id: 1,
+      agent_id: 'mine',
+      kind: 'work',
+      profile: 'default',
+      definition: { id: 'mine', kind: 'work', profile: 'default', prompt: 'nouveau' },
+      created_at: '2026-12-01T00:00:00Z',
     });
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+
+    expect(repo.update).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('#agent-id').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="resource-row"]').exists()).toBe(true);
+    expect(countListCalls(repo, 'lymaille_agents')).toBeGreaterThan(before);
   });
 
-  describe("cas 3 — groupe avec sub", () => {
-    it("montage : premier sub.id actif ; clic groupe → accordéon déplié + premier sub", async () => {
-      const wrapper = host();
-      await tick();
+  // Scenario: `la navigation est annoncée` (ConfigShell.sdd) — `nav-change` porte les
+  // libellés de chaque écran affiché : au montage, au choix « Agents », puis sur
+  // `open("lymaille_providers")` de l'embarqueur.
+  it('la navigation est annoncée : nav-change au montage, au choix, et sur open()', async () => {
+    const wrapper = monter(fakeRepo(), { isAdmin: true });
+    await flushPromises();
 
-      // Au montage, l'écran actif est le premier sub
-      expect(wrapper.find(".stub-a").exists()).toBe(true);
+    // Au montage : l'écran ouvert par défaut (Compte).
+    expect(wrapper.emitted('nav-change')).toEqual([[{ groupLabel: 'Compte', screenLabel: 'Compte' }]]);
 
-      // Clic sur le groupe avec sub → dépliement + sélection premier sub
-      wrapper.find('[data-group="group-a"].nav-item').trigger("click");
-      await tick();
+    // Choix « Agents » : libellés de la ressource (resources.ts).
+    await wrapper.get('[data-screen="res:lymaille_agents"]').trigger('click');
+    expect(wrapper.emitted('nav-change')).toHaveLength(2);
+    expect(wrapper.emitted('nav-change')?.[1]).toEqual([
+      { groupLabel: 'Configuration', screenLabel: 'Agents' },
+    ]);
 
-      expect(wrapper.find(".nav-arrow.expanded").exists()).toBe(true);
-      expect(wrapper.find(".stub-a").exists()).toBe(true);
-      wrapper.unmount();
-    });
+    // L'embarqueur appelle open("lymaille_providers") : l'écran Administration s'affiche.
+    wrapper.vm.open('lymaille_providers');
+    await flushPromises();
+    expect(wrapper.emitted('nav-change')).toHaveLength(3);
+    expect(wrapper.emitted('nav-change')?.[2]).toEqual([
+      { groupLabel: 'Administration', screenLabel: 'Fournisseurs' },
+    ]);
+    // L'écran affiché est bien celui de la ressource ouverte.
+    expect(wrapper.get('[data-screen="res:lymaille_providers"]').classes()).toContain('active');
 
-    it("clic sous-groupe → sélection nav-change avec screenLabel du sous-groupe", async () => {
-      const wrapper = host();
-      await tick();
+    // `open` sans effet sinon : nom inconnu, puis ressource non visible (ordinaire).
+    wrapper.vm.open('inconnu');
+    expect(wrapper.emitted('nav-change')).toHaveLength(3);
 
-      // Clic sur le groupe avec sub → dépliement (rend les sub-items dans le DOM)
-      wrapper.find('[data-group="group-a"].nav-item').trigger("click");
-      await tick();
-
-      // Les sous-groupes sont maintenant dans le DOM — clic sur le 2ème (Écran A2)
-      const subItems = wrapper.findAll(".nav-sub-item");
-      subItems[1].trigger("click");
-      await tick();
-
-      const nav = wrapper.emitted("nav-change");
-      const last = nav![nav!.length - 1][0] as Record<string, string>;
-      expect(last.screenId).toBe("a-2");
-      expect(last.groupLabel).toBe("Groupe A");
-      expect(last.screenLabel).toBe("Écran A2");
-      expect(wrapper.find(".stub-b").exists()).toBe(true);
-      wrapper.unmount();
-    });
+    const ordinaire = monter(fakeRepo(), { isAdmin: false });
+    await flushPromises();
+    ordinaire.vm.open('lymaille_providers');
+    await flushPromises();
+    // Une seule annonce (le montage) : l'écran Administration n'existe pas pour lui.
+    expect(ordinaire.emitted('nav-change')).toHaveLength(1);
+    expect(ordinaire.find('[data-screen="res:lymaille_agents"]').exists()).toBe(true);
+    expect(ordinaire.find('[data-screen="res:lymaille_providers"]').exists()).toBe(false);
   });
 
-  describe("cas 4 — screenId absent de screens", () => {
-    it("placeholder pending par défaut quand l'écran manque ; slot personnalisé si fourni", async () => {
-      // Sans slot pending : écran absent (group-b pas dans screens) → placeholder
-      // par défaut « À venir » rendu dans le panneau
-      const wrapper = host();
-      await tick();
+  it('mobile : la navigation est un menu repliable, un écran à la fois', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 360 });
+    try {
+      const wrapper = monter(fakeRepo());
+      await flushPromises();
 
-      wrapper.find('[data-group="group-b"]').trigger("click");
-      await tick();
-      expect(wrapper.find(".stub-a").exists()).toBe(false);
-      expect(wrapper.find(".stub-b").exists()).toBe(false);
-      expect(wrapper.find(".pending").exists()).toBe(true);
-      expect(wrapper.text()).toContain("À venir");
+      // Menu repliable : replié au départ, les écrans de navigation masqués.
+      const toggle = wrapper.get('[data-testid="nav-toggle"]');
+      expect(toggle.attributes('aria-expanded')).toBe('false');
+      expect(wrapper.findAll('.nav-item')).toHaveLength(0);
 
-      // Avec slot personnalisé : le contenu du slot remplace le défaut
-      const wrapper2 = mount(ConfigShell, {
-        props: { groups, screens },
-        slots: {
-          pending: h("div", { class: "custom-pending" }, "Mon pending"),
-        },
-      });
-      await tick();
-      wrapper2.find('[data-group="group-b"]').trigger("click");
-      await tick();
-      expect(wrapper2.find(".custom-pending").exists()).toBe(true);
-      expect(wrapper2.find(".pending").exists()).toBe(false);
+      // Un écran à la fois : le premier écran (Compte) est rendu.
+      expect(wrapper.find('[data-testid="account-slot"]').exists()).toBe(true);
 
-      wrapper.unmount();
-      wrapper2.unmount();
-    });
+      await toggle.trigger('click');
+      expect(toggle.attributes('aria-expanded')).toBe('true');
+      expect(wrapper.findAll('.nav-item').length).toBeGreaterThan(0);
+
+      // Ouvrir la liste « Agents » remplace l'écran : un seul à la fois.
+      await wrapper.get('[data-screen="res:lymaille_agents"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('[data-testid="account-slot"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="resource-row"]').exists()).toBe(true);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1024 });
+    }
   });
 
-  describe("cas 5 — nav-change au montage", () => {
-    it("émis une fois avec la sélection initiale", async () => {
-      const wrapper = host();
-      await tick();
-      const nav = wrapper.emitted("nav-change");
-      expect(nav!).toHaveLength(1);
-      const first = nav![0][0] as Record<string, string>;
-      expect(first.groupId).toBe("group-a");
-      expect(first.screenId).toBe("a-1");
-      expect(first.groupLabel).toBe("Groupe A");
-      expect(first.screenLabel).toBe("Écran A1");
-      wrapper.unmount();
-    });
+  // Scenarios « Seconde passe (2026-12-11) » : `reload()` sans remonter le
+  // formulaire, prop `space`.
+  it('la saisie survit à un rechargement : le formulaire ouvert n\'est pas remonté, un avis est affiché', async () => {
+    const wrapper = monter(fakeRepo(), { isAdmin: false });
+    await flushPromises();
+
+    await wrapper.get('[data-screen="res:lymaille_agents"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="edit"]').trigger('click');
+    await flushPromises();
+
+    // Saisie non enregistrée dans le formulaire ouvert.
+    await wrapper.get('#agent-prompt').setValue('saisie non enregistrée');
+    expect((wrapper.get('#agent-prompt').element as HTMLTextAreaElement).value).toBe('saisie non enregistrée');
+
+    // `reload()` : la liste est rechargée, le formulaire n'est JAMAIS remonté
+    // ni vidé — il affiche un avis.
+    wrapper.vm.reload();
+    await flushPromises();
+
+    expect(
+      (wrapper.get('#agent-prompt').element as HTMLTextAreaElement).value,
+      'la saisie est intacte',
+    ).toBe('saisie non enregistrée');
+    expect(wrapper.text()).toContain('rouvrez avant d\'enregistrer');
   });
 
-  describe("cas 6 — v-model:activeScreen contrôlé", () => {
-    it("changement émet update:activeScreen ; parent qui repasse la prop reflète le nouvel écran", async () => {
-      const wrapper = host({ activeScreen: "a-1" });
-      await tick();
+  it('prop space : la création au catalogue choisie dans la liste est transmise au formulaire', async () => {
+    const repo = fakeRepo({ me: vi.fn().mockResolvedValue({ isAdmin: true }) });
+    // Liste à deux espaces : le privé et le catalogue.
+    vi.mocked(repo.list).mockImplementation((async (resource: ResourceName) => {
+      if (resource === 'lymaille_agents') {
+        const items = [{ id: 1, agent_id: 'mine', kind: 'work', profile: 'default', definition: { id: 'mine', kind: 'work', profile: 'default' }, created_at: 'x' }];
+        return { items, total: items.length };
+      }
+      if (resource === 'lymaille_catalog_agents') return { items: [], total: 0 };
+      return { items: [], total: 0 };
+    }) as unknown as ResourceRepo['list']);
+    vi.mocked(repo.create).mockResolvedValue({});
 
-      wrapper.find('[data-group="group-b"]').trigger("click");
-      await tick();
+    const wrapper = monter(repo, { isAdmin: true });
+    await flushPromises();
+    await wrapper.get('[data-screen="res:lymaille_agents"]').trigger('click');
+    await flushPromises();
 
-      const update = wrapper.emitted("update:activeScreen");
-      expect(update).toHaveLength(1);
-      expect((update![0] as string[])[0]).toBe("group-b");
+    // « Créer dans le catalogue » : le formulaire d'agent s'ouvre avec l'espace
+    // catalogue — la création vise la ressource de catalogue.
+    await wrapper.get('[data-testid="create-catalog"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('#agent-id').setValue('G_ops');
+    await wrapper.get('#agent-prompt').setValue('Tu opères.');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
 
-      wrapper.setProps({ activeScreen: "a-2" });
-      await tick();
-      expect(wrapper.find(".stub-b").exists()).toBe(true);
-
-      wrapper.unmount();
-    });
+    expect(repo.create).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(repo.create).mock.calls[0][0]).toBe('lymaille_catalog_agents');
   });
 });

@@ -21,8 +21,8 @@ Exposes:
   SettingsView — la coque de configuration (navigation par groupes ; en dessous de `md`, la
     navigation devient un menu repliable et un écran à la fois) et, à côté (grand écran : panneau
     latéral repliable ; petit écran : onglet « Assistant » plein écran), un `ContextChat` de
-    contexte `settings`. L'en-tête du chat expose le choix du MODÈLE de l'agent de configuration
-    (profils de l'utilisateur) et rien d'autre.
+    contexte `settings`. L'en-tête du chat n'expose aucun choix d'agent ni de modèle.
+  Fil d'Ariane : chaque `nav-change` de ConfigShell est écrit dans `settings/navState.ts` (`activeNav`).
   Amorçage : tant qu'aucun profil de modèle n'existe ou que `default_profile` désigne un profil absent, l'ouverture de la session de l'assistant est refusée
     (`NoProfileError` de `contextChatBackend`) ; l'écran explique la situation — à l'utilisateur ordinaire : demander à son administrateur ; à
     l'administrateur : créer un fournisseur puis un profil, puis régler `default_profile` (écran « Global »).
@@ -57,6 +57,11 @@ Must not:
   Proposer d'éditer le prompt, les outils ou le nom de l'agent de configuration.
   Contourner les droits de l'utilisateur : l'agent agit avec ses droits (côté serveur).
 
+Scenario: fil_d_ariane_suit_l_ecran
+  Given SettingsView affichée
+  When l'utilisateur ouvre l'écran « Agents »
+  Then `activeNav` porte « Configuration » et « Agents »
+
 Scenario: configuration_par_l_assistant
   Given un utilisateur avec un profil de modèle
   When il demande « ajoute le serveur MCP grafana » et que l'agent crée le serveur
@@ -65,7 +70,8 @@ Scenario: configuration_par_l_assistant
 Scenario: premier_demarrage_sans_profil
   Given un utilisateur sans profil de modèle
   When SettingsView s'affiche
-  Then l'assistant est désactivé avec l'explication, les formulaires fournisseur et profil sont mis en avant
+  Then l'assistant est désactivé avec l'explication ; pour un administrateur, l'écran « Fournisseurs » est ouvert (une fois,
+    au montage : il reste libre d'en changer)
 
 Scenario: reglages_globaux_pour_les_admins
   Given un administrateur, puis un utilisateur ordinaire
@@ -98,7 +104,8 @@ Scenario: erreur_de_l_agent
   Then un message d'erreur lisible dans le chat, la vue reste utilisable
 
 Tasks:
-  [ ] Adapter `SettingsView.vue` à ces contrats (coque sur `resources.ts`, `ContextChat` `settings` sans sélecteur, amorçage par `NoProfileError`) et ses tests (D2 de la configuration).
+  [x] Fil d'Ariane et ouverture de « Fournisseurs » au premier démarrage (2026-12-11, tests d'abord).
+  [x] Adapter `SettingsView.vue` à ces contrats (coque sur `resources.ts`, `ContextChat` `settings` sans sélecteur, amorçage par `NoProfileError`) et ses tests (D2 de la configuration).
   [x] DÉCIDÉ 2026-10-18 (recommandation validée : assumer — lecture réservée aux administrateurs, qui écrivent déjà ces réglages ; `options` ne doit jamais porter de secret) — `options` du modèle par défaut (revue 2026-10-18) : l'écran « Global » réaffiche le JSON `options` en champ
     texte ; un secret placé dans `options` serait visible de tout administrateur.
     Recommandation (Claude, 2026-10-18) : assumer (lecture réservée aux administrateurs, qui écrivent déjà ces réglages) et documenter que `options` ne

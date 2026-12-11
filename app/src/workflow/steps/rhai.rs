@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use miryad_core::lymaille::definitions::mcp_server;
 use miryad_core::lymaille::error::LymailleError;
 use miryad_core::lymaille::mcp_access::{build_auth, server_for};
-use miryad_core::lymaille::{CallerPrincipal, EnvSecretResolver, SecretResolver};
+use miryad_core::lymaille::{CallerPrincipal, SecretResolver};
 use miryad_core::workflow::RhaiStep;
 use serde_json::Value;
 
@@ -100,7 +100,7 @@ impl LymailleAccess {
             }
             Err(e) => return Err(e.to_string()),
         };
-        let resolver = std::sync::Arc::new(EnvSecretResolver);
+        let resolver = std::sync::Arc::new(crate::secrets::AppSecretResolver);
         let headers = match build_auth(&model, resolver.clone(), None) {
             Ok(None) => Vec::new(),
             // `Some` sans jeton interactif : le mode `forward` a été refusé par `build_auth`

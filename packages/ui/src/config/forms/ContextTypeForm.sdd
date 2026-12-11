@@ -23,6 +23,13 @@ Handles:
   plus les colonnes de ligne `allowed_agents` et `script_grants` (`toolsets`, `modules` : ce que les scripts des widgets peuvent appeler,
   `dsd/app/widgets.md#CON-3`). Réservé à l'administrateur ; les types `G_home`, `G_config`, `G_project`, `G_sandbox` du catalogue de l'app sont modifiables
   (leurs `script_grants` sont vides par défaut).
+  Versions : le formulaire édite la version active (`active`), ou le brouillon (`draft`) quand il n'y a pas encore de
+  version active, et écrit toujours `active`. Quand les deux existent, le brouillon n'est ni affiché ni modifié ni
+  publié ; une ligne signale qu'un brouillon existe.
+  Le nom n'est pas modifiable après la création (le serveur le refuse).
+
+  `allowed_agents` est toujours envoyé, `[]` compris, en création comme en modification.
+
 Must:
   Ne jamais saisir ni afficher de valeur de secret : seules des références de secret (noms) sont éditables.
   Présenter un refus du serveur (403, 409, 422 avec son code) sans le deviner.
@@ -36,10 +43,22 @@ Scenario: droits de script d'un type d'écran
   When l'administrateur enregistre
   Then `script_grants` porte `{ toolsets: [le toolset], modules: [] }`
 
+Scenario: un brouillon n'est pas publié par mégarde
+  Given un type avec une version active et un brouillon différent
+  When l'administrateur enregistre
+  Then les champs montraient la version active, `active` est écrit depuis eux, `draft` est inchangé et signalé
+
 Scenario: forme invalide
   Given un `script_grants` sans `modules`
   When il enregistre
   Then refusé avant l'envoi, message explicite
 
+Scenario: aucun agent autorisé
+  Given une création sans agent autorisé
+  When on enregistre
+  Then le corps porte `allowed_agents: []`
+
 Tasks:
-  [ ] `ContextTypeForm.vue` et ses tests (un test par Scenario).
+  [x] Seconde passe (2026-12-11, tests d'abord) : nom figé en modification.
+  [x] Éditer la version active sans publier le brouillon (2026-12-11, test d'abord).
+  [x] `ContextTypeForm.vue` et ses tests (un test par Scenario).

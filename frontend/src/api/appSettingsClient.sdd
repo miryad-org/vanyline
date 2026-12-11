@@ -5,7 +5,7 @@ Platform: TypeScript
 Purpose:
   Client typé de l'API de l'app pour le groupe « Global » des paramètres (./../components/SettingsView.sdd) :
   savoir si l'utilisateur courant est administrateur (`GET /api/v1/me` de miryad-core, groupe `admin`),
-  lister les fournisseurs LLM, lire et enregistrer le réglage `default_profile` de `app-settings`
+  lister les profils de modèle, lire et enregistrer le réglage `default_profile` de `app-settings`
   (/app/src/db/entities/app_settings.sdd). Dans le style de ./client.ts (fabriques, erreurs typées).
   Fichier existant, spec rédigée a posteriori (2026-10-18) à partir du comportement livré.
 
@@ -49,6 +49,6 @@ Scenario: premiere_sauvegarde_puis_mise_a_jour
   Then `POST /api/v1/app-settings` la première fois, `PUT /api/v1/app-settings/7` ensuite
 
 Tasks:
-  [ ] Aligner `appSettingsClient.ts` sur `default_profile` (la clé `default_model` est refusée 422 `VNL-SET-001` par l'app depuis le lot 1 du retrait des contournements de miryad-core 0.4.0).
-  [ ] Tests unitaires du client dédiés (aujourd'hui couvert indirectement par `GlobalSettingsScreen.spec.ts` et
+  [x] Aligner `appSettingsClient.ts` sur `default_profile` (la clé `default_model` est refusée 422 `VNL-SET-001` par l'app depuis le lot 1 du retrait des contournements de miryad-core 0.4.0).
+  [x] Tests unitaires du client dédiés (aujourd'hui couvert indirectement par `GlobalSettingsScreen.spec.ts` et
     `SettingsView.spec.ts`).

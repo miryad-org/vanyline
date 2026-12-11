@@ -22,7 +22,6 @@ use axum::Router;
 use sea_orm::DatabaseConnection;
 
 use lymaille::TurnGate;
-use miryad_core::lymaille::EnvSecretResolver;
 use miryad_core::lymaille::EventHub;
 use miryad_core::lymaille::SharedHost;
 use miryad_core::lymaille::conversations_router;
@@ -34,6 +33,7 @@ use vanyline_lib::k8s::VnlK8sClient;
 
 use crate::AppState;
 use crate::error::AppError;
+use crate::secrets::AppSecretResolver;
 use host::K8sHostGateway;
 use host::VnlLymailleHost;
 
@@ -71,10 +71,10 @@ pub(crate) fn lymaille_shared_host_des(
 
 /// Le `SessionManager` de l'app : deps d'assemblage de miryad-core avec l'hôte fourni au
 /// montage — `AssembleDeps::host` est le SEUL point où miryad-core 0.4.0 accepte l'hôte
-/// (`MiryadAuthState` ne porte aucun champ hôte) — secrets par variable d'environnement
-/// (`EnvSecretResolver`) et registre de ressources vide (les modules d'hôte ne sont pas
-/// montés dans cette tranche). Séam `pub(crate)` (jurisprudence `start_with`) : les Scenario
-/// d'ouverture par écran l'exercent sans servir de HTTP.
+/// (`MiryadAuthState` ne porte aucun champ hôte) — secrets par le résolveur de l'app
+/// (`AppSecretResolver`, `../secrets.sdd`) et registre de ressources vide (les modules d'hôte
+/// ne sont pas montés dans cette tranche). Séam `pub(crate)` (jurisprudence `start_with`) :
+/// les Scenario d'ouverture par écran l'exercent sans servir de HTTP.
 pub(crate) fn lymaille_session_manager(
     host: Option<SharedHost>,
     db: DatabaseConnection,
@@ -82,7 +82,7 @@ pub(crate) fn lymaille_session_manager(
     let mut assemble = AssembleDeps::new(
         db,
         Arc::new(ResourceRegistry::new()),
-        Arc::new(EnvSecretResolver),
+        Arc::new(AppSecretResolver),
         Arc::new(EventHub::new(None, CAPACITE_HUB)),
     );
     assemble.host = host;
@@ -590,11 +590,11 @@ mod tests {
 
         // Les dépendances d'assemblage, montées comme en production (`mod.rs`) : l'hôte
         // fourni, le registre de ressources vide (`toolsets.sdd` `Must not`), les secrets
-        // par variable d'environnement.
+        // par le résolveur de l'app (`AppSecretResolver`).
         let mut assemble = AssembleDeps::new(
             db.clone(),
             Arc::new(ResourceRegistry::new()),
-            Arc::new(EnvSecretResolver),
+            Arc::new(AppSecretResolver),
             Arc::new(EventHub::new(None, CAPACITE_HUB)),
         );
         assemble.host = Some(hote);

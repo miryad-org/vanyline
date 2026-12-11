@@ -271,8 +271,8 @@ async function listAll<T>(base: string): Promise<T[]> {
   return rows;
 }
 
-/** Liste héritée des profils de modèle, consommée par `SettingsView.vue`
- *  (hors périmètre de cette spec — à migrer vers sa propre spec d'écran). */
+/** Liste héritée des profils de modèle, consommée par le backend de chat
+ *  (`contextChatBackend.sdd` — vérification avant ouverture de session). */
 export async function listModelProfiles(): Promise<ModelProfileRow[]> {
   return listAll<ModelProfileRow>('/api/v1/lymaille_profiles');
 }

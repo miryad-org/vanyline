@@ -20,8 +20,17 @@ Exposes:
 
 Handles:
   Champs : `name`, `url`, `request_timeout_secs`, `connect_timeout_secs`, `auth_mode` (liste des modes de miryad-core, dont `forward`),
-  `auth_ref` (RÉFÉRENCE de secret), `allowed_groups` (liste). Réservé à l'administrateur. Action « Lister les outils » : `probeMcpTools(id)`,
+  `auth_ref` (RÉFÉRENCE de secret), `allowed_groups` (liste,
+  obligatoire : le serveur refuse une liste vide ; `all` et `admin` ne se combinent avec aucun autre groupe). Une liste vide
+  est refusée avant l'envoi avec un message ; aucune valeur n'est préremplie. Réservé à l'administrateur. Action « Lister les outils » : `probeMcpTools(id)`,
   noms et descriptions affichés, jamais persistés ; un mode `forward` sans jeton disponible est signalé (422 de l'essai).
+  Hors mode `static`, `auth_ref` est envoyé `null` quelle que soit la valeur restée à l'écran.
+  Les deux délais sont obligatoires (entiers positifs, préremplis à 60 et 10 en création) et toujours envoyés ; les champs
+    numériques acceptent la valeur que rend un `<input type="number">`.
+  Le nom n'est pas modifiable après la création.
+
+  La référence de secret nomme une variable `VNL_SECRET_…` de l'application (`app/src/secrets.sdd`) : le champ le dit et refuse un autre nom avant l'envoi.
+
 Must:
   Ne jamais saisir ni afficher de valeur de secret : seules des références de secret (noms) sont éditables.
   Présenter un refus du serveur (403, 409, 422 avec son code) sans le deviner.
@@ -42,7 +51,25 @@ Scenario: mode forward
 Scenario: groupes autorisés
   Given deux groupes saisis
   When il enregistre
-  Then `allowed_groups` porte les deux, vidé il porte `[]`
+  Then `allowed_groups` porte les deux ; vidé, rien n'est envoyé et un message demande au moins un groupe
+
+Scenario: quitter le mode static
+  Given un serveur en mode `static` avec une référence
+  When il passe en `none` et enregistre
+  Then `auth_ref` vaut `null`
+
+Scenario: saisir un délai
+  Given le formulaire
+  When l'administrateur tape 30 dans un délai puis le vide
+  Then la requête part avec 30 ; vidé, rien n'est envoyé et un message le demande
+
+Scenario: référence sans le préfixe
+  Given une référence `COOKIE_SECRET`
+  When l'administrateur enregistre
+  Then rien n'est envoyé et un message demande un nom `VNL_SECRET_…`
 
 Tasks:
-  [ ] `McpServerForm.vue` et ses tests (un test par Scenario).
+  [x] Référence de secret au préfixe `VNL_SECRET_` (2026-12-11, test d'abord).
+  [x] Seconde passe (2026-12-11, tests d'abord) : `auth_ref` hors static, délais, champs numériques.
+  [x] `allowed_groups` obligatoire (2026-12-11, test d'abord).
+  [x] `McpServerForm.vue` et ses tests (un test par Scenario).

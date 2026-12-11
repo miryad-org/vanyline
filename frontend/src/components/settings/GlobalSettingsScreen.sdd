@@ -41,4 +41,4 @@ Scenario: aucun profil
   Then message d'orientation vers Fournisseurs puis Profils
 
 Tasks:
-  [ ] Réécrire `GlobalSettingsScreen.vue` et son test sur `default_profile`.
+  [x] Réécrire `GlobalSettingsScreen.vue` et son test sur `default_profile`.

@@ -2,7 +2,7 @@ Spec: API Module Registry and Router Assembly
 
 Purpose:
   Registre des modules `api` du crate `vanyline-app` ET assembleur du router intermédiaire
-  @api_router (routes métier du frontend : me, projects, sandboxes, workflows). Un seul
+  @api_router (routes métier du frontend : me, projects, sandboxes, workflows, essais de connexion). Un seul
   contrat pour CE fichier : la table de routage (chemins, méthodes,
   handlers) telle que le frontend l'appelle ; le montage sous le préfixe `/api`, l'état,
   les routes WS, le CRUD `resource_router`, swagger et le fallback
@@ -21,13 +21,13 @@ Purpose:
   `.layer()`, pas de `.with_state()`, pas de fallback — uniquement des déclarations
   `pub mod` et des enregistrements `.route(...)`. Le comportement des handlers eux-mêmes
   est le contrat des specs enfants (`./me.sdd`, `./owners.sdd`, `./projects.sdd`,
-  `./sandboxes.sdd`, `./workflows.sdd`).
+  `./sandboxes.sdd`, `./workflows.sdd`, `./probes.sdd`).
 
 Owns:
   ./mod.rs
 
 Exposes:
-  - Déclarations `pub mod` (5) : ./me.rs, ./owners.rs, ./projects.rs, ./sandboxes.rs,
+  - Déclarations `pub mod` (6) : ./me.rs, ./owners.rs, ./probes.rs, ./projects.rs, ./sandboxes.rs,
     ./workflows.rs —
     dans cet ordre
     alphabétique. `pub` est nécessaire y compris pour les modules sans route montée ici :
@@ -37,10 +37,10 @@ Exposes:
     dont AUCUN handler n'est branché sur une route de CE fichier — c'est une boîte à
     outils interne, pas un endpoint.
   - @fn api_router() -> @Router<@AppState> — Router d'état NON fixé construit par
-    19 enregistrements `.route` (table en Structure — inchangée par C3 : les retraits C2
+    21 enregistrements `.route` (table en Structure — inchangée par C3 : les retraits C2
     et C3 ne touchent que @api_v1_router et le CRUD, hors CE fichier ; la 18ᵉ,
     `/dashboards/resolve`, est ajoutée par la vague G — `dsd/app/dashboards.md` `DEC-5` —
-    et la 19ᵉ, `/widgets/run`, par `dsd/app/widgets.md` `FR-2`).
+    et la 19ᵉ, `/widgets/run`, par `dsd/app/widgets.md` `FR-2` ; les 20ᵉ et 21ᵉ, les essais de connexion de `./probes.sdd`).
     Aucun état, aucune
     couche appliquée.
   - @fn api_v1_router : RETIRÉ en C3 du chantier lymaille (2026-11-12) — sa seule raison
@@ -56,6 +56,8 @@ Structure:
   Table de routage complète du fichier (chemins RELATIFS au router ; le second chemin de
   chaque flèche est le chemin externe supposant le montage réel de `../main.rs`) :
   @api_router() — monté par @nest("/api", …) dans `../main.rs` :
+  - `POST` `/v1/probes/providers/{id}/models` → `/api/v1/probes/providers/{id}/models` → ./probes.rs @handler_provider_models
+  - `POST` `/v1/probes/mcp-servers/{id}/tools` → `/api/v1/probes/mcp-servers/{id}/tools` → ./probes.rs @handler_mcp_tools
   - `GET` `/me` → `/api/me` → ./me.rs @handler_me
   - `GET` + `POST` `/projects` → ./projects.rs @list_projects / @create_project
   - `GET` + `DELETE` `/projects/{name}` → @get_project / @delete_project

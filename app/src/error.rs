@@ -97,6 +97,28 @@ pub enum AppError {
     /// Contexte de widget non supporté (422, première version de `app/widgets`).
     #[error("VNL-APP-WDG-002: widget context not supported")]
     WidgetContextUnsupported,
+    /// Cible d'une sonde injoignable ou réponse invalide (502, `./api/probes.sdd`) —
+    /// message fixe, SANS URL de la cible, SANS corps de la cible et SANS valeur de
+    /// secret ; la panne complète est consignée par l'appelant en phrase fixe.
+    #[error("VNL-APP-PRB-001: probe target unreachable or invalid answer")]
+    ProbeTargetUnreachable,
+    /// Délai de dix secondes d'une sonde dépassé (504, `./api/probes.sdd`).
+    #[error("VNL-APP-PRB-002: probe timed out")]
+    ProbeTimedOut,
+    /// Type de fournisseur ou authentification MCP non pris en charge par la sonde
+    /// (422, `./api/probes.sdd`) — payload = phrase fixe choisie par le handler.
+    #[error("VNL-APP-PRB-003: {0}")]
+    ProbeKindUnsupported(String),
+    /// Référence de secret non résolue par l'hôte pour une sonde (422,
+    /// `./api/probes.sdd`) — payload = le NOM du secret, jamais sa valeur.
+    #[error("VNL-APP-PRB-004: unresolved secret reference: {0}")]
+    ProbeSecretUnresolved(String),
+    /// Définition d'une sonde absente (404, `./api/probes.sdd`, aucune distinction —
+    /// comme miryad-core). Extension de la plage sanctionnée par les `Tasks` de
+    /// `./api/probes.sdd` (le 404 de la spec ne porte pas de marqueur) : amendement de
+    /// `./error.sdd` ratifié.
+    #[error("VNL-APP-PRB-005: probe target not found")]
+    ProbeResourceNotFound,
 }
 
 /// Tout `DbErr` devient une `InternalError` au marqueur `VNL-DB-006` (un seul seau, voir
@@ -124,17 +146,22 @@ impl IntoResponse for AppError {
             Self::McpError(_)
             | Self::RequestError(_)
             | Self::K8sConfigError(_)
-            | Self::SandboxRelayUnavailable => (StatusCode::BAD_GATEWAY, self.to_string()),
+            | Self::SandboxRelayUnavailable
+            | Self::ProbeTargetUnreachable => (StatusCode::BAD_GATEWAY, self.to_string()),
             Self::K8sNotFound(_)
             | Self::WorkflowSandboxNotFound
             | Self::WorkflowRunNotFound
             | Self::WidgetNotFound
+            | Self::ProbeResourceNotFound
             | Self::WorkflowNotFound => (StatusCode::NOT_FOUND, self.to_string()),
             Self::SandboxBranchEmpty
             | Self::WorkflowKindForbidden(_)
-            | Self::WidgetContextUnsupported => {
+            | Self::WidgetContextUnsupported
+            | Self::ProbeKindUnsupported(_)
+            | Self::ProbeSecretUnresolved(_) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, self.to_string())
             }
+            Self::ProbeTimedOut => (StatusCode::GATEWAY_TIMEOUT, self.to_string()),
             Self::InternalError(_) | Self::K8sApiError(_) => {
                 (StatusCode::INTERNAL_SERVER_ERROR, self.to_string())
             }
@@ -299,6 +326,31 @@ mod tests {
                 "VNL-SBX-017: sandbox unavailable".into(),
                 StatusCode::BAD_GATEWAY,
             ),
+            (
+                AppError::ProbeTargetUnreachable,
+                "VNL-APP-PRB-001: probe target unreachable or invalid answer".into(),
+                StatusCode::BAD_GATEWAY,
+            ),
+            (
+                AppError::ProbeTimedOut,
+                "VNL-APP-PRB-002: probe timed out".into(),
+                StatusCode::GATEWAY_TIMEOUT,
+            ),
+            (
+                AppError::ProbeKindUnsupported("x".into()),
+                "VNL-APP-PRB-003: x".into(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (
+                AppError::ProbeSecretUnresolved("CLE".into()),
+                "VNL-APP-PRB-004: unresolved secret reference: CLE".into(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (
+                AppError::ProbeResourceNotFound,
+                "VNL-APP-PRB-005: probe target not found".into(),
+                StatusCode::NOT_FOUND,
+            ),
         ]
     }
 
@@ -392,10 +444,10 @@ mod tests {
         ]
     }
 
-    /// Garde : une variante ajoutée à `AppError` impose sa ligne de fixture (28 variantes).
+    /// Garde : une variante ajoutée à `AppError` impose sa ligne de fixture (33 variantes).
     #[test]
     fn une_fixture_par_variante() {
-        assert_eq!(fixtures().len(), 28);
+        assert_eq!(fixtures().len(), 33);
     }
 
     #[test]
@@ -510,7 +562,7 @@ mod tests {
             .split("#[cfg(test)]")
             .next()
             .expect("production part precedes tests");
-        let expected: [(&str, usize); 26] = [
+        let expected: [(&str, usize); 31] = [
             ("VNL-AUTH-004", 1),
             ("VNL-MCP-001", 1),
             ("VNL-REQ-001", 1),
@@ -537,6 +589,11 @@ mod tests {
             ("VNL-WFA-016", 1),
             ("VNL-WFA-017", 1),
             ("VNL-DB-006", 2),
+            ("VNL-APP-PRB-001", 1),
+            ("VNL-APP-PRB-002", 1),
+            ("VNL-APP-PRB-003", 1),
+            ("VNL-APP-PRB-004", 1),
+            ("VNL-APP-PRB-005", 1),
         ];
         for (marker, count) in expected {
             assert_eq!(

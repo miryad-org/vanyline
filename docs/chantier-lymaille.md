@@ -116,9 +116,8 @@ Specs (parallélisables après B9), puis code séquentiel :
   `chatEventsToUIStream.ts` sur `ChatEvent`).
 - [x] **D2 — Code** : l'adaptateur, le chat, et l'ouverture d'une session depuis chaque écran de contexte par `(contexte, agent
   optionnel)` sans sélecteur d'agent (`FR-5`).
-- [ ] **D3 — Retrait** (après C2 et C3) : `frontend/src/api/chatTransport.ts`, `chatWs.ts`, `generated/chat-event.ts`, écrans de
-  configuration `packages/ui/config/` et leurs appels, devenus sans backend. Le chat est retiré (2026-12-11) ; restent les écrans de configuration, dont celui des
-  profils qui appelle encore l'ancienne route `/api/v1/model-profiles`.
+- [x] **D3 — Retrait** (après C2 et C3) : `frontend/src/api/chatTransport.ts`, `chatWs.ts`, `generated/chat-event.ts`, écrans de
+  configuration `packages/ui/config/` et leurs appels, devenus sans backend. Le chat est retiré (2026-12-11) ; les écrans de configuration sont reconstruits sur les ressources de miryad-core et les anciens retirés (2026-12-11).
 
 ## E — CLI : hôte lymaille autonome (`dsd/cli*.md`) — indépendant de miryad-core, parallèle à B, C et D
 
@@ -161,7 +160,7 @@ Specs, **parallélisables entre elles et avec tout le reste** :
   `MiryadResource` en `OwnerOnly` (`DEC-3`). Le montage de la route `resolve` va dans `main.sdd`.
 - [ ] **D1b — Specs web du chat** *(rédigées le 2026-11-17, en attente de relecture)* : `frontend/src/api/{lymailleClient,contextChatBackend}.sdd`,
   `packages/ui/src/chat/lymailleTransport.sdd`, `frontend/src/components/ContextChat.sdd`. Code (D2) puis retrait (D3) après relecture.
-- [ ] **K1 — Specs web de la configuration** *(rédigées le 2026-11-17, en attente de relecture)* : `frontend/src/api/{resourceClient,appSettingsClient}.sdd`,
+- [x] **K1 — Specs web de la configuration** *(rédigées le 2026-11-17, en attente de relecture)* : `frontend/src/api/{resourceClient,appSettingsClient}.sdd`,
   `packages/ui/src/config/{resourceRepo,resources,ResourceListScreen,config-forms,ConfigShell}.sdd` et `forms/*.sdd`, `frontend/src/components/SettingsView.sdd`,
   `settings/GlobalSettingsScreen.sdd`, `app/src/api/probes.sdd` (backend, essais de connexion). Dépend de l'export TypeScript de miryad-core (ticket #93).
 - [ ] **G3b — Specs web des tableaux de bord** *(rédigées le 2026-11-17, en attente de relecture)* : `frontend/src/api/dashboardClient.sdd`, `frontend/src/router.sdd`,

@@ -1,5 +1,6 @@
 pub mod me;
 pub mod owners;
+pub mod probes;
 pub mod projects;
 pub mod sandboxes;
 pub mod workflows;
@@ -80,6 +81,16 @@ pub fn api_router() -> Router<AppState> {
         // Exécution d'un widget scripté (`dsd/app/widgets.md` FR-2) — le handler vit hors du
         // module `api` (`../widgets/run.sdd`), même exception que la résolution.
         .route("/widgets/run", post(crate::widgets::run::handler_run))
+        // Sondes de vérification de configuration (./probes.sdd) — chemins complets
+        // sous `/api/v1` comme les ressources lymaille mergées dans ../main.rs.
+        .route(
+            "/v1/probes/providers/{id}/models",
+            post(probes::handler_provider_models),
+        )
+        .route(
+            "/v1/probes/mcp-servers/{id}/tools",
+            post(probes::handler_mcp_tools),
+        )
 }
 
 #[cfg(test)]
@@ -218,6 +229,22 @@ mod tests {
                 ask(method, uri).await,
                 StatusCode::NOT_FOUND,
                 "{method} {uri} : aucune route de la config LLM maison retirée en C3 ne doit être montée"
+            );
+        }
+    }
+
+    /// Chemins de sondes (./probes.sdd) montés sous `/api/v1` : route branchée ; le refus
+    /// d'authentification en aval est le contrat de `./probes.rs`, pas de CE fichier.
+    #[tokio::test]
+    async fn api_router_expose_les_chemins_probes() {
+        for uri in [
+            "/api/v1/probes/providers/1/models",
+            "/api/v1/probes/mcp-servers/1/tools",
+        ] {
+            assert_ne!(
+                ask("POST", uri).await,
+                StatusCode::NOT_FOUND,
+                "POST {uri} doit être monté"
             );
         }
     }

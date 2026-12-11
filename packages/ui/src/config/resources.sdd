@@ -43,4 +43,4 @@ Scenario: une liste, deux espaces
   Then `lymaille_catalog_agents`, et la table n'a qu'une entrée « Agents »
 
 Tasks:
-  [ ] `resources.ts` et ses tests ; retrait de `config-nav.ts`.
+  [x] `resources.ts` et ses tests ; retrait de `config-nav.ts`.

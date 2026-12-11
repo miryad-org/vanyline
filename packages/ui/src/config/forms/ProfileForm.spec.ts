@@ -1,0 +1,182 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RESOURCE_REPO_KEY } from '../resourceRepo';
+import type { ResourceRepo } from '../resourceRepo';
+import ProfileForm from './ProfileForm.vue';
+
+// Scenarios de ProfileForm.sdd. Les mocks ont la forme EXACTE des lignes de miryad-core 0.5.0
+// (ProfileModel, `profile` = lymaille::ModelProfile).
+
+function fakeRepo(overrides: Partial<ResourceRepo> = {}): ResourceRepo {
+  return {
+    list: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+    get: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    remove: vi.fn(),
+    duplicateToPrivate: vi.fn(),
+    me: vi.fn().mockResolvedValue({ isAdmin: true }),
+    probeProviderModels: vi.fn().mockResolvedValue([]),
+    probeMcpTools: vi.fn().mockResolvedValue([]),
+    activateToolset: vi.fn(),
+    discardToolsetDraft: vi.fn(),
+    ...overrides,
+  };
+}
+
+/** Ligne `lymaille_profiles` (`ProfileModel` de miryad-core 0.5.0). */
+function profileRow(profileOverrides: Record<string, unknown> = {}) {
+  return {
+    id: 6,
+    name: String(profileOverrides.name ?? 'p'),
+    profile: {
+      name: 'p',
+      provider: 'p1',
+      model: 'm1',
+      ...profileOverrides,
+    },
+    created_at: '2026-12-01T00:00:00Z',
+  };
+}
+
+/** Provider de miryad-core 0.5.0 (`ProviderModel`). */
+function providerRow(name: string, id: number) {
+  return {
+    id,
+    name,
+    kind: 'openai',
+    level: 'user',
+    provider: { name, kind: 'openai', address: 'https://api.example.test', auth: null, level: 'user' },
+    created_at: '2026-12-01T00:00:00Z',
+  };
+}
+
+const montes: ReturnType<typeof mount>[] = [];
+
+function monter(repo: ResourceRepo, props: Record<string, unknown> = {}) {
+  const wrapper = mount(ProfileForm, {
+    props,
+    attachTo: document.body,
+    global: { provide: { [RESOURCE_REPO_KEY]: repo } },
+  });
+  montes.push(wrapper);
+  return wrapper;
+}
+
+afterEach(() => {
+  montes.splice(0).forEach((w) => w.unmount());
+});
+
+let updateMock: ReturnType<typeof vi.fn> | null = null;
+
+describe('ProfileForm', () => {
+  it('modèle choisi parmi ceux du fournisseur : model reçoit le nom', async () => {
+    const repo = fakeRepo({
+      list: vi.fn().mockResolvedValue({ items: [providerRow('p1', 5)], total: 1 }),
+      probeProviderModels: vi.fn().mockResolvedValue(['m1', 'm2']),
+    });
+    vi.mocked(repo.update).mockResolvedValue({});
+    updateMock = vi.mocked(repo.update);
+
+    const wrapper = monter(repo, { row: profileRow() });
+    await flushPromises();
+    await wrapper.get('[data-testid="list-models"]').trigger('click');
+    await flushPromises();
+
+    const selecteur = wrapper.get('#profile-model');
+    expect(selecteur.element.tagName).toBe('SELECT');
+    await selecteur.setValue('m2');
+    await wrapper.get('form').trigger('submit');
+
+    const patch = updateMock.mock.calls[0][2] as { profile?: Record<string, unknown> };
+    expect(patch.profile).toMatchObject({ model: 'm2' });
+  });
+
+  it('vider la température : le patch porte temperature: null (clé présente)', async () => {
+    const repo = fakeRepo();
+    vi.mocked(repo.update).mockResolvedValue({});
+    updateMock = vi.mocked(repo.update);
+    const row = profileRow({ sampling: { temperature: 0.7 } });
+
+    const wrapper = monter(repo, { row });
+    await flushPromises();
+    await wrapper.get('#profile-temperature').setValue('');
+    await wrapper.get('form').trigger('submit');
+
+    const patch = updateMock.mock.calls[0][2] as { profile?: { sampling?: Record<string, unknown> } };
+    const sampling = patch.profile?.sampling;
+    expect(sampling, 'le patch porte le sampling').toBeDefined();
+    expect(sampling as Record<string, unknown>).toHaveProperty('temperature', null);
+    expect('temperature' in (sampling as object)).toBe(true);
+  });
+
+  it('taille de contexte absente : un avertissement indique que les sessions refuseront de s\'ouvrir', async () => {
+    const repo = fakeRepo();
+    const row = profileRow(); // sans context_size
+
+    const wrapper = monter(repo, { row });
+    await flushPromises();
+
+    const avertissement = wrapper.get('[data-testid="context-size-warning"]').text();
+    expect(avertissement.toLowerCase()).toContain('session');
+    expect(avertissement.toLowerCase()).toContain('refus');
+  });
+
+  // Scenarios « Seconde passe (2026-12-11) » : champs numériques (la valeur que
+  // rend un <input type="number"> — nombre ou chaîne — est acceptée),
+  // `sampling.extra` conservé, nom figé en modification.
+  it('saisir un nombre : la requête part avec le nombre 32000 (champ numérique réel)', async () => {
+    const repo = fakeRepo();
+    vi.mocked(repo.update).mockResolvedValue({});
+    updateMock = vi.mocked(repo.update);
+    const row = profileRow();
+
+    const wrapper = monter(repo, { row });
+    await flushPromises();
+
+    // VRAIE valeur saisie dans l'input numérique réel (pas une affectation de modèle).
+    await wrapper.get('#profile-context-size').setValue('32000');
+    await wrapper.get('form').trigger('submit');
+
+    const patch = updateMock.mock.calls[0][2] as { profile?: Record<string, unknown> };
+    expect(patch.profile?.context_size).toBe(32000);
+  });
+
+  it('les options non éditées survivent : sampling.extra est inchangé quand la température est vidée', async () => {
+    const repo = fakeRepo();
+    vi.mocked(repo.update).mockResolvedValue({});
+    updateMock = vi.mocked(repo.update);
+    const row = profileRow({ sampling: { temperature: 0.7, extra: { min_p: 0.1 } } });
+
+    const wrapper = monter(repo, { row });
+    await flushPromises();
+    await wrapper.get('#profile-temperature').setValue('');
+    await wrapper.get('form').trigger('submit');
+
+    const patch = updateMock.mock.calls[0][2] as { profile?: { sampling?: Record<string, unknown> } };
+    const sampling = patch.profile?.sampling;
+    expect(sampling).toHaveProperty('temperature', null);
+    // La clé que le formulaire n'édite pas est conservée telle quelle.
+    expect(sampling).toHaveProperty('extra', { min_p: 0.1 });
+  });
+
+  it('nom figé en modification : le champ nom est verrouillé (le serveur le refuse)', async () => {
+    const repo = fakeRepo();
+    const wrapper = monter(repo, { row: profileRow() });
+    await flushPromises();
+
+    const nom = wrapper.get('#profile-name');
+    const verrouille = nom.attributes('readonly') !== undefined || nom.attributes('disabled') !== undefined;
+    expect(verrouille, 'le nom est verrouillé en modification').toBe(true);
+  });
+
+  it('nom libre en création : le champ nom est éditable', async () => {
+    const repo = fakeRepo();
+    const wrapper = monter(repo);
+    await flushPromises();
+
+    const nom = wrapper.get('#profile-name');
+    expect(nom.attributes('readonly')).toBeUndefined();
+    expect(nom.attributes('disabled')).toBeUndefined();
+  });
+});

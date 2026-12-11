@@ -19,11 +19,17 @@ Can read:
 Exposes:
   ConfigShell — props `isAdmin`, slots `account` et `global` (fournis par le frontend : `AccountScreen`, `GlobalSettingsScreen`) ; navigation
     par groupes visibles (`visibleGroups`), un écran à la fois ; sous `md`, la navigation est un menu repliable. `reload()` recharge l'écran
-    ouvert (fin de tour de l'agent de configuration, `FR-7`).
+    ouvert (fin de tour de l'agent de configuration, `FR-7`). `open(name)` affiche l'écran d'une ressource visible (sans
+    effet sinon). Émet `nav-change { groupLabel, screenLabel }` au montage et à chaque changement d'écran (libellés de
+    `resources.ts`) : l'embarqueur en fait son fil d'Ariane.
 
 Handles:
   Sélection : liste d'une ressource ; ouvrir une ligne ou créer affiche le formulaire de la ressource (`resources.ts#form`) ; `saved` et `cancel`
     reviennent à la liste rechargée. L'état de navigation (écran ouvert) est conservé au rechargement.
+
+  `reload()` recharge les LISTES. Un formulaire ouvert n'est jamais remonté ni vidé : il affiche un avis « la
+    configuration a changé, rouvrez avant d'enregistrer ».
+  La création reçoit l'espace choisi dans la liste et le transmet au formulaire (prop `space`).
 
 Must:
   N'afficher le groupe Administration qu'à un administrateur.
@@ -39,10 +45,22 @@ Scenario: ouvrir puis enregistrer
   When l'utilisateur ouvre une ligne puis enregistre
   Then retour à la liste rechargée
 
+Scenario: la navigation est annoncée
+  Given ConfigShell monté pour un administrateur
+  When il choisit « Agents », puis l'embarqueur appelle `open("lymaille_providers")`
+  Then `nav-change` porte les libellés de chaque écran affiché
+
 Scenario: mobile
   Given une fenêtre de 360 px
   When ConfigShell s'affiche
   Then la navigation est un menu repliable, un écran à la fois
 
+Scenario: la saisie survit à un rechargement
+  Given un formulaire ouvert avec une saisie non enregistrée
+  When `reload()`
+  Then la saisie est intacte et l'avis est affiché
+
 Tasks:
-  [ ] `ConfigShell.vue` réécrit sur `resources.ts` (les six anciens écrans sont retirés, D3 de la configuration) et ses tests.
+  [x] Seconde passe (2026-12-11, tests d'abord) : `reload()` sans remonter le formulaire, prop `space`.
+  [x] `open(name)` et `nav-change` (2026-12-11, test d'abord).
+  [x] `ConfigShell.vue` réécrit sur `resources.ts` (les six anciens écrans sont retirés, D3 de la configuration) et ses tests.

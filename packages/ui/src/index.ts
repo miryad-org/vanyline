@@ -1,14 +1,4 @@
 export { default as ConfigShell } from './config/ConfigShell.vue';
-export type { ConfigNavGroup, ConfigNavSub } from './config/config-nav';
-export { CONFIG_REPO_KEY, useConfigRepo } from './config/useConfigRepo';
-export { useCrudResource } from './composables/useCrudResource';
-export type { CrudResource } from './composables/useCrudResource';
-export { default as LlmProvidersScreen } from './config/LlmProvidersScreen.vue';
-export { default as ModelProfilesScreen } from './config/ModelProfilesScreen.vue';
-export { default as McpServersScreen } from './config/McpServersScreen.vue';
-export { default as ToolsetsScreen } from './config/ToolsetsScreen.vue';
-export { default as AgentsScreen } from './config/AgentsScreen.vue';
-export { default as SkillsScreen } from './config/SkillsScreen.vue';
 export { default as ChatWindow } from './chat/ChatWindow.vue';
 export { default as ChatSession } from './chat/ChatSession.vue';
 export { sessionEventsToUIStream } from './chat/sessionEventsToUIStream';
@@ -20,3 +10,32 @@ export type {
 export { lymailleTransport } from './chat/lymailleTransport';
 export type { LymailleChatPort, LymailleTransportOptions } from './chat/lymailleTransport';
 export * from './ports';
+// Couche données de la configuration (lot A) : les anciens ports/écrans sont retirés (lot C).
+export { RESOURCE_REPO_KEY, provideResourceRepo, useResourceRepo } from './config/resourceRepo';
+export type {
+  ResourceName,
+  ListQuery,
+  ConfigPatch,
+  ResourceRepo,
+  AgentModel,
+  ProfileModel,
+  ProviderModel,
+  McpServerModel,
+  ToolsetModel,
+  ContextTypeModel,
+  CatalogContextModel,
+  ContextModel,
+  AppSetting,
+} from './config/resourceRepo';
+export { buildPatch, buildCreateBody, emptyValueOf } from './config/config-forms';
+export type { EmptyKind, FieldSchema, FieldSchemaMap } from './config/config-forms';
+export { RESOURCES, GROUPS, visibleGroups, pairOf } from './config/resources';
+export type { ResourceEntry, ConfigGroup, ConfigGroupId } from './config/resources';
+// Formulaires de configuration (lot B) : les anciens écrans sont retirés (lot C).
+export { default as AgentForm } from './config/forms/AgentForm.vue';
+export { default as ContextForm } from './config/forms/ContextForm.vue';
+export { default as ContextTypeForm } from './config/forms/ContextTypeForm.vue';
+export { default as McpServerForm } from './config/forms/McpServerForm.vue';
+export { default as ProfileForm } from './config/forms/ProfileForm.vue';
+export { default as ProviderForm } from './config/forms/ProviderForm.vue';
+export { default as ToolsetForm } from './config/forms/ToolsetForm.vue';

@@ -12,7 +12,6 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use miryad_core::lymaille::EnvSecretResolver;
 use miryad_core::lymaille::SharedHost;
 use miryad_core::lymaille::resource_module::ResourceRegistry;
 use miryad_core::resource::AccessPolicy;
@@ -283,7 +282,8 @@ pub async fn start_runtime(
 /// Assemble le step `subagent` de miryad-core (kind `"subagent"`) avec un plafond d'application
 /// EXPLICITE (`runtime.sdd` amendé 2026-11-12 — DEC-29 ; `dsd/app/sessions.md#FR-11`, `AC-8`) :
 /// `with_max_secs_ceiling(ceiling)`, jamais le défaut implicite de la crate. Deps de production
-/// : secrets par variable d'environnement (`EnvSecretResolver`), registre de ressources vide
+/// : secrets par le résolveur de l'app (`AppSecretResolver`, `../secrets.sdd`), registre de
+/// ressources vide
 /// (les modules d'hôte ne sont pas montés dans cette tranche) et hôte lymaille fourni
 /// (`sessions/mod.sdd` `FR-1` — les rôles MCP des contextes `H_` d'un run sous-agent sont
 /// tranchés par sa décision, sous le principal du déclencheur). Séam `pub(crate)`
@@ -302,7 +302,7 @@ pub(crate) fn sous_agent_step(
 ) -> Result<SubagentStep, AppError> {
     SubagentStep::new(SubagentDeps {
         db,
-        secrets: Arc::new(EnvSecretResolver),
+        secrets: Arc::new(crate::secrets::AppSecretResolver),
         registry: Arc::new(ResourceRegistry::new()),
         host,
         // Aucun client amont (`prometheus`, `loki`, `feeds`) : `Default` ne charge rien

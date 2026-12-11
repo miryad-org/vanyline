@@ -2,96 +2,113 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import GlobalSettingsScreen from './GlobalSettingsScreen.vue';
 
-function jsonRes(body: unknown) {
-  return {
-    ok: true,
-    status: 200,
-    headers: new Map([['content-type', 'application/json']]),
-    json: () => Promise.resolve(body),
-  } as unknown as Response;
+// Scenarios de GlobalSettingsScreen.sdd (réglage `default_profile`). Le mock imite
+// le VRAI serveur (miryad-core 0.5.0) : listes paginées
+// {items, page, per_page, total_items, total_pages}, et toute route inconnue rend
+// une page HTML en 200 (fallback SPA de l'app).
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+/** Page miryad-core (`query::PagedResult`). */
+function paged(items: unknown[]): unknown {
+  return { items, page: 1, per_page: 100, total_items: items.length, total_pages: 1 };
 }
 
-async function flush() {
-  for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
-}
-
-/** Routes par clé `MÉTHODE url`, 500 sinon. */
-function routes(spy: ReturnType<typeof vi.spyOn>, table: Record<string, unknown>) {
-  (spy as any).mockImplementation(async (url: string, init?: RequestInit) => {
-    const key = `${init?.method ?? 'GET'} ${String(url)}`;
-    if (key in table) return jsonRes(table[key]);
-    return new Response(null, { status: 500 });
+function mockServer(routes: Record<string, () => Response>) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown, init?: RequestInit) => {
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const url = typeof input === 'string' ? input : String(input);
+    const route = routes[`${method} ${url.split('?')[0]}`];
+    if (route) return route();
+    // Route inconnue : page HTML en 200 (fallback SPA de l'app).
+    return new Response('<!doctype html><html></html>', {
+      status: 200,
+      headers: { 'Content-Type': 'text/html' },
+    });
   });
 }
 
-function bodyOf(spy: { mock: { calls: unknown[][] } }, method: string, url: string) {
-  const call = spy.mock.calls.find(
-    (c) => c[0] === url && ((c[1] as RequestInit | undefined)?.method ?? 'GET') === method,
-  );
-  return call ? JSON.parse((call[1] as RequestInit).body as string) : undefined;
+async function flush() {
+  for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
 }
 
-async function fill(wrapper: ReturnType<typeof mount>, provider: string, model: string, options: string) {
-  await wrapper.find('select[aria-label="Fournisseur global"]').setValue(provider);
-  await wrapper.find('input[aria-label="Nom du modèle"]').setValue(model);
-  await wrapper.find('textarea[aria-label="Options (JSON)"]').setValue(options);
-}
+const QWEN = { id: 1, name: 'qwen', profile: { name: 'qwen' }, created_at: '2026-12-01T00:00:00Z' };
+const LENT = { id: 2, name: 'lent', profile: { name: 'lent' }, created_at: '2026-12-01T00:00:00Z' };
 
-const PROVIDERS = [{ id: 1, name: 'ollama-local' }];
-
-describe('GlobalSettingsScreen — SettingsView.sdd (G2a)', () => {
+describe('GlobalSettingsScreen — default_profile', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it('modele_par_defaut', async () => {
-    const spy = vi.spyOn(globalThis, 'fetch');
-    routes(spy, {
-      'GET /api/v1/llm-providers': PROVIDERS,
-      'GET /api/v1/app-settings': [],
-      'POST /api/v1/app-settings': { id: 7, key: 'default_model', value: {} },
+  it('enregistrer le profil par défaut : POST /api/v1/app-settings avec la clé default_profile et la valeur { profile }', async () => {
+    const spy = mockServer({
+      'GET /api/v1/lymaille_profiles': () => json(paged([QWEN, LENT])),
+      'GET /api/v1/app-settings': () => json(paged([])),
+      'POST /api/v1/app-settings': () =>
+        json({ id: 8, key: 'default_profile', value: { profile: 'qwen' } }, 201),
     });
     const wrapper = mount(GlobalSettingsScreen);
     await flush();
-    await fill(wrapper, '1', 'qwen3.6:35b-a3b', '{"temperature":0.2}');
-    await wrapper.find('button').trigger('click');
+
+    // Réglage absent : le profil effectif est `default` (nom attendu par l'app),
+    // l'écran l'indique.
+    expect(wrapper.text()).toContain('default');
+
+    await wrapper.get('select[aria-label="Profil par défaut"]').setValue('qwen');
+    await wrapper.get('button').trigger('click');
     await flush();
-    expect(bodyOf(spy, 'POST', '/api/v1/app-settings')).toEqual({
-      key: 'default_model',
-      value: { provider_id: 1, model: 'qwen3.6:35b-a3b', options: { temperature: 0.2 } },
+
+    const post = spy.mock.calls.find(
+      ([u, i]) => u === '/api/v1/app-settings' && i?.method === 'POST',
+    );
+    expect(post).toBeDefined();
+    expect(JSON.parse(String(post![1]?.body))).toEqual({
+      key: 'default_profile',
+      value: { profile: 'qwen' },
     });
   });
 
-  it('modele_par_defaut_mise_a_jour', async () => {
-    const spy = vi.spyOn(globalThis, 'fetch');
-    routes(spy, {
-      'GET /api/v1/llm-providers': PROVIDERS,
-      'GET /api/v1/app-settings': [
-        { id: 7, key: 'default_model', value: { provider_id: 1, model: 'ancien' } },
-      ],
-      'PUT /api/v1/app-settings/7': { id: 7, key: 'default_model', value: {} },
+  it('mise à jour : PUT /api/v1/app-settings/{id} quand le réglage existe', async () => {
+    const spy = mockServer({
+      'GET /api/v1/lymaille_profiles': () => json(paged([QWEN, LENT])),
+      'GET /api/v1/app-settings': () =>
+        json(paged([{ id: 7, key: 'default_profile', value: { profile: 'qwen' } }])),
+      'PUT /api/v1/app-settings/7': () =>
+        json({ id: 7, key: 'default_profile', value: { profile: 'lent' } }),
     });
     const wrapper = mount(GlobalSettingsScreen);
     await flush();
-    expect((wrapper.find('input[aria-label="Nom du modèle"]').element as HTMLInputElement).value).toBe('ancien');
-    await fill(wrapper, '1', 'nouveau', '');
-    await wrapper.find('button').trigger('click');
+
+    // Le réglage existant est préchargé.
+    const select = wrapper.get('select[aria-label="Profil par défaut"]');
+    expect((select.element as HTMLSelectElement).value).toBe('qwen');
+
+    await select.setValue('lent');
+    await wrapper.get('button').trigger('click');
     await flush();
-    expect(bodyOf(spy, 'PUT', '/api/v1/app-settings/7')).toEqual({
-      key: 'default_model',
-      value: { provider_id: 1, model: 'nouveau' },
+
+    const put = spy.mock.calls.find(
+      ([u, i]) => u === '/api/v1/app-settings/7' && i?.method === 'PUT',
+    );
+    expect(put).toBeDefined();
+    expect(JSON.parse(String(put![1]?.body))).toEqual({
+      key: 'default_profile',
+      value: { profile: 'lent' },
     });
   });
 
-  it('options_json_invalide_non_envoyees', async () => {
-    const spy = vi.spyOn(globalThis, 'fetch');
-    routes(spy, { 'GET /api/v1/llm-providers': PROVIDERS, 'GET /api/v1/app-settings': [] });
+  it('aucun profil : message d\'orientation vers Fournisseurs puis Profils', async () => {
+    mockServer({
+      'GET /api/v1/lymaille_profiles': () => json(paged([])),
+    });
     const wrapper = mount(GlobalSettingsScreen);
     await flush();
-    await fill(wrapper, '1', 'm', '{pas du json');
-    await wrapper.find('button').trigger('click');
-    await flush();
-    expect(bodyOf(spy, 'POST', '/api/v1/app-settings')).toBeUndefined();
-    expect(wrapper.text()).toContain('JSON');
+
+    const message = wrapper.get('[data-testid="no-profiles"]').text();
+    expect(message.toLowerCase()).toContain('fournisseur');
+    expect(message.toLowerCase()).toContain('profil');
+    // Aucun sélecteur proposé sans profil.
+    expect(wrapper.find('select').exists()).toBe(false);
   });
 });

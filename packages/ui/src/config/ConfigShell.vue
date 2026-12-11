@@ -1,195 +1,304 @@
 <script setup lang="ts">
-import type { Component } from "vue";
-import { computed, ref, watchEffect, onMounted } from "vue";
-import type { ConfigNavGroup } from "./config-nav";
+import type { Component } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { GROUPS, RESOURCES, visibleGroups } from './resources';
+import type { ConfigGroupId, ResourceEntry } from './resources';
+import ResourceListScreen from './ResourceListScreen.vue';
+import AgentForm from './forms/AgentForm.vue';
+import ToolsetForm from './forms/ToolsetForm.vue';
+import ContextForm from './forms/ContextForm.vue';
+import ProviderForm from './forms/ProviderForm.vue';
+import ProfileForm from './forms/ProfileForm.vue';
+import McpServerForm from './forms/McpServerForm.vue';
+import ContextTypeForm from './forms/ContextTypeForm.vue';
 
-interface Props {
-  groups: ConfigNavGroup[];
-  screens: Record<string, Component>;
-  activeScreen?: string;
-}
+/** Contrat : `ConfigShell.sdd` — coque de `/settings` : navigation par groupes
+ *  (Compte, Configuration, Administration) et zone d'écran. Elle choisit l'écran
+ *  d'après `resources.ts` : liste (`ResourceListScreen`) puis formulaire de la
+ *  ressource (le champ `form` de la table), l'écran du compte et l'écran « Global »
+ *  (slots fournis par le frontend). Elle ne contient aucune logique de ressource. */
 
-const props = withDefaults(defineProps<Props>(), {});
+const props = defineProps<{ isAdmin: boolean }>();
 
+/** Annonce de navigation (ConfigShell.sdd `Exposes`) : l'embarqueur en fait son fil
+ *  d'Ariane (libellés de `resources.ts`, jamais les identifiants). */
 const emit = defineEmits<{
-  "update:activeScreen": [screenId: string];
-  "nav-change": [
-    payload: {
-      groupId: string;
-      screenId: string;
-      groupLabel: string;
-      screenLabel: string;
-    },
-  ];
+  'nav-change': [nav: { groupLabel: string; screenLabel: string }];
 }>();
 
-const expandedGroupId = ref<string | null>(null);
+/** Formulaire d'une ressource, par identifiant (`resources.ts#form` — chaîne, jamais
+ *  un composant dans la table). */
+const FORMS: Record<string, Component> = {
+  agent: AgentForm,
+  toolset: ToolsetForm,
+  context: ContextForm,
+  provider: ProviderForm,
+  profile: ProfileForm,
+  'mcp-server': McpServerForm,
+  'context-type': ContextTypeForm,
+};
 
-// Première feuille de groups[0]
-function firstLeaf(group: ConfigNavGroup): string {
-  if (group.sub?.length) return group.sub[0].id;
-  return group.id;
+/** Écran de la navigation. */
+interface ScreenRef {
+  id: string;
+  label: string;
+  group: ConfigGroupId;
+  kind: 'account' | 'global' | 'list';
+  entry?: ResourceEntry;
 }
 
-// État interne réel de l'écran sélectionné
-const screenInternal = ref<string>(
-  firstLeaf(props.groups[0] ?? { id: "", label: "", icon: "", accent: "" }),
+/** Écrans construits depuis la table : le compte (slot), les ressources de chaque
+ *  groupe visible (listes) et « Global » (slot — ressource sans formulaire).
+ *  Le groupe Administration et ses ressources n'existent que pour l'administrateur. */
+const screens = computed<ScreenRef[]>(() => {
+  const result: ScreenRef[] = [];
+  for (const group of visibleGroups(props.isAdmin)) {
+    if (group.id === 'account') {
+      result.push({ id: 'account', label: group.label, group: group.id, kind: 'account' });
+      continue;
+    }
+    for (const entry of RESOURCES) {
+      if (entry.group !== group.id) continue;
+      if (entry.adminOnly && !props.isAdmin) continue;
+      result.push({
+        id: `res:${entry.name}`,
+        label: entry.label,
+        group: group.id,
+        kind: entry.form === null ? 'global' : 'list',
+        entry,
+      });
+    }
+  }
+  return result;
+});
+
+const groups = computed(() => visibleGroups(props.isAdmin));
+
+function screensOf(groupId: ConfigGroupId): ScreenRef[] {
+  return screens.value.filter((screen) => screen.group === groupId);
+}
+
+/** Écran ouvert (conservé au rechargement) et, le cas échéant, le formulaire ouvert
+ *  depuis une liste. */
+const openId = ref('account');
+const openScreen = computed<ScreenRef | undefined>(() =>
+  screens.value.find((screen) => screen.id === openId.value),
 );
 
-// resolvedScreen = prop (contrôlé) ou état interne (non contrôlé)
-const resolvedScreen = computed(() => {
-  if (props.activeScreen !== undefined) return props.activeScreen;
-  return screenInternal.value;
-});
+/** Formulaire ouvert : la ressource, son identifiant de formulaire, la ligne édité
+ *  (`null` = création) et l'espace choisi dans la liste (`user` par défaut,
+ *  `catalog` pour « Créer dans le catalogue »). */
+const form = ref<{ entry: ResourceEntry; formId: string; row: Record<string, unknown> | null; space: 'user' | 'catalog' } | null>(null);
 
-// activeGroup pour le highlight (dérivé de resolvedScreen)
-const activeGroup = computed(() => {
-  const screenId = resolvedScreen.value;
-  for (const group of props.groups) {
-    if (screenId === group.id) return group.id;
-    if (group.sub?.some((s) => s.id === screenId)) {
-      return group.id;
-    }
-  }
-  return props.groups[0]?.id ?? null;
-});
+/** Clé de remontage des LISTES : incrémentée par `reload()` et par
+ *  `saved`/`cancel` d'un formulaire — un formulaire ouvert n'est JAMAIS remonté
+ *  (sa saisie survit au rechargement, ConfigShell.sdd `Handles`). */
+const reloadKey = ref(0);
 
-function onClickGroup(group: ConfigNavGroup) {
-  if (resolvedScreen.value === group.id && group.sub) return;
-  if (group.sub?.length) {
-    if (expandedGroupId.value !== group.id) {
-      expandedGroupId.value = group.id;
-      selectScreen(group.sub[0].id);
-    }
-  } else {
-    expandedGroupId.value = null;
-    selectScreen(group.id);
-  }
+/** Session du formulaire ouvert : chaque ouverture (ligne ou création) monte un
+ *  formulaire neuf ; `reload()` n'y touche pas. */
+const formSession = ref(0);
+
+/** Avis affiché sur un formulaire ouvert pendant un rechargement : « la
+ *  configuration a changé, rouvrez avant d'enregistrer » (ConfigShell.sdd
+ *  `Handles`). */
+const formStale = ref(false);
+
+function select(screen: ScreenRef): void {
+  openId.value = screen.id;
+  form.value = null;
+  formStale.value = false;
 }
 
-function onClickSub(_group: ConfigNavGroup, subId: string) {
-  selectScreen(subId);
+/** Ligne ouverte depuis la liste : le formulaire de la ressource. */
+function onOpen(row: Record<string, unknown>): void {
+  const screen = openScreen.value;
+  if (screen === undefined || screen.kind !== 'list' || screen.entry === undefined) return;
+  if (screen.entry.form === null) return;
+  form.value = { entry: screen.entry, formId: screen.entry.form, row, space: 'user' };
+  formStale.value = false;
+  formSession.value += 1;
 }
 
-function selectScreen(screenId: string) {
-  screenInternal.value = screenId;
-  emit("update:activeScreen", screenId);
-  emit("nav-change", resolveNav(screenId));
+/** Création demandée depuis la liste : le formulaire de la ressource, sans ligne —
+ *  l'espace choisi dans la liste lui est transmis (prop `space`). */
+function onCreated(space: 'user' | 'catalog'): void {
+  const screen = openScreen.value;
+  if (screen === undefined || screen.kind !== 'list' || screen.entry === undefined) return;
+  if (screen.entry.form === null) return;
+  form.value = { entry: screen.entry, formId: screen.entry.form, row: null, space };
+  formStale.value = false;
+  formSession.value += 1;
 }
 
-function resolveNav(screenId: string) {
-  for (const group of props.groups) {
-    if (screenId === group.id) {
-      return {
-        groupId: group.id,
-        screenId,
-        groupLabel: group.label,
-        screenLabel: group.label,
-      };
-    }
-    if (group.sub?.some((s) => s.id === screenId)) {
-      const sub = group.sub.find((s) => s.id === screenId)!;
-      return {
-        groupId: group.id,
-        screenId,
-        groupLabel: group.label,
-        screenLabel: sub.label,
-      };
-    }
-  }
-  // Écran non trouvé dans les groupes → première feuille
-  const first = firstLeaf(props.groups[0]);
-  return {
-    groupId: props.groups[0].id,
-    screenId,
-    groupLabel: props.groups[0].label,
-    screenLabel: first,
-  };
+/** Fin d'édition : retour à la liste rechargée (état de navigation conservé). */
+function onFormDone(): void {
+  form.value = null;
+  formStale.value = false;
+  reloadKey.value += 1;
 }
 
-// Synchroniser prop contrôlée → état interne
-watchEffect(() => {
-  if (props.activeScreen !== undefined) {
-    screenInternal.value = props.activeScreen;
-  } else if (screenInternal.value === undefined) {
-    // Initialiser en non-contrôlé
-    screenInternal.value = firstLeaf(props.groups[0]);
-  }
-});
+/** Recharge les LISTES de l'écran ouvert (fin de tour de l'agent de
+ *  configuration, FR-7). Un formulaire ouvert n'est jamais remonté ni vidé :
+ *  il affiche un avis « la configuration a changé, rouvrez avant d'enregistrer »
+ *  (ConfigShell.sdd `Handles`). */
+function reload(): void {
+  reloadKey.value += 1;
+  if (form.value !== null) formStale.value = true;
+}
 
-// Émission nav-change au montage
+/** Prop `space` du formulaire : seulement quand la création vise le catalogue
+ *  (les formulaires à un seul espace ne la portent pas ; `private` est leur
+ *  défaut). */
+const formSpaceAttrs = computed<{ space?: string }>(() =>
+  form.value?.space === 'catalog' ? { space: 'catalog' } : {},
+);
+
+/** Affiche l'écran d'une ressource visible (`Exposes` : sans effet sinon — nom inconnu
+ *  ou ressource du groupe Administration pour un utilisateur ordinaire). */
+function open(name: string): void {
+  const screen = screens.value.find((candidate) => candidate.entry?.name === name);
+  if (screen !== undefined) select(screen);
+}
+
+/** Annonce l'écran ouvert (libellés du groupe et de la ressource, `resources.ts`). */
+function announce(): void {
+  const screen = openScreen.value;
+  if (screen === undefined) return;
+  const group = GROUPS.find((candidate) => candidate.id === screen.group);
+  emit('nav-change', {
+    groupLabel: group?.label ?? screen.group,
+    screenLabel: screen.label,
+  });
+}
+
+// `nav-change` au montage puis à chaque changement d'écran (choix ou `open`).
+watch(openId, announce);
+
+defineExpose({ reload, open });
+
+// --- Mise en page : sous md, la navigation est un menu repliable (layout.sdd).
+const MD_MIN_WIDTH = 768;
+const width = ref(window.innerWidth);
+const onResize = (): void => {
+  width.value = window.innerWidth;
+};
 onMounted(() => {
-  emit("nav-change", resolveNav(resolvedScreen.value));
+  window.addEventListener('resize', onResize);
+  announce();
 });
+onBeforeUnmount(() => window.removeEventListener('resize', onResize));
+const narrow = computed(() => width.value < MD_MIN_WIDTH);
+const navOpen = ref(false);
 </script>
 
 <template>
-  <div class="settings">
-    <nav class="nav" aria-label="Configuration">
-      <template v-for="group in groups" :key="group.id">
-        <button
-          class="nav-item"
-          :class="{ active: activeGroup === group.id }"
-          :data-group="group.id"
-          :style="{ '--accent': group.accent }"
-          @click="onClickGroup(group)"
-        >
-          <span class="nav-icon">{{ group.icon }}</span>
-          <span class="nav-label">{{ group.label }}</span>
-          <template v-if="group.sub">
-            <span
-              class="nav-arrow"
-              :class="{ expanded: expandedGroupId === group.id }"
-              @click.stop
-              >▼</span
-            >
-          </template>
-        </button>
-        <template v-if="group.sub && expandedGroupId === group.id">
+  <div class="config-shell">
+    <nav class="config-nav" aria-label="Configuration">
+      <button
+        v-if="narrow"
+        type="button"
+        data-testid="nav-toggle"
+        class="nav-toggle"
+        :aria-expanded="navOpen"
+        @click="navOpen = !navOpen"
+      >
+        {{ navOpen ? 'Fermer la navigation' : 'Navigation' }}
+      </button>
+      <template v-if="!narrow || navOpen">
+        <section v-for="group in groups" :key="group.id" class="nav-group" :data-group="group.id">
+          <h3 class="nav-group-label">{{ group.label }}</h3>
           <button
-            v-for="sub in group.sub"
-            :key="sub.id"
-            class="nav-sub-item"
-            :class="{ active: resolvedScreen === sub.id }"
-            :style="{ '--accent': group.accent }"
-            @click="onClickSub(group, sub.id)"
+            v-for="screen in screensOf(group.id)"
+            :key="screen.id"
+            type="button"
+            class="nav-item"
+            :class="{ active: openId === screen.id && form === null }"
+            :data-screen="screen.id"
+            @click="select(screen)"
           >
-            {{ sub.label }}
+            {{ screen.label }}
           </button>
-        </template>
+        </section>
       </template>
     </nav>
-    <main class="panels">
-      <div class="screen-wrap">
-        <component
-          v-if="resolvedScreen && screens[resolvedScreen]"
-          :is="screens[resolvedScreen]"
-        />
-        <slot v-else name="pending" :screen-id="resolvedScreen">
-          <div class="pending"><span class="pending-icon">🔜</span>À venir</div>
-        </slot>
-      </div>
+
+    <main class="config-screen" data-testid="screen-area">
+      <p v-if="form !== null && formStale" class="form-stale" role="status">
+        La configuration a changé : rouvrez avant d'enregistrer.
+      </p>
+      <component
+        v-if="form !== null"
+        :is="FORMS[form.formId]"
+        :key="`form-${formSession}`"
+        v-bind="formSpaceAttrs"
+        :row="form.row"
+        @saved="onFormDone"
+        @cancel="onFormDone"
+      />
+      <ResourceListScreen
+        v-else-if="openScreen !== undefined && openScreen.kind === 'list' && openScreen.entry !== undefined"
+        :key="`list-${openScreen.entry.name}-${reloadKey}`"
+        :resource="openScreen.entry"
+        @open="onOpen"
+        @created="onCreated"
+      />
+      <slot v-else-if="openScreen !== undefined && openScreen.kind === 'account'" name="account" />
+      <slot v-else-if="openScreen !== undefined && openScreen.kind === 'global'" name="global" />
     </main>
   </div>
 </template>
 
 <style scoped>
-.settings {
-  height: 100%;
-  width: 100%;
+/* Contrats : layout.sdd (la page ne défile jamais — seule la zone d'écran défile en
+   interne) et ConfigShell.sdd (navigation par groupes, un écran à la fois ; sous md,
+   menu repliable). Contrôles à var(--ctl-h) ; jamais de hauteur en dur. */
+.config-shell {
   display: flex;
-  background: #0c1420;
-  color: #e6e9f0;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  background: var(--bg, #0c1420);
+  color: var(--text, #e6e9f0);
   font-size: 13px;
 }
-.nav {
-  width: 240px;
+.config-nav {
   flex: none;
+  width: 220px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 24px 14px;
+  gap: 2px;
+  padding: 12px 8px;
+  min-height: 0;
+  overflow-y: auto;
   border-right: 1px solid #1c1c2a;
+}
+.nav-toggle {
+  appearance: none;
+  min-height: var(--ctl-h, 32px);
+  margin-bottom: 8px;
+  padding: 0 10px;
+  border: 1px solid #2a2a3a;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+.nav-group-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #6a7185;
+  margin: 4px 6px;
 }
 .nav-item {
   appearance: none;
@@ -199,85 +308,46 @@ onMounted(() => {
   color: #9497a9;
   display: flex;
   align-items: center;
-  gap: 10px;
+  min-height: var(--ctl-h, 32px);
   text-align: left;
   font: inherit;
-  font-size: 13.5px;
-  height: 38px;
+  font-size: 13px;
   padding: 0 10px;
   border-radius: 0 6px 6px 0;
   cursor: pointer;
   width: 100%;
-  font-family: inherit;
-}
-.nav-icon {
-  width: 18px;
-  text-align: center;
-  font-size: 15px;
-  color: var(--accent);
 }
 .nav-item:hover {
   background: #161d2c;
-  color: white;
+  color: #ffffff;
 }
 .nav-item.active {
   background: #161d2c;
-  border-left-color: var(--accent);
-  color: white;
+  border-left-color: var(--accent, #4c90f0);
+  color: #ffffff;
   font-weight: 600;
 }
-.nav-arrow {
-  margin-left: auto;
-  font-size: 10px;
-  color: #6a7185;
-  transition: transform 0.15s;
-}
-.nav-arrow.expanded {
-  transform: rotate(180deg);
-}
-.nav-sub-item {
-  appearance: none;
-  background: transparent;
-  border: none;
-  color: #6a7185;
-  display: block;
-  text-align: left;
-  font: inherit;
+.form-stale {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--accent, #4c90f0);
+  border-radius: 8px;
   font-size: 12.5px;
-  height: 32px;
-  padding: 0 10px 0 42px;
-  border-radius: 0 6px 6px 0;
-  cursor: pointer;
-  width: 100%;
-  font-family: inherit;
 }
-.nav-sub-item:hover {
-  background: #161d2c;
-  color: white;
-}
-.nav-sub-item.active {
-  color: white;
-  font-weight: 600;
-}
-
-.panels {
+.config-screen {
   flex: 1;
+  min-width: 0;
+  min-height: 0;
   overflow-y: auto;
-  padding: 48px 56px;
+  padding: 24px 32px;
 }
-.screen-wrap {
-  max-width: 760px;
-}
-
-.pending {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 100%;
-  color: #6a7185;
-  font-size: 14px;
-}
-.pending-icon {
-  font-size: 22px;
+@media (max-width: 767px) {
+  .config-nav {
+    width: 180px;
+    padding: 8px 6px;
+  }
+  .config-screen {
+    padding: 16px 12px;
+  }
 }
 </style>

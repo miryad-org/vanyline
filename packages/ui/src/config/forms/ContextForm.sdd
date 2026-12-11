@@ -24,6 +24,12 @@ Handles:
   `lymaille#agent-sessions/toolsets#FR-3`), `parameters` (JSON par clé, ne contiennent jamais de secret), `roles`
   (rôle → serveur MCP), `overrides`, référence du type de contexte. Écriture du catalogue réservée à l'administrateur ; un utilisateur ordinaire lit les contextes
   du catalogue (`resources.sdd`).
+  Espace : prop `space` (`private` par défaut, `catalog`) pour une création ; `catalog` vise la ressource de catalogue et
+    impose un identifiant `G_…`, `private` le refuse avec un message avant l'envoi. En modification, l'espace est celui de
+    la ligne. Le nom n'est pas modifiable après la création (le serveur le refuse).
+
+  Le niveau suit l'espace et n'est pas choisi : `shared` au catalogue, `user` en privé (le serveur refuse le reste).
+
 Must:
   Ne jamais saisir ni afficher de valeur de secret : seules des références de secret (noms) sont éditables.
   Présenter un refus du serveur (403, 409, 422 avec son code) sans le deviner.
@@ -53,5 +59,16 @@ Scenario: catalogue refusé
   When le serveur répond 403
   Then « droits insuffisants »
 
+Scenario: création au catalogue
+  Given un administrateur et `space = catalog`
+  When il enregistre un nom `G_ops`, puis un nom `ops`
+  Then `create` de la ressource de catalogue, puis un refus avant envoi
+
+Scenario: niveau selon l'espace
+  Given une création avec les valeurs par défaut, au catalogue puis en privé
+  When on enregistre
+  Then `context.level` vaut `shared` puis `user`
+
 Tasks:
-  [ ] `ContextForm.vue` et ses tests (un test par Scenario).
+  [x] Seconde passe (2026-12-11, tests d'abord) : `space`, nom figé en modification.
+  [x] `ContextForm.vue` et ses tests (un test par Scenario).

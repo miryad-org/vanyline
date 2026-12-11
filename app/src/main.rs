@@ -20,6 +20,7 @@ mod error;
 mod k8s;
 mod mcp_domain;
 mod migration;
+mod secrets;
 mod sessions;
 mod widgets;
 mod workflow;

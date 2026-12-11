@@ -1,23 +1,8 @@
 import { createApiClient } from './client';
 import type { ApiClient } from './client';
 
-/** Clé du réglage « modèle par défaut » (app/src/db/entities/app_settings.sdd). */
-export const DEFAULT_MODEL_KEY = 'default_model';
-
 /** Groupe administrateur de miryad-core (`ADMIN_GROUP_NAME`, « admin »). */
 export const ADMIN_GROUP = 'admin';
-
-/** Valeur du réglage `default_model` : fournisseur global, nom du modèle, options facultatives. */
-export interface DefaultModelValue {
-  provider_id: number;
-  model: string;
-  options?: Record<string, unknown>;
-}
-
-export interface ProviderOption {
-  id: number;
-  name: string;
-}
 
 interface AppSettingRow {
   id: number;
@@ -52,32 +37,54 @@ export async function isAdmin(client: ApiClient = createApiClient()): Promise<bo
   }
 }
 
-/** Fournisseurs LLM proposés pour le modèle par défaut. */
-export async function listProviderOptions(client: ApiClient = createApiClient()): Promise<ProviderOption[]> {
-  const rows = await listAll<Record<string, unknown>>(client, '/api/v1/llm-providers');
+// --- API alignée sur `default_profile` (appSettingsClient.sdd) ---
+
+/** Clé du réglage « profil par défaut » (app/src/db/entities/app_settings.sdd) ; remplace
+ *  `default_model`, retiré. */
+export const DEFAULT_PROFILE_KEY = 'default_profile';
+
+/** Option de profil de modèle proposée par le sélecteur du réglage. */
+export interface ProfileOption {
+  id: number;
+  name: string;
+}
+
+/** Ligne `default_profile` : son identifiant et sa valeur `{ profile: <nom> }`. */
+export interface DefaultProfileSetting {
+  id: number;
+  value: { profile: string };
+}
+
+/** Profils de modèle (`GET /api/v1/lymaille_profiles`) : nom d'un profil, aucune clé n'existe
+ *  côté profil. */
+export async function listProfileOptions(client: ApiClient = createApiClient()): Promise<ProfileOption[]> {
+  const rows = await listAll<Record<string, unknown>>(client, '/api/v1/lymaille_profiles');
   return rows
     .filter((r) => typeof r.id === 'number' && typeof r.name === 'string')
     .map((r) => ({ id: r.id as number, name: r.name as string }));
 }
 
-/** Ligne `default_model` existante, ou `null` si elle n'a pas encore été créée. */
-export async function getDefaultModel(
+/** Ligne `default_profile` existante, ou `null` : un réglage absent signifie le profil nommé
+ *  `"default"` (`app_settings.sdd`). */
+export async function getDefaultProfile(
   client: ApiClient = createApiClient(),
-): Promise<{ id: number; value: DefaultModelValue } | null> {
+): Promise<DefaultProfileSetting | null> {
   const rows = await listAll<AppSettingRow>(client, '/api/v1/app-settings');
-  const row = rows.find((r) => r.key === DEFAULT_MODEL_KEY);
-  return row ? { id: row.id, value: row.value as DefaultModelValue } : null;
+  const row = rows.find((r) => r.key === DEFAULT_PROFILE_KEY);
+  return row ? { id: row.id, value: row.value as { profile: string } } : null;
 }
 
-/** POST à la création de la ligne `default_model`, PUT ensuite. */
-export async function saveDefaultModel(
+/** POST `{ key, value: { profile } }` à la création de la ligne, PUT `/{id}` ensuite ; la forme
+ *  est validée par l'app (`VNL-SET-002` sinon). */
+export async function saveDefaultProfile(
   current: { id: number } | null,
-  value: DefaultModelValue,
+  profile: string,
   client: ApiClient = createApiClient(),
 ): Promise<void> {
+  const value = { profile };
   if (current) {
-    await client.put<void>(`/api/v1/app-settings/${current.id}`, { key: DEFAULT_MODEL_KEY, value });
+    await client.put<void>(`/api/v1/app-settings/${current.id}`, { key: DEFAULT_PROFILE_KEY, value });
   } else {
-    await client.post<void>('/api/v1/app-settings', { key: DEFAULT_MODEL_KEY, value });
+    await client.post<void>('/api/v1/app-settings', { key: DEFAULT_PROFILE_KEY, value });
   }
 }

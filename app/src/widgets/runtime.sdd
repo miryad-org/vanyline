@@ -20,7 +20,7 @@ Exposes:
   @WidgetRuntime — handle `Clone` : un `Arc<dyn ScriptExecutor>` et un `Arc<dyn WidgetCache>`, partagés par toutes
     les requêtes.
   `WidgetRuntime::new(db, host: Option<SharedHost>, config)` — `CrateExecutor` sur un `ScriptRunner`
-    (`ScriptDeps` : registre de ressources vide, aucun module d'hôte, `EnvSecretResolver`, l'hôte fourni) avec les
+    (`ScriptDeps` : registre de ressources vide, aucun module d'hôte, `AppSecretResolver` de `../secrets.sdd`, l'hôte fourni) avec les
     `ScriptLimits` de la configuration, et un `MemoryWidgetCache` à l'horloge `Utc::now`.
   `WidgetRuntime::with_executor(executor, cache)` — pour les tests.
   `WidgetRuntime::service_for(context: String) -> WidgetService` — un service dont le `ScreenContext` rend

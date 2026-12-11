@@ -85,6 +85,14 @@ d'un utilisateur supprimé conservés).
 Trouvées au lot 3 (chat web) : #122 (plusieurs `turn_ended` par tour), #123 (liste d'un administrateur limitée avant le
 filtre), #124 (échec d'assemblage sans code), #125 (événement script sans source), #126 (plafond de sessions inutile ;
 `app` le lève), #127 (refus au plafond indiscernable d'un autre 403).
+Trouvée aux écrans de configuration : #128 (créer une ressource exige `id`, `created_at` et les colonnes dérivées ;
+**aucune création ne passe tant qu'elle n'est pas livrée**, le web ne fabrique pas ces champs).
+Côté lymaille : sebt3/lymaille#41 (réponses MCP non bornées en octets).
+
+**À faire avant tout déploiement :** l'app ne résout que les secrets nommés `VNL_SECRET_…` (`app/src/secrets.sdd`), et la CR
+`Application` n'a aucun champ pour injecter ces variables dans le pod : il en faut un (controller et CRD), et les
+références existantes sans préfixe sont à renommer.
+
 Côté lymaille : sebt3/lymaille#40 (documentation des fonctions sur plusieurs lignes ; contournée en mettant `Usage:`
 en première ligne).
 

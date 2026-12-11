@@ -16,7 +16,7 @@ Can read:
 
 Exposes:
   `ResourceRepo` : `list(resource, query?)`, `get(resource, id)`, `create(resource, body)`, `update(resource, id, patch)`,
-    `remove(resource, id)`, `duplicateToPrivate(catalogResource, row)`, `me()`, `probeProviderModels(id)`, `probeMcpTools(id)`, avec les
+    `remove(resource, id)`, `duplicateToPrivate(catalogResource, row)`, `me()`, `probeProviderModels(id)`, `probeMcpTools(id)`, `activateToolset(name)`, `discardToolsetDraft(name)`, avec les
     mêmes types que `resourceClient` ; `ConfigPatch<T>` (un champ vidé transmis explicitement : `null`, `[]`, `{}` ou `""`).
   `provideResourceRepo(repo)` / `useResourceRepo()` : injection (composable `useConfigRepo` remplacé).
   Types de lignes ré-exportés depuis `@vanyline/protocol` : `AgentModel`, `ProfileModel`, `ProviderModel`, `McpServerModel`, `ToolsetModel`,
@@ -32,4 +32,4 @@ Scenario: injection
   Then il reçoit ce dépôt ; sans fourniture, une erreur explicite
 
 Tasks:
-  [ ] `resourceRepo.ts` et son test ; retrait de `ConfigRepo`/`ConfigDomain` de `ports.ts` et de `useConfigRepo.ts` (D3 de la configuration).
+  [x] `resourceRepo.ts` et son test ; retrait de `ConfigRepo`/`ConfigDomain` de `ports.ts` et de `useConfigRepo.ts` (D3 de la configuration).
