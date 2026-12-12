@@ -19,7 +19,7 @@ Exposes:
 
 Handles:
   Lancement d'un workflow de sandbox : seules les sandboxes `Running` du projet sont proposées, l'action est désactivée avec explication sans sandbox `Running` ;
-  un workflow de portée projet ne demande aucune sandbox. 503 du moteur : « Moteur de workflow indisponible » (couvre « non configuré » et « injoignable »), le reste du tableau fonctionne.
+  un workflow de portée projet ne demande aucune sandbox. Sur l'écran d'une sandbox, le lancement vise CETTE sandbox (`LaunchDialog` en `fixed-sandbox`, aucun choix proposé) ; elle doit être `Running`, sinon l'action est désactivée ou bloquée avec une explication visible. 503 du moteur : « Moteur de workflow indisponible » (couvre « non configuré » et « injoignable »), le reste du tableau fonctionne.
 
 Must:
   Ne jamais afficher le contenu d'un script de workflow dans la liste.
@@ -39,6 +39,11 @@ Scenario: lancement d'un workflow de sandbox
   When l'utilisateur le lance
   Then seule la sandbox `Running` est proposée, puis la requête de lancement est émise
 
+Scenario: lancement sur cette sandbox
+  Given l'écran de la sandbox `sb1` (`Running`), une autre sandbox `Running` du projet et un workflow de portée sandbox
+  When l'utilisateur le lance
+  Then aucun choix de sandbox n'est proposé et la requête de lancement vise `sb1`
+
 Scenario: aucune sandbox démarrée
   Given un workflow de sandbox et aucune sandbox `Running`
   When l'utilisateur ouvre le lancement
@@ -50,4 +55,4 @@ Scenario: moteur indisponible
   Then le message « Moteur de workflow indisponible », sans erreur brute
 
 Tasks:
-  [ ] `WorkflowsWidget.vue` et ses tests (un test par Scenario) — G6.
+  [x] `WorkflowsWidget.vue` et ses tests (un test par Scenario) — G6.

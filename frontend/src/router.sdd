@@ -36,4 +36,9 @@ Scenario: identifiant invalide
   Then une page introuvable
 
 Tasks:
-  [ ] `router.ts` : routes ci-dessus (G7).
+  [x] `router.ts` : routes de tableaux ci-dessus (G7).
+  [x] Navigation entre écrans de tableau : les routes `home`, `project`, `sandbox-overview` et `dashboard` montent le même composant ; chacune porte `meta.dashboardScreen = true` et `App.vue` clé ses
+    deux `<router-view>` par `route.fullPath` pour ces routes seulement (les autres routes, IDE compris, ne sont jamais remontées par un changement de requête). Prouvé par un test avec le VRAI routeur :
+    de `/` vers `/p/a` puis `/p/a/s/x/overview`, l'écran affiché change à chaque étape.
+  [ ] Route `sandbox-review` : avec le chantier de relecture.
+  [ ] Route `artifact` : avec le chantier des artefacts.

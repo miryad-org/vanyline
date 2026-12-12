@@ -18,7 +18,7 @@ Exposes:
   ProjectsWidget — `config` `{}` ; émet `open(project)` (navigation vers l'écran du projet) et `created`.
 
 Handles:
-  Un projet en cours de clonage montre l'étape en cours ; la suppression passe par un menu de la carte. Création : formulaire (nom, dépôt) ;
+  Un projet en cours de clonage montre l'étape en cours ; la suppression passe par un menu de la carte. Création : formulaire (nom, dépôt, branche par défaut — `defaultBranch` envoyée, vide = `main`) ; un échec de suppression ou de création est affiché dans le widget (jamais dans une boîte fermée) ;
   après création réussie, le flux d'états est relancé (`reconnectNow()`). État vide explicite. Les états utilisent `--ok`/`--warn`/`--err` avec un libellé texte.
 
 Must:
@@ -39,10 +39,25 @@ Scenario: création relance le flux
   When la création réussit
   Then `reconnectNow()` est appelé une fois
 
+Scenario: branche par défaut
+  Given un formulaire avec la branche `develop`
+  When la création est envoyée
+  Then la requête porte `defaultBranch: develop` (et `main` si le champ est vide)
+
+Scenario: suppression refusée
+  Given une suppression que le serveur refuse
+  When l'utilisateur confirme
+  Then le message du serveur est visible dans le widget
+
 Scenario: état vide
   Given aucun projet
   When le widget s'affiche
   Then un message d'état vide et le bouton de création
 
+Scenario: ouvrir un projet
+  Given une carte de projet dont le nom contient un caractère réservé
+  When l'utilisateur clique la carte
+  Then navigation vers `/p/<nom encodé>` (le widget navigue lui-même ; l'événement `open` reste émis)
+
 Tasks:
-  [ ] `ProjectsWidget.vue` et ses tests (un test par Scenario) — G6.
+  [x] `ProjectsWidget.vue` et ses tests (un test par Scenario) — G6.

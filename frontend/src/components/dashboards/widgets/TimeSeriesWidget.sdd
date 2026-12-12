@@ -62,4 +62,4 @@ Scenario: forme invalide
   Then un emplacement d'erreur, pas de plantage
 
 Tasks:
-  [ ] `TimeSeriesWidget.vue` et ses tests (un test par Scenario) ; l'entrée du registre frontend (`../widgetRegistry.sdd`).
+  [x] `TimeSeriesWidget.vue` et ses tests (un test par Scenario) ; l'entrée du registre frontend (`../widgetRegistry.sdd`).

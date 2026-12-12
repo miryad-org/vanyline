@@ -14,7 +14,7 @@ Can read:
   ./widgetRegistry.sdd
 
 Exposes:
-  DashboardEditor — props : le tableau courant et l'écran ; émet `saved(dashboard)` et `cancel`. Champs : `title` ; `widgets` (tableau JSON de `{ id, type, config, x, y, w, h }`) ; un panneau d'aide liste les douze types
+  DashboardEditor — props : le tableau courant et l'écran ; émet `saved(dashboard)` et `cancel`. Champs : `title` ; `widgets` (tableau JSON de `{ id, type, config, x, y, w, h }`) ; un panneau d'aide liste les treize types
     et leurs besoins (`widgetRegistry`) et rappelle les bornes (24 widgets, 64 Kio, grille de 12 colonnes).
 
 Handles:
@@ -44,4 +44,4 @@ Scenario: JSON illisible
   Then une erreur avant l'envoi, aucune requête
 
 Tasks:
-  [ ] `DashboardEditor.vue` et ses tests (G7).
+  [x] `DashboardEditor.vue` et ses tests (G7).

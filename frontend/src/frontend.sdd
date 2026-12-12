@@ -19,8 +19,7 @@ Owns:
 
 Can read:
   ./components/ContextChat.sdd
-  ./components/dashboards/dashboards.sdd
-  ./components/sandbox/sandbox-overview.sdd
+  ./components/dashboards/DashboardScreen.sdd
   ./components/SettingsView.sdd
   ./components/workflows/workflows.sdd
   ./components/ide.sdd
@@ -30,11 +29,12 @@ Can read:
 
 Exposes:
   Routes (état final) :
-    `/` — accueil (HomeDashboard), responsive.
-    `/p/:projectName` — projet (ProjectDashboard), responsive : sandboxes, workflows, runs.
+    `/` — accueil (DashboardScreen, `scope = home`), responsive.
+    `/p/:projectName` — projet (DashboardScreen, `scope = project`), responsive : sandboxes, workflows, runs, tableaux complémentaires, chat.
     `/p/:projectName/s/:sandboxName` — IDE (IdeShell), BUREAU SEULEMENT (accessible aussi bien que
       la vue d'ensemble depuis la liste des sandboxes).
-    `/p/:projectName/s/:sandboxName/overview` — vue de sandbox responsive (SandboxOverview).
+    `/p/:projectName/s/:sandboxName/overview` — vue de sandbox responsive (DashboardScreen, `scope = sandbox`).
+    `/p/:projectName/d/:dashboardId` — tableau complémentaire (DashboardScreen, `scope = complementary`).
     `/p/:projectName/runs/:runId` — détail d'un run (RunDetail), responsive.
     `/settings` — paramètres (SettingsView) avec l'assistant de configuration, responsive.
   Garde de route : l'accès à l'IDE sur une fenêtre plus étroite que `lg` (1024 px) redirige vers

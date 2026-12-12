@@ -1,0 +1,103 @@
+import type { Component } from 'vue';
+import ChatWidget from './widgets/ChatWidget.vue';
+import CodeHealthWidget from './widgets/CodeHealthWidget.vue';
+import DashboardsWidget from './widgets/DashboardsWidget.vue';
+import MarkdownWidget from './widgets/MarkdownWidget.vue';
+import ProjectsWidget from './widgets/ProjectsWidget.vue';
+import RunsWidget from './widgets/RunsWidget.vue';
+import SandboxesWidget from './widgets/SandboxesWidget.vue';
+import ScriptedWidget from './widgets/ScriptedWidget.vue';
+import TimeSeriesWidget from './widgets/TimeSeriesWidget.vue';
+import WorkflowsWidget from './widgets/WorkflowsWidget.vue';
+
+/** Contrat : `widgetRegistry.sdd` — le registre `type → composant` du moteur de tableaux.
+ *  SEUL point du frontend où les widgets de domaine rencontrent le moteur : la table
+ *  distingue les types génériques (`bar`, `markdown`, `mermaid`, `pie`, `scripted`,
+ *  `timeseries`) des types de domaine, comme le registre de l'app
+ *  (`app/src/dashboards/registry.rs`). Le moteur (DashboardRenderer) place les widgets et
+ *  ne connaît rien de leur contenu ; un type inconnu est un emplacement d'erreur. */
+
+/** Les treize types livrés par l'app (six génériques de miryad-core + sept de domaine).
+ *  Le type `artifacts` viendra avec son chantier. */
+export type WidgetType =
+  | 'bar'
+  | 'chat'
+  | 'code-health'
+  | 'dashboards'
+  | 'markdown'
+  | 'mermaid'
+  | 'pie'
+  | 'projects'
+  | 'runs'
+  | 'sandboxes'
+  | 'scripted'
+  | 'timeseries'
+  | 'workflows';
+
+/** Composant d'un widget : soit le composant lui-même, soit un chargeur dynamique
+ *  (composants lourds, jamais chargés au démarrage). */
+export type WidgetComponent = Component | (() => Promise<{ default: Component }>);
+
+/** Entrée du registre : le composant qui rend le type, le contexte qu'il exige et sa
+ *  source de données. */
+export interface WidgetEntry {
+  component: WidgetComponent;
+  /** Contexte exigé par le type (contrôle de contexte du registre de l'app). */
+  needs: { project: boolean; sandbox: boolean };
+  /** Source de données : `config` (types génériques déclaratifs), `script` (exécuté côté
+   *  serveur, `ScriptedWidget`) ou `shared` (`useDashboardData`, types de domaine). */
+  source: 'config' | 'script' | 'shared';
+}
+
+/** Le registre (`widgetRegistry.sdd`, `Exposes`). */
+export const WIDGET_TYPES: Record<WidgetType, WidgetEntry> = {
+  // Types génériques de la crate (config déclarative, sauf `scripted`).
+  bar: {
+    component: () => import('./widgets/ChartWidget.vue'),
+    needs: { project: false, sandbox: false },
+    source: 'config',
+  },
+  markdown: { component: MarkdownWidget, needs: { project: false, sandbox: false }, source: 'config' },
+  mermaid: {
+    component: () => import('./widgets/MermaidWidget.vue'),
+    needs: { project: false, sandbox: false },
+    source: 'config',
+  },
+  pie: {
+    component: () => import('./widgets/ChartWidget.vue'),
+    needs: { project: false, sandbox: false },
+    source: 'config',
+  },
+  scripted: { component: ScriptedWidget, needs: { project: false, sandbox: false }, source: 'script' },
+  timeseries: { component: TimeSeriesWidget, needs: { project: false, sandbox: false }, source: 'config' },
+  // Types de domaine (données partagées via `useDashboardData`).
+  chat: { component: ChatWidget, needs: { project: false, sandbox: false }, source: 'shared' },
+  'code-health': { component: CodeHealthWidget, needs: { project: false, sandbox: true }, source: 'shared' },
+  dashboards: { component: DashboardsWidget, needs: { project: true, sandbox: false }, source: 'shared' },
+  projects: { component: ProjectsWidget, needs: { project: false, sandbox: false }, source: 'shared' },
+  runs: { component: RunsWidget, needs: { project: false, sandbox: false }, source: 'shared' },
+  sandboxes: { component: SandboxesWidget, needs: { project: false, sandbox: false }, source: 'shared' },
+  workflows: { component: WorkflowsWidget, needs: { project: true, sandbox: false }, source: 'shared' },
+};
+
+/** Contexte d'un écran (fourni par l'écran au moteur). */
+export interface MountContext {
+  project?: string;
+  sandbox?: string;
+}
+
+/** L'entrée du registre pour un type, `undefined` pour un type inconnu (définition plus
+ *  récente que l'application : emplacement d'erreur). */
+export function lookup(type: string): WidgetEntry | undefined {
+  return (WIDGET_TYPES as Record<string, WidgetEntry | undefined>)[type];
+}
+
+/** Un widget se monte-t-il dans ce contexte ? Faux quand le contexte exigé (projet,
+ *  sandbox) manque — et pour un type que le registre ne connaît pas. */
+export function canMount(type: string, ctx: MountContext): boolean {
+  const entry = lookup(type);
+  if (entry === undefined) return false;
+  if (entry.needs.project && ctx.project === undefined) return false;
+  if (entry.needs.sandbox && ctx.sandbox === undefined) return false;
+  return true;
+}

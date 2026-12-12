@@ -1,0 +1,113 @@
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { describe, expect, it } from 'vitest';
+import { WIDGET_TYPES, canMount, lookup } from './widgetRegistry';
+import type { WidgetType } from './widgetRegistry';
+
+// Scenarios de widgetRegistry.sdd. Le test d'alignement lit les noms dans
+// app/src/dashboards/registry.rs (les sept types de domaine) et dans le registre de la
+// crate miryad-core (les six types génériques de `GENERIC_TYPES`) et les compare à la
+// table frontend.
+
+const TREIZE: WidgetType[] = [
+  'bar',
+  'chat',
+  'code-health',
+  'dashboards',
+  'markdown',
+  'mermaid',
+  'pie',
+  'projects',
+  'runs',
+  'sandboxes',
+  'scripted',
+  'timeseries',
+  'workflows',
+];
+
+/** Noms des types de domaine déclarés dans app/src/dashboards/registry.rs. */
+function nomsDuRegistreApp(): string[] {
+  // Chemin résolu depuis le cwd (le workspace npm lance vitest dans `frontend/`) ; à
+  // défaut, on remonte les parents jusqu'au dépôt.
+  let repertoire = process.cwd();
+  let chemin = '';
+  for (;;) {
+    const candidat = join(repertoire, 'app', 'src', 'dashboards', 'registry.rs');
+    if (existsSync(candidat)) {
+      chemin = candidat;
+      break;
+    }
+    const parent = join(repertoire, '..');
+    if (parent === repertoire) throw new Error('app/src/dashboards/registry.rs introuvable');
+    repertoire = parent;
+  }
+  const source = readFileSync(chemin, 'utf8');
+  const noms = [...source.matchAll(/WidgetTypeDef::new\(\s*"([^"]+)"/g)].map((m) => m[1] as string);
+  expect(noms.length, 'le registre de l\'app déclare sept types').toBe(7);
+  return noms;
+}
+
+/** Noms des types génériques de la crate (`GENERIC_TYPES` de miryad-core). */
+function nomsDeLaCrate(): string[] {
+  // Le source de miryad-core vit sous le registre cargo ; sans lui (machine sans build
+  // Rust), le repli fige les six noms de miryad-core 0.5.0.
+  const racine = join(homedir(), '.cargo', 'registry', 'src');
+  if (existsSync(racine)) {
+    for (const index of readdirSync(racine)) {
+      const base = join(racine, index);
+      if (!existsSync(base)) continue;
+      for (const crate of readdirSync(base).sort().reverse()) {
+        const fichier = join(base, crate, 'src', 'dashboards', 'registry.rs');
+        if (!crate.startsWith('miryad-core-') || !existsSync(fichier)) continue;
+        const source = readFileSync(fichier, 'utf8');
+        const match = source.match(/GENERIC_TYPES:\s*\[&str;\s*\d+\]\s*=\s*\[([^\]]+)\]/);
+        if (match === null) continue;
+        return [...match[1]!.matchAll(/"([^"]+)"/g)].map((m) => m[1] as string);
+      }
+    }
+  }
+  // Repli documenté : miryad-core 0.5.0, `dashboards/registry.rs`, `GENERIC_TYPES`.
+  return ['bar', 'markdown', 'mermaid', 'pie', 'scripted', 'timeseries'];
+}
+
+describe('widgetRegistry', () => {
+  it('Scenario: treize types connus — les treize noms de l\'app, avec leurs besoins', () => {
+    expect(Object.keys(WIDGET_TYPES).sort()).toEqual([...TREIZE].sort());
+    expect(WIDGET_TYPES['code-health'].needs).toStrictEqual({ project: false, sandbox: true });
+    expect(WIDGET_TYPES.dashboards.needs).toStrictEqual({ project: true, sandbox: false });
+    expect(WIDGET_TYPES.workflows.needs).toStrictEqual({ project: true, sandbox: false });
+    for (const type of ['bar', 'chat', 'markdown', 'mermaid', 'pie', 'projects', 'runs', 'sandboxes', 'scripted', 'timeseries'] as WidgetType[]) {
+      expect(WIDGET_TYPES[type].needs, `besoins de ${type}`).toStrictEqual({ project: false, sandbox: false });
+    }
+  });
+
+  it('alignement sur le registre de l\'app : les sept noms de registry.rs et les six de la crate', () => {
+    const attente = [...nomsDuRegistreApp(), ...nomsDeLaCrate()].sort();
+    expect(Object.keys(WIDGET_TYPES).sort()).toStrictEqual(attente);
+    expect(attente).toHaveLength(13);
+  });
+
+  it('Scenario: type inconnu — lookup("hologramme") rend undefined', () => {
+    expect(lookup('hologramme')).toBeUndefined();
+  });
+
+  it('Scenario: contexte manquant — code-health sans sandbox ne se monte pas', () => {
+    expect(canMount('code-health', {})).toBe(false);
+    expect(canMount('code-health', { project: 'demo' })).toBe(false);
+    expect(canMount('code-health', { sandbox: 'sb1' })).toBe(true);
+    expect(canMount('workflows', { project: 'demo' })).toBe(true);
+    expect(canMount('runs', {})).toBe(true);
+    expect(canMount('hologramme', {})).toBe(false);
+  });
+
+  it('les composants lourds (bar, pie, mermaid) se chargent à la demande', () => {
+    for (const type of ['bar', 'pie', 'mermaid'] as WidgetType[]) {
+      const { component } = WIDGET_TYPES[type]!;
+      expect(typeof component, `chargement paresseux de ${type}`).toBe('function');
+      // Une importation statique rendrait un composant (objet) ; un chargeur dynamique
+      // est une fonction sans rendu.
+      expect((component as { render?: unknown }).render, `pas de composant statique pour ${type}`).toBeUndefined();
+    }
+  });
+});

@@ -1597,16 +1597,16 @@ Remplace l'ancien `/ide/:sandboxName` (route supprimée, aucun redirect de compa
 assumée). `App.vue` bascule entre deux layouts selon la route (`route.name === 'ide'`) :
 `MenuBar` + `StatusBar` uniquement sur l'IDE (inchangé) ; `AppBreadcrumb.vue` sur les
 trois autres routes (fil d'ariane « Accueil / … »). Point d'entrée IDE : ligne cliquable
-d'un tableau de sandboxes (`ProjectDashboard.vue`) → `router.push('/p/' + projectName +
+d'une carte de sandbox (widget `sandboxes`) → `router.push('/p/' + projectName +
 '/s/' + name)`.
 
-**Dashboards** (`HomeDashboard.vue`, `ProjectDashboard.vue`, sous
-`components/dashboards/`) : absorbent la logique des anciens écrans Settings
+**Dashboards** (`DashboardScreen.vue` et ses widgets, sous
+`components/dashboards/`, depuis G7 ; avant, `HomeDashboard.vue` et `ProjectDashboard.vue`) : absorbent la logique des anciens écrans Settings
 `ProjectsScreen.vue`/`SandboxesScreen.vue` (supprimés). Chaque dashboard = tableau
 (lignes cliquables → niveau suivant, actions par ligne type Supprimer avec
 `@click.stop` pour ne pas déclencher la navigation) + bouton « Créer » ouvrant une
 modale reka-ui `DialogRoot` + bouton « Paramètres » → `/settings`. Pas de bouton
-« gérer » séparé — le tableau *est* la gestion. `ProjectDashboard.vue` scope la
+« gérer » séparé — le tableau *est* la gestion. le widget `sandboxes` scope la
 création de sandbox au projet courant (pas de champ projet éditable dans sa modale).
 Fil d'ariane : `AppBreadcrumb.vue` lit un état de sélection partagé
 (`settings/navState.ts`, un `ref` exporté) pour afficher le groupe/sous-groupe actif de

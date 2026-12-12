@@ -1,6 +1,7 @@
 import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import { describe, expect, it } from 'vitest';
 import { installRouteGuards, routes } from './router';
+import DashboardScreen from './components/dashboards/DashboardScreen.vue';
 
 function createTestRouter(): Router {
   return createRouter({
@@ -67,10 +68,56 @@ describe('router', () => {
     expect(router.currentRoute.value.name).toBe('ide');
   });
 
-  it('/ide/foo ne matche aucune route', async () => {
+  it('/ide/foo ne matche aucune route de tableau : la page introuvable', async () => {
     const router = createTestRouter();
     await router.push('/ide/foo');
     await router.isReady();
-    expect(router.currentRoute.value.matched.length).toBe(0);
+    expect(router.currentRoute.value.name).toBe('not-found');
+  });
+
+  it('Scenario: routes des écrans — les quatre routes de tableaux montent DashboardScreen avec le bon scope et les bons paramètres', async () => {
+    const cas = [
+      { path: '/', name: 'home', props: { scope: 'home' } },
+      {
+        path: '/p/foo',
+        name: 'project',
+        props: { scope: 'project', projectName: 'foo' },
+      },
+      {
+        path: '/p/foo/s/sb/overview',
+        name: 'sandbox-overview',
+        props: { scope: 'sandbox', projectName: 'foo', sandboxName: 'sb' },
+      },
+      {
+        path: '/p/foo/d/42',
+        name: 'dashboard',
+        props: { scope: 'complementary', projectName: 'foo', dashboardId: 42 },
+      },
+    ] as const;
+    for (const c of cas) {
+      const router = createTestRouter();
+      await router.push(c.path);
+      await router.isReady();
+      const route = router.currentRoute.value;
+      expect(route.name, c.path).toBe(c.name);
+      const record = route.matched.at(-1)!;
+      expect(record.components?.default, `${c.path} monte DashboardScreen`).toBe(DashboardScreen);
+      // router.sdd : chaque route de tableau porte `meta.dashboardScreen` (clé de
+      // remontée dans App.vue) ; les autres routes, IDE compris, ne le portent pas.
+      expect(record.meta.dashboardScreen, `${c.path} porte meta.dashboardScreen`).toBe(true);
+      // vue-router normalise les props en `{ default: … }` : fonction appelable avec la
+      // route résolue, ou objet statique.
+      const stored = record.props as { default?: unknown } | undefined;
+      const raw = stored?.default;
+      const props = typeof raw === 'function' ? raw(route) : raw;
+      expect(props, c.path).toMatchObject(c.props);
+    }
+  });
+
+  it('Scenario: identifiant invalide — /p/demo/d/abc mène à la page introuvable', async () => {
+    const router = createTestRouter();
+    await router.push('/p/demo/d/abc');
+    await router.isReady();
+    expect(router.currentRoute.value.name).toBe('not-found');
   });
 });

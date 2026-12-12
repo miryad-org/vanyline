@@ -157,7 +157,7 @@ Tasks:
     `app/src/api/sandboxes.sdd` et `projects.sdd`, FK de `project_workflows`, `workflow_runs`,
     `chat_contexts` (le `data` JSON de ce dernier cède la place à une colonne FK), réconciliateur,
     puis `PUT` de modification (merge-patch de la CR, champs non destructifs) et amendement de
-    `frontend/src/components/dashboards/dashboards.sdd` (retrait du bouton « Paramètres » du
+    l'ancienne spec des tableaux d'accueil et de projet (retrait du bouton « Paramètres » du
     projet, édition projet/sandbox). Le controller n'est pas impacté par le nommage ; il l'est par
     la modification d'une sandbox (condition `RestartPending`, cf. la tâche « option C »).
   [ ] Adoption et suppression par réconciliation (arbitrage 2026-10-23, rouvert le 2026-11-07 : aucun

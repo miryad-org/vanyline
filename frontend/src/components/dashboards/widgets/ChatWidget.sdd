@@ -19,7 +19,7 @@ Exposes:
   ChatWidget — `config` `{}` ; le contexte vient de l'écran (`home`, `project`, `sandbox`).
 
 Handles:
-  Rend `ContextChat` avec le `kind` et les `data` de l'écran ; relaie `turn-finished` au tableau (rafraîchissement des widgets concernés). Sous `md`, il occupe la largeur de la pile.
+  Rend `ContextChat` avec le `kind` et les `data` de l'écran ; relaie `turn-finished` à l'écran, qui relit workflows et runs (`refreshAfterTurn()`, `DashboardScreen.sdd`) — l'événement a un écouteur, il n'est jamais émis dans le vide. Sous `md`, il occupe la largeur de la pile.
 
 Must:
   Rester utilisable à 360 px, sans défilement horizontal ; le défilement est interne au widget (`layout.sdd`).
@@ -39,4 +39,4 @@ Scenario: fin de tour
   Then le widget le relaie au tableau
 
 Tasks:
-  [ ] `ChatWidget.vue` et ses tests (un test par Scenario) — G6.
+  [x] `ChatWidget.vue` et ses tests (un test par Scenario) — G6.

@@ -16,9 +16,8 @@ Owns:
 Can read:
   ../frontend.sdd
   ./SettingsView.sdd
-  ./dashboards/dashboards.sdd
+  ./dashboards/widgets/ChatWidget.sdd
   ../api/contextChatBackend.sdd
-  ./sandbox/sandbox-overview.sdd
 
 Exposes:
   ContextChat — props : `kind: 'settings' | 'home' | 'project' | 'sandbox'`, `data` (`{}` pour `settings`/`home`, `{ project_name }`

@@ -16,13 +16,14 @@ Can read:
   ../../../api/vscode.sdd
 
 Exposes:
-  SandboxesWidget — `config` `{}` ; exige un projet.
+  SandboxesWidget — `config` `{}` ; le projet est facultatif. Sans projet (accueil), les sandboxes de TOUS les projets,
+    chacune avec le nom de son projet et les mêmes actions ; pas de création (elle se fait sur l'écran du projet).
 
 Handles:
   Création de sandbox désactivée avec l'étape « Clone du projet en cours — la création de sandbox sera disponible une fois terminé. » tant que le projet
   n'est pas cloné ; elle s'active sans rechargement à `cloned: true`. Chaque sandbox : nom, branche, phase, toolchains, actions « Ouvrir l'IDE » (désactivée avec
-  explication sous 1024 px) et « Vue d'ensemble », suspendre ou reprendre. Le nom de CR de la sandbox (`cr_name`) est celui des liens et de la résolution.
-  VS Code, comme `../dashboards.sdd` : case « VS Code » (décochée) à la création, et bouton « VS Code » sur les sandboxes dont `spec.vscode` est vrai, désactivé hors `Running` ou sous
+  explication sous 1024 px) et « Vue d'ensemble », suspendre ou reprendre, supprimer (menu de la carte, avec confirmation qui nomme la sandbox ; `DELETE`, puis la liste est relue). Une carte ou une action d'ouverture sur une sandbox qui n'est pas `Running` est sans effet et désactivée. Un clic sur une carte `Running` ouvre l'IDE à partir de 1024 px et, en dessous, la vue d'ensemble (comme l'ancien écran). Les noms de projet et de sandbox sont encodés dans les URL. Le nom de CR de la sandbox (`cr_name`) est celui des liens et de la résolution.
+  VS Code, comme l'ancien écran de projet (retiré en G7) : case « VS Code » (décochée) à la création, et bouton « VS Code » sur les sandboxes dont `spec.vscode` est vrai, désactivé hors `Running` ou sous
   1024 px, qui appelle `openInVsCode`.
 
 Must:
@@ -53,6 +54,36 @@ Scenario: ouverture dans VS Code
   When le widget s'affiche et que l'utilisateur clique sur « VS Code »
   Then seule la première a le bouton, et `openInVsCode` est appelée avec son nom
 
+Scenario: sandboxes de l'accueil
+  Given l'écran d'accueil et des sandboxes de deux projets
+  When le widget s'affiche
+  Then toutes, avec le nom de leur projet, leurs liens vers leur projet, et aucun bouton de création
+
+Scenario: supprimer une sandbox
+  Given une sandbox listée
+  When l'utilisateur la supprime et confirme
+  Then `DELETE` de cette sandbox puis liste relue ; annulé, aucune requête
+
+Scenario: suspendre puis reprendre
+  Given une sandbox `Running`
+  When l'utilisateur clique « Suspendre »
+  Then la requête porte `suspended: true`, la liste est relue et le libellé devient « Reprendre »
+
+Scenario: clic sur une carte sous 1024 px
+  Given une sandbox `Running` et une fenêtre de 800 px
+  When l'utilisateur clique la carte
+  Then navigation vers la vue d'ensemble de la sandbox
+
+Scenario: sandbox pas démarrée
+  Given une sandbox `Suspended`
+  When le widget s'affiche
+  Then « IDE » est désactivée avec explication et un clic sur la carte ne navigue pas
+
+Scenario: noms réservés
+  Given un projet et une sandbox dont les noms contiennent un caractère réservé
+  When on ouvre l'IDE puis la vue d'ensemble
+  Then les URL d'API et de navigation sont encodées
+
 Tasks:
-  [ ] `SandboxesWidget.vue` et ses tests (un test par Scenario) — G6.
+  [x] `SandboxesWidget.vue` et ses tests (un test par Scenario) — G6.
   [ ] Relecture avant MR : action « Relire » par sandbox en cours d'exécution, vers la route `sandbox-review`.

@@ -11,6 +11,7 @@ Owns:
   ./DashboardScreen.vue
 
 Can read:
+  ./ScreenContextBar.sdd
   ./DashboardRenderer.sdd
   ./DashboardEditor.sdd
   ./useDashboardData.sdd
@@ -28,10 +29,15 @@ Handles:
   En-tête : titre du tableau, origine (« par défaut » ou « personnalisé »), actions « Personnaliser » (ouvre `DashboardEditor`) et « Rendre les défauts » (visible seulement quand l'origine est `custom` ; confirme puis
     `resetToDefault`). Un tableau complémentaire ne porte pas « Rendre les défauts » mais « Renommer » et « Supprimer ».
   Contexte fourni aux widgets : `{ project?, sandbox? }` (le projet d'une vue de sandbox est celui de la sandbox, `app/dashboards#resolve`). `provideDashboardData(context)` à la racine.
-  Tableau éphémère : celui de la prop `ephemeral` ou de `useEphemeralDashboard()` (`../../uiActions.sdd`), rendu par le
+  Tableau éphémère : celui de la prop `ephemeral` (sa source, `useEphemeralDashboard()` de `../../uiActions.sdd`, viendra avec le chantier
+    des actions d'interface), rendu par le
     même moteur à la place des widgets de l'écran, avec « Revenir au tableau » ; jamais écrit ni listé, il disparaît au
     rechargement. Le widget `chat` de l'écran, s'il y en a un, reste monté (sans être recréé : la conversation en cours
     continue) à côté du tableau éphémère, empilé sous 768 px.
+  Navigation : un changement de route entre écrans de tableau (accueil → projet → sandbox, projet `a` → projet `b`) remonte l'écran (clé de route, `router.sdd`) : tableau résolu, données et chat sont ceux de la nouvelle route.
+  Bandeau de contexte : sur les écrans `project` et `sandbox`, `ScreenContextBar` (`./ScreenContextBar.sdd`) au-dessus de l'en-tête du tableau.
+  Gestes d'en-tête (renommer, supprimer, rendre les défauts) : une erreur du serveur est affichée dans l'écran (message tel que rendu par l'API), jamais une promesse rejetée silencieuse.
+  Fin de tour du chat : le `ChatWidget` monté par l'écran relaie `turn-finished` ; l'écran appelle `refreshAfterTurn()` de `useDashboardData` (relecture des workflows et des runs, sans squelette).
   Responsive : la page ne défile jamais, le défilement est dans les widgets (`layout.sdd`) ; sous 768 px les widgets s'empilent.
 
 Must:
@@ -71,12 +77,27 @@ Scenario: le chat survit au tableau éphémère
   When un tableau éphémère arrive puis « Revenir au tableau »
   Then le composant de chat est le même du début à la fin
 
+Scenario: navigation entre écrans
+  Given l'accueil affiché puis un `router.push` vers `/p/demo`, puis vers `/p/demo/s/sb1/overview`
+  When chaque route est atteinte (vrai routeur)
+  Then le titre et les widgets sont ceux de la nouvelle route, à chaque étape
+
+Scenario: geste d'en-tête en échec
+  Given un renommage ou une suppression que le serveur refuse
+  When l'utilisateur confirme
+  Then le message du serveur est affiché dans l'écran, aucune exception non gérée
+
+Scenario: fin de tour de chat
+  Given un écran de sandbox avec chat, workflows et runs lus
+  When le chat émet `turn-finished`
+  Then les workflows et les runs sont relus, sans squelette entre-temps
+
 Scenario: mobile
   Given une fenêtre de 360 px
   When l'écran s'affiche
   Then widgets empilés, aucun défilement de la page
 
 Tasks:
-  [ ] `DashboardScreen.vue` et ses tests (G7) ; routes dans `../../router.sdd`.
+  [x] `DashboardScreen.vue` et ses tests (G7) ; routes dans `../../router.sdd`.
   [?] `OI-1` de `dsd/app/dashboards.md` (place du chat) : décidé comme WIDGET dans la grille (`ChatWidget`, présent dans les trois défauts livrés) ; l'ancien panneau d'assistant du shell
     (`AssistantPanel`) n'est plus ouvert depuis ces écrans. À confirmer avec le shell.

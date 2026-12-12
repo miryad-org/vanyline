@@ -45,4 +45,4 @@ Scenario: forme invalide
   Then un emplacement d'erreur, pas de plantage
 
 Tasks:
-  [ ] `ChartWidget.vue` et ses tests (un test par Scenario) — G6.
+  [x] `ChartWidget.vue` et ses tests (un test par Scenario) — G6.

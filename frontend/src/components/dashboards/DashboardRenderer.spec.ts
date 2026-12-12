@@ -1,0 +1,262 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mount } from '@vue/test-utils';
+import { inject, nextTick } from 'vue';
+import DashboardRenderer from './DashboardRenderer.vue';
+import WidgetFrame, { dashboardEventsKey } from './WidgetFrame.vue';
+import type { DashboardView, Widget } from '@vanyline/protocol';
+
+// Scenarios de DashboardRenderer.sdd. Le mock du registre permet de monter un widget qui
+// lève une exception sans toucher aux composants réels.
+
+/** Composant qui lève une exception à la montée (objet simple, pas de dépendance Vue). */
+const BoomComponent = { setup() { throw new Error('panne du widget'); }, render: () => null };
+
+/** Composant qui enregistre le canal d'événements fourni par le moteur (câblage). */
+const caught = vi.hoisted(() => ({ events: [] as Array<unknown> }));
+const RelayProbe = {
+  setup() {
+    caught.events.push(inject(dashboardEventsKey, null));
+    return () => null;
+  },
+};
+
+/** Composant qui enregistre les props que le moteur lui transmet (câblage). */
+const Recorder = {
+  props: ['config', 'id', 'dashboard', 'project', 'sandbox', 'kind'],
+  render: () => null,
+};
+
+vi.mock('./widgetRegistry', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./widgetRegistry')>();
+  return {
+    ...actual,
+    lookup: (type: string) => {
+      if (type === 'boom') {
+        return { component: BoomComponent, needs: { project: false, sandbox: false }, source: 'config' as const };
+      }
+      if (type === 'relay') {
+        return { component: RelayProbe, needs: { project: false, sandbox: false }, source: 'config' as const };
+      }
+      // `bar` monté par un enregistreur : le test de câblage vérifie le `kind` transmis
+      // sans monter ECharts.
+      if (type === 'bar') {
+        return { component: Recorder, needs: { project: false, sandbox: false }, source: 'config' as const };
+      }
+      return actual.lookup(type);
+    },
+    // `canMount` du registre réel consulte le VRAI `lookup` : les types de test doivent y
+    // rester admis, sinon le moteur les rejetterait comme type inconnu.
+    canMount: (type: string, ctx: { project?: string; sandbox?: string }) =>
+      type === 'boom' || type === 'relay' ? true : actual.canMount(type, ctx),
+  };
+});
+
+function widget(id: string, type: string, coords: { x: number; y: number; w: number; h: number }): Widget {
+  return { id, type, config: type === 'markdown' ? { text: `note ${id}` } : {}, ...coords };
+}
+
+function dashboard(widgets: Widget[]): DashboardView {
+  return {
+    id: null,
+    screen: 'home',
+    kind: 'default',
+    title: 'Tableau',
+    layout: { columns: 12 },
+    widgets,
+  };
+}
+
+function setViewportWidth(px: number): void {
+  Object.defineProperty(window, 'innerWidth', { value: px, configurable: true });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  setViewportWidth(1024);
+  caught.events.length = 0;
+});
+
+describe('DashboardRenderer', () => {
+  it('Scenario: placement sur la grille — à 1200 px chaque widget occupe sa place sur 12 colonnes', () => {
+    setViewportWidth(1200);
+    const wrapper = mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([
+          widget('a', 'markdown', { x: 0, y: 0, w: 6, h: 4 }),
+          widget('b', 'markdown', { x: 6, y: 0, w: 6, h: 4 }),
+          widget('c', 'markdown', { x: 1, y: 4, w: 3, h: 2 }),
+        ]),
+        context: {},
+      },
+    });
+
+    const grille = wrapper.get('[data-test="dashboard-grid"]');
+    expect(grille.attributes('style')).toContain('grid-template-columns: repeat(12, minmax(0, 1fr))');
+    const cellules = wrapper.findAll('[data-test="widget-cell"]');
+    expect(cellules).toHaveLength(3);
+    expect(cellules[0]!.attributes('style')).toContain('grid-column: 1 / span 6');
+    expect(cellules[0]!.attributes('style')).toContain('grid-row: 1 / span 4');
+    expect(cellules[1]!.attributes('style')).toContain('grid-column: 7 / span 6');
+    expect(cellules[2]!.attributes('style')).toContain('grid-column: 2 / span 3');
+    expect(cellules[2]!.attributes('style')).toContain('grid-row: 5 / span 2');
+  });
+
+  it('Scenario: pile sous 768 px — une colonne, dans l\'ordre y puis x, sans défilement horizontal', () => {
+    setViewportWidth(360);
+    const wrapper = mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([
+          widget('bas', 'markdown', { x: 0, y: 1, w: 12, h: 4 }),
+          widget('haut-droite', 'markdown', { x: 6, y: 0, w: 6, h: 4 }),
+          widget('haut-gauche', 'markdown', { x: 0, y: 0, w: 6, h: 4 }),
+        ]),
+        context: {},
+      },
+    });
+
+    const grille = wrapper.get('[data-test="dashboard-grid"]');
+    expect(grille.attributes('style')).toContain('grid-template-columns: minmax(0, 1fr)');
+    const ordre = wrapper
+      .findAll('[data-test="widget-cell"]')
+      .map((cellule) => cellule.attributes('data-widget-id'));
+    expect(ordre).toEqual(['haut-gauche', 'haut-droite', 'bas']);
+  });
+
+  it('Scenario: type inconnu — un emplacement d\'erreur pour « hologramme », le markdown rendu normalement', () => {
+    setViewportWidth(1200);
+    const wrapper = mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([
+          widget('h', 'hologramme', { x: 0, y: 0, w: 6, h: 4 }),
+          widget('m', 'markdown', { x: 6, y: 0, w: 6, h: 4 }),
+        ]),
+        context: {},
+      },
+    });
+
+    expect(wrapper.text()).toContain('widget non pris en charge : hologramme');
+    expect(wrapper.find('[data-widget="markdown"]').exists()).toBe(true);
+  });
+
+  it('Scenario: erreur d\'un widget — l\'exception est confinée à son cadre', async () => {
+    setViewportWidth(1200);
+    const wrapper = mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([
+          widget('boom', 'boom', { x: 0, y: 0, w: 6, h: 4 }),
+          widget('m', 'markdown', { x: 6, y: 0, w: 6, h: 4 }),
+        ]),
+        context: {},
+      },
+    });
+    // Vue 3.5 propage l'erreur d'un enfant de façon différée : un tour après le montage.
+    await nextTick();
+
+    expect(wrapper.text()).toContain('Erreur dans le widget');
+    expect(wrapper.find('[data-widget="markdown"]').exists()).toBe(true);
+  });
+
+  it('Scenario: tableau vide — un message d\'état vide explicite', () => {
+    setViewportWidth(1200);
+    const wrapper = mount(DashboardRenderer, {
+      props: { dashboard: dashboard([]), context: {} },
+    });
+
+    expect(wrapper.get('[data-test="dashboard-empty"]').text()).toContain('aucun widget');
+  });
+
+  it('câblage : le widget reçoit le contexte, l\'identifiant du tableau, le sien et le kind', () => {
+    setViewportWidth(1200);
+    const wrapper = mount(DashboardRenderer, {
+      props: {
+        dashboard: { ...dashboard([{ id: 'w-bar', type: 'bar', config: {}, x: 0, y: 0, w: 6, h: 4 }]), id: 7 },
+        context: { project: 'demo', sandbox: 'sb1' },
+      },
+    });
+
+    const bar = wrapper.findComponent(Recorder);
+    expect(bar.exists()).toBe(true);
+    // Ce que la spec du widget donne : contexte (project, sandbox), identifiant du
+    // tableau, identifiant du widget, et kind dérivé du type (bar → 'bar').
+    expect(bar.props('project')).toBe('demo');
+    expect(bar.props('sandbox')).toBe('sb1');
+    expect(bar.props('dashboard')).toBe(7);
+    expect(bar.props('id')).toBe('w-bar');
+    expect(bar.props('kind')).toBe('bar');
+  });
+
+  it('câblage : le moteur fournit un canal d\'événements du tableau (relais turn-finished)', () => {
+    setViewportWidth(1200);
+    mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([{ id: 'r', type: 'relay', config: {}, x: 0, y: 0, w: 6, h: 4 }]),
+        context: {},
+      },
+    });
+
+    const events = caught.events[0] as {
+      onTurnFinished(listener: () => void): () => void;
+      emitTurnFinished(): void;
+    } | null | undefined;
+    expect(events, 'le moteur fournit le canal').toBeTruthy();
+    let appelés = 0;
+    const retirer = events!.onTurnFinished(() => {
+      appelés += 1;
+    });
+    events!.emitTurnFinished();
+    expect(appelés).toBe(1);
+    retirer();
+    events!.emitTurnFinished();
+    expect(appelés).toBe(1);
+  });
+
+  it('le moteur n\'importe aucun widget : il ne connaît que le registre', () => {
+    for (const fichier of ['DashboardRenderer.vue', 'WidgetFrame.vue']) {
+      let repertoire = process.cwd();
+      let chemin = '';
+      for (;;) {
+        const candidat = join(repertoire, 'frontend', 'src', 'components', 'dashboards', fichier);
+        if (existsSync(candidat)) {
+          chemin = candidat;
+          break;
+        }
+        const parent = join(repertoire, '..');
+        if (parent === repertoire) throw new Error(`${fichier} introuvable`);
+        repertoire = parent;
+      }
+      const source = readFileSync(chemin, 'utf8');
+      expect(source, `${fichier} n'importe aucun widget`).not.toMatch(/(?:from\s+|import\()\s*['"]\.\/widgets\//);
+    }
+  });
+});
+
+describe('WidgetFrame', () => {
+  it('en-tête : le titre du config est affiché ; zone de contenu défilante', () => {
+    const wrapper = mount(WidgetFrame, {
+      props: {
+        widget: { id: 'w1', type: 'markdown', config: { title: 'Ma note' }, x: 0, y: 0, w: 6, h: 4 },
+        component: { render: () => null },
+      },
+    });
+
+    expect(wrapper.text()).toContain('Ma note');
+    expect(wrapper.get('[data-test="widget-content"]').attributes('style')).toContain('overflow: auto');
+  });
+
+  it('frontière d\'erreur : une exception du composant tient dans le cadre', async () => {
+    const wrapper = mount(WidgetFrame, {
+      props: {
+        widget: { id: 'w1', type: 'boom', config: {}, x: 0, y: 0, w: 6, h: 4 },
+        component: BoomComponent,
+      },
+    });
+    // Vue 3.5 propage l'erreur d'un enfant de façon différée : un tour après le montage.
+    await nextTick();
+
+    expect(wrapper.text()).toContain('Erreur dans le widget');
+    expect(wrapper.find('[data-test="widget-content"]').exists()).toBe(false);
+  });
+});

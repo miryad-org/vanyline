@@ -19,9 +19,11 @@ Can read:
 
 Exposes:
   `provideDashboardData(context)` (à la racine d'un tableau) et `useDashboardData()` (dans un widget) : fournit, par clé et avec un cache partagé,
-    `projects` (liste, relue sur chaque événement `project` du flux), `project(name)` (état de clonage), `sandboxes(project)` (phases en direct),
-    `workflows(project)`, `runs(project?, sandbox?)` (14 jours, 50 au plus), `codeHealth(sandbox)` (relais de l'app `GET /api/sandboxes/{name}/code-health`) et
-    `refresh(key)`.
+    `projects` (liste, relue sur chaque événement `project` du flux), `project(name)` (état de clonage), `sandboxes(project?)` (phases en direct ; sans projet, toutes),
+    `workflows(project)`, `runs(project?, sandbox?)` (14 jours, 50 au plus ; sans projet ni sandbox : une lecture par projet de l'utilisateur,
+    fusionnées, triées du plus récent au plus ancien, chaque run portant son projet, un projet en échec n'effaçant pas les
+    autres), `codeHealth(sandbox)` (relais de l'app `GET /api/sandboxes/{name}/code-health`) et
+    `refresh(key)` et `refreshAfterTurn()` (relit les clés `workflows:*` et `runs:*` déjà lues).
 
 Handles:
   Rythmes : phases de sandbox et état des projets par le flux `/api/ws/sandbox-state` (`useSandboxState`) ; statuts de runs par interrogation toutes
@@ -29,6 +31,9 @@ Handles:
     masqué ; le reste à l'ouverture et sur action de l'utilisateur.
   503 du moteur de workflow : état « Moteur de workflow indisponible » porté par `workflows`/`runs`, pas une erreur brute.
   Une clé demandée par plusieurs widgets n'émet qu'une requête.
+  Relecture sans squelette : l'état `loading` n'existe que tant qu'une clé n'a encore jamais été lue ; toute relecture d'une clé déjà `ready` (sondage, événement du flux, geste, « Actualiser ») garde les données
+  affichées jusqu'à l'arrivée des nouvelles (en cas d'échec : les anciennes données et l'erreur).
+  Interrogation des runs : active pour `runs(projet)`, `runs()` et `runs(sandbox)` ; un run est actif en `Pending`, `Running`, `BackingOff` ou `Suspended`.
 
 Must:
   Ne jamais calculer un statut de run ou un pourcentage de santé côté client (ils viennent de l'API).
@@ -44,6 +49,21 @@ Scenario: runs interrogés tant qu'un run est actif
   When 10 s s'écoulent
   Then une relecture a lieu tant qu'un run est actif, puis plus aucune
 
+Scenario: relecture sans squelette
+  Given une clé `ready` puis un sondage ou un événement du flux
+  When la relecture est en cours
+  Then l'état reste `ready` avec les anciennes données, jamais `loading`
+
+Scenario: runs d'une sandbox interrogés
+  Given `runs({ sandbox })` avec un run `Suspended`
+  When 10 s s'écoulent
+  Then une relecture a lieu
+
+Scenario: fin de tour
+  Given workflows et runs lus
+  When `refreshAfterTurn()` est appelé
+  Then ces deux clés sont relues, les autres non
+
 Scenario: moteur indisponible
   Given une API de workflows qui répond 503
   When `workflows` est lu
@@ -55,4 +75,4 @@ Scenario: clone terminé sans rechargement
   Then `project(name)` passe à cloné sans nouveau montage
 
 Tasks:
-  [ ] `useDashboardData.ts` et ses tests (G6) ; les tests actuels de rafraîchissement de `ProjectDashboard.spec.ts` et `SandboxOverview.spec.ts` y migrent.
+  [x] `useDashboardData.ts` et ses tests (G6) ; les tests actuels de rafraîchissement de `ProjectDashboard.spec.ts` et `SandboxOverview.spec.ts` y migrent.

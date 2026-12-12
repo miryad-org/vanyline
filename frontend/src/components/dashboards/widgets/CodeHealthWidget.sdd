@@ -4,7 +4,7 @@ Platform: TypeScript/Vue 3/@nuxt/ui
 
 Purpose:
   Le widget `code-health` (`dsd/app/dashboards.md#FR-6`) : la santé du code d'une sandbox — statut global, fraîcheur, une ligne par vérification, couverture, issues par sévérité, langages
-  non vérifiés, « recalculer ». Reprend la carte Santé de `SandboxOverview.vue` (`../../sandbox/sandbox-overview.sdd`). Données : le relais de l'app (`GET /api/sandboxes/{name}/code-health`).
+  non vérifiés, « recalculer ». Reprend la carte Santé de l'ancienne vue de sandbox (retirée en G7). Données : le relais de l'app (`GET /api/sandboxes/{name}/code-health`).
 
 Owns:
   ./CodeHealthWidget.vue
@@ -20,7 +20,8 @@ Exposes:
 Handles:
   Fraîcheur visible : un rapport `stale` ou `computing` n'est jamais présenté comme à jour. Langages non vérifiés et vérifications `errored` en avertissements (jamais un vert qui
   masque une mesure manquante). Phrase de synthèse (« N vérification(s) à corriger » ou « Tout est vert »), vignettes par vérification, issues repliables, chemins tronqués
-  au milieu. « Recalculer » : `POST …/code-health/refresh`.
+  au milieu. Couverture par fichier (`summary.files` : liste, pourcentage par fichier, « non couvert : lignes ») et section « Code neuf (base …) » (`report.new_code`), comme l'ancienne carte Santé du code
+  (`git show HEAD:frontend/src/components/sandbox/SandboxOverview.vue`). Clés de liste des issues uniques même si deux issues partagent chemin et ligne. « Recalculer » : `POST …/code-health/refresh`.
 
 Must:
   Ne jamais interpréter le rapport : statut et pourcentages viennent de l'API.
@@ -45,5 +46,45 @@ Scenario: vérification en erreur
   When le widget s'affiche
   Then deux avertissements, aucun vert trompeur
 
+Scenario: premier calcul
+  Given aucun rapport encore (`report` nul)
+  When le widget s'affiche
+  Then « premier calcul en cours », aucune couverture ni statut
+
+Scenario: erreur de sondage
+  Given un dernier rapport connu puis une lecture en échec
+  When le widget s'affiche
+  Then le dernier rapport avec la mention « possiblement périmé » et le message de l'erreur
+
+Scenario: échec compté
+  Given un rapport `failed` dont une vérification échoue
+  When le widget s'affiche
+  Then « 1 vérification à corriger », jamais « Tout est vert »
+
+Scenario: mesure manquante
+  Given une couverture non mesurée
+  When le widget s'affiche
+  Then aucun « 0 % » : la mesure est dite absente
+
+Scenario: couverture par fichier
+  Given un rapport dont deux fichiers ont une couverture et des lignes non couvertes
+  When le widget s'affiche
+  Then la liste des fichiers avec leur pourcentage et « non couvert : lignes »
+
+Scenario: code neuf
+  Given un rapport avec `new_code` (base `main`)
+  When le widget s'affiche
+  Then la section « Code neuf (base main) » avec ses mesures
+
+Scenario: issues de même chemin et ligne
+  Given deux issues au même chemin et à la même ligne
+  When le widget s'affiche
+  Then les deux sont rendues, sans clé dupliquée
+
+Scenario: chemins longs à 360 px
+  Given une issue au chemin très long
+  When le widget s'affiche
+  Then le chemin est tronqué au milieu, sans défilement horizontal
+
 Tasks:
-  [ ] `CodeHealthWidget.vue` et ses tests (un test par Scenario) — G6.
+  [x] `CodeHealthWidget.vue` et ses tests (un test par Scenario) — G6.

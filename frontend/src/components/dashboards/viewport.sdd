@@ -1,0 +1,29 @@
+Spec: viewport — seuils d'écran des vues
+
+Platform: TypeScript/Vue 3
+
+Purpose:
+  La source unique de la largeur de fenêtre et des seuils d'écran des vues (tableaux de bord, assistants, paramètres, garde de
+  route de l'IDE) : un seul endroit, pas de nombres magiques dispersés.
+
+Owns:
+  ./viewport.ts
+
+Can read:
+  ../../frontend.sdd
+  ../../layout.sdd
+
+Exposes:
+  `useViewportWidth(): Ref<number>` : largeur de fenêtre réactive ; l'écouteur `resize` est retiré au démontage.
+  `MD_MIN_WIDTH = 768`, `LG_MIN_WIDTH = 1024`.
+
+Must not:
+  Contenir une autre logique.
+
+Scenario: largeur réactive
+  Given un composant qui lit `useViewportWidth()`
+  When la fenêtre est redimensionnée puis le composant démonté
+  Then la valeur suit la largeur, puis l'écouteur `resize` est retiré
+
+Tasks:
+  [x] `viewport.spec.ts` : test du Scenario (code inchangé, extrait de l'ancienne spec des tableaux d'accueil et de projet, retirée en G7, 2026-12-11).

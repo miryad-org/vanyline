@@ -8,6 +8,14 @@ import StatusBar from './components/StatusBar.vue';
 
 const route = useRoute();
 const isIdeRoute = computed(() => route.name === 'ide');
+/** Clé de remontée des écrans de tableau (`router.sdd`, tâche « Navigation entre écrans ») :
+ *  les quatre routes de tableau montent le même composant ; clées par `route.fullPath`, elles
+ *  sont remontées à chaque changement de requête — tableau résolu, données et chat sont ceux
+ *  de la nouvelle route. Les autres routes, IDE compris, ne sont jamais remontées par un
+ *  changement de requête : leur clé vaut `undefined` (pas de clé). */
+const screenKey = computed(() =>
+  route.meta.dashboardScreen === true ? route.fullPath : undefined,
+);
 // Plus de "media-station" en dur : le workspace vient de la route.
 // Hors route IDE (pas de sandbox) → chaîne vide.
 /** La vue de sandbox porte sa propre barre d'onglets mobile : celle du shell est retirée sous md. */
@@ -25,7 +33,7 @@ const workspace = computed(() =>
         <MenuBar />
       </div>
       <div class="dock">
-        <router-view />
+        <router-view :key="screenKey" />
       </div>
       <StatusBar :workspace="workspace" :extended="true" />
     </div>
@@ -38,7 +46,7 @@ const workspace = computed(() =>
           <AppBreadcrumb />
         </div>
         <div class="app-content">
-          <router-view />
+          <router-view :key="screenKey" />
         </div>
       </div>
     </div>

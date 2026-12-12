@@ -15,7 +15,7 @@ Owns:
 
 Can read:
   /app/src/ws/sandbox_state.sdd
-  ../components/dashboards/dashboards.sdd
+  ../components/dashboards/DashboardScreen.sdd
 
 Exposes:
   `SandboxStateEvent` = `{ kind: 'sandbox' | 'project'; name: string; phase: string | null }`

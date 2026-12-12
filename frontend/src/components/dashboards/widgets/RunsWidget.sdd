@@ -15,10 +15,12 @@ Can read:
   ../DashboardRenderer.sdd
 
 Exposes:
-  RunsWidget — `config` `{}` ; exige un projet.
+  RunsWidget — `config` `{ days?, max? }` (14 et 50 par défaut) ; le projet est facultatif. Sans projet (accueil), les
+    runs de TOUS les projets de l'utilisateur, fusionnés, du plus récent au plus ancien, chacun avec le nom de son projet.
 
 Handles:
   Statut tel que rendu par l'API (jamais calculé côté client), du plus récent au plus ancien ; interrogation toutes les 10 s tant qu'un run est actif (`useDashboardData`).
+  Chaque run montre aussi son déclencheur (`triggered_by`, comme l'ancienne liste). Sur l'écran d'une sandbox, l'interrogation toutes les 10 s s'applique aussi (un run `Suspended` compte comme actif).
   État vide « aucun run » ; 503 du moteur : message dédié.
 
 Must:
@@ -39,10 +41,20 @@ Scenario: runs d'une sandbox
   When le widget s'affiche
   Then seuls les runs de cette sandbox
 
+Scenario: déclencheur
+  Given un run dont `triggered_by` vaut `manual`
+  When le widget s'affiche
+  Then le déclencheur est visible sur la ligne du run
+
 Scenario: état vide
   Given aucun run
   When le widget s'affiche
   Then « aucun run »
 
+Scenario: runs de l'accueil
+  Given l'écran d'accueil et deux projets ayant chacun un run
+  When le widget s'affiche
+  Then deux runs, du plus récent au plus ancien, avec le nom de leur projet, chacun menant au run de SON projet
+
 Tasks:
-  [ ] `RunsWidget.vue` et ses tests (un test par Scenario) — G6.
+  [x] `RunsWidget.vue` et ses tests (un test par Scenario) — G6.

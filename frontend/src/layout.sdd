@@ -20,9 +20,8 @@ Owns:
 Can modify:
   ./components/SettingsView.vue
   ./components/ContextChat.vue
-  ./components/dashboards/HomeDashboard.vue
-  ./components/dashboards/ProjectDashboard.vue
-  ./components/sandbox/SandboxOverview.vue
+  ./components/dashboards/DashboardScreen.vue
+  ./components/dashboards/DashboardRenderer.vue
   ./components/settings/GlobalSettingsScreen.vue
   ./components/workflows/WorkflowList.vue
   ./components/workflows/WorkflowEditor.vue
@@ -35,7 +34,7 @@ Can read:
   ./components/shell/shell.sdd
   ./components/SettingsView.sdd
   ./components/ContextChat.sdd
-  ./components/dashboards/dashboards.sdd
+  ./components/dashboards/DashboardScreen.sdd
   ../../packages/ui/src/chat/chat.sdd
 
 Must:

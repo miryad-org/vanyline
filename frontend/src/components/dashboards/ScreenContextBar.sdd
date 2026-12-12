@@ -1,0 +1,62 @@
+Spec: ScreenContextBar — bandeau de contexte des écrans projet et sandbox
+
+Platform: TypeScript/Vue 3/@nuxt/ui
+
+Purpose:
+  Rend aux écrans `project` et `sandbox` l'en-tête qu'avaient `ProjectDashboard.vue` et `SandboxOverview.vue` (retirés) et que les tableaux par défaut ne portent pas : qui est le
+  projet ou la sandbox, dans quel état, et comment en sortir ou l'ouvrir (`dsd/app/dashboards.md#DEC-7`). Il lit les données par `useDashboardData()`.
+
+Owns:
+  ./ScreenContextBar.vue
+
+Can read:
+  ./useDashboardData.sdd
+  ../../composables/useSandboxState.sdd
+  ../../api/vscode.sdd
+  ../../router.sdd
+
+Exposes:
+  ScreenContextBar — props : `scope` (`project` | `sandbox`), `projectName`, `sandboxName?`.
+
+Handles:
+  Écran projet : nom du projet, dépôt (`spec.repoUrl`), branche par défaut, état de clonage (« cloné » / « clonage en cours » avec l'étape), bouton « Retour » vers l'accueil.
+  Écran sandbox : lien « Retour au projet <nom> » vers `/p/<projet>`, nom de la sandbox, projet, branche, pastille de phase (flux d'états, texte en plus de la couleur), « Suspendre » ou « Reprendre »
+  (`POST /api/sandboxes/{nom}/suspend`), « Ouvrir dans VS Code » si `spec.vscode` (désactivé hors `Running` ou sous 1024 px, avec la raison en `title`), « Ouvrir l'IDE » (lien vers
+  `/p/<projet>/s/<sandbox>` à partir de 1024 px ; en dessous, bouton désactivé ET message visible « L'IDE nécessite une fenêtre d'au moins 1024 px de large. »).
+  Les noms sont encodés dans les URL. Une erreur de suspension ou d'ouverture VS Code est affichée dans le bandeau.
+
+Must:
+  Les phases viennent du flux d'états, jamais d'un calcul client.
+  Passer par `useDashboardData()` et le client d'API ; ne jamais appeler la sandbox directement.
+  Rester utilisable à 360 px, sans défilement horizontal.
+
+Must not:
+  Contenir un secret ou un jeton.
+
+Scenario: bandeau d'un projet
+  Given un projet cloné de dépôt `git@x:y.git`
+  When l'écran projet s'affiche
+  Then nom, dépôt, état « cloné » et le bouton « Retour » vers l'accueil
+
+Scenario: bandeau d'une sandbox
+  Given une sandbox `Running` de branche `feat`
+  When l'écran sandbox s'affiche
+  Then nom, projet, branche, phase, lien de retour au projet, « Suspendre » et « Ouvrir l'IDE »
+
+Scenario: suspendre
+  Given une sandbox `Running`
+  When l'utilisateur clique « Suspendre »
+  Then la requête porte `suspended: true` et le libellé devient « Reprendre »
+
+Scenario: IDE sous 1024 px
+  Given une fenêtre de 800 px
+  When le bandeau s'affiche
+  Then « Ouvrir l'IDE » est désactivé et le message de largeur est visible
+
+Scenario: noms réservés
+  Given un projet et une sandbox dont les noms contiennent un caractère réservé
+  When le bandeau s'affiche
+  Then les liens et URL d'API sont encodés
+
+Tasks:
+  [x] `ScreenContextBar.vue` et ses tests (un test par Scenario) ; montage dans `DashboardScreen.vue`.

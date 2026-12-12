@@ -19,7 +19,7 @@ Owns:
 Can read:
   ../frontend.sdd
   ./workflows/workflows.sdd
-  ./sandbox/sandbox-overview.sdd
+  ./dashboards/widgets/CodeHealthWidget.sdd
   ../api/workflowsClient.sdd
 
 Exposes:
@@ -29,7 +29,7 @@ Exposes:
     statique actuelle (nœuds codés en dur) disparaît.
   Barre d'état : indicateur de santé du code de la sandbox — statut (`passed`/`failed`/`errored`),
     couverture, et fraîcheur (`fresh`/`stale`/`computing`) ; un clic ouvre le détail de santé (la
-    carte de ../sandbox/sandbox-overview.sdd en panneau). Données par l'API de l'app.
+    carte de ./dashboards/widgets/CodeHealthWidget.sdd en panneau). Données par l'API de l'app.
   Garde : largeur minimale `lg` ; en dessous, la route redirige vers `/overview`. Un lien vers la
     vue d'ensemble de la même sandbox est toujours disponible depuis l'IDE (les deux écrans
     restent accessibles l'un depuis l'autre).

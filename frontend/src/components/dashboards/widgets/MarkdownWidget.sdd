@@ -17,7 +17,7 @@ Exposes:
   MarkdownWidget — `config` `{ text }`.
 
 Handles:
-  Rendu markdown avec HTML brut désactivé (le balisage est échappé, jamais interprété) ; liens ouverts dans un nouvel onglet avec `rel="noopener noreferrer"` ; aucune image distante n'est chargée sans que la définition le prévoie (`[?]`).
+  Rendu markdown avec HTML brut désactivé (le balisage est échappé, jamais interprété) ; liens ouverts dans un nouvel onglet avec `rel="noopener noreferrer"` ; aucune image n'est chargée : une image est remplacée par son texte alternatif.
 
 Must:
   Ne jamais rendre de HTML brut, de `script` ni d'URL de feuille de style.
@@ -37,5 +37,10 @@ Scenario: HTML brut neutralisé
   When le widget s'affiche
   Then le texte est échappé, aucun script n'existe dans le DOM
 
+Scenario: aucune image chargée
+  Given `text = "![logo](https://exemple.test/x.png)"`
+  When le widget s'affiche
+  Then aucun élément `img`, le texte « logo » est visible
+
 Tasks:
-  [ ] `MarkdownWidget.vue` et ses tests (un test par Scenario) — G6.
+  [x] `MarkdownWidget.vue` et ses tests (un test par Scenario) — G6.

@@ -183,7 +183,8 @@ Code, **séquentiel**, après A2 et la spec correspondante :
 - [x] **H2 — Export TypeScript de la configuration lymaille** (avant les écrans de configuration). Source : la tâche `[ ]` de
   `app/src/sessions/events.sdd` (test `export_lymaille_types_ts`, export de miryad-core, #72).
 - [ ] **G6 — Moteur de rendu et widgets standard** (après G5 et G4b) : un widget à la fois, chacun avec ses tests.
-- [ ] **G7 — Écrans par défaut** : accueil, projet et vue d'ensemble de sandbox en définitions par défaut ; retrait de
+  *(2026-12-12 : implémenté et validé contre le vrai routeur ; restent ouverts `MermaidWidget` (SVG réel jamais rendu : jsdom ne sait pas) et `ScriptedWidget` (exécution « prêt » refusée 403 `MRD-DASHBOARDS-022` dans le harnais, cause inconnue) — à prouver dans un vrai navigateur / cluster.)*
+- [x] **G7 — Écrans par défaut** *(2026-12-12 : écrans montés par `DashboardScreen`, bandeau `ScreenContextBar`, anciens écrans retirés ; onglets mobiles de l'ancienne vue de sandbox non restaurés — les widgets s'empilent)* : accueil, projet et vue d'ensemble de sandbox en définitions par défaut ; retrait de
   `HomeDashboard.vue`, `ProjectDashboard.vue` et des specs et tests associés (`DEC-7`). `FR-9` (tableau éphémère) attend B8.
 
 ## Non ouvert

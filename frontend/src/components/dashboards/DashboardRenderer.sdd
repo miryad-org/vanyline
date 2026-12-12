@@ -67,4 +67,4 @@ Scenario: tableau vide
   Then un message d'état vide
 
 Tasks:
-  [ ] `DashboardRenderer.vue`, `WidgetFrame.vue` et leurs tests (G6).
+  [x] `DashboardRenderer.vue`, `WidgetFrame.vue` et leurs tests (G6).
