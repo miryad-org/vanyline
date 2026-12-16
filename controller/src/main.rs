@@ -32,7 +32,7 @@ struct Cli {
     #[arg(long)]
     crds: bool,
 
-    /// Tag de l'image sandbox (ghcr.io/sebt3/vanyline-sandbox) utilisée pour
+    /// Tag de l'image sandbox (ghcr.io/miryad-org/vanyline-sandbox) utilisée pour
     /// les pods sandbox et les Jobs de maintenance des projets, quand
     /// `Sandbox.spec.image` est absent. Défaut : version du controller — les
     /// composants sont versionnés et publiés ensemble.
@@ -42,7 +42,7 @@ struct Cli {
     #[arg(
         long,
         env = "SANDBOX_IMAGE_REPO",
-        default_value = "ghcr.io/sebt3/vanyline-sandbox"
+        default_value = "ghcr.io/miryad-org/vanyline-sandbox"
     )]
     sandbox_image_repo: String,
 
@@ -54,7 +54,7 @@ struct Cli {
     #[arg(
         long,
         env = "TOOLCHAIN_IMAGE_RUST",
-        default_value = concat!("ghcr.io/sebt3/vanyline-toolchains-rust:v", env!("CARGO_PKG_VERSION"))
+        default_value = concat!("ghcr.io/miryad-org/vanyline-toolchains-rust:v", env!("CARGO_PKG_VERSION"))
     )]
     toolchain_image_rust: String,
 
@@ -63,7 +63,7 @@ struct Cli {
     #[arg(
         long,
         env = "TOOLCHAIN_IMAGE_NODE",
-        default_value = concat!("ghcr.io/sebt3/vanyline-toolchains-node:v", env!("CARGO_PKG_VERSION"))
+        default_value = concat!("ghcr.io/miryad-org/vanyline-toolchains-node:v", env!("CARGO_PKG_VERSION"))
     )]
     toolchain_image_node: String,
 
@@ -76,7 +76,7 @@ struct Cli {
     #[arg(
         long,
         env = "TOOLCHAIN_IMAGE_DOCKER",
-        default_value = concat!("ghcr.io/sebt3/vanyline-toolchains-docker:v", env!("CARGO_PKG_VERSION"))
+        default_value = concat!("ghcr.io/miryad-org/vanyline-toolchains-docker:v", env!("CARGO_PKG_VERSION"))
     )]
     toolchain_image_docker: String,
 
@@ -89,7 +89,7 @@ struct Cli {
     #[arg(
         long,
         env = "TOOLCHAIN_IMAGE_PYTHON",
-        default_value = concat!("ghcr.io/sebt3/vanyline-toolchains-python:v", env!("CARGO_PKG_VERSION"))
+        default_value = concat!("ghcr.io/miryad-org/vanyline-toolchains-python:v", env!("CARGO_PKG_VERSION"))
     )]
     toolchain_image_python: String,
 
@@ -101,7 +101,7 @@ struct Cli {
     #[arg(
         long,
         env = "LSP_IMAGE_RUST",
-        default_value = concat!("ghcr.io/sebt3/vanyline-toolchains-rust:v", env!("CARGO_PKG_VERSION"))
+        default_value = concat!("ghcr.io/miryad-org/vanyline-toolchains-rust:v", env!("CARGO_PKG_VERSION"))
     )]
     lsp_image_rust: String,
 
@@ -109,7 +109,7 @@ struct Cli {
     #[arg(
         long,
         env = "LSP_IMAGE_NODE",
-        default_value = concat!("ghcr.io/sebt3/vanyline-toolchains-node:v", env!("CARGO_PKG_VERSION"))
+        default_value = concat!("ghcr.io/miryad-org/vanyline-toolchains-node:v", env!("CARGO_PKG_VERSION"))
     )]
     lsp_image_node: String,
 
@@ -122,7 +122,7 @@ struct Cli {
     #[arg(
         long,
         env = "LSP_IMAGE_DOCKER",
-        default_value = concat!("ghcr.io/sebt3/vanyline-toolchains-docker:v", env!("CARGO_PKG_VERSION"))
+        default_value = concat!("ghcr.io/miryad-org/vanyline-toolchains-docker:v", env!("CARGO_PKG_VERSION"))
     )]
     lsp_image_docker: String,
 
@@ -134,7 +134,7 @@ struct Cli {
     #[arg(
         long,
         env = "LSP_IMAGE_PYTHON",
-        default_value = concat!("ghcr.io/sebt3/vanyline-toolchains-python:v", env!("CARGO_PKG_VERSION"))
+        default_value = concat!("ghcr.io/miryad-org/vanyline-toolchains-python:v", env!("CARGO_PKG_VERSION"))
     )]
     lsp_image_python: String,
 
@@ -145,11 +145,11 @@ struct Cli {
     #[arg(
         long,
         env = "VSCODE_IMAGE",
-        default_value = concat!("ghcr.io/sebt3/vanyline-toolchains-vscode:v", env!("CARGO_PKG_VERSION"))
+        default_value = concat!("ghcr.io/miryad-org/vanyline-toolchains-vscode:v", env!("CARGO_PKG_VERSION"))
     )]
     vscode_image: String,
 
-    /// Tag de l'image app (ghcr.io/sebt3/vanyline-app) utilisée pour le
+    /// Tag de l'image app (ghcr.io/miryad-org/vanyline-app) utilisée pour le
     /// Deployment `app`, quand `Application.spec.image` est absent.
     #[arg(long, env = "APP_IMAGE_TAG", default_value = env!("CARGO_PKG_VERSION"))]
     app_image_tag: String,
@@ -157,7 +157,7 @@ struct Cli {
     #[arg(
         long,
         env = "APP_IMAGE_REPO",
-        default_value = "ghcr.io/sebt3/vanyline-app"
+        default_value = "ghcr.io/miryad-org/vanyline-app"
     )]
     app_image_repo: String,
 
@@ -406,9 +406,12 @@ mod tests {
         let cli = Cli::try_parse_from(["vanyline-controller"]).expect("parse minimal");
         assert!(!cli.crds, "crds est un booléen d'action, absent => false");
         assert_eq!(cli.sandbox_image_tag, env!("CARGO_PKG_VERSION"));
-        assert_eq!(cli.sandbox_image_repo, "ghcr.io/sebt3/vanyline-sandbox");
+        assert_eq!(
+            cli.sandbox_image_repo,
+            "ghcr.io/miryad-org/vanyline-sandbox"
+        );
         assert_eq!(cli.app_image_tag, env!("CARGO_PKG_VERSION"));
-        assert_eq!(cli.app_image_repo, "ghcr.io/sebt3/vanyline-app");
+        assert_eq!(cli.app_image_repo, "ghcr.io/miryad-org/vanyline-app");
         assert_eq!(
             cli.restate_image, "docker.restate.dev/restatedev/restate:1.7.13",
             "tag épinglé, jamais :latest"
@@ -416,35 +419,35 @@ mod tests {
         assert_eq!(
             cli.vscode_image,
             concat!(
-                "ghcr.io/sebt3/vanyline-toolchains-vscode:v",
+                "ghcr.io/miryad-org/vanyline-toolchains-vscode:v",
                 env!("CARGO_PKG_VERSION")
             )
         );
         assert_eq!(
             cli.toolchain_image_rust,
             concat!(
-                "ghcr.io/sebt3/vanyline-toolchains-rust:v",
+                "ghcr.io/miryad-org/vanyline-toolchains-rust:v",
                 env!("CARGO_PKG_VERSION")
             )
         );
         assert_eq!(
             cli.toolchain_image_node,
             concat!(
-                "ghcr.io/sebt3/vanyline-toolchains-node:v",
+                "ghcr.io/miryad-org/vanyline-toolchains-node:v",
                 env!("CARGO_PKG_VERSION")
             )
         );
         assert_eq!(
             cli.toolchain_image_docker,
             concat!(
-                "ghcr.io/sebt3/vanyline-toolchains-docker:v",
+                "ghcr.io/miryad-org/vanyline-toolchains-docker:v",
                 env!("CARGO_PKG_VERSION")
             )
         );
         assert_eq!(
             cli.toolchain_image_python,
             concat!(
-                "ghcr.io/sebt3/vanyline-toolchains-python:v",
+                "ghcr.io/miryad-org/vanyline-toolchains-python:v",
                 env!("CARGO_PKG_VERSION")
             )
         );

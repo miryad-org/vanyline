@@ -50,7 +50,7 @@ kubectl apply -f deploy/controller/controller.yaml
 
 Le controller lit `SANDBOX_IMAGE_TAG` et `APP_IMAGE_TAG` (args `--sandbox-image-tag`/
 `--app-image-tag` ou variables d'env de son déploiement) pour savoir quel tag utiliser
-sur `ghcr.io/sebt3/vanyline-{sandbox,app}` — sans ces variables, il retombe sur sa
+sur `ghcr.io/miryad-org/vanyline-{sandbox,app}` — sans ces variables, il retombe sur sa
 propre version (`CARGO_PKG_VERSION`).
 
 ## Build local

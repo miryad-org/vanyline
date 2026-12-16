@@ -139,15 +139,15 @@ Exposes:
       `env!("CARGO_PKG_VERSION")` (version nue, SANS préfixe `v`) — image des pods sandbox et
       des Jobs de maintenance quand `Sandbox.spec.image` est absent
     - @sandbox_image_repo : `--sandbox-image-repo` / `SANDBOX_IMAGE_REPO` / défaut
-      `ghcr.io/sebt3/vanyline-sandbox`
+      `ghcr.io/miryad-org/vanyline-sandbox`
     - @toolchain_image_rust : `--toolchain-image-rust` / `TOOLCHAIN_IMAGE_RUST` / défaut
-      `ghcr.io/sebt3/vanyline-toolchains-rust:v<CARGO_PKG_VERSION>` (rust-analyzer baké)
+      `ghcr.io/miryad-org/vanyline-toolchains-rust:v<CARGO_PKG_VERSION>` (rust-analyzer baké)
     - @toolchain_image_node : `--toolchain-image-node` / `TOOLCHAIN_IMAGE_NODE` / défaut
-      `ghcr.io/sebt3/vanyline-toolchains-node:v<CARGO_PKG_VERSION>` (langage `js-ts`)
+      `ghcr.io/miryad-org/vanyline-toolchains-node:v<CARGO_PKG_VERSION>` (langage `js-ts`)
     - @toolchain_image_docker : `--toolchain-image-docker` / `TOOLCHAIN_IMAGE_DOCKER` / défaut
-      `ghcr.io/sebt3/vanyline-toolchains-docker:v<CARGO_PKG_VERSION>` (langage `dockerfile`)
+      `ghcr.io/miryad-org/vanyline-toolchains-docker:v<CARGO_PKG_VERSION>` (langage `dockerfile`)
     - @toolchain_image_python : `--toolchain-image-python` / `TOOLCHAIN_IMAGE_PYTHON` / défaut
-      `ghcr.io/sebt3/vanyline-toolchains-python:v<CARGO_PKG_VERSION>`
+      `ghcr.io/miryad-org/vanyline-toolchains-python:v<CARGO_PKG_VERSION>`
     - @lsp_image_rust : `--lsp-image-rust` / `LSP_IMAGE_RUST` / défaut IDENTIQUE à celui de
       @toolchain_image_rust (résolue par `sandbox::resolve_toolchain_lsp` quand
       `toolchain.lsp` est absent)
@@ -158,13 +158,13 @@ Exposes:
     - @lsp_image_python : `--lsp-image-python` / `LSP_IMAGE_PYTHON` / défaut identique à
       @toolchain_image_python (sert aussi le composite pyright de `build_sandbox_pod`)
     - @vscode_image : `--vscode-image` / `VSCODE_IMAGE` / défaut
-      `ghcr.io/sebt3/vanyline-toolchains-vscode:v<CARGO_PKG_VERSION>` — montée dans les
+      `ghcr.io/miryad-org/vanyline-toolchains-vscode:v<CARGO_PKG_VERSION>` — montée dans les
       sandboxes à `spec.vscode` (./sandbox.sdd)
     - @app_image_tag : `--app-image-tag` / `APP_IMAGE_TAG` / défaut
       `env!("CARGO_PKG_VERSION")` (version nue, SANS préfixe `v`) — image du Deployment `app`
       quand `Application.spec.image` est absent
     - @app_image_repo : `--app-image-repo` / `APP_IMAGE_REPO` / défaut
-      `ghcr.io/sebt3/vanyline-app`
+      `ghcr.io/miryad-org/vanyline-app`
     - @restate_image : `--restate-image` / `RESTATE_IMAGE` / défaut
       `docker.restate.dev/restatedev/restate:1.7.13` — tag **épinglé** à la version validée
       sur le cluster de test (décidé 2026-10-14 : jamais `:latest`, le controller et restate
@@ -365,11 +365,11 @@ Scenario: cli_defauts_compiles_sans_env
   When le parse réussit
   Then `crds` est `false`, `sandbox_image_tag` et `app_image_tag` valent
     `env!("CARGO_PKG_VERSION")` (version nue), `sandbox_image_repo` vaut
-    `ghcr.io/sebt3/vanyline-sandbox`, `app_image_repo` vaut `ghcr.io/sebt3/vanyline-app`,
+    `ghcr.io/miryad-org/vanyline-sandbox`, `app_image_repo` vaut `ghcr.io/miryad-org/vanyline-app`,
     `restate_image` vaut exactement `docker.restate.dev/restatedev/restate:1.7.13` (tag
     épinglé, jamais `:latest`), `vscode_image` vaut
-    `ghcr.io/sebt3/vanyline-toolchains-vscode:v<CARGO_PKG_VERSION>`, et chacune des huit images toolchain/LSP vaut exactement son
-    défaut `concat!` (`ghcr.io/sebt3/vanyline-toolchains-rust:v<CARGO_PKG_VERSION>`, idem
+    `ghcr.io/miryad-org/vanyline-toolchains-vscode:v<CARGO_PKG_VERSION>`, et chacune des huit images toolchain/LSP vaut exactement son
+    défaut `concat!` (`ghcr.io/miryad-org/vanyline-toolchains-rust:v<CARGO_PKG_VERSION>`, idem
     node/docker/python, et les quatre LSP égales à leurs homonymes toolchain) — test unitaire,
     sans cluster
 

@@ -466,7 +466,7 @@ application_ref → host` via K8s, appelle `POST /ws/ticket` de la sandbox en
 interne (ClusterIP, `Authorization: Bearer {id_token OIDC de l'utilisateur}`) et ne
 renvoie au navigateur que `{ ticket, wsHost }`, jamais le JWT.
 
-**Déploiement** : image `ghcr.io/sebt3/vanyline-app:0.1.0`, build podman
+**Déploiement** : image `ghcr.io/miryad-org/vanyline-app:0.1.0`, build podman
 multi-stage (node → rust → debian-slim), manifestes `deploy/web/` (dont
 `RestEndPoint_sso.yaml` — kuberest provisionne l'app OIDC dans Authentik). Depuis
 `controller-application-crd`, peut aussi être déployé via la CR `Application` du
@@ -559,7 +559,7 @@ natif validé). `deploy/sandbox/sandbox-test.yaml` (pod + PVC + toolchains rust/
 une fois la recette absorbée par le Dockerfile et le controller — validée en
 conditions réelles le 2026-07-01 sur cluster K8s 1.36.2/cri-o 1.36.1 (cf. section
 "vanyline-maint" pour la recette elle-même). Image publiée :
-`ghcr.io/sebt3/vanyline-sandbox:0.1.0`.
+`ghcr.io/miryad-org/vanyline-sandbox:0.1.0`.
 
 **Socle CLI étendu** (WS-13, 2026-08-01) : en plus du substrat natif (`gcc`/`libc6-dev`/
 `binutils`/`make`/`pkg-config`/`git`/`curl`/`vim`/`ca-certificates`), l'image embarque
@@ -1250,10 +1250,10 @@ registry privé) quand le défaut ne convient pas. Sinon, dérivé de
 **ou `vue`** → toolchain `node` (image `TOOLCHAIN_IMAGE_NODE`, défaut
 `docker.io/library/node:trixie-slim`) — un seul `node` même si les deux
 marqueurs sont présents —, `python` → toolchain `python` (image
-`TOOLCHAIN_IMAGE_PYTHON`, défaut `ghcr.io/sebt3/vanyline-toolchains-python:v<version>`,
+`TOOLCHAIN_IMAGE_PYTHON`, défaut `ghcr.io/miryad-org/vanyline-toolchains-python:v<version>`,
 `toolchains/python/Dockerfile` — `python-support`), `dockerfile` → toolchain
 `docker` (image `TOOLCHAIN_IMAGE_DOCKER`, défaut
-`ghcr.io/sebt3/vanyline-toolchains-docker:v<version>`,
+`ghcr.io/miryad-org/vanyline-toolchains-docker:v<version>`,
 `toolchains/docker/Dockerfile` — cf. "LSP par toolchain" ci-dessous) ; mêmes
 presets d'env que le mode manuel (`toolchain_preset` — pour `docker` : `PATH` +
 `LD_LIBRARY_PATH` arch standard des images à runtime, `docker-langserver`

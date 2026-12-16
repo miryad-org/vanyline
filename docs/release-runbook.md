@@ -81,7 +81,7 @@ c'est un force-push de tag, action destructive sur un repo public.
 ## 4. Suivre le build CI
 
 ```bash
-curl -s "https://api.github.com/repos/sebt3/vanyline/actions/runs?event=push&per_page=3" \
+curl -s "https://api.github.com/repos/miryad-org/vanyline/actions/runs?event=push&per_page=3" \
   | python3 -c "
 import sys,json
 d=json.load(sys.stdin)
@@ -108,9 +108,9 @@ directement la présence des images sur le registre, sans passer par
 
 ```bash
 for pkg in vanyline-controller vanyline-app vanyline-sandbox; do
-  TOKEN=$(curl -s "https://ghcr.io/token?scope=repository:sebt3/$pkg:pull" \
+  TOKEN=$(curl -s "https://ghcr.io/token?scope=repository:miryad-org/$pkg:pull" \
     | python3 -c "import sys,json;print(json.load(sys.stdin)['token'])")
-  curl -s -H "Authorization: Bearer $TOKEN" "https://ghcr.io/v2/sebt3/$pkg/tags/list"
+  curl -s -H "Authorization: Bearer $TOKEN" "https://ghcr.io/v2/miryad-org/$pkg/tags/list"
 done
 ```
 

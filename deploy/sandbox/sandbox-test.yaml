@@ -41,7 +41,7 @@ spec:
   restartPolicy: Always
   containers:
     - name: sandbox
-      image: ghcr.io/sebt3/vanyline-sandbox:0.1.0
+      image: ghcr.io/miryad-org/vanyline-sandbox:0.1.0
       ports:
         - name: mcp
           containerPort: 3000

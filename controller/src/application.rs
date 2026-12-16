@@ -1068,7 +1068,7 @@ mod tests {
     use super::*;
     use vanyline_crds::ApplicationSpec;
 
-    const TEST_APP_IMAGE: &str = "ghcr.io/sebt3/vanyline-app:test";
+    const TEST_APP_IMAGE: &str = "ghcr.io/miryad-org/vanyline-app:test";
 
     fn make_application(name: &str) -> Application {
         let mut app = Application::new(
