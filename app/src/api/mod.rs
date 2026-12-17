@@ -3,6 +3,7 @@ pub mod owners;
 pub mod probes;
 pub mod projects;
 pub mod sandboxes;
+pub mod schedules;
 pub mod workflows;
 
 use axum::{
@@ -35,6 +36,14 @@ pub fn api_router() -> Router<AppState> {
             get(workflows::get_workflow)
                 .put(workflows::update_workflow)
                 .delete(workflows::delete_workflow),
+        )
+        // Planification d'un workflow de projet (api/schedules.sdd — montée ratifiée
+        // 2026-12-17, passe « planification »).
+        .route(
+            "/projects/{project}/workflows/{id}/schedule",
+            get(schedules::get_schedule)
+                .put(schedules::put_schedule)
+                .delete(schedules::delete_schedule),
         )
         // Runs de workflows (api/workflows.sdd, lot W4b — montées seules).
         .route(
@@ -245,6 +254,24 @@ mod tests {
                 ask("POST", uri).await,
                 StatusCode::NOT_FOUND,
                 "POST {uri} doit être monté"
+            );
+        }
+    }
+
+    /// Chemins de planification (./schedules.sdd) montés sur le workflow : les trois routes
+    /// branchées ; le refus d'authentification (et la garde moteur) en aval sont le contrat de
+    /// `./schedules.rs`, pas de CE fichier.
+    #[tokio::test]
+    async fn api_router_expose_les_chemins_planification() {
+        for (method, uri) in [
+            ("GET", "/api/projects/demo/workflows/7/schedule"),
+            ("PUT", "/api/projects/demo/workflows/7/schedule"),
+            ("DELETE", "/api/projects/demo/workflows/7/schedule"),
+        ] {
+            assert_ne!(
+                ask(method, uri).await,
+                StatusCode::NOT_FOUND,
+                "{method} {uri} doit être monté"
             );
         }
     }

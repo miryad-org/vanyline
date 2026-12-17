@@ -5,3 +5,4 @@ pub mod project_workflows;
 pub mod projects;
 pub mod sandboxes;
 pub mod workflow_runs;
+pub mod workflow_schedules;

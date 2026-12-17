@@ -31,4 +31,4 @@ Scenario: une planification par workflow
   Then la base la refuse
 
 Tasks:
-  [ ] Test d'abord, puis `workflow_schedules.rs`.
+  [x] Test d'abord, puis `workflow_schedules.rs` — FAIT 2026-12-17 (validateur Sonnet PASS).

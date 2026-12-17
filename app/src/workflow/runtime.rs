@@ -18,6 +18,9 @@ use miryad_core::resource::AccessPolicy;
 use miryad_core::resource::MiryadResource;
 use miryad_core::workflow::DagInterpreter;
 use miryad_core::workflow::DagSteps;
+use miryad_core::workflow::Periodic;
+use miryad_core::workflow::PeriodicJob;
+use miryad_core::workflow::PeriodicJobs;
 use miryad_core::workflow::RunHandle;
 use miryad_core::workflow::StepDispatcher;
 use miryad_core::workflow::StepRegistry;
@@ -40,6 +43,8 @@ use vanyline_lib::k8s::VnlK8sClient;
 use crate::AppState;
 use crate::config::Config;
 use crate::error::AppError;
+use crate::workflow::schedule;
+use crate::workflow::schedule::ScheduleJob;
 use crate::workflow::status::RestateAdmin;
 use crate::workflow::steps::StepEnv;
 use crate::workflow::steps::build_registry;
@@ -232,7 +237,8 @@ impl RestateAdmin for WorkflowRuntime {
 /// vanyline, et y enregistre le step `subagent` de miryad-core avec le plafond d'application
 /// explicite `Config::subagent_max_secs` (amendement DEC-29, `runtime.sdd` — jamais le défaut
 /// implicite de la crate ; le kind `agent` de vanyline reste en place, son retrait est une
-/// tâche ultérieure). Délègue ensuite la séquence contractuelle à [`start_with`].
+/// tâche ultérieure). Délègue ensuite la passe « planification » (enregistrement de la tâche
+/// récurrente + armement) au séam [`brancher_planification`], qui démarre l'endpoint.
 ///
 /// # Errors
 ///
@@ -269,14 +275,79 @@ pub async fn start_runtime(
                 "VNL-APP-SES-109: enregistrement du kind subagent au registre: {e}"
             ))
         })?;
-    start_with(
-        config.clone(),
+    // Passe « planification » (`./schedule.sdd`, `runtime.sdd` Tasks) : déléguée au séam
+    // `brancher_planification` — le câblage de l'horloge durable s'y teste au point le
+    // plus bas qui reproduit le câblage réel (hors cluster, `start_runtime` n'est pas
+    // appelable : `VnlK8sClient::discover`).
+    let (runtime, _tache) = brancher_planification(
+        state,
+        config,
         registry,
         Duration::from_secs(state.config.subagent_max_secs),
+    )
+    .await?;
+    Ok(runtime)
+}
+
+/// Passe « planification » de `start_runtime` (`runtime.sdd` Tasks : « lier le service
+/// `Periodic` de miryad-core à l'endpoint avec `@ScheduleJob` (./schedule.sdd), puis
+/// `@armer_toutes` après l'enregistrement auprès de Restate ») — séam `pub(crate)`
+/// (jurisprudence `start_with`/`assemble_registry`) : le câblage de l'horloge durable
+/// s'exerce ici, au point le plus bas qui reproduit le câblage réel de `main.rs`.
+///
+/// Contrat de câblage (bloquant validation 2026-12-17) : `main.rs` ne positonne
+/// `state.workflow` qu'APRÈS le retour de `start_runtime` — donc le handle du moteur
+/// est construit ici et posé dans un clone de l'état AVANT d'enregistrer la tâche
+/// récurrente et d'armer les planifications ; sinon les deux verraient `workflow:
+/// None` (zéro armement, tick échouant en `last_error`). Le handle est stateless
+/// (config + client partagé) : celui porté par la tâche est fonctionnellement le
+/// handle rendu ici.
+///
+/// Rend le handle du moteur ET la tâche récurrente effectivement enregistrée — le test
+/// de câblage (./schedule.rs) tick directement la tâche rendue ; `start_runtime` n'en
+/// conserve que le handle.
+pub(crate) async fn brancher_planification(
+    state: &AppState,
+    config: &WorkflowConfigApp,
+    registry: StepRegistry,
+    subagent_ceiling: Duration,
+) -> Result<(WorkflowRuntime, Arc<ScheduleJob>), AppError> {
+    // (1) Le handle du moteur est construit ici et posé dans un clone de l'état avant
+    //     tout câblage (contrat ci-dessus).
+    let moteur = WorkflowRuntime {
+        app: config.clone(),
+        http: reqwest::Client::new(),
+    };
+    let etat_avec_moteur = {
+        let mut clone = state.clone();
+        clone.workflow = Some(moteur.clone());
+        clone
+    };
+    // (2) La tâche récurrente des workflows programmés est enregistrée sous son
+    //     préfixe, puis l'horloge est armée APRÈS le démarrage de l'endpoint
+    //     (best-effort : un échec d'armement est journalisé, la ligne reste armable au
+    //     redémarrage suivant — `../../api/schedules.sdd` `Must`).
+    let tache = Arc::new(ScheduleJob {
+        state: etat_avec_moteur.clone(),
+    });
+    let mut jobs = PeriodicJobs::default();
+    let enregistree: Arc<dyn PeriodicJob> = tache.clone();
+    jobs.register(enregistree).map_err(|e| {
+        AppError::InternalError(format!(
+            "enregistrement de la tâche récurrente des planifications impossible: {e}"
+        ))
+    })?;
+    let runtime = start_avec_horloge(
+        config.clone(),
+        registry,
+        subagent_ceiling,
         REGISTER_RETRY_INIT,
         REGISTER_RETRY_CAP,
+        jobs,
     )
-    .await
+    .await?;
+    schedule::armer_toutes(&etat_avec_moteur).await;
+    Ok((runtime, tache))
 }
 
 /// Assemble le step `subagent` de miryad-core (kind `"subagent"`) avec un plafond d'application
@@ -322,12 +393,44 @@ pub(crate) fn sous_agent_step(
 /// (convention anti-mock `lib/src/k8s.sdd`) et aucun test n'attend 30 s de backoff réels ; le
 /// registre et le backoff viennent donc en paramètres. Les Scenario de `runtime.sdd` s'écrivent
 /// contre cette fonction ; `start_runtime` n'ajoute que la construction du registre.
+///
+/// Délégué à [`start_avec_horloge`] avec un registre de tâches vide : la séquence est
+/// inchangée (les huit appelants existants ne lient aucune [`PeriodicJob`]) ; le câblage de
+/// l'horloge durable (`./schedule.sdd`, passe « planification ») passe par
+/// [`start_avec_horloge`], consommé par `start_runtime`.
+// Consommé par les tests du crate (séam `start_with` de `runtime.sdd` : huit sites de test,
+// `api/workflows.rs`, `mcp_domain.rs`) ; `start_runtime` passe par `start_avec_horloge`.
+#[allow(dead_code)]
 pub(crate) async fn start_with(
     cfg: WorkflowConfigApp,
     registry: StepRegistry,
     subagent_ceiling: Duration,
     retry_initial: Duration,
     retry_cap: Duration,
+) -> Result<WorkflowRuntime, AppError> {
+    start_avec_horloge(
+        cfg,
+        registry,
+        subagent_ceiling,
+        retry_initial,
+        retry_cap,
+        PeriodicJobs::default(),
+    )
+    .await
+}
+
+/// Même séquence que [`start_with`], plus la liaison du service `Periodic` de miryad-core à
+/// l'endpoint avec le registre de tâches `jobs` (passe « planification », `./schedule.sdd` —
+/// `runtime.sdd` Tasks : « lier le service `Periodic` de miryad-core à l'endpoint avec
+/// `@ScheduleJob` »). Un registre vide lie un `Periodic` sans tâche : toute clé y est orpheline
+/// et la chaîne s'arrête (comportement miryad-core, journalisé).
+pub(crate) async fn start_avec_horloge(
+    cfg: WorkflowConfigApp,
+    registry: StepRegistry,
+    subagent_ceiling: Duration,
+    retry_initial: Duration,
+    retry_cap: Duration,
+    jobs: PeriodicJobs,
 ) -> Result<WorkflowRuntime, AppError> {
     // 1 — valider AVANT tout (Must : une config invalide n'ouvre aucun port).
     let miryad = cfg.miryad_config();
@@ -338,7 +441,7 @@ pub(crate) async fn start_with(
     })?;
     // 2 — la politique `OwnerOnly` est posée ici, avant la moindre écoute (Must).
     poser_politique_proprietaire()?;
-    // 3 — lier les deux services de miryad-core à l'endpoint. `StepDispatcher` reçoit le
+    // 3 — lier les services de miryad-core à l'endpoint. `StepDispatcher` reçoit le
     // registre des kinds et les options du plafond explicite : `recommended_options_for`
     // (amendement DEC-29) cale les bornes du handler `execute_long` sur `subagent_ceiling` —
     // LA MÊME valeur que `sous_agent_step` — et le service-Level 25 h couvre les kinds longs
@@ -354,6 +457,7 @@ pub(crate) async fn start_with(
                 .into_service_definition()
                 .options(options),
         )
+        .bind(Periodic::new(jobs))
         .build();
     // 4 — port interne seulement (jamais celui de l'API) : l'adresse vient de
     // `VNL_WORKFLOW_LISTEN`, le serveur tourne en tâche de fond jusqu'à l'arrêt du processus.
@@ -759,6 +863,35 @@ mod tests {
             "l'URL d'admin est exposée (status.sdd)"
         );
         assert_eq!(runtime.ingress_url(), base, "l'URL d'ingress est exposée");
+    }
+
+    // ── Câblage « planification » (`runtime.sdd` Tasks, passe 2026-12-17) ─────
+    // `start_avec_horloge` lie le service `Periodic` de miryad-core au registre de tâches :
+    // le moteur démarre (endpoint écoute, déploiement enregistré) — test de FUMÉE du séam
+    // neuf (pas un Scenario de spec : le comportement de l'horloge — armement, ticks — est
+    // contracté par `./schedule.sdd` et testé là). Le registre vide lie un `Periodic` sans
+    // tâche (toute clé y est orpheline — comportement miryad-core journalisé).
+    #[tokio::test]
+    async fn demarrage_avec_horloge_lie_periodic() {
+        let (base, fake) = spawn_fake_restate(0).await;
+        let port = port_libre();
+        let runtime = start_avec_horloge(
+            cfg_demarrage(&base, port),
+            registre_sonde(),
+            CEILING_TEST,
+            BACKOFF_TEST.0,
+            BACKOFF_TEST.1,
+            PeriodicJobs::default(),
+        )
+        .await
+        .expect("l'endpoint avec horloge démarre");
+
+        assert!(
+            port_ouvert(port),
+            "l'endpoint doit écouter sur l'adresse demandée 127.0.0.1:{port}"
+        );
+        assert_eq!(fake.regs.lock().unwrap().len(), 1);
+        assert_eq!(runtime.admin_url(), base);
     }
 
     // ── Scenario: config_invalide ─────────────────────────────────────────────

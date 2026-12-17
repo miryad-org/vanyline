@@ -67,6 +67,8 @@ Structure:
       @create_workflow (monté W4a 2026-10-11)
   - `GET` + `PUT` + `DELETE` `/projects/{project}/workflows/{id}` → @get_workflow /
       @update_workflow / @delete_workflow (monté W4a 2026-10-11)
+  - `GET` + `PUT` + `DELETE` `/projects/{project}/workflows/{id}/schedule` → @get_schedule /
+    @put_schedule / @delete_schedule — planification (./schedules.sdd, 2026-12-17)
   - `POST` `/projects/{project}/workflows/{id}/runs` → @create_run — lancement, 202
       (monté W4b 2026-10-11)
   - `GET` `/projects/{project}/runs` → @list_project_runs (monté W4b 2026-10-11)
@@ -323,4 +325,4 @@ Tasks:
   [x] Double mécanisme de montage sous `/api/v1` — SOLDÉ en C3 (2026-11-12) :
       @api_v1_router retiré, il ne reste que le @merge de chemins complets dans
       `../main.rs` ; le risque d'éclipse n'a plus de second mécanisme.
-  [ ] Planification : monter les trois routes de ./schedules.sdd.
+  [x] Planification : monter les trois routes de ./schedules.sdd — FAIT 2026-12-17 (validateur Sonnet PASS).

@@ -54,4 +54,4 @@ Scenario: le workflow d'autrui
   Then 404
 
 Tasks:
-  [ ] Tests d'abord, puis `schedules.rs` et son montage dans `./mod.rs`.
+  [x] Tests d'abord, puis `schedules.rs` et son montage dans `./mod.rs` — FAIT 2026-12-17 (validateur Sonnet PASS).

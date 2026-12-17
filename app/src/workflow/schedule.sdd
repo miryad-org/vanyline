@@ -72,6 +72,6 @@ Scenario: planification modifiée
   Then `None`
 
 Tasks:
-  [ ] Tests d'abord, puis `schedule.rs` ; lier `Periodic` à l'endpoint et appeler @armer_toutes (./runtime.sdd).
+  [x] Tests d'abord, puis `schedule.rs` ; `Periodic` lié à l'endpoint et @armer_toutes appelé (./runtime.sdd) — FAIT 2026-12-17 (validateur Sonnet PASS, câblage production verrouillé par le test de séquence type `main.rs`).
     Après la montée 0.5.0.
-  [?] Vérifier que la clé `vnl-wf:<id>:<revision>` (deux `:`) est acceptée par `start_periodic`.
+  [x] Constaté 2026-12-17 (sonde `cle_deux_deux_points_acceptee_par_start_periodic`, miryad-core 0.6.0) : la clé `vnl-wf:<id>:<revision>` à deux `:` est acceptée par `start_periodic` (validation amont `[A-Za-z0-9:_-]`, 1-128 octets, au moins un `:` ; routage préfixe avant le premier `:`). Adoptée sans changement.

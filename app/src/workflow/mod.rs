@@ -6,6 +6,7 @@
 // W4 consommateurs à venir (`api/workflows.rs` : `materialize`, `allowed_kinds`) — tooling.sdd
 pub mod run_context;
 pub mod runtime;
+pub mod schedule;
 #[allow(dead_code)]
 // W4 consommateurs à venir (`api/workflows.rs` : `fetch_statuses`, `fetch_status`, `cancel` sur @WorkflowRuntime) — tooling.sdd
 pub mod status;

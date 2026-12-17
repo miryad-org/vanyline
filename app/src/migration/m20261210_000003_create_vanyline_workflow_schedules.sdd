@@ -20,4 +20,4 @@ Scenario: aller-retour
   Then sa planification a disparu avec lui, puis la table n'existe plus
 
 Tasks:
-  [ ] Test d'abord, puis la migration ; l'inscrire dans `./mod.sdd`.
+  [x] Test d'abord, puis la migration ; l'inscrire dans `./mod.sdd` — FAIT 2026-12-17 (validateur Sonnet PASS).
