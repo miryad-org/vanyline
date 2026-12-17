@@ -218,7 +218,9 @@ mod tests {
 
     use crate::db::test_support::real_db;
     use crate::sessions::host::{h_project_id, h_sandbox_id};
-    use crate::sessions::toolsets::{G_VANYLINE_RESOURCES, G_VANYLINE_SANDBOX};
+    use crate::sessions::toolsets::{
+        G_VANYLINE_ARTIFACTS, G_VANYLINE_RESOURCES, G_VANYLINE_SANDBOX,
+    };
     use chrono::{DateTime, Utc};
     use lymaille::{AgentDefinition, AgentKind, ContextType, SessionKind, ToolsetContext};
     use miryad_core::lymaille::definitions::{agent, catalog_context, context_type, toolset};
@@ -331,8 +333,12 @@ mod tests {
                     .map(|ligne| ligne.toolset_id)
                     .collect(),
             ),
-            attendus(&[G_VANYLINE_RESOURCES, G_VANYLINE_SANDBOX]),
-            "exactement les deux toolsets de cette passe (./toolsets.sdd Tasks)"
+            attendus(&[
+                G_VANYLINE_RESOURCES,
+                G_VANYLINE_SANDBOX,
+                G_VANYLINE_ARTIFACTS,
+            ]),
+            "exactement les trois toolsets de cette passe (./toolsets.sdd Tasks)"
         );
     }
 

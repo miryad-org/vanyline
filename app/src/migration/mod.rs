@@ -4,6 +4,7 @@ mod m20261005_000002_create_vanyline_workflow_runs;
 mod m20261005_000004_create_vanyline_app_settings;
 mod m20261023_000001_create_vanyline_projects;
 mod m20261023_000002_create_vanyline_sandboxes;
+mod m20261210_000002_create_vanyline_artifacts;
 
 use sea_orm::sea_query::{Alias, DynIden, IntoIden};
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
@@ -19,6 +20,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261005_000004_create_vanyline_app_settings::Migration),
             Box::new(m20261023_000001_create_vanyline_projects::Migration),
             Box::new(m20261023_000002_create_vanyline_sandboxes::Migration),
+            Box::new(m20261210_000002_create_vanyline_artifacts::Migration),
         ]
     }
 
@@ -58,11 +60,14 @@ mod migrations_apply_cleanly {
     /// (`./mod.sdd`, Must amendé 2026-12-11 : la table des tableaux de bord passe dans
     /// `miryad_core::dashboards`, sa migration `m20261113_000001` quitte donc la chaîne app
     /// — elle est posée par le `Migrator` de miryad-core sous la feature `dashboards`, dans
-    /// `seaql_migrations_miryad_core`). L'ordre est lu par `rowid` : la table de
+    /// `seaql_migrations_miryad_core`). Redimensionné « six »→« sept » le 2026-12-17
+    /// (`m20261210_000002_create_vanyline_artifacts` ajoutée en fin de chaîne, tâche
+    /// « Artefacts » de `./m20261210_000002_create_vanyline_artifacts.sdd` — la spec
+    /// `./mod.sdd` doit être alignée par spec-dd). L'ordre est lu par `rowid` : la table de
     /// suivi est une table SQLite à clé `version` TEXT, le `rowid` implicite suit l'ordre
     /// d'insertion = ordre d'application.
     #[tokio::test]
-    async fn les_six_migrations_sappliquent_dans_lordre_exact_enregistre() {
+    async fn les_migrations_sappliquent_dans_lordre_exact_enregistre() {
         use sea_orm::{ConnectionTrait, Statement};
         use sea_orm_migration::MigratorTrait;
 
@@ -97,8 +102,9 @@ mod migrations_apply_cleanly {
                 "m20261005_000004_create_vanyline_app_settings",
                 "m20261023_000001_create_vanyline_projects",
                 "m20261023_000002_create_vanyline_sandboxes",
+                "m20261210_000002_create_vanyline_artifacts",
             ],
-            "la table de suivi doit porter exactement six lignes dans l'ordre de `Must`"
+            "la table de suivi doit porter exactement sept lignes dans l'ordre de `Must`"
         );
         for withdrawn in [
             "m20260825_000001_create_vanyline_skills",
@@ -191,6 +197,7 @@ mod migrations_apply_cleanly {
             "m20261005_000004_create_vanyline_app_settings",
             "m20261023_000001_create_vanyline_projects",
             "m20261023_000002_create_vanyline_sandboxes",
+            "m20261210_000002_create_vanyline_artifacts",
         ] {
             assert!(
                 !versions.iter().any(|v| v == absent),
@@ -588,18 +595,18 @@ mod workflow_migrations {
     }
 
     /// Scenario: `down_supprime_la_table` (les deux specs) — appel de `down` annulant la fin
-    /// de chaîne : depuis la chaîne à SIX migrations (la table des tableaux de bord étant
-    /// passée dans miryad-core), quatre pas (les deux d'identité `m20261023_*`, `000004`
-    /// `app_settings`, puis `000002`) annulent `vanyline_workflow_runs` (disparaît,
-    /// `vanyline_project_workflows` reste) ; un pas de plus annule la première.
+    /// de chaîne : depuis la chaîne à SEPT migrations (artefacts ajoutée le 2026-12-17), cinq
+    /// pas (artefacts, les deux d'identité `m20261023_*`, `000004` `app_settings`, puis
+    /// `000002`) annulent `vanyline_workflow_runs` (disparaît, `vanyline_project_workflows`
+    /// reste) ; un pas de plus annule la première.
     #[tokio::test]
     async fn down_supprime_les_tables() {
         let db = real_db().await;
         assert!(table_sql(&db, "vanyline_workflow_runs").await.is_some());
 
-        crate::migration::Migrator::down(&db, Some(4))
-            .await
-            .expect("four-step down succeeds (000016, 000015, 000004, then 000002)");
+        crate::migration::Migrator::down(&db, Some(5)).await.expect(
+            "five-step down succeeds (artefacts, sandboxes, projects, app_settings, 000002)",
+        );
         assert!(
             table_sql(&db, "vanyline_workflow_runs").await.is_none(),
             "vanyline_workflow_runs must be dropped by its down()"
@@ -696,17 +703,17 @@ mod system_migrations {
         assert!(dup.is_err(), "duplicate key must violate UNIQUE");
     }
 
-    /// Scenario: `down_supprime_la_table` (`m20261005_000004`) — trois pas de `down` (les
-    /// deux migrations d'identité `m20261023_*` sont annulées d'abord, puis `000004`) DROP
-    /// la table, la chaîne workflow reste posée.
+    /// Scenario: `down_supprime_la_table` (`m20261005_000004`) — quatre pas de `down` (la
+    /// migration artefacts `m20261210_000002` et les deux migrations d'identité `m20261023_*`
+    /// sont annulées d'abord, puis `000004`) DROP la table, la chaîne workflow reste posée.
     #[tokio::test]
     async fn down_supprime_app_settings() {
         let db = real_db().await;
         assert!(table_sql(&db, "vanyline_app_settings").await.is_some());
 
-        crate::migration::Migrator::down(&db, Some(3))
+        crate::migration::Migrator::down(&db, Some(4))
             .await
-            .expect("three-step down succeeds (000016, 000015, then 000004)");
+            .expect("four-step down succeeds (artefacts, sandboxes, projects, then 000004)");
         assert!(
             table_sql(&db, "vanyline_app_settings").await.is_none(),
             "vanyline_app_settings must be dropped by its down()"
@@ -1167,6 +1174,218 @@ mod identity_migrations {
         assert!(
             table_columns(&db, "vanyline_sandboxes").await.is_empty(),
             "down must drop vanyline_sandboxes"
+        );
+    }
+}
+
+/// Tests de la migration `m20261210_000002_create_vanyline_artifacts`
+/// (`./m20261210_000002_create_vanyline_artifacts.sdd`), dérivés de son Scenario
+/// (`aller-retour`) et du `Must` (colonnes, FK en cascade, index), dans le harnais `real_db()`
+/// (chaîne complète miryad-core + app sur sqlite en mémoire, FK réellement actives).
+/// Insertions en SQL brut : ces tests visent le DDL seul, indépendamment de l'entité.
+/// Chaque assertion négative est précédée d'un témoin positif (sinon « table absente » ferait
+/// passer le test).
+#[cfg(test)]
+mod artefacts_migration {
+
+    use sea_orm::{ConnectionTrait, DbErr, Statement, Value};
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+    use crate::db::test_support::real_db;
+
+    /// Exécute une instruction SQL brute avec paramètres `?`.
+    async fn exec(db: &impl ConnectionTrait, sql: &str, values: Vec<Value>) -> Result<u64, DbErr> {
+        let stmt = Statement::from_sql_and_values(db.get_database_backend(), sql, values);
+        db.execute_raw(stmt).await.map(|res| res.rows_affected())
+    }
+
+    /// Valeur entière d'une requête scalaire (`COUNT(*)`).
+    async fn scalar(db: &impl ConnectionTrait, sql: &str, values: Vec<Value>) -> i64 {
+        let stmt = Statement::from_sql_and_values(db.get_database_backend(), sql, values);
+        db.query_one_raw(stmt)
+            .await
+            .expect("scalar query runs")
+            .expect("scalar query returns a row")
+            .try_get_by_index::<i64>(0)
+            .expect("scalar decodes as integer")
+    }
+
+    /// Identifiant d'un utilisateur, via le chemin officiel miryad-core.
+    async fn user(db: &impl ConnectionTrait, subject: &str) -> i32 {
+        miryad_core::users::resolve_user(db, subject, None)
+            .await
+            .expect("user resolves")
+            .id
+    }
+
+    /// Colonnes de `PRAGMA table_info(<table>)` : `(nom, notnull, pk)` dans l'ordre `cid`.
+    /// Vide si la table n'existe pas.
+    async fn table_columns(db: &impl ConnectionTrait, table: &str) -> Vec<(String, i32, i32)> {
+        let stmt = Statement::from_string(
+            db.get_database_backend(),
+            format!("PRAGMA table_info({table})"),
+        );
+        db.query_all_raw(stmt)
+            .await
+            .expect("table_info is queryable")
+            .iter()
+            .map(|row| {
+                (
+                    row.try_get_by_index::<String>(1).expect("name decodes"),
+                    row.try_get_by_index::<i32>(3).expect("notnull decodes"),
+                    row.try_get_by_index::<i32>(5).expect("pk decodes"),
+                )
+            })
+            .collect()
+    }
+
+    /// SQL de création d'une table (`sqlite_master`) — `None` si la table n'existe pas.
+    async fn table_sql(db: &impl ConnectionTrait, table: &str) -> Option<String> {
+        let stmt = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+            [table.into()],
+        );
+        db.query_one_raw(stmt)
+            .await
+            .expect("sqlite_master is queryable")
+            .and_then(|row| {
+                row.try_get_by_index_nullable::<Option<String>>(0)
+                    .expect("sql decodes")
+            })
+    }
+
+    /// Noms des index d'une table (`PRAGMA index_list`).
+    async fn index_names(db: &impl ConnectionTrait, table: &str) -> Vec<String> {
+        let stmt = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            format!("PRAGMA index_list({table})"),
+            [],
+        );
+        db.query_all_raw(stmt)
+            .await
+            .expect("index_list is queryable")
+            .iter()
+            .filter_map(|row| {
+                row.try_get_by_index_nullable::<Option<String>>(1)
+                    .expect("name decodes")
+            })
+            .collect()
+    }
+
+    /// Pose un projet et rend son identifiant.
+    async fn projet(db: &impl ConnectionTrait, owner: i32, name: &str) -> i32 {
+        exec(
+            db,
+            "INSERT INTO vanyline_projects (owner_id, name) VALUES (?, ?)",
+            vec![owner.into(), name.into()],
+        )
+        .await
+        .expect("project inserts");
+        scalar(
+            db,
+            "SELECT id FROM vanyline_projects WHERE owner_id = ? AND name = ?",
+            vec![owner.into(), name.into()],
+        )
+        .await
+        .try_into()
+        .expect("project id fits in i32")
+    }
+
+    /// Pose un artefact brut (les horodatages viennent des défauts de la table) et rend son
+    /// identifiant.
+    async fn artefact(db: &impl ConnectionTrait, owner: i32, project: i32) -> i32 {
+        exec(
+            db,
+            "INSERT INTO vanyline_artifacts (owner_id, project_id, \"group\", title, html) \
+             VALUES (?, ?, 'plan', 'Maquette', '<p>coucou</p>')",
+            vec![owner.into(), project.into()],
+        )
+        .await
+        .expect("artifact inserts");
+        scalar(
+            db,
+            "SELECT id FROM vanyline_artifacts WHERE project_id = ? ORDER BY id DESC LIMIT 1",
+            vec![project.into()],
+        )
+        .await
+        .try_into()
+        .expect("artifact id fits in i32")
+    }
+
+    /// `Must` — `up` pose `vanyline_artifacts` : les huit colonnes contractées non nulles
+    /// (`id` clé primaire), la FK `project_id` → `vanyline_projects.id` en cascade et l'index
+    /// (`owner_id`, `project_id`).
+    #[tokio::test]
+    async fn artefacts_ddl_applique_sur_une_vraie_base() {
+        let db = real_db().await;
+        assert_eq!(
+            table_columns(&db, "vanyline_artifacts").await,
+            vec![
+                ("id".to_string(), 1, 1),
+                ("owner_id".to_string(), 1, 0),
+                ("project_id".to_string(), 1, 0),
+                ("group".to_string(), 1, 0),
+                ("title".to_string(), 1, 0),
+                ("html".to_string(), 1, 0),
+                ("created_at".to_string(), 1, 0),
+                ("updated_at".to_string(), 1, 0),
+            ]
+        );
+        let sql = table_sql(&db, "vanyline_artifacts")
+            .await
+            .expect("table exists after the full migration chain")
+            .replace('"', "");
+        assert!(
+            sql.contains(
+                "FOREIGN KEY (project_id) REFERENCES vanyline_projects (id) ON DELETE CASCADE"
+            ),
+            "cascade FK to vanyline_projects missing from DDL: {sql}"
+        );
+        let indexes = index_names(&db, "vanyline_artifacts").await;
+        assert!(
+            indexes
+                .iter()
+                .any(|name| name == "idx_vanyline_artifacts_owner_project"),
+            "named index missing, got: {indexes:?}"
+        );
+    }
+
+    /// Scenario: `aller-retour` — après `up`, la suppression du projet emporte l'artefact
+    /// (cascade FK réellement appliquée par la base), puis le `down` de la migration retire
+    /// la table.
+    #[tokio::test]
+    async fn artefacts_aler_retour() {
+        use super::m20261210_000002_create_vanyline_artifacts::Migration;
+
+        let db = real_db().await;
+        let alice = user(&db, "alice").await;
+        let project = projet(&db, alice, "web").await;
+        let artifact = artefact(&db, alice, project).await;
+        let count = "SELECT COUNT(*) FROM vanyline_artifacts WHERE owner_id = ?";
+        assert_eq!(scalar(&db, count, vec![alice.into()]).await, 1, "control");
+        assert!(artifact > 0, "l'artefact posé a un identifiant");
+
+        exec(
+            &db,
+            "DELETE FROM vanyline_projects WHERE id = ?",
+            vec![project.into()],
+        )
+        .await
+        .expect("project deletes");
+        assert_eq!(
+            scalar(&db, count, vec![alice.into()]).await,
+            0,
+            "la cascade doit emporter l'artefact avec le projet"
+        );
+
+        Migration
+            .down(&SchemaManager::new(&db))
+            .await
+            .expect("down succeeds");
+        assert!(
+            table_columns(&db, "vanyline_artifacts").await.is_empty(),
+            "down must drop vanyline_artifacts"
         );
     }
 }

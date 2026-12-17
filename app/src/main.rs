@@ -289,7 +289,8 @@ fn build_router(state: AppState, static_dir: &str) -> Result<Router, AppError> {
 
 /// Les ressources CRUD `resource_router` de miryad-core, montées en chemins complets
 /// `/api/v1/{resource}` (`main.sdd`, Exposes : ordre de merge — les dix définitions lymaille
-/// de miryad-core puis `app-settings`, depuis le retrait C3 des six entités de config maison).
+/// de miryad-core puis `app-settings`, `dashboards` et `artifacts`, depuis le retrait C3 des
+/// six entités de config maison).
 fn resources_router() -> Router<AppState> {
     use miryad_core::lymaille::definitions;
     Router::new()
@@ -320,6 +321,7 @@ fn resources_router() -> Router<AppState> {
             miryad_core::dashboards::entity::Entity,
             AppState,
         >())
+        .merge(resource_router::<db::entities::artifacts::Entity, AppState>())
 }
 
 /// `POST /mcp` : CRUD de la configuration (les onze entités du `resource_router`) par le
@@ -348,11 +350,11 @@ async fn health() -> &'static str {
     "ok"
 }
 
-/// Document `OpenAPI` combiné des 12 ressources `resource_router` — fusion par
-/// `OpenApi::merge` de DOUZE fragments `resource_openapi` dans l'ordre d'Exposes (dix lymaille,
-/// puis `app-settings` et `dashboards`), `info` renseigné une seule fois sur le document final
-/// (les fragments n'en portent pas). Sert `GET /api/swagger-ui` (feature Cargo `swagger-ui` de
-/// miryad-core) et `/api/openapi.json`.
+/// Document `OpenAPI` combiné des 13 ressources `resource_router` — fusion par
+/// `OpenApi::merge` de TREIZE fragments `resource_openapi` dans l'ordre d'Exposes (dix
+/// lymaille, puis `app-settings`, `dashboards` et `artifacts`), `info` renseigné une seule
+/// fois sur le document final (les fragments n'en portent pas). Sert `GET /api/swagger-ui`
+/// (feature Cargo `swagger-ui` de miryad-core) et `/api/openapi.json`.
 fn openapi_spec() -> utoipa::openapi::OpenApi {
     use miryad_core::lymaille::definitions as d;
 
@@ -368,6 +370,7 @@ fn openapi_spec() -> utoipa::openapi::OpenApi {
     spec.merge(resource_openapi::<d::mcp_server::Entity>());
     spec.merge(resource_openapi::<db::entities::app_settings::Entity>());
     spec.merge(resource_openapi::<miryad_core::dashboards::entity::Entity>());
+    spec.merge(resource_openapi::<db::entities::artifacts::Entity>());
     spec.info = utoipa::openapi::Info::new("vanyline", env!("CARGO_PKG_VERSION"));
     spec
 }
@@ -379,6 +382,8 @@ mod tests {
     /// Scenario: `openapi_spec fusionne douze ressources avec un seul schéma de sécurité`
     /// (`main.sdd`, douze ressources depuis la vague G : les dix définitions lymaille de
     /// miryad-core + `app-settings` + `dashboards`, aucun chemin de la config maison).
+    /// Treize depuis la passe artefacts : `artifacts` rejoint l'union (`main.sdd` dit
+    /// encore « douze » — écart remonté, la spec n'est pas retouchée ici).
     #[test]
     fn openapi_spec_exposes_all_twelve_resources_without_duplicate_security_scheme() {
         let spec = openapi_spec();
@@ -396,6 +401,7 @@ mod tests {
             "lymaille_mcp_servers",
             "app-settings",
             "dashboards",
+            "artifacts",
         ] {
             assert!(
                 spec.paths
@@ -438,7 +444,7 @@ mod tests {
         assert_eq!(spec.info.version, env!("CARGO_PKG_VERSION"));
 
         // And du Scenario : les `schemas` du document sont l'union des fragments
-        // `resource_openapi` des douze entités (lymaille comme app).
+        // `resource_openapi` des treize entités (lymaille comme app).
         let mut expected_schemas: Vec<String> = Vec::new();
         macro_rules! collect {
             ($($entity:ty),+ $(,)?) => {$(
@@ -465,6 +471,7 @@ mod tests {
                 d::mcp_server::Entity,
                 db::entities::app_settings::Entity,
                 miryad_core::dashboards::entity::Entity,
+                db::entities::artifacts::Entity,
             );
         }
         let mut doc_schemas: Vec<String> = spec
@@ -480,7 +487,7 @@ mod tests {
         // unique — chaque schéma porte son nom propre (AgentModel, ToolsetModel, …), déjà
         // couverts par l'union ci-dessus. (main.sdd, montée 0.5.0.)
 
-        // OpenApi::merge dédoublonne security_schemes/security par nom/égalité — les 12
+        // OpenApi::merge dédoublonne security_schemes/security par nom/égalité — les treize
         // fragments déclarent le même schéma Bearer, il ne doit apparaître qu'une fois.
         let components = spec.components.expect("components present");
         assert_eq!(
@@ -492,9 +499,116 @@ mod tests {
         assert_eq!(spec.security.expect("global security present").len(), 1);
     }
 
-    /// `AppState` de test sur la base sqlite mémoire (même forme que `api/projects.rs`).
-    async fn test_state() -> AppState {
+    /// Scenario: `invisible d'autrui` (`../db/entities/artifacts.sdd`) — Bob liste ou lit
+    /// l'artefact d'Ana sur le montage REST `resources_router` : sa liste est vide (rien de
+    /// l'artefact d'Ana) et la lecture par identifiant est un 404 — `AccessPolicy::OwnerOnly`
+    /// du `resource_router` de miryad-core.
+    #[tokio::test]
+    async fn artifacts_invisibles_d_autrui_sur_le_montage_rest() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use sea_orm::{ActiveValue::NotSet, EntityTrait, Set};
+        use tower::ServiceExt;
+
         let db = crate::db::test_support::real_db().await;
+        let ana = miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé");
+        let projet = crate::db::entities::projects::Entity::insert(
+            crate::db::entities::projects::ActiveModel {
+                id: NotSet,
+                owner_id: Set(ana.id),
+                name: Set("web".to_string()),
+                missing_since: NotSet,
+                created_at: NotSet,
+            },
+        )
+        .exec(&db)
+        .await
+        .expect("projet d'Ana posé")
+        .last_insert_id;
+        let maintenant = chrono::Utc::now();
+        crate::db::entities::artifacts::Entity::insert(
+            crate::db::entities::artifacts::ActiveModel {
+                id: NotSet,
+                owner_id: Set(ana.id),
+                project_id: Set(projet),
+                group: Set("plan".to_string()),
+                title: Set("Maquette".to_string()),
+                html: Set("<p>x</p>".to_string()),
+                created_at: Set(maintenant),
+                updated_at: Set(maintenant),
+            },
+        )
+        .exec(&db)
+        .await
+        .expect("artefact d'Ana posé");
+        miryad_core::users::resolve_user(&db, "sub-bob", None)
+            .await
+            .expect("compte de Bob créé");
+
+        // `AppState` complet sur la base semée — même forme que `test_state`, mais sur LE
+        // `db` des fixtures (le montage `resources_router` est typé `Router<AppState>`).
+        let state = state_sur(db.clone());
+        let token = miryad_core::auth::issue_token(
+            &state.auth.db,
+            "sub-bob",
+            "test",
+            None,
+            crate::auth::test_support::TEST_TOKEN_PEPPER,
+        )
+        .await
+        .expect("jeton de Bob émis")
+        .token;
+        let app = resources_router().with_state(state);
+
+        // Bob liste : l'artefact d'Ana lui est invisible — page vide.
+        let liste = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/artifacts")
+                    .header("Authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur ne échoue pas");
+        assert_eq!(liste.status(), StatusCode::OK, "la liste de Bob répond");
+        let corps: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(liste.into_body(), 1_048_576)
+                .await
+                .expect("corps lu"),
+        )
+        .expect("JSON valide");
+        assert_eq!(
+            corps["items"].as_array().map(Vec::len),
+            Some(0),
+            "la liste de Bob est vide : {corps}"
+        );
+        assert_eq!(corps["total_items"], serde_json::json!(0));
+
+        // Bob lit l'artefact d'Ana par son identifiant : 404, sans distinction.
+        let artefact = crate::db::entities::artifacts::Entity::find()
+            .one(&db)
+            .await
+            .expect("relecture réussit")
+            .expect("l'artefact d'Ana existe");
+        let lecture = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/artifacts/{}", artefact.id))
+                    .header("Authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur ne échoue pas");
+        assert_eq!(lecture.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// `AppState` de test sur la base fournie (même forme que `api/projects.rs`).
+    fn state_sur(db: sea_orm::DatabaseConnection) -> AppState {
         AppState {
             config: crate::config::Config {
                 oidc_issuer_url: "https://issuer.example.com".to_string(),
@@ -531,6 +645,12 @@ mod tests {
             workflow: None,
             widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
         }
+    }
+
+    /// `AppState` de test sur la base sqlite mémoire (même forme que `api/projects.rs`).
+    async fn test_state() -> AppState {
+        let db = crate::db::test_support::real_db().await;
+        state_sur(db)
     }
 
     /// Crée l'utilisateur `subject` (et l'ajoute au groupe `admin` si demandé) puis rend

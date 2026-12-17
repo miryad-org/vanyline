@@ -53,7 +53,7 @@ Scenario: trop gros
   Then `VNL-APP-ART-003`
 
 Tasks:
-  [ ] Tests d'abord, puis `artifacts_module.rs`.
+  [x] Tests d'abord, puis `artifacts_module.rs` — FAIT 2026-12-17 (validateur Sonnet PASS). Montage sur les contextes de session : passe toolsets personnels (`host.sdd`).
   [?] L'agent désigne le projet lui-même : il peut écrire dans un autre projet DU MÊME utilisateur que celui de la
     session. Le restreindre au projet de la session demande que le module connaisse le contexte, que miryad-core ne
     passe pas à un module d'hôte.

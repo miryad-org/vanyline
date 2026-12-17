@@ -21,4 +21,4 @@ Scenario: aller-retour
   Then l'artefact a disparu avec le projet, puis la table n'existe plus
 
 Tasks:
-  [ ] Test d'abord, puis la migration ; l'inscrire dans `./mod.sdd`.
+  [x] Test d'abord, puis la migration ; l'inscrire dans `./mod.sdd` — FAIT 2026-12-17 (validateur Sonnet PASS).

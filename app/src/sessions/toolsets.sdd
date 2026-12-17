@@ -87,7 +87,7 @@ Scenario: un toolset dépendant du module brut `host` est réservé aux administ
 Tasks:
   [x] Tests d'abord, puis `toolsets.rs` et `resources_toolset.rhai`.
   [ ] Actions d'interface (après la montée) : `ui_toolset.rhai` et sa publication.
-  [ ] Artefacts : `artifacts_toolset.rhai` et sa publication.
+  [x] Artefacts : `artifacts_toolset.rhai` et sa publication — FAIT 2026-12-17 (validateur Sonnet PASS ; trois toolsets publiés sur cinq, Scenario complet à la passe ui/specdd).
   [ ] Planification : `specdd_toolset.rhai`, les deux skills (rédigés depuis `.specdd/bootstrap.md` et le greffon DSD,
     résumés, pas recopiés) et la publication.
   [?] Vérifier qu'un toolset sans fonction (source vide ou commentaire seul) est accepté à la publication.

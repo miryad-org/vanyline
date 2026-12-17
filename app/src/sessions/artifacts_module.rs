@@ -1,0 +1,674 @@
+//! Le module d'hôte `artifacts` (`./artifacts_module.sdd`) : la façon dont un agent de projet
+//! ou de sandbox écrit et relit des artefacts (`dsd/app/artifacts.md#FR-3`). Accès aux mêmes
+//! bornes et contrôles que l'entité (`../db/entities/artifacts.rs`), sous l'identité de
+//! l'appelant (`HostCall::subject`) ; il n'ouvre aucune autre donnée aux agents.
+//!
+//! Les fonctions sont synchrones (contrat [`HostFunction`]) : les lectures et écrits en base
+//! passent par `vynil_core::rt::block_on`, même pont que l'enrobage d'autorité de miryad-core.
+
+use std::sync::Arc;
+
+use miryad_core::lymaille::host_module::{
+    HostAccess, HostCall, HostCallError, HostFunction, HostModule,
+};
+use miryad_core::resource::HookError;
+use rhai::{Dynamic, Map};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, DatabaseConnection, EntityTrait,
+    IntoActiveModel, QueryFilter, QueryOrder, Set,
+};
+
+/// Nom du module d'hôte (`./artifacts_module.sdd` `Exposes`).
+pub(crate) const ARTIFACTS_MODULE: &str = "artifacts";
+
+/// Le module d'hôte `artifacts` : `list`, `read`, `create` et `update` sous l'identité de
+/// l'appelant. Suppression volontairement absente (geste de l'utilisateur, `Must not`).
+pub(crate) struct ArtifactsModule {
+    db: DatabaseConnection,
+}
+
+impl ArtifactsModule {
+    /// Construit sur la connexion de l'app — clonée dans chaque fonction au montage.
+    #[must_use]
+    pub(crate) fn new(db: DatabaseConnection) -> Self {
+        Self { db }
+    }
+}
+
+impl HostModule for ArtifactsModule {
+    fn name(&self) -> &'static str {
+        ARTIFACTS_MODULE
+    }
+
+    fn access(&self) -> HostAccess {
+        HostAccess::Authenticated
+    }
+
+    fn functions(&self, call: &HostCall) -> Vec<HostFunction> {
+        let db = self.db.clone();
+        let sujet = call.subject().to_string();
+        vec![
+            fonction("list", {
+                let (db, sujet) = (db.clone(), sujet.clone());
+                move |args: &mut [Dynamic]| {
+                    let map = argument(&args[0])?;
+                    verrouiller_cles(&map, &["project"])?;
+                    let project = i64_to_i32(entier(&map, "project")?)?;
+                    let db = db.clone();
+                    let sujet = sujet.clone();
+                    pont(async move { lister(db, sujet, project).await })
+                }
+            }),
+            fonction("read", {
+                let (db, sujet) = (db.clone(), sujet.clone());
+                move |args: &mut [Dynamic]| {
+                    let map = argument(&args[0])?;
+                    verrouiller_cles(&map, &["id"])?;
+                    let id = i64_to_i32(entier(&map, "id")?)?;
+                    let db = db.clone();
+                    let sujet = sujet.clone();
+                    pont(async move { lire(db, sujet, id).await })
+                }
+            }),
+            fonction("create", {
+                let (db, sujet) = (db.clone(), sujet.clone());
+                move |args: &mut [Dynamic]| {
+                    let map = argument(&args[0])?;
+                    verrouiller_cles(&map, &["project", "group", "title", "html"])?;
+                    let project = i64_to_i32(entier(&map, "project")?)?;
+                    let group = texte(&map, "group")?;
+                    let title = texte(&map, "title")?;
+                    let html = texte(&map, "html")?;
+                    let db = db.clone();
+                    let sujet = sujet.clone();
+                    pont(async move { creer(db, sujet, project, group, title, html).await })
+                }
+            }),
+            fonction("update", {
+                let (db, sujet) = (db.clone(), sujet.clone());
+                move |args: &mut [Dynamic]| {
+                    let map = argument(&args[0])?;
+                    verrouiller_cles(&map, &["id", "title", "group", "html"])?;
+                    let id = i64_to_i32(entier(&map, "id")?)?;
+                    let title = option_texte(&map, "title")?;
+                    let group = option_texte(&map, "group")?;
+                    let html = option_texte(&map, "html")?;
+                    let db = db.clone();
+                    let sujet = sujet.clone();
+                    pont(async move { mettre_a_jour(db, sujet, id, title, group, html).await })
+                }
+            }),
+        ]
+    }
+}
+
+/// Erreur interne d'une fonction du module : `Ok(rejet)` = rejet applicatif porté par un code
+/// de l'entité, `Err(panne)` = panne de base. `traduire` en fait un `HostCallError`.
+type ErreurInterne = Result<HookError, sea_orm::DbErr>;
+
+/// Enregistre le corps d'une fonction d'hôte sous son nom et son arité contractuelle (un
+/// argument map — `./artifacts_module.sdd` `Exposes`).
+fn fonction(
+    nom: &'static str,
+    corps: impl Fn(&mut [Dynamic]) -> Result<Dynamic, HostCallError> + Send + Sync + 'static,
+) -> HostFunction {
+    HostFunction {
+        name: nom,
+        params: 1,
+        call: Arc::new(corps),
+    }
+}
+
+/// `VNL-APP-ART-001` : argument manquant ou inconnu.
+fn argument_inconnu(detail: &str) -> HostCallError {
+    HostCallError::new(format!("VNL-APP-ART-001: {detail}"))
+}
+
+/// `VNL-APP-ART-002` : projet ou artefact introuvable ou interdit, sans distinction.
+fn introuvable() -> HostCallError {
+    HostCallError::new("VNL-APP-ART-002: not found")
+}
+
+/// L'argument unique d'un appel : une map.
+fn argument(valeur: &Dynamic) -> Result<Map, HostCallError> {
+    valeur
+        .clone()
+        .try_cast::<Map>()
+        .ok_or_else(|| argument_inconnu("expected a map argument"))
+}
+
+/// Verrou de clés : toute clé hors de `attendues` est un argument inconnu ; `id` et les clés
+/// obligatoires sont vérifiés par les extracteurs appelés ensuite.
+fn verrouiller_cles(map: &Map, attendues: &[&str]) -> Result<(), HostCallError> {
+    for cle in map.keys() {
+        let nom = cle.to_string();
+        if !attendues.contains(&nom.as_str()) {
+            return Err(argument_inconnu(&format!("unknown key: {nom}")));
+        }
+    }
+    Ok(())
+}
+
+/// Clé entière obligatoire.
+fn entier(map: &Map, cle: &str) -> Result<i64, HostCallError> {
+    map.get(cle)
+        .cloned()
+        .and_then(Dynamic::try_cast::<i64>)
+        .ok_or_else(|| argument_inconnu(&format!("missing or non-integer key: {cle}")))
+}
+
+/// Clé texte obligatoire.
+fn texte(map: &Map, cle: &str) -> Result<String, HostCallError> {
+    map.get(cle)
+        .cloned()
+        .and_then(Dynamic::try_cast::<String>)
+        .ok_or_else(|| argument_inconnu(&format!("missing or non-string key: {cle}")))
+}
+
+/// Clé texte optionnelle (`update`).
+fn option_texte(map: &Map, cle: &str) -> Result<Option<String>, HostCallError> {
+    let Some(valeur) = map.get(cle) else {
+        return Ok(None);
+    };
+    valeur
+        .clone()
+        .try_cast::<String>()
+        .map(Some)
+        .ok_or_else(|| argument_inconnu(&format!("key {cle} must be a string")))
+}
+
+/// Fait tourner une requête depuis le corps synchrone d'une fonction d'hôte
+/// (`./artifacts_module.sdd`, même pont que l'enrobage de miryad-core). Une panne du pont ou
+/// de base est un `VNL-APP-ART-004` ; un rejet borné un `VNL-APP-ART-003` portant le code de
+/// l'entité ; un « pas le vôtre » un `VNL-APP-ART-002`.
+fn pont(
+    requete: impl std::future::Future<Output = Result<Dynamic, ErreurInterne>>,
+) -> Result<Dynamic, HostCallError> {
+    let rendu = vynil_core::rt::block_on(requete)
+        .map_err(|panne| HostCallError::new(format!("VNL-APP-ART-004: {panne}")))?;
+    match rendu {
+        Ok(valeur) => Ok(valeur),
+        Err(resultat) => Err(traduire(resultat)),
+    }
+}
+
+/// Traduit un rejet ou une panne en erreur rendue au script : le détail d'une panne de base
+/// n'est jamais rendu (même discipline que l'enrobage d'autorité de miryad-core).
+fn traduire(resultat: ErreurInterne) -> HostCallError {
+    match resultat {
+        // Panne de base : détail jamais rendu au script.
+        Err(panne) => {
+            tracing::warn!(error = %panne, "artifacts host module: database failure");
+            HostCallError::new("VNL-APP-ART-004: database failure")
+        }
+        // Le projet ou l'artefact n'est pas à l'appelant : sans distinction.
+        Ok(rejet) if rejet.code.as_deref() == Some("VNL-ART-003") => introuvable(),
+        // Borne dépassée : `VNL-APP-ART-003` suivie du code de l'entité.
+        Ok(rejet) => HostCallError::new(format!(
+            "VNL-APP-ART-003: {} ({})",
+            rejet.message,
+            rejet.code.unwrap_or_default()
+        )),
+    }
+}
+
+/// Résout l'appelant (`HostCall::subject`) en compte local.
+async fn appelant(
+    db: &DatabaseConnection,
+    sujet: &str,
+) -> Result<miryad_core::users::user::Model, sea_orm::DbErr> {
+    miryad_core::users::resolve_user(db, sujet, None).await
+}
+
+/// Un `i64` rhai tient dans un identifiant `i32` — sinon argument hors bornes.
+fn i64_to_i32(valeur: i64) -> Result<i32, HostCallError> {
+    i32::try_from(valeur).map_err(|_| argument_inconnu("identifier out of range"))
+}
+
+/// Scenario `créer puis relire` — `list(#{ project })` : les artefacts du projet de
+/// l'appelant, `#{ id, group, title, updated_at }` par artefact.
+async fn lister(
+    db: DatabaseConnection,
+    sujet: String,
+    project: i32,
+) -> Result<Dynamic, ErreurInterne> {
+    let appelant = appelant(&db, &sujet).await.map_err(Err)?;
+    crate::db::entities::artifacts::verifier_projet(&db, project, appelant.id)
+        .await
+        .map_err(Ok)?;
+    let artefacts = crate::db::entities::artifacts::Entity::find()
+        .filter(crate::db::entities::artifacts::Column::ProjectId.eq(project))
+        .filter(crate::db::entities::artifacts::Column::OwnerId.eq(appelant.id))
+        .order_by_asc(crate::db::entities::artifacts::Column::Id)
+        .all(&db)
+        .await
+        .map_err(Err)?;
+    let lignes: Vec<Dynamic> = artefacts
+        .iter()
+        .map(|ligne| {
+            let mut map = Map::new();
+            map.insert("id".into(), Dynamic::from(i64::from(ligne.id)));
+            map.insert("group".into(), Dynamic::from(ligne.group.clone()));
+            map.insert("title".into(), Dynamic::from(ligne.title.clone()));
+            map.insert(
+                "updated_at".into(),
+                Dynamic::from(ligne.updated_at.to_rfc3339()),
+            );
+            Dynamic::from(map)
+        })
+        .collect();
+    Ok(Dynamic::from_array(lignes))
+}
+
+/// Scenario `créer puis relire` — `read(#{ id })` : `#{ id, project, group, title, html }`,
+/// relu à l'identique ; celui d'autrui est introuvable sans distinction.
+async fn lire(db: DatabaseConnection, sujet: String, id: i32) -> Result<Dynamic, ErreurInterne> {
+    let appelant = appelant(&db, &sujet).await.map_err(Err)?;
+    let ligne = crate::db::entities::artifacts::Entity::find_by_id(id)
+        .one(&db)
+        .await
+        .map_err(Err)?;
+    let Some(ligne) = ligne.filter(|ligne| ligne.owner_id == appelant.id) else {
+        return Err(Ok(HookError::with_code(
+            "VNL-ART-003",
+            "artifact not found for this caller",
+        )));
+    };
+    let mut map = Map::new();
+    map.insert("id".into(), Dynamic::from(i64::from(ligne.id)));
+    map.insert("project".into(), Dynamic::from(i64::from(ligne.project_id)));
+    map.insert("group".into(), Dynamic::from(ligne.group.clone()));
+    map.insert("title".into(), Dynamic::from(ligne.title.clone()));
+    map.insert("html".into(), Dynamic::from(ligne.html.clone()));
+    Ok(Dynamic::from(map))
+}
+
+/// Scenario `créer puis relire` / `trop gros` — `create(#{ project, group, title, html })` :
+/// mêmes bornes et contrôles que l'entité, `#{ id }` en sortie.
+async fn creer(
+    db: DatabaseConnection,
+    sujet: String,
+    project: i32,
+    group: String,
+    title: String,
+    html: String,
+) -> Result<Dynamic, ErreurInterne> {
+    let appelant = appelant(&db, &sujet).await.map_err(Err)?;
+    crate::db::entities::artifacts::valider_noms(&group, &title)
+        .map_err(|rejet| Ok(HookError::with_code(rejet.0, rejet.1)))?;
+    crate::db::entities::artifacts::valider_html(&html)
+        .map_err(|rejet| Ok(HookError::with_code(rejet.0, rejet.1)))?;
+    crate::db::entities::artifacts::verifier_projet(&db, project, appelant.id)
+        .await
+        .map_err(Ok)?;
+    crate::db::entities::artifacts::verifier_compteur(&db, project)
+        .await
+        .map_err(Ok)?;
+    let maintenant = chrono::Utc::now();
+    let id = crate::db::entities::artifacts::Entity::insert(
+        crate::db::entities::artifacts::ActiveModel {
+            id: NotSet,
+            owner_id: Set(appelant.id),
+            project_id: Set(project),
+            group: Set(group),
+            title: Set(title),
+            html: Set(html),
+            created_at: Set(maintenant),
+            updated_at: Set(maintenant),
+        },
+    )
+    .exec(&db)
+    .await
+    .map_err(Err)?
+    .last_insert_id;
+    let mut map = Map::new();
+    map.insert("id".into(), Dynamic::from(i64::from(id)));
+    Ok(Dynamic::from(map))
+}
+
+/// `update(#{ id, title?, group?, html? })` : `project_id` n'est pas accepté (immuable,
+/// `VNL-ART-005` côté entité) ; les champs portés sont revalidés aux bornes de l'entité.
+async fn mettre_a_jour(
+    db: DatabaseConnection,
+    sujet: String,
+    id: i32,
+    title: Option<String>,
+    group: Option<String>,
+    html: Option<String>,
+) -> Result<Dynamic, ErreurInterne> {
+    let appelant = appelant(&db, &sujet).await.map_err(Err)?;
+    let existante = crate::db::entities::artifacts::Entity::find_by_id(id)
+        .one(&db)
+        .await
+        .map_err(Err)?;
+    let Some(existante) = existante.filter(|ligne| ligne.owner_id == appelant.id) else {
+        return Err(Ok(HookError::with_code(
+            "VNL-ART-003",
+            "artifact not found for this caller",
+        )));
+    };
+    crate::db::entities::artifacts::valider_noms(
+        group.as_deref().unwrap_or(&existante.group),
+        title.as_deref().unwrap_or(&existante.title),
+    )
+    .map_err(|rejet| Ok(HookError::with_code(rejet.0, rejet.1)))?;
+    if let Some(html) = &html {
+        crate::db::entities::artifacts::valider_html(html)
+            .map_err(|rejet| Ok(HookError::with_code(rejet.0, rejet.1)))?;
+    }
+    let mut active = existante.clone().into_active_model();
+    if let Some(title) = title {
+        active.title = Set(title);
+    }
+    if let Some(group) = group {
+        active.group = Set(group);
+    }
+    if let Some(html) = html {
+        active.html = Set(html);
+    }
+    active.updated_at = Set(chrono::Utc::now());
+    active.update(&db).await.map_err(Err)?;
+    let mut map = Map::new();
+    map.insert("id".into(), Dynamic::from(i64::from(id)));
+    Ok(Dynamic::from(map))
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::test_support::real_db;
+    use miryad_core::lymaille::host_module::{HostModules, HostSelect, mount_host_modules};
+    use rhai::{Engine, EvalAltResult, Scope};
+    use sea_orm::PaginatorTrait;
+
+    /// Moteur Rhai avec le module monté pour le `subject` — le montage même que miryad-core
+    /// (`mount_host_modules`, `HostSelect::All`), enrobage d'autorité compris.
+    fn moteur(db: DatabaseConnection, sujet: &str) -> Engine {
+        let mut registre = HostModules::new();
+        registre
+            .register(Arc::new(ArtifactsModule::new(db.clone())))
+            .expect("le module d'hôte s'enregistre");
+        let mut engine = Engine::new();
+        for (nom, module) in
+            mount_host_modules(&registre, db, &HostCall::new(sujet), HostSelect::All)
+        {
+            engine.register_static_module(nom, Arc::new(module));
+        }
+        engine
+    }
+
+    /// Texte de l'erreur d'un script qui doit échouer — forme de l'enrobage miryad-core : le
+    /// message porté par `ErrorRuntime`, ou le `Display` de l'erreur de Rhai elle-même.
+    fn erreur(outcome: Result<Dynamic, Box<EvalAltResult>>) -> String {
+        match outcome {
+            Ok(valeur) => panic!("le script doit échouer, il a rendu {valeur:?}"),
+            Err(erreur) => match *erreur {
+                EvalAltResult::ErrorRuntime(valeur, _) => {
+                    valeur.into_string().unwrap_or_else(ToString::to_string)
+                }
+                autre => autre.to_string(),
+            },
+        }
+    }
+
+    /// Identifiant d'un utilisateur, via le chemin officiel miryad-core.
+    async fn user(db: &DatabaseConnection, sujet: &str) -> i32 {
+        miryad_core::users::resolve_user(db, sujet, None)
+            .await
+            .expect("l'utilisateur se résout")
+            .id
+    }
+
+    /// Pose un projet (SQL brut, indépendamment du hook) et rend son identifiant.
+    async fn projet(db: &DatabaseConnection, proprietaire: i32, nom: &str) -> i32 {
+        crate::db::entities::projects::Entity::insert(crate::db::entities::projects::ActiveModel {
+            id: NotSet,
+            owner_id: Set(proprietaire),
+            name: Set(nom.to_string()),
+            missing_since: NotSet,
+            created_at: NotSet,
+        })
+        .exec(db)
+        .await
+        .expect("le projet se pose")
+        .last_insert_id
+    }
+
+    /// Pose un artefact DIRECTEMENT (hors module — fixture) et rend son identifiant.
+    async fn artefact(db: &DatabaseConnection, proprietaire: i32, projet: i32, titre: &str) -> i32 {
+        let maintenant = chrono::Utc::now();
+        crate::db::entities::artifacts::Entity::insert(
+            crate::db::entities::artifacts::ActiveModel {
+                id: NotSet,
+                owner_id: Set(proprietaire),
+                project_id: Set(projet),
+                group: Set("plan".to_string()),
+                title: Set(titre.to_string()),
+                html: Set("<p>coucou</p>".to_string()),
+                created_at: Set(maintenant),
+                updated_at: Set(maintenant),
+            },
+        )
+        .exec(db)
+        .await
+        .expect("l'artefact se pose");
+        crate::db::entities::artifacts::Entity::find()
+            .filter(crate::db::entities::artifacts::Column::ProjectId.eq(projet))
+            .filter(crate::db::entities::artifacts::Column::Title.eq(titre))
+            .one(db)
+            .await
+            .expect("la requête aboutit")
+            .expect("l'artefact existe")
+            .id
+    }
+
+    /// La valeur entière d'un champ de la map rendue au script.
+    fn champ_id(valeur: &Dynamic, cle: &str) -> i64 {
+        valeur
+            .clone()
+            .try_cast::<Map>()
+            .and_then(|map| map.get(cle).cloned())
+            .and_then(Dynamic::try_cast::<i64>)
+            .unwrap_or_else(|| panic!("le champ {cle} est un entier dans {valeur:?}"))
+    }
+
+    /// Scenario « créer puis relire » — `create` puis `list` puis `read` sous l'identité de
+    /// l'appelant : l'artefact est listé sous son groupe et relu à l'identique.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn creer_puis_relire() {
+        let db = real_db().await;
+        let ana = user(&db, "sub-ana").await;
+        let web = projet(&db, ana, "web").await;
+        let engine = moteur(db.clone(), "sub-ana");
+
+        // create -> #{ id }
+        let cree = engine
+            .eval_with_scope::<Dynamic>(
+                &mut Scope::new(),
+                &format!(
+                    "artifacts::create(#{{ project: {web}, group: \"plan\", title: \"Maquette\", html: \"<p>x</p>\" }})"
+                ),
+            )
+            .expect("create réussit");
+        let id = champ_id(&cree, "id");
+        assert!(id > 0, "create rend un identifiant : {cree:?}");
+
+        // list -> [#{ id, group, title, updated_at }]
+        let liste = engine
+            .eval_with_scope::<Dynamic>(
+                &mut Scope::new(),
+                &format!("artifacts::list(#{{ project: {web} }})"),
+            )
+            .expect("list réussit");
+        let lignes: Vec<Map> = liste
+            .as_array_ref()
+            .expect("list rend un tableau")
+            .iter()
+            .map(|element| {
+                element
+                    .clone()
+                    .try_cast::<Map>()
+                    .expect("chaque ligne est une map")
+            })
+            .collect();
+        assert_eq!(lignes.len(), 1, "un seul artefact listé : {liste:?}");
+        assert_eq!(
+            lignes[0]
+                .get("group")
+                .and_then(|v| v.clone().try_cast::<String>()),
+            Some("plan".to_string()),
+            "listé sous son groupe"
+        );
+        assert_eq!(
+            lignes[0]
+                .get("title")
+                .and_then(|v| v.clone().try_cast::<String>()),
+            Some("Maquette".to_string())
+        );
+        assert!(
+            lignes[0].contains_key("updated_at"),
+            "chaque ligne porte updated_at"
+        );
+
+        // read -> #{ id, project, group, title, html }, relu à l'identique.
+        let relu = engine
+            .eval_with_scope::<Dynamic>(
+                &mut Scope::new(),
+                &format!("artifacts::read(#{{ id: {id} }})"),
+            )
+            .expect("read réussit");
+        let map = relu.clone().try_cast::<Map>().expect("read rend une map");
+        assert_eq!(champ_id(&relu, "id"), id);
+        assert_eq!(champ_id(&relu, "project"), i64::from(web));
+        assert_eq!(
+            map.get("html").and_then(|v| v.clone().try_cast::<String>()),
+            Some("<p>x</p>".to_string()),
+            "relu à l'identique"
+        );
+    }
+
+    /// Scenario « celui d'autrui » — `list`, `read`, `create`, `update` sur le projet et
+    /// l'artefact d'un autre utilisateur : `VNL-APP-ART-002` partout et rien n'est écrit.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn celui_d_autrui() {
+        let db = real_db().await;
+        let _ana = user(&db, "sub-ana").await;
+        let bob = user(&db, "sub-bob").await;
+        let projet_bob = projet(&db, bob, "web").await;
+        let id_bob = artefact(&db, bob, projet_bob, "de-Bob").await;
+        let engine = moteur(db.clone(), "sub-ana");
+
+        let texte = erreur(engine.eval_with_scope::<Dynamic>(
+            &mut Scope::new(),
+            &format!("artifacts::list(#{{ project: {projet_bob} }})"),
+        ));
+        assert!(
+            texte.contains("VNL-APP-ART-002"),
+            "list sans distinction : {texte}"
+        );
+
+        let texte = erreur(engine.eval_with_scope::<Dynamic>(
+            &mut Scope::new(),
+            &format!("artifacts::read(#{{ id: {id_bob} }})"),
+        ));
+        assert!(
+            texte.contains("VNL-APP-ART-002"),
+            "read sans distinction : {texte}"
+        );
+
+        let texte = erreur(engine.eval_with_scope::<Dynamic>(
+            &mut Scope::new(),
+            &format!(
+                "artifacts::create(#{{ project: {projet_bob}, group: \"plan\", title: \"Maquette\", html: \"<p>x</p>\" }})"
+            ),
+        ));
+        assert!(
+            texte.contains("VNL-APP-ART-002"),
+            "create sans distinction : {texte}"
+        );
+
+        let texte = erreur(engine.eval_with_scope::<Dynamic>(
+            &mut Scope::new(),
+            &format!("artifacts::update(#{{ id: {id_bob}, title: \"Piraté\" }})"),
+        ));
+        assert!(
+            texte.contains("VNL-APP-ART-002"),
+            "update sans distinction : {texte}"
+        );
+
+        // Rien n'est écrit : l'artefact de Bob est intact, aucun autre n'apparaît.
+        let total = crate::db::entities::artifacts::Entity::find()
+            .count(&db)
+            .await
+            .expect("le comptage aboutit");
+        assert_eq!(total, 1, "rien n'est écrit");
+        let ligne = crate::db::entities::artifacts::Entity::find_by_id(id_bob)
+            .one(&db)
+            .await
+            .expect("la requête aboutit")
+            .expect("l'artefact de Bob existe toujours");
+        assert_eq!(ligne.title, "de-Bob");
+        assert_eq!(ligne.html, "<p>coucou</p>");
+    }
+
+    /// Scenario « trop gros » — un `html` de plus de 1 Mio à `create` : `VNL-APP-ART-003`
+    /// suivie du code de l'entité.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn trop_gros() {
+        let db = real_db().await;
+        let ana = user(&db, "sub-ana").await;
+        let web = projet(&db, ana, "web").await;
+        let engine = moteur(db.clone(), "sub-ana");
+
+        let mut scope = Scope::new();
+        scope.push("gros", "x".repeat(1_048_577));
+        let texte = erreur(engine.eval_with_scope::<Dynamic>(
+            &mut scope,
+            &format!(
+                "artifacts::create(#{{ project: {web}, group: \"plan\", title: \"Maquette\", html: gros }})"
+            ),
+        ));
+        assert!(
+            texte.contains("VNL-APP-ART-003"),
+            "borne dépassée : {texte}"
+        );
+        assert!(
+            texte.contains("VNL-ART-002"),
+            "le code de l'entité suit : {texte}"
+        );
+    }
+
+    /// `Raises` — `VNL-APP-ART-001` : argument manquant à `create`, clé inconnue.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn argument_manquant_ou_inconnu() {
+        let db = real_db().await;
+        let ana = user(&db, "sub-ana").await;
+        let web = projet(&db, ana, "web").await;
+        let engine = moteur(db.clone(), "sub-ana");
+
+        // `html` manquant à create.
+        let texte = erreur(engine.eval_with_scope::<Dynamic>(
+            &mut Scope::new(),
+            &format!(
+                "artifacts::create(#{{ project: {web}, group: \"plan\", title: \"Maquette\" }})"
+            ),
+        ));
+        assert!(
+            texte.contains("VNL-APP-ART-001"),
+            "argument manquant : {texte}"
+        );
+
+        // Clé inconnue.
+        let texte = erreur(engine.eval_with_scope::<Dynamic>(
+            &mut Scope::new(),
+            &format!(
+                "artifacts::create(#{{ project: {web}, group: \"plan\", title: \"Maquette\", html: \"<p>x</p>\", extra: 1 }})"
+            ),
+        ));
+        assert!(texte.contains("VNL-APP-ART-001"), "clé inconnue : {texte}");
+    }
+}

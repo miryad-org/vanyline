@@ -1,7 +1,8 @@
 //! Les toolsets de catalogue par lesquels les agents de `app` agissent — contrat :
-//! `./toolsets.sdd`. Deux toolsets dans cette passe : `G_vanyline_resources`
-//! (dépendance `resources`, tous les écrans) et `G_vanyline_sandbox` (dépendance
-//! `sandbox`, écran sandbox seulement — source portée par `vanyline-lib`).
+//! `./toolsets.sdd`. Trois toolsets dans cette passe : `G_vanyline_resources`
+//! (dépendance `resources`, tous les écrans), `G_vanyline_sandbox` (dépendance
+//! `sandbox`, écran sandbox seulement — source portée par `vanyline-lib`) et
+//! `G_vanyline_artifacts` (dépendance du module d'hôte `artifacts`).
 
 use lymaille::{RoleDecl, Toolset};
 use miryad_core::lymaille::store::publish::{Provenance, ensure_toolset};
@@ -11,18 +12,29 @@ use vanyline_lib::sandbox_toolset::{
     SANDBOX_TOOLSET_VERSION,
 };
 
+use super::artifacts_module::ARTIFACTS_MODULE;
+
 /// Identifiant du toolset des ressources — nommé par tous les contextes d'écran
 /// (`toolsets.sdd` `Exposes`, `dsd/app/sessions.md#DEC-12`).
 pub(crate) const G_VANYLINE_RESOURCES: &str = "G_vanyline_resources";
 /// Identifiant du toolset de la sandbox — nommé par le seul `H_sandbox_…`
 /// (`toolsets.sdd` `Exposes`, `dsd/app/sessions.md#DEC-12`).
 pub(crate) const G_VANYLINE_SANDBOX: &str = "G_vanyline_sandbox";
+/// Identifiant du toolset des artefacts — le seul accès des agents aux artefacts
+/// (`toolsets.sdd` `Exposes`, `./artifacts_module.sdd`).
+pub(crate) const G_VANYLINE_ARTIFACTS: &str = "G_vanyline_artifacts";
 /// Version du contrat des fonctions du toolset des ressources (`toolsets.sdd` `Must`) :
 /// les sept fonctions du module `resources`, mêmes noms et mêmes arités.
 const VERSION_RESSOURCES: &str = "1.0.0";
 /// Description du toolset des ressources — non blanche (une description blanche est
 /// refusée à la construction d'un `Toolset` lymaille).
 const DESCRIPTION_RESSOURCES: &str = "Ressources de l'application : décrire, lister, lire, créer, mettre à jour et supprimer les entités enregistrées.";
+/// Version du contrat des fonctions du toolset des artefacts (`toolsets.sdd` `Must`) :
+/// les quatre fonctions du module `artifacts`, mêmes noms et mêmes arités.
+const VERSION_ARTEFACTS: &str = "1.0.0";
+/// Description du toolset des artefacts — non blanche (une description blanche est
+/// refusée à la construction d'un `Toolset` lymaille).
+const DESCRIPTION_ARTEFACTS: &str = "Artefacts des projets : créer, lister, lire et mettre à jour des pages HTML autonomes — styles et scripts en ligne, images en `data:`, aucun accès réseau.";
 
 /// Publie les toolsets du catalogue, de façon idempotente, avec la provenance du
 /// catalogue : mêmes règles que les agents (une ligne modifiée ou créée par un
@@ -61,11 +73,27 @@ pub(crate) async fn publier_toolsets(
     .map_err(panne_crate)?
     .with_role(RoleDecl::new(SANDBOX_DEPENDENCY.to_string(), false))
     .map_err(panne_crate)?;
+    // Le toolset des artefacts enrobe le module d'hôte `artifacts` (`../sessions/
+    // artifacts_module.sdd`) : une fonction par fonction du module, dépendance sans rôle
+    // (le module vit dans l'app — pas un serveur MCP à déclarer).
+    let artefacts = Toolset::new(
+        G_VANYLINE_ARTIFACTS.to_string(),
+        DESCRIPTION_ARTEFACTS.to_string(),
+        vynil_core::Semver::parse(VERSION_ARTEFACTS).map_err(panne_crate)?,
+        include_str!("./artifacts_toolset.rhai").to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_dependency(ARTIFACTS_MODULE.to_string())
+    .map_err(panne_crate)?;
     ensure_toolset(db, provenance, &ressources)
         .await
         .map(|_| ())
         .map_err(panne_crate)?;
     ensure_toolset(db, provenance, &sandbox)
+        .await
+        .map(|_| ())
+        .map_err(panne_crate)?;
+    ensure_toolset(db, provenance, &artefacts)
         .await
         .map(|_| ())
         .map_err(panne_crate)?;
@@ -140,10 +168,10 @@ mod tests {
             })
     }
 
-    /// Scenario « les toolsets sont publiés » (adapté à cette passe : deux toolsets —
-    /// `G_vanyline_ui`, `G_vanyline_artifacts` et `G_vanyline_specdd` sont les passes
-    /// suivantes de `toolsets.sdd` `Tasks`) : une base vide, deux exécutions, exactement
-    /// les deux toolsets, gérés par `vanyline`, et la seconde exécution ne change rien.
+    /// Scenario « les toolsets sont publiés » (adapté à cette passe : trois toolsets —
+    /// `G_vanyline_ui` et `G_vanyline_specdd` sont les passes suivantes de `toolsets.sdd`
+    /// `Tasks`) : une base vide, deux exécutions, exactement les trois toolsets, gérés par
+    /// `vanyline`, et la seconde exécution ne change rien.
     #[tokio::test]
     async fn les_toolsets_sont_publies() {
         let db = real_db().await;
@@ -164,15 +192,20 @@ mod tests {
         let mut expectes = vec![
             G_VANYLINE_RESOURCES.to_string(),
             G_VANYLINE_SANDBOX.to_string(),
+            G_VANYLINE_ARTIFACTS.to_string(),
         ];
         expectes.sort();
         let mut observes = noms.clone();
         observes.sort();
         assert_eq!(
             observes, expectes,
-            "exactement les deux toolsets de cette passe, sans doublon"
+            "exactement les trois toolsets de cette passe, sans doublon"
         );
-        for id in [&G_VANYLINE_RESOURCES, &G_VANYLINE_SANDBOX] {
+        for id in [
+            &G_VANYLINE_RESOURCES,
+            &G_VANYLINE_SANDBOX,
+            &G_VANYLINE_ARTIFACTS,
+        ] {
             assert_eq!(
                 managed_by(&db, id).await.as_deref(),
                 Some("vanyline"),
@@ -223,6 +256,22 @@ mod tests {
         );
         assert_eq!(sandbox.version().to_string(), SANDBOX_TOOLSET_VERSION);
         assert_eq!(sandbox.description(), SANDBOX_TOOLSET_DESCRIPTION);
+
+        // Le toolset des artefacts dépend du module d'hôte `artifacts`, sans rôle.
+        let (_, artefacts) = ligne(&db, G_VANYLINE_ARTIFACTS)
+            .await
+            .expect("le toolset des artefacts est publié");
+        let artefacts: Toolset =
+            serde_json::from_value(artefacts).expect("la colonne active relit un Toolset");
+        assert_eq!(
+            artefacts.dependencies().iter().collect::<Vec<_>>(),
+            vec![&ARTIFACTS_MODULE.to_string()],
+            "dépendance `artifacts`"
+        );
+        assert!(
+            artefacts.roles().is_empty(),
+            "les artefacts ne sont pas un rôle MCP"
+        );
     }
 
     /// Scenario « le toolset d'un administrateur reste intact » : une ligne
@@ -312,6 +361,56 @@ mod tests {
                 .lines()
                 .any(|ligne| ligne.trim().starts_with("fn search")),
             "`search` n'est pas déclarée (feature `embedding` non activée)"
+        );
+    }
+
+    /// Le `Must` « une fonction par fonction du module, documentées » (`toolsets.sdd`) :
+    /// le source déclare exactement `create/1`, `list/1`, `read/1`, `update/1` — les
+    /// quatre fonctions du module `artifacts` — et dit qu'un artefact est une page HTML
+    /// AUTONOME (styles et scripts en ligne, images en `data:`, aucun accès réseau).
+    #[test]
+    fn le_source_artifacts_declare_les_fonctions_du_module() {
+        let source = include_str!("./artifacts_toolset.rhai");
+        let mut declarees: Vec<(String, usize)> = source
+            .lines()
+            .filter_map(|ligne| {
+                let declaration = ligne.trim().strip_prefix("fn ")?;
+                let (nom, apres) = declaration.split_once('(')?;
+                let params = apres.split(')').next().unwrap_or("");
+                let arity = params
+                    .split(',')
+                    .filter(|param| !param.trim().is_empty())
+                    .count();
+                Some((nom.trim().to_string(), arity))
+            })
+            .collect();
+        declarees.sort();
+        let mut attendues = vec![
+            ("create".to_string(), 1usize),
+            ("list".to_string(), 1),
+            ("read".to_string(), 1),
+            ("update".to_string(), 1),
+        ];
+        attendues.sort();
+        assert_eq!(
+            declarees, attendues,
+            "une fonction par fonction du module `artifacts`"
+        );
+        assert!(
+            source.contains("AUTONOME"),
+            "le source dit qu'un artefact est une page HTML AUTONOME"
+        );
+        assert!(
+            source.contains("en ligne"),
+            "le source dit que les styles et scripts sont en ligne"
+        );
+        assert!(
+            source.contains("data:"),
+            "le source dit que les images sont en `data:`"
+        );
+        assert!(
+            source.contains("réseau"),
+            "le source dit qu'il n'y a aucun accès réseau"
         );
     }
 

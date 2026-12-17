@@ -4,6 +4,11 @@
 //! `SessionManager` et les routes de conversation sous `/api/v1/lymaille`, et le refus fermé
 //! sans hôte (`FR-1`).
 
+#[allow(dead_code)]
+// `ArtifactsModule` : consommé par le montage des sessions à la passe suivante — le seul
+// accès agent passe par `./artifacts_module.sdd` et le toolset `G_vanyline_artifacts`
+// (`./toolsets.sdd`) ; aucun publieur branché dans cette passe.
+mod artifacts_module;
 pub(crate) mod catalog;
 #[allow(dead_code)]
 // `publish_host`/`HostEvent` : aucun publieur branché avant la Solution `app/ui-actions`

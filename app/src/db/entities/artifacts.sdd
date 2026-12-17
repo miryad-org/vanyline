@@ -52,5 +52,5 @@ Scenario: invisible d'autrui
   Then rien et 404
 
 Tasks:
-  [ ] Tests d'abord, puis `artifacts.rs` ; montage REST dans `../../main.sdd`. Après la montée 0.5.0.
+  [x] Tests d'abord, puis `artifacts.rs` ; montage REST dans `../../main.sdd` — FAIT 2026-12-17 (montée 0.6.0 faite, validateur Sonnet PASS).
   [?] `FR-6` (garder les dix dernières versions) est un SHOULD non repris en v1 : à confirmer.
