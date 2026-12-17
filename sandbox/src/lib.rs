@@ -19,6 +19,10 @@ pub mod auth;
 /// source des clés de vérification (spec : `./config.sdd`).
 pub mod config;
 pub mod git;
+/// Relecture avant MR : comparaison du travail de la sandbox avec la branche
+/// par défaut — routes `/git/compare*` du routeur protégé (spec :
+/// `./git_compare.sdd`).
+pub mod git_compare;
 /// État de santé du code du pod : machine `CodeHealth`, routes `/code-health/*`
 /// (spec : `./health.sdd`).
 pub mod health;
@@ -258,6 +262,14 @@ pub fn build_app(state: AppState) -> Router {
         .route("/git/ssh-key", post(git::handle_ssh_key_create))
         .route("/git/merge", post(git::handle_merge))
         .route("/git/merge/abort", post(git::handle_merge_abort))
+        // Relecture avant MR (spec `./git_compare.sdd`, tâche de lib.sdd) :
+        // même authentification que les routes `/git/*` existantes.
+        .route("/git/compare", get(git_compare::handle_compare))
+        .route("/git/compare/diff", get(git_compare::handle_compare_diff))
+        .route(
+            "/git/compare/refresh",
+            post(git_compare::handle_compare_refresh),
+        )
         .route("/jobs", post(jobs::handle_create))
         .route("/jobs", delete(jobs::handle_cancel_prefix))
         .route(

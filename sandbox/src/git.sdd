@@ -33,7 +33,7 @@ Can read:
   ../../tooling.sdd
 
 Exposes:
-  @GitError — `pub enum` @thiserror::Error, 13 variantes, @Display exacts (voyagent dans
+  @GitError — `pub enum` @thiserror::Error, 15 variantes, @Display exacts (voyagent dans
     le corps JSON des réponses HTTP, caractère par caractère) :
       @GitError::CommandFailed — `"VNL-SBX-004: git {args:?} failed with {status}: {stderr}"`
       @GitError::ParseFailed — `"VNL-SBX-005: could not parse git status output at line {line_no}: {line:?}"`
@@ -48,7 +48,9 @@ Exposes:
       @GitError::MergeNotStarted — `"VNL-SBX-012: merge not started: {stderr}"`
       @GitError::NoMergeInProgress — `"VNL-SBX-013: no merge in progress to abort"`
       @GitError::InvalidRef — `"VNL-SBX-014: invalid ref/name {value:?}: must not start with '-'"`
-    Les identifiants vont de `VNL-SBX-004` à `VNL-SBX-016` (les `001`–`003` ne vivent pas
+      @GitError::NoBase — `"VNL-SBX-017: no base branch: {0}"` (ajouté par ./git_compare.sdd, 2026-12-17)
+      @GitError::FetchFailed — `"VNL-SBX-018: fetch failed: {stderr}"` (ajouté par ./git_compare.sdd, 2026-12-17)
+    Les identifiants vont de `VNL-SBX-004` à `VNL-SBX-018` (les `001`–`003` ne vivent pas
     ici). @impl @IntoResponse pour @GitError (mapping statut : voir `Returns`).
   @FileState — `pub enum` Serialize `rename_all = "snake_case"` : `modified`, `added`,
     `deleted`, `renamed`, `untracked`, `conflicted`.
@@ -143,7 +145,9 @@ Accepts:
     (stdin relié à null, stdout/stderr capturés), argv construits de façon structurée
     (jamais de shell), cwd du PROCESSUS serveur (le dépôt est visé par `-C <racine>` dans
     tous les argv, SAUF le `--git-dir` de @resolve_default_branch, voir `Tasks [?]`) ;
-    env hérité du serveur, AUCUN `GIT_*` posé, AUCUN timeout appliqué au sous-processus.
+    env hérité du serveur, AUCUN `GIT_*` posé, AUCUN timeout appliqué au sous-processus —
+    sauf le fetch de la relecture (`./git_compare.sdd`, qui le contracte à 60 s pour son seul
+    chemin `tokio::process`, hors de ce fichier).
 
 Returns:
   Enveloppes HTTP nominales (toutes `200` + `application/json`, sérialisation serde des

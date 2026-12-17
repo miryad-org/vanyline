@@ -99,4 +99,4 @@ Scenario: sans base
   Then 500 `VNL-SBX-017`
 
 Tasks:
-  [ ] Tests d'abord (dépôts git temporaires), puis `git_compare.rs` ; les trois routes dans `./lib.sdd`.
+  [x] Tests d'abord (dépôts git temporaires), puis `git_compare.rs` ; les trois routes montées dans `lib.rs` — FAIT 2026-12-17 (validateur Sonnet PASS).

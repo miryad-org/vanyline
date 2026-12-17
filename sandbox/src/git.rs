@@ -122,6 +122,26 @@ pub enum GitError {
         /// Valeur rejetée.
         value: String,
     },
+
+    /// Aucune base de comparaison trouvée (VNL-SBX-017, `500`) : ni
+    /// `origin/<défaut>` ni `<défaut>` local, ou pas d'ancêtre commun
+    /// (variantes neuves de `git_compare.sdd`, `Raises`).
+    #[error("VNL-SBX-017: no comparison base found: {detail}")]
+    NoBase {
+        /// Explication : base absente, pas d'ancêtre commun ou sortie
+        /// `merge-base` inattendue.
+        detail: String,
+    },
+
+    /// `git fetch --prune origin` du rafraîchissement de la base en échec
+    /// (VNL-SBX-018, `500`) : échec réseau/auth (stderr git propagé) ou
+    /// interruption après 60 s (variante neuve de `git_compare.sdd`,
+    /// `Raises`).
+    #[error("VNL-SBX-018: git fetch failed: {stderr}")]
+    FetchFailed {
+        /// Stderr git, ou message d'interruption du timeout.
+        stderr: String,
+    },
 }
 
 impl IntoResponse for GitError {
@@ -672,8 +692,9 @@ pub struct UnpushedStatus {
 /// non nul. Doublon volontaire avec la logique inline de `run_status`
 /// (tâche 02, déjà mergée) — ne pas refactorer `run_status` pour réutiliser
 /// ce helper, ça toucherait du code déjà testé hors du périmètre de cette
-/// tâche.
-fn run_git(args: &[&str]) -> Result<String, GitError> {
+/// tâche. `pub(crate)` : consommé par `git_compare` (`git_compare.sdd`,
+/// `Depends on` `./git.rs`).
+pub(crate) fn run_git(args: &[&str]) -> Result<String, GitError> {
     let output = Command::new("git")
         .args(args)
         .output()
@@ -744,7 +765,9 @@ fn reject_leading_dash(value: &str) -> Result<(), GitError> {
 }
 
 /// `true` si `refname` existe (`git show-ref --verify --quiet`).
-fn ref_exists(worktree_root: &str, refname: &str) -> Result<bool, GitError> {
+/// `pub(crate)` : consommé par `git_compare` (`git_compare.sdd`, `Depends on`
+/// `./git.rs` — résolution de la référence de base).
+pub(crate) fn ref_exists(worktree_root: &str, refname: &str) -> Result<bool, GitError> {
     let status = Command::new("git")
         .args([
             "-C",
@@ -771,8 +794,10 @@ fn ref_exists(worktree_root: &str, refname: &str) -> Result<bool, GitError> {
 /// Résout la "branche par défaut" du remote via le HEAD symbolique du
 /// dépôt bare lui-même (pas celui du worktree) — cf. section Contexte.
 /// Ne retourne jamais d'erreur : repli sur `"main"` (même convention que
-/// `vanyline-maint`).
-fn resolve_default_branch(worktree_root: &str) -> String {
+/// `vanyline-maint`). `pub(crate)` : consommé par `git_compare`
+/// (`git_compare.sdd`, `Depends on` `./git.rs` — « branche par défaut
+/// résolue comme dans `./git.sdd` »).
+pub(crate) fn resolve_default_branch(worktree_root: &str) -> String {
     let Ok(common_dir) = run_git(&["-C", worktree_root, "rev-parse", "--git-common-dir"]) else {
         return "main".to_string();
     };
