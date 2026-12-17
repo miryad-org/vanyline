@@ -30,7 +30,13 @@ outcome: SessionOutcome,
 /**
  * Réponse complète du tour.
  */
-response: string, } | { "type": "run_ended", 
+response: string, 
+/**
+ * L'étape de l'échec d'assemblage (issue #124 ; publiée par le hub et lue par la
+ * gestionnaire) : présente uniquement pour un échec d'assemblage, **absente du JSON
+ * sinon**, et à la relecture d'un événement journalisé sans ce champ.
+ */
+code?: string | null, } | { "type": "run_ended", 
 /**
  * Identifiant du run.
  */
@@ -59,6 +65,14 @@ reason: string, } | { "type": "script",
  * Agent qui a exécuté le script.
  */
 agent: string, 
+/**
+ * Source exécuté, déjà masqué par l'amont, borné à 16 384 caractères.
+ */
+script: string, 
+/**
+ * Le source a perdu des caractères à la borne de 16 384.
+ */
+script_truncated: boolean, 
 /**
  * Durée du script en millisecondes.
  */

@@ -17,6 +17,11 @@ pub(crate) mod catalog;
 mod events;
 mod host;
 mod toolsets;
+#[allow(dead_code)]
+// `UiModule` : consommé par le montage des sessions à la passe suivante — le seul accès
+// agent passe par `./ui_module.sdd` et le toolset `G_vanyline_ui` (`./toolsets.sdd`) ;
+// aucun publieur branché dans cette passe (précédent `artifacts_module`).
+mod ui_module;
 
 /// Formes des identifiants de contexte `H_…` (`./host.sdd`), consommées par `widgets/run.rs`.
 pub(crate) use host::{h_project_id, h_sandbox_id};

@@ -7,12 +7,13 @@ import type { ModelProfile } from "./ModelProfile";
  */
 export type ProfileModel = { 
 /**
- * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate).
+ * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate). Facultative
+ * dans le corps (issue #128, ./mod.sdd).
  */
 id: number, 
 /**
  * Nom du profil, copie dérivée de `profile.name` par les hooks — libellé de la ressource,
- * unique (contrainte de la migration).
+ * unique (contrainte de la migration). Facultative dans le corps (issue #128).
  */
 name: string, 
 /**
@@ -21,6 +22,8 @@ name: string,
  */
 profile: ModelProfile, 
 /**
- * Horodatage de création, posé par le hook de création.
+ * Horodatage de création, posé par le hook de création. Facultative dans le corps : la valeur
+ * du client est ignorée, l'instant de création est celui du serveur (issue #128) ; `before_update`
+ * le reprend de la ligne existante.
  */
 created_at: string, };

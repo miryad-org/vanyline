@@ -103,4 +103,4 @@ Scenario: tableau refusé
   Then `VNL-APP-UI-004` à chaque fois, avec la raison, et aucun événement
 
 Tasks:
-  [ ] Tests d'abord, puis `ui_module.rs` et l'export `ui-actions.ts`. Après la montée miryad-core 0.5.0.
+  [x] Tests d'abord, puis `ui_module.rs` et l'export `ui-actions.ts` — FAIT 2026-12-17 (montée 0.6.0 faite, validateur Sonnet PASS). Consommation frontend de l'événement : passe UI.

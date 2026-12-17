@@ -8,18 +8,20 @@ import type { ContextType } from "./ContextType";
  */
 export type ContextTypeModel = { 
 /**
- * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate).
+ * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate). Facultative
+ * dans le corps (issue #128, ./mod.sdd).
  */
 id: number, 
 /**
  * Identifiant du type de contexte (grammaire `lymaille` 0.2.0 `[A-Za-z0-9_-]+`, préfixe `G_`
  * du catalogue — arbitrage du 2026-11-05), copie dérivée du `name` de ses versions par les
  * hooks — libellé de la ressource, unique au catalogue (contrainte de la migration).
+ * Facultative dans le corps (issue #128).
  */
 name: string, 
 /**
  * Version sémantique de la version active (à défaut du brouillon), copie dérivée par les
- * hooks.
+ * hooks. Facultative dans le corps (issue #128).
  */
 version: string, 
 /**
@@ -37,7 +39,8 @@ allowed_agents: string[],
  * de modules d'hôte que le `script_runner` peut monter. Validé en forme par les hooks — les
  * toolsets sont relus en base par la connexion du hook, les noms de module ne sont PAS
  * vérifiés ici (le registre `HostModules` est hors de portée d'un hook, la vérification a
- * lieu à l'exécution, `../script_runner.sdd`).
+ * lieu à l'exécution, `../script_runner.sdd`). Facultative dans le corps (issue #128) :
+ * absente, la colonne vaut les listes vides — la même forme que pose la migration.
  */
 script_grants: { toolsets: string[]; modules: string[] }, 
 /**
@@ -51,7 +54,8 @@ active: ContextType | null,
  */
 draft: ContextType | null, 
 /**
- * Horodatage de création, posé par le hook de création.
+ * Horodatage de création, posé par le hook de création. Facultative dans le corps : la valeur
+ * du client est ignorée, l'instant de création est celui du serveur (issue #128).
  */
 created_at: string, 
 /**

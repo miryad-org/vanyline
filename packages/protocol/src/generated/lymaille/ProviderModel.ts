@@ -7,20 +7,23 @@ import type { Provider } from "./Provider";
  */
 export type ProviderModel = { 
 /**
- * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate).
+ * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate). Facultative
+ * dans le corps (issue #128, ./mod.sdd).
  */
 id: number, 
 /**
  * Nom du provider, copie dérivée de `provider.name` par les hooks — libellé de la ressource,
- * unique (contrainte de la migration).
+ * unique (contrainte de la migration). Facultative dans le corps (issue #128).
  */
 name: string, 
 /**
- * Type du provider (par exemple `openai`), copie dérivée par les hooks.
+ * Type du provider (par exemple `openai`), copie dérivée par les hooks. Facultative dans le
+ * corps (issue #128).
  */
 kind: string, 
 /**
- * Niveau du provider (`user` ou `project`), copie dérivée par les hooks.
+ * Niveau du provider (`user` ou `project`), copie dérivée par les hooks. Facultative dans le
+ * corps (issue #128).
  */
 level: string, 
 /**
@@ -30,6 +33,8 @@ level: string,
  */
 provider: Provider, 
 /**
- * Horodatage de création, posé par le hook de création.
+ * Horodatage de création, posé par le hook de création. Facultative dans le corps : la valeur
+ * du client est ignorée, l'instant de création est celui du serveur (issue #128) ; `before_update`
+ * le reprend de la ligne existante.
  */
 created_at: string, };

@@ -7,26 +7,30 @@ import type { AgentDefinition } from "./AgentDefinition";
  */
 export type PrivateAgentModel = { 
 /**
- * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate).
+ * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate). Facultative
+ * dans le corps (issue #128, ./mod.sdd).
  */
 id: number, 
 /**
  * Propriétaire de la ligne (`miryad_users.id`), posé par l'injection du propriétaire du
  * moteur d'accès — jamais par le hook. Unicité `(owner_id, agent_id)` par la migration.
+ * Facultative dans le corps (issue #128) : aucun contrôle de droit ne la lit.
  */
 owner_id: number, 
 /**
  * Identifiant de l'agent (privé, jamais `G_`/`g_`), copie dérivée de `definition.id` par les
  * hooks — libellé de la ressource, unique par propriétaire (contrainte de la migration).
+ * Facultative dans le corps (issue #128).
  */
 agent_id: string, 
 /**
  * Nature de l'agent (`work`, `config` ou `sub`), copie dérivée de `definition` par les
- * hooks — colonne de filtre de la ressource.
+ * hooks — colonne de filtre de la ressource. Facultative dans le corps (issue #128).
  */
 kind: string, 
 /**
- * Nom du profil de modèle désigné, copie dérivée de `definition` par les hooks.
+ * Nom du profil de modèle désigné, copie dérivée de `definition` par les hooks. Facultative
+ * dans le corps (issue #128).
  */
 profile: string, 
 /**
@@ -36,6 +40,7 @@ profile: string,
 definition: AgentDefinition, 
 /**
  * Horodatage de création, posé par le hook de création (aucune entité de la crate ne porte
- * d'`updated_at`).
+ * d'`updated_at`). Facultative dans le corps : la valeur du client est ignorée, l'instant de
+ * création est celui du serveur (issue #128).
  */
 created_at: string, };

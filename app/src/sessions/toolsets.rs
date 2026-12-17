@@ -1,8 +1,10 @@
 //! Les toolsets de catalogue par lesquels les agents de `app` agissent — contrat :
-//! `./toolsets.sdd`. Trois toolsets dans cette passe : `G_vanyline_resources`
+//! `./toolsets.sdd`. Quatre toolsets dans cette passe : `G_vanyline_resources`
 //! (dépendance `resources`, tous les écrans), `G_vanyline_sandbox` (dépendance
-//! `sandbox`, écran sandbox seulement — source portée par `vanyline-lib`) et
-//! `G_vanyline_artifacts` (dépendance du module d'hôte `artifacts`).
+//! `sandbox`, écran sandbox seulement — source portée par `vanyline-lib`),
+//! `G_vanyline_artifacts` (dépendance du module d'hôte `artifacts`) et
+//! `G_vanyline_ui` (dépendance du module d'hôte `ui`). `G_vanyline_specdd` reste
+//! à la passe suivante de `toolsets.sdd` `Tasks`.
 
 use lymaille::{RoleDecl, Toolset};
 use miryad_core::lymaille::store::publish::{Provenance, ensure_toolset};
@@ -13,6 +15,7 @@ use vanyline_lib::sandbox_toolset::{
 };
 
 use super::artifacts_module::ARTIFACTS_MODULE;
+use super::ui_module::UI_MODULE;
 
 /// Identifiant du toolset des ressources — nommé par tous les contextes d'écran
 /// (`toolsets.sdd` `Exposes`, `dsd/app/sessions.md#DEC-12`).
@@ -23,6 +26,9 @@ pub(crate) const G_VANYLINE_SANDBOX: &str = "G_vanyline_sandbox";
 /// Identifiant du toolset des artefacts — le seul accès des agents aux artefacts
 /// (`toolsets.sdd` `Exposes`, `./artifacts_module.sdd`).
 pub(crate) const G_VANYLINE_ARTIFACTS: &str = "G_vanyline_artifacts";
+/// Identifiant du toolset des actions d'interface — le seul accès des agents aux
+/// actions d'interface (`toolsets.sdd` `Exposes`, `./ui_module.sdd`).
+pub(crate) const G_VANYLINE_UI: &str = "G_vanyline_ui";
 /// Version du contrat des fonctions du toolset des ressources (`toolsets.sdd` `Must`) :
 /// les sept fonctions du module `resources`, mêmes noms et mêmes arités.
 const VERSION_RESSOURCES: &str = "1.0.0";
@@ -35,6 +41,13 @@ const VERSION_ARTEFACTS: &str = "1.0.0";
 /// Description du toolset des artefacts — non blanche (une description blanche est
 /// refusée à la construction d'un `Toolset` lymaille).
 const DESCRIPTION_ARTEFACTS: &str = "Artefacts des projets : créer, lister, lire et mettre à jour des pages HTML autonomes — styles et scripts en ligne, images en `data:`, aucun accès réseau.";
+/// Version du contrat des fonctions du toolset des actions d'interface
+/// (`toolsets.sdd` `Must`) : les deux fonctions du module `ui`, mêmes noms et mêmes
+/// arités.
+const VERSION_UI: &str = "1.0.0";
+/// Description du toolset des actions d'interface — non blanche (une description
+/// blanche est refusée à la construction d'un `Toolset` lymaille).
+const DESCRIPTION_UI: &str = "Actions d'interface : ouvrir un écran de l'application et présenter un tableau de bord éphémère.";
 
 /// Publie les toolsets du catalogue, de façon idempotente, avec la provenance du
 /// catalogue : mêmes règles que les agents (une ligne modifiée ou créée par un
@@ -85,6 +98,18 @@ pub(crate) async fn publier_toolsets(
     .map_err(panne_crate)?
     .with_dependency(ARTIFACTS_MODULE.to_string())
     .map_err(panne_crate)?;
+    // Le toolset des actions d'interface enrobe le module d'hôte `ui`
+    // (`./ui_module.sdd`) : `open` et `show_dashboard`, dépendance sans rôle (le
+    // module vit dans l'app — pas un serveur MCP à déclarer).
+    let ui = Toolset::new(
+        G_VANYLINE_UI.to_string(),
+        DESCRIPTION_UI.to_string(),
+        vynil_core::Semver::parse(VERSION_UI).map_err(panne_crate)?,
+        include_str!("./ui_toolset.rhai").to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_dependency(UI_MODULE.to_string())
+    .map_err(panne_crate)?;
     ensure_toolset(db, provenance, &ressources)
         .await
         .map(|_| ())
@@ -94,6 +119,10 @@ pub(crate) async fn publier_toolsets(
         .map(|_| ())
         .map_err(panne_crate)?;
     ensure_toolset(db, provenance, &artefacts)
+        .await
+        .map(|_| ())
+        .map_err(panne_crate)?;
+    ensure_toolset(db, provenance, &ui)
         .await
         .map(|_| ())
         .map_err(panne_crate)?;
@@ -168,56 +197,9 @@ mod tests {
             })
     }
 
-    /// Scenario « les toolsets sont publiés » (adapté à cette passe : trois toolsets —
-    /// `G_vanyline_ui` et `G_vanyline_specdd` sont les passes suivantes de `toolsets.sdd`
-    /// `Tasks`) : une base vide, deux exécutions, exactement les trois toolsets, gérés par
-    /// `vanyline`, et la seconde exécution ne change rien.
-    #[tokio::test]
-    async fn les_toolsets_sont_publies() {
-        let db = real_db().await;
-        publier_toolsets(&db, &provenance(env!("CARGO_PKG_VERSION")))
-            .await
-            .expect("première publication");
-        publier_toolsets(&db, &provenance(env!("CARGO_PKG_VERSION")))
-            .await
-            .expect("seconde publication — idempotente");
-
-        let noms: Vec<String> = toolset::Entity::find()
-            .all(&db)
-            .await
-            .expect("la lecture réussit")
-            .into_iter()
-            .map(|ligne| ligne.toolset_id)
-            .collect();
-        let mut expectes = vec![
-            G_VANYLINE_RESOURCES.to_string(),
-            G_VANYLINE_SANDBOX.to_string(),
-            G_VANYLINE_ARTIFACTS.to_string(),
-        ];
-        expectes.sort();
-        let mut observes = noms.clone();
-        observes.sort();
-        assert_eq!(
-            observes, expectes,
-            "exactement les trois toolsets de cette passe, sans doublon"
-        );
-        for id in [
-            &G_VANYLINE_RESOURCES,
-            &G_VANYLINE_SANDBOX,
-            &G_VANYLINE_ARTIFACTS,
-        ] {
-            assert_eq!(
-                managed_by(&db, id).await.as_deref(),
-                Some("vanyline"),
-                "{id} est géré par vanyline"
-            );
-        }
-
-        // Le toolset des ressources dépend de `resources`, sans rôle ; celui de la
-        // sandbox dépend de la capacité `sandbox` et déclare son rôle MCP optionnel
-        // (miryad-core 0.5 ne monte un rôle que s'il est déclaré sur le toolset — sans
-        // lui la dépendance ne se résout jamais).
-        let (_, brut) = ligne(&db, G_VANYLINE_RESOURCES)
+    /// Le toolset des ressources : dépendance `resources`, sans rôle.
+    async fn verifier_toolset_ressources(db: &DatabaseConnection) {
+        let (_, brut) = ligne(db, G_VANYLINE_RESOURCES)
             .await
             .expect("le toolset des ressources est publié");
         let resources: Toolset =
@@ -231,7 +213,13 @@ mod tests {
             resources.roles().is_empty(),
             "`resources` n'est pas un rôle MCP"
         );
-        let (_, sandbox) = ligne(&db, G_VANYLINE_SANDBOX)
+    }
+
+    /// Le toolset de la sandbox : dépendance de la capacité `sandbox`, rôle MCP optionnel
+    /// (miryad-core 0.5 ne monte un rôle que s'il est déclaré sur le toolset — sans lui la
+    /// dépendance ne se résout jamais), source/version/description portées par vanyline-lib.
+    async fn verifier_toolset_sandbox(db: &DatabaseConnection) {
+        let (_, sandbox) = ligne(db, G_VANYLINE_SANDBOX)
             .await
             .expect("le toolset sandbox est publié");
         let sandbox: Toolset =
@@ -256,9 +244,11 @@ mod tests {
         );
         assert_eq!(sandbox.version().to_string(), SANDBOX_TOOLSET_VERSION);
         assert_eq!(sandbox.description(), SANDBOX_TOOLSET_DESCRIPTION);
+    }
 
-        // Le toolset des artefacts dépend du module d'hôte `artifacts`, sans rôle.
-        let (_, artefacts) = ligne(&db, G_VANYLINE_ARTIFACTS)
+    /// Le toolset des artefacts : dépendance du module d'hôte `artifacts`, sans rôle.
+    async fn verifier_toolset_artefacts(db: &DatabaseConnection) {
+        let (_, artefacts) = ligne(db, G_VANYLINE_ARTIFACTS)
             .await
             .expect("le toolset des artefacts est publié");
         let artefacts: Toolset =
@@ -272,6 +262,82 @@ mod tests {
             artefacts.roles().is_empty(),
             "les artefacts ne sont pas un rôle MCP"
         );
+    }
+
+    /// Le toolset des actions d'interface : dépendance du module d'hôte `ui`, sans rôle,
+    /// et porte le source de `./ui_toolset.rhai`.
+    async fn verifier_toolset_ui(db: &DatabaseConnection) {
+        let (_, ui) = ligne(db, G_VANYLINE_UI)
+            .await
+            .expect("le toolset ui est publié");
+        let ui: Toolset = serde_json::from_value(ui).expect("la colonne active relit un Toolset");
+        assert_eq!(
+            ui.dependencies().iter().collect::<Vec<_>>(),
+            vec![&UI_MODULE.to_string()],
+            "dépendance `ui`"
+        );
+        assert!(
+            ui.roles().is_empty(),
+            "les actions d'interface ne sont pas un rôle MCP"
+        );
+        assert_eq!(
+            ui.source(),
+            include_str!("./ui_toolset.rhai"),
+            "le source publié est celui de `./ui_toolset.rhai`"
+        );
+    }
+
+    /// Scenario « les toolsets sont publiés » (adapté à cette passe : quatre toolsets —
+    /// `G_vanyline_specdd` est la passe suivante de `toolsets.sdd` `Tasks`, le Scenario
+    /// complet en attend cinq) : une base vide, deux exécutions, exactement les quatre
+    /// toolsets, gérés par `vanyline`, et la seconde exécution ne change rien.
+    #[tokio::test]
+    async fn les_toolsets_sont_publies() {
+        let db = real_db().await;
+        publier_toolsets(&db, &provenance(env!("CARGO_PKG_VERSION")))
+            .await
+            .expect("première publication");
+        publier_toolsets(&db, &provenance(env!("CARGO_PKG_VERSION")))
+            .await
+            .expect("seconde publication — idempotente");
+
+        let noms: Vec<String> = toolset::Entity::find()
+            .all(&db)
+            .await
+            .expect("la lecture réussit")
+            .into_iter()
+            .map(|ligne| ligne.toolset_id)
+            .collect();
+        let mut expectes = vec![
+            G_VANYLINE_RESOURCES.to_string(),
+            G_VANYLINE_SANDBOX.to_string(),
+            G_VANYLINE_ARTIFACTS.to_string(),
+            G_VANYLINE_UI.to_string(),
+        ];
+        expectes.sort();
+        let mut observes = noms;
+        observes.sort();
+        assert_eq!(
+            observes, expectes,
+            "exactement les quatre toolsets de cette passe, sans doublon"
+        );
+        for id in [
+            &G_VANYLINE_RESOURCES,
+            &G_VANYLINE_SANDBOX,
+            &G_VANYLINE_ARTIFACTS,
+            &G_VANYLINE_UI,
+        ] {
+            assert_eq!(
+                managed_by(&db, id).await.as_deref(),
+                Some("vanyline"),
+                "{id} est géré par vanyline"
+            );
+        }
+
+        verifier_toolset_ressources(&db).await;
+        verifier_toolset_sandbox(&db).await;
+        verifier_toolset_artefacts(&db).await;
+        verifier_toolset_ui(&db).await;
     }
 
     /// Scenario « le toolset d'un administrateur reste intact » : une ligne
@@ -412,6 +478,178 @@ mod tests {
             source.contains("réseau"),
             "le source dit qu'il n'y a aucun accès réseau"
         );
+    }
+
+    /// Le `Must` de `toolsets.sdd` pour `G_vanyline_ui` : le source déclare exactement
+    /// `open/1` et `show_dashboard/1` — les deux fonctions du module `ui`, mêmes noms et
+    /// mêmes arités — et sa documentation décrit les destinations, la forme d'un widget
+    /// (`id`, `type`, `config`, `x`, `y`, `w`, `h`, grille de 12 colonnes), les cinq types
+    /// acceptés, et dit qu'`open` change IMMÉDIATEMENT l'écran de l'utilisateur : ne
+    /// l'appeler que s'il l'a demandé.
+    #[test]
+    fn le_source_ui_declare_les_fonctions_du_module() {
+        let source = include_str!("./ui_toolset.rhai");
+        let mut declarees: Vec<(String, usize)> = source
+            .lines()
+            .filter_map(|ligne| {
+                let declaration = ligne.trim().strip_prefix("fn ")?;
+                let (nom, apres) = declaration.split_once('(')?;
+                let params = apres.split(')').next().unwrap_or("");
+                let arity = params
+                    .split(',')
+                    .filter(|param| !param.trim().is_empty())
+                    .count();
+                Some((nom.trim().to_string(), arity))
+            })
+            .collect();
+        declarees.sort();
+        let mut attendues = vec![
+            ("open".to_string(), 1usize),
+            ("show_dashboard".to_string(), 1),
+        ];
+        attendues.sort();
+        assert_eq!(
+            declarees, attendues,
+            "mêmes noms et mêmes arités que le module `ui`"
+        );
+        for attendu in [
+            // Les destinations de l'énumération fermée.
+            "home",
+            "project",
+            "sandbox",
+            "overview",
+            "run",
+            "dashboard",
+            "settings",
+            // La forme d'un widget et la grille.
+            "id",
+            "type",
+            "config",
+            "x",
+            "y",
+            "w",
+            "h",
+            "12 colonnes",
+            // Les cinq types acceptés.
+            "bar",
+            "markdown",
+            "mermaid",
+            "pie",
+            "timeseries",
+            // L'immédiateté d'`open`.
+            "IMMÉDIATEMENT",
+            "il l'a demandé",
+        ] {
+            assert!(
+                source.contains(attendu),
+                "la documentation doit mentionner `{attendu}`"
+            );
+        }
+    }
+
+    /// Le module factice enregistré sous `ui` : enregistre le nom et l'argument (représentation
+    /// Rhai) de chaque appel, et rend un marqueur qui nomme la fonction.
+    fn module_factice_ui(journal: &Journal) -> rhai::Shared<rhai::Module> {
+        let mut module = rhai::Module::new();
+        for nom in ["open", "show_dashboard"] {
+            let journal = Arc::clone(journal);
+            let _enregistrement = rhai::FuncRegistration::new(nom).set_into_module(
+                &mut module,
+                move |args: rhai::Dynamic| {
+                    journal
+                        .lock()
+                        .expect("le journal se verrouille")
+                        .push((nom.to_owned(), args.to_string()));
+                    rhai::Dynamic::from(format!("valeur-factice-{nom}"))
+                },
+            );
+        }
+        rhai::Shared::new(module)
+    }
+
+    /// Le toolset réel `G_vanyline_ui`, assemblé par `lymaille::assemble` avec un module
+    /// factice enregistré sous `ui`, puis le moteur de session construit sur la présentation
+    /// rendue.
+    fn moteur_du_toolset_ui(journal: &Journal) -> ScratchpadEngine {
+        let toolset = Toolset::new(
+            G_VANYLINE_UI.to_string(),
+            "Actions d'interface : ouvrir un écran et présenter un tableau éphémère.".to_string(),
+            vynil_core::Semver::parse("1.0.0").expect("la version s'écrit"),
+            include_str!("./ui_toolset.rhai").to_string(),
+        )
+        .expect("le toolset se construit")
+        .with_dependency(UI_MODULE.to_string())
+        .expect("la dépendance est distincte du nom du toolset");
+        let capacites = Capabilities::compiled()
+            .with_module(UI_MODULE, module_factice_ui(journal))
+            .expect("un nom frais au registre");
+        let contexte = ToolsetContext::new("ctx-test".to_owned(), ContextLevel::Session)
+            .expect("un contexte valide se construit")
+            .resolve(Vec::<(String, String, serde_json::Value)>::new())
+            .expect("un contexte vide se résout");
+        let assemble = assemble(&[toolset], &capacites, &contexte, &ScratchpadLimits::new());
+        assert!(
+            assemble.failures().is_empty(),
+            "l'assemblage ne doit rien omettre : {:?}",
+            assemble.failures()
+        );
+        ScratchpadEngine::builder(ScratchpadLimits::new(), assemble.into_presentation())
+            .build()
+            .expect("le moteur se construit sur la présentation")
+    }
+
+    /// Scenario « les sources s'assemblent » (volet `G_vanyline_ui`) et son `Must` : le
+    /// source est évalué avec un module factice enregistré sous `ui` ; chaque appel atteint la
+    /// fonction de son propre nom et la map revient sans transformation.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn le_source_ui_s_assemble_sur_sa_dependance() {
+        let journal: Journal = Arc::new(Mutex::new(Vec::new()));
+        let pad = Scratchpad::new(Arc::new(moteur_du_toolset_ui(&journal)));
+        let attendus = [
+            (
+                "open",
+                "G_vanyline_ui::open(#{ to: \"project\", project: \"web\" })",
+                "#{\"project\": \"web\", \"to\": \"project\"}",
+            ),
+            (
+                "show_dashboard",
+                "G_vanyline_ui::show_dashboard(#{ title: \"Vue\" })",
+                "#{\"title\": \"Vue\"}",
+            ),
+        ];
+        for (nom, script, _) in attendus {
+            let redaction = Redactor::new();
+            let horloge = ManualClock::new(Timestamp::from_millis(0));
+            let annulation = CancelHandle::new();
+            let env = RunEnv::new("agent", &redaction, &horloge);
+            let sortie = pad.run(script, &annulation, &env).await;
+            assert!(
+                matches!(sortie.status(), RunStatus::Ok),
+                "`{nom}` doit réussir : {}",
+                sortie.text()
+            );
+            assert_eq!(
+                sortie.text(),
+                format!("valeur-factice-{nom}"),
+                "la valeur du factice revient telle quelle"
+            );
+        }
+        let appels = journal.lock().expect("le journal se verrouille");
+        assert_eq!(
+            appels.len(),
+            attendus.len(),
+            "un appel par fonction, rien d'autre"
+        );
+        for (index, (nom, _, argument_attendu)) in attendus.iter().enumerate() {
+            assert_eq!(
+                appels[index].0, *nom,
+                "chacune atteint la fonction de son propre nom, dans l'ordre des appels"
+            );
+            assert_eq!(
+                appels[index].1, *argument_attendu,
+                "`{nom}` transmet la map inchangée"
+            );
+        }
     }
 
     // ── Tests d'assemblage du source de `vanyline-lib` (`lib/src/sandbox_toolset.sdd`,

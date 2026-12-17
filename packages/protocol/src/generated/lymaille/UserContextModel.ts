@@ -8,18 +8,21 @@ import type { ToolsetContext } from "./ToolsetContext";
  */
 export type UserContextModel = { 
 /**
- * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate).
+ * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate). Facultative
+ * dans le corps (issue #128, ./mod.sdd).
  */
 id: number, 
 /**
  * Propriétaire de la ligne (`miryad_users.id`), posé par l'injection du propriétaire du
  * moteur d'accès — jamais par le hook. Unicité `(owner_id, name)` par la migration.
+ * Facultative dans le corps (issue #128) : aucun contrôle de droit ne la lit.
  */
 owner_id: number, 
 /**
  * Identifiant du contexte, copie dérivée du `name` du contexte par les hooks — libellé de
  * la ressource, unique par propriétaire (contrainte de la migration). Jamais un préfixe
  * `G_`/`g_` du catalogue, jamais un `H_…` résolu par l'hôte (DSD `DEC-9`, `DEC-27`).
+ * Facultative dans le corps (issue #128).
  */
 name: string, 
 /**
@@ -38,6 +41,7 @@ context: ToolsetContext,
  */
 context_type: string | null, 
 /**
- * Horodatage de création, posé par le hook de création.
+ * Horodatage de création, posé par le hook de création. Facultative dans le corps : la valeur
+ * du client est ignorée, l'instant de création est celui du serveur (issue #128).
  */
 created_at: string, };

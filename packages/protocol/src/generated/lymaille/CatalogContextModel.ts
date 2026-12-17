@@ -8,12 +8,14 @@ import type { ToolsetContext } from "./ToolsetContext";
  */
 export type CatalogContextModel = { 
 /**
- * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate).
+ * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate). Facultative
+ * dans le corps (issue #128, ./mod.sdd).
  */
 id: number, 
 /**
  * Identifiant du contexte (`G_…`), copie dérivée du `name` du contexte par les hooks —
- * libellé de la ressource, unique au catalogue (contrainte de la migration).
+ * libellé de la ressource, unique au catalogue (contrainte de la migration). Facultative
+ * dans le corps (issue #128).
  */
 name: string, 
 /**
@@ -32,7 +34,8 @@ context: ToolsetContext,
  */
 context_type: string | null, 
 /**
- * Horodatage de création, posé par le hook de création.
+ * Horodatage de création, posé par le hook de création. Facultative dans le corps : la valeur
+ * du client est ignorée, l'instant de création est celui du serveur (issue #128).
  */
 created_at: string, 
 /**

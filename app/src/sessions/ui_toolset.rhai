@@ -1,0 +1,27 @@
+// Toolset `G_vanyline_ui` (`./toolsets.sdd`) : les deux actions d'interface du module
+// d'hôte `ui` (`./ui_module.sdd`), mêmes noms et mêmes arités, arguments transmis sans
+// transformation. `open` change IMMÉDIATEMENT l'écran de l'utilisateur : ne l'appeler
+// que s'il l'a demandé.
+
+import "ui" as u;
+
+/// Ouvre un écran de l'application — change IMMÉDIATEMENT l'écran de l'utilisateur :
+/// ne l'appeler que s'il l'a demandé. Argument `#{ to, project?, sandbox?, run?,
+/// dashboard? }` où `to` est l'une des destinations : `home` et `settings` (rien
+/// d'autre à porter), `project` (exige `project`, le nom du projet), `sandbox` et
+/// `overview` (exigent `sandbox`, le nom K8s de la sandbox), `run` (exige `run`,
+/// l'identifiant du run), `dashboard` (exige `dashboard`, l'identifiant du tableau
+/// complémentaire). Aucune URL ni chemin n'est accepté — rendu `#{ opened }`.
+fn open(choix) {
+    u::open(choix)
+}
+
+/// Présente un tableau de bord éphémère (jamais stocké) qui remplace le tableau de
+/// l'écran — le chat reste. Argument `#{ title, layout?, widgets }` : chaque widget est
+/// une map `#{ id, type, config, x, y, w, h }` positionnée dans la grille de 12 colonnes
+/// (`layout` absent vaut la grille par défaut de la crate). Les cinq types acceptés :
+/// `bar`, `markdown`, `mermaid`, `pie`, `timeseries` — aucun widget scripté ni de
+/// domaine. Rendu `#{ shown, widgets }`.
+fn show_dashboard(tableau) {
+    u::show_dashboard(tableau)
+}

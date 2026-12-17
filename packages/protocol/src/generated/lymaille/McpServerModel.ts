@@ -6,7 +6,8 @@
  */
 export type McpServerModel = { 
 /**
- * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate).
+ * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate). Facultative
+ * dans le corps (issue #128, ./mod.sdd).
  */
 id: number, 
 /**
@@ -45,6 +46,8 @@ auth_ref: string | null,
 allowed_groups: string[], 
 /**
  * Horodatage de création, posé par le hook de création ; `before_update` le laisse à celui
- * de la ligne existante (aucune entité de la crate ne porte d'`updated_at`).
+ * de la ligne existante (aucune entité de la crate ne porte d'`updated_at`). Facultative
+ * dans le corps : la valeur du client est ignorée, l'instant de création est celui du
+ * serveur (issue #128).
  */
 created_at: string, };

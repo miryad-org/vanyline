@@ -8,4 +8,13 @@ export type SessionItem = { id: string, title: string, agent: string, kind: Sess
  * état armé ou si le plafond a refusé l'épinglage. Aucune autre information sur la
  * délégation n'est exposée.
  */
-armed: boolean, };
+armed: boolean, 
+/**
+ * Le contexte de la session (amendement du 2026-12-13, issue #114) — chaîne, **vide sans
+ * contexte**.
+ */
+context: string, 
+/**
+ * La date de dernière activité (amendement du 2026-12-13, issue #114) — RFC 3339 UTC.
+ */
+updated_at: string, };

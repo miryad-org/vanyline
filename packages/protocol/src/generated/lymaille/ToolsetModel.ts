@@ -7,17 +7,19 @@ import type { Toolset } from "./Toolset";
  */
 export type ToolsetModel = { 
 /**
- * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate).
+ * Clé primaire entière auto-incrémentée (convention `miryad_*` de la crate). Facultative
+ * dans le corps (issue #128, ./mod.sdd).
  */
 id: number, 
 /**
  * Identifiant du toolset (`G_…`), copie dérivée du `name` de ses versions par les hooks —
- * libellé de la ressource, unique au catalogue (contrainte de la migration).
+ * libellé de la ressource, unique au catalogue (contrainte de la migration). Facultative
+ * dans le corps (issue #128).
  */
 toolset_id: string, 
 /**
  * Version sémantique de la version active (à défaut du brouillon), copie dérivée par les
- * hooks.
+ * hooks. Facultative dans le corps (issue #128).
  */
 version: string, 
 /**
@@ -31,6 +33,8 @@ active: Toolset | null,
  */
 draft: Toolset | null, 
 /**
- * Horodatage de création, posé par le hook de création.
+ * Horodatage de création, posé par le hook de création. Facultative dans le corps : la valeur
+ * du client est ignorée, l'instant de création est celui du serveur (issue #128) ; `before_update`
+ * le reprend de la ligne existante.
  */
 created_at: string, };

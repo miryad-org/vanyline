@@ -219,7 +219,7 @@ mod tests {
     use crate::db::test_support::real_db;
     use crate::sessions::host::{h_project_id, h_sandbox_id};
     use crate::sessions::toolsets::{
-        G_VANYLINE_ARTIFACTS, G_VANYLINE_RESOURCES, G_VANYLINE_SANDBOX,
+        G_VANYLINE_ARTIFACTS, G_VANYLINE_RESOURCES, G_VANYLINE_SANDBOX, G_VANYLINE_UI,
     };
     use chrono::{DateTime, Utc};
     use lymaille::{AgentDefinition, AgentKind, ContextType, SessionKind, ToolsetContext};
@@ -337,8 +337,10 @@ mod tests {
                 G_VANYLINE_RESOURCES,
                 G_VANYLINE_SANDBOX,
                 G_VANYLINE_ARTIFACTS,
+                G_VANYLINE_UI,
             ]),
-            "exactement les trois toolsets de cette passe (./toolsets.sdd Tasks)"
+            "exactement les quatre toolsets de cette passe (./toolsets.sdd Tasks — \
+             G_vanyline_specdd reste à la passe suivante)"
         );
     }
 
