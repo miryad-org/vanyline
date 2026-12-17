@@ -417,6 +417,26 @@ attaqué) :
 
 Montée miryad-core 0.5 (2026-12-11, `docs/chantier-miryad-0.5.md`) : lot 1 fusionné dans `main` ; lot 2 (tableaux de bord sur la crate) fusionné aussi. **Montée 0.6.0 le 2026-12-17 (lymaille 0.7.2, vynil-core 0.10.3, utoipa 6 côté app) : les 14 issues vanyline (#114-#116, #118-#128) sont closes en amont, le blocage release/déploiement est levé** ; test de non-régression de la faille #118 en place (`toolsets.sdd`, rouge démontré sur 0.5.0). Reste à vérifier : création de ressources par le web (#128). Décision du développeur : ouvrir les issues miryad-core, lymaille et vynil-core au fil de l'eau (autorisation permanente), et livrer avec une version de miryad-core qui les corrige toutes (dont la faille #118, bloquante, et #119).
 
+**Vagues backend du 2026-12-17 (après la montée 0.6.0), toutes validées Claude Sonnet et commitées** :
+artefacts (`e17bfd2` — chaîne sept, entité OwnerOnly, module d'hôte, `G_vanyline_artifacts`) ;
+planification workflows (`d51c537` — chaîne huit, `schedule.rs`, clé `vnl-wf:<id>:<revision>` acceptée
+par `start_periodic`, séam `brancher_planification` qui pose le moteur dans l'état AVANT l'armement —
+défaut de câblage trouvé par la validation) ; relecture sandbox (`aea7c43` — `/git/compare*`,
+VNL-SBX-017/018, fetch seul timeout de la famille) ; toolsets personnels (`fe64bdf` — chaîne neuf,
+`m20261210_000001` en 7ᵉ position, `screen-toolsets` REST+OpenAPI+MCP config, préférence lue par
+`resolve_context` pour les seuls `H_`) ; actions d'interface (`5852dd0` — `ui_module.rs`,
+`G_vanyline_ui` 4ᵉ toolset, export `ui-actions.ts` + régénération des exports lymaille oubliée à la
+montée) ; planification SpecDD (`0e70496` — `specdd@1.2.0` dans l'image node + script de test,
+langage `specdd` détecté par `vanyline-maint`, dérivation node par le controller, preset `specdd-lint`,
+`G_vanyline_specdd` 5ᵉ de 5 + skills `specdd`/`dsd`, contextes `H_` nommant les cinq toolsets, modules
+d'hôte montés par le séam `deps_assemblage_des_sessions` verrouillé par test). Arbitrage Sébastien :
+`specdd` appartient à la toolbox javascript, node auto-dérivé du langage `specdd` — le cas « binaire
+absent » n'existe pas, aucune logique `skipped` dans health. REGROUPEMENT : cinq toolsets publiés,
+neuf migrations, quatorze ressources REST/OpenAPI, treize entités du MCP de configuration.
+**Reste : vague UI** (consommation de l'événement `navigate`, `ReviewView`, iframe artefacts, preuves
+navigateur widgets) ; **champ secrets de la CR `Application`** (prérequis déploiement, non commencé) ;
+deux `[?]` artefacts à arbitrer (périmètre inter-projets du module, FR-6 dix versions).
+
 Chantier lymaille au 2026-11-17 (soir) : blocs A à C (app), G4b, H1, H2, E1 à E11 (CLI sur lymaille : hôte, TUI, chat, run, sessions, apply/edit, secret, config check, toolset, sync) et F (lib réduite à `error`/`k8s`/`sandbox_fs`, crates `cfgstore` et `llm-config` retirés) sont faits et commités. EN ATTENTE du développeur : `script` (A : API de constantes dans lymaille, ou B : fonction Rhai `param()` — `cli/src/script.sdd`), joignabilité des sandboxes depuis un poste (`*.svc`, TLS du client fichier — `cli/src/sync/command.sdd`), compaction du contexte (refus explicite aujourd'hui — `cli/src/session_open.sdd`), `AGENTS.md` (mentions `cfgstore` et serveur RPC), `RestartPending` jamais posé par le controller. Specs web RÉDIGÉES (relecture en attente, aucun code) : chat (D1b), configuration (K1, Nuxt UI), tableaux de bord (G3b) + `app/src/api/probes.sdd` ; code à faire : D2/D3, G6/G7 et probes. Reste ensuite : prose historique de `cfgstore` dans quelques specs. Rouge TDD non observé séparément sur `tui/state|view|mod`, `chat`, `sessions_cmd` (lot 2a).
 
 Stack posée : miryad-core **0.6.0** (montée 2026-12-17 : lymaille 0.7.2, vynil-core 0.10.3, `utoipa` 6 côté app ; les 14 issues vanyline #114-#128 livrées en amont ; test de non-régression de la faille #118 dans `app/src/sessions/toolsets.rs`). Historique : 0.4.0 (bump 2026-11-16, features `lymaille` + `matrix`, tickets #70-#83 tous livrés, contournements retirés le 2026-11-17), 0.5.0 (montée fusionnée le 2026-12-11, bloquée à la livraison par #118). Défauts amont notés : les dix `Model` lymaille partagent le nom de schéma OpenAPI `Model` ; `Provider.ts`/`provider.ts` et `Toolset.ts`/`toolset.ts` ne diffèrent que par la casse dans l'export TS). Historique : 0.3.1 / lymaille 0.2.1. 0.3.0 ne compile
