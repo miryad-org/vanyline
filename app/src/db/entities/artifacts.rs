@@ -105,7 +105,8 @@ fn texte_creation(champ: &sea_orm::ActiveValue<String>) -> &str {
 }
 
 /// Valeur texte d'un champ d'`ActiveModel` à la mise à jour : `None` si le champ n'est pas
-/// porté (non fourni — sa valeur courante n'est pas revalidée, elle l'a déjà été).
+/// porté (non fourni — [`avant_mise_a_jour`] retombant alors sur la valeur courante de
+/// [`Model`], déjà validée à sa pose).
 fn texte_mise_a_jour(champ: &sea_orm::ActiveValue<String>) -> Option<&str> {
     match champ {
         sea_orm::ActiveValue::Set(v) | sea_orm::ActiveValue::Unchanged(v) => Some(v.as_str()),
@@ -206,12 +207,12 @@ fn avant_mise_a_jour(mut active: ActiveModel, existing: &Model) -> Result<Active
         }
         _ => {}
     }
-    if let (Some(groupe), Some(titre)) = (
-        texte_mise_a_jour(&active.group),
-        texte_mise_a_jour(&active.title),
-    ) {
-        valider_noms(groupe, titre).map_err(rejet)?;
-    }
+    // Chaque champ porté est revalidé seul, ou non ; un champ non porté retombe sur sa
+    // valeur courante (même motif que le module d'hôte
+    // `../../sessions/artifacts_module.rs::mettre_a_jour`).
+    let groupe = texte_mise_a_jour(&active.group).unwrap_or(existing.group.as_str());
+    let titre = texte_mise_a_jour(&active.title).unwrap_or(existing.title.as_str());
+    valider_noms(groupe, titre).map_err(rejet)?;
     if let Some(html) = texte_mise_a_jour(&active.html) {
         valider_html(html).map_err(rejet)?;
     }
@@ -623,6 +624,51 @@ mod tests {
         let refus = Entity::before_update(&db, html_gros, &existante, &principal("ana"))
             .await
             .expect_err("html hors borne à la mise à jour refusé");
+        assert_eq!(code(refus).as_deref(), Some("VNL-ART-002"));
+    }
+
+    /// Scenario: `mise à jour partielle bornée` — chaque champ porté est revalidé seul, un
+    /// champ non porté retombant sur la valeur courante (`existing`).
+    #[tokio::test]
+    async fn maj_partielle_bornee() {
+        let db = real_db().await;
+        let ana = user(&db, "ana").await;
+        let projet = poser_projet(&db, ana, "web").await;
+        let id = artefact(&db, ana, projet, "Maquette").await;
+        let existante = Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .expect("query succeeds")
+            .expect("row exists");
+
+        // `title: ""` porté seul : `VNL-ART-001`.
+        let seul_titre = ActiveModel {
+            title: Set(String::new()),
+            ..Default::default()
+        };
+        let refus = Entity::before_update(&db, seul_titre, &existante, &principal("ana"))
+            .await
+            .expect_err("titre vide porté seul doit être refusé");
+        assert_eq!(code(refus).as_deref(), Some("VNL-ART-001"));
+
+        // `group` de 201 octets porté seul : `VNL-ART-001`.
+        let seul_groupe = ActiveModel {
+            group: Set("x".repeat(201)),
+            ..Default::default()
+        };
+        let refus = Entity::before_update(&db, seul_groupe, &existante, &principal("ana"))
+            .await
+            .expect_err("group de 201 octets porté seul doit être refusé");
+        assert_eq!(code(refus).as_deref(), Some("VNL-ART-001"));
+
+        // `html` de 1 Mio plus un octet porté seul : `VNL-ART-002`.
+        let seul_html = ActiveModel {
+            html: Set("x".repeat(1_048_577)),
+            ..Default::default()
+        };
+        let refus = Entity::before_update(&db, seul_html, &existante, &principal("ana"))
+            .await
+            .expect_err("html hors borne porté seul doit être refusé");
         assert_eq!(code(refus).as_deref(), Some("VNL-ART-002"));
     }
 }

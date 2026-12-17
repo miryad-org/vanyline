@@ -46,6 +46,11 @@ Scenario: bornes
   When chacun est écrit
   Then `VNL-ART-001`, `VNL-ART-002`, `VNL-ART-004`
 
+Scenario: mise à jour partielle bornée
+  Given un artefact existant
+  When une mise à jour ne porte que `title: ""`, puis que `group` de 201 octets, puis que `html` de 1 Mio plus un octet
+  Then `VNL-ART-001`, `VNL-ART-001`, `VNL-ART-002` : chaque champ porté est revalidé, seul ou non
+
 Scenario: invisible d'autrui
   Given un artefact d'Ana
   When Bob le liste ou le lit par son identifiant
