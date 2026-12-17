@@ -19,6 +19,7 @@ use crate::api::owners;
 use crate::db::entities::project_workflows::{
     Column as ProjectWorkflowColumn, Entity as ProjectWorkflow, Model as ProjectWorkflowModel,
 };
+use crate::db::entities::projects::Column as ProjectColumn;
 use crate::db::entities::projects::Entity as Project;
 use crate::db::entities::sandboxes::{Column as SandboxColumn, Entity as Sandbox};
 use crate::db::entities::workflow_schedules::{
@@ -112,25 +113,36 @@ async fn load_attach(
         .ok_or(AppError::WorkflowNotFound)
 }
 
-/// La sandbox `name` appartient-elle au projet `project` (contrôle en base, seule porte
-/// sans cluster — le contrôle cluster complet reste celui du lancement) ?
+/// La sandbox `name` appartient-elle au projet `project` POSÉDÉ par `user_id` (contrôle en
+/// base, seule porte sans cluster — le contrôle cluster complet reste celui du lancement) ?
+/// Les noms de projets et de sandboxes ne sont pas uniques entre Owners : le projet est
+/// d'abord résolu par `name` + `owner_id`, puis la sandbox cherchée par `name` +
+/// `project_id` + `owner_id` (Scenario « sandbox homonyme d'un autre utilisateur »).
 async fn sandbox_du_projet(
     state: &AppState,
+    user_id: i32,
     project: &str,
     sandbox: &str,
 ) -> Result<bool, AppError> {
     let db = &state.auth.db;
-    let Some(sbx) = Sandbox::find()
-        .filter(SandboxColumn::Name.eq(sandbox))
+    let Some(prj) = Project::find()
+        .filter(ProjectColumn::Name.eq(project))
+        .filter(ProjectColumn::OwnerId.eq(user_id))
         .one(db)
         .await?
     else {
         return Ok(false);
     };
-    let Some(prj) = Project::find_by_id(sbx.project_id).one(db).await? else {
+    let Some(sbx) = Sandbox::find()
+        .filter(SandboxColumn::Name.eq(sandbox))
+        .filter(SandboxColumn::ProjectId.eq(prj.id))
+        .filter(SandboxColumn::OwnerId.eq(user_id))
+        .one(db)
+        .await?
+    else {
         return Ok(false);
     };
-    Ok(prj.name == project)
+    Ok(sbx.project_id == prj.id)
 }
 
 /// Écrit la ligne du rattachement : propriétaire = propriétaire du workflow (`Must`),
@@ -264,7 +276,7 @@ pub async fn put_schedule(
                 .sandbox
                 .as_deref()
                 .ok_or(AppError::ScheduleSandboxMismatch)?;
-            if !sandbox_du_projet(&state, &project, name).await? {
+            if !sandbox_du_projet(&state, user_id, &project, name).await? {
                 return Err(AppError::ScheduleSandboxMismatch);
             }
             Some(name.to_string())
@@ -788,6 +800,48 @@ mod tests {
         let (statut, rendu) = render(err).await;
         assert_eq!(statut, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(rendu.contains("VNL-APP-SCH-003"), "rendu {rendu}");
+    }
+
+    // ── Scenario: sandbox homonyme d'un autre utilisateur ───────────────────────
+
+    #[tokio::test]
+    async fn sandbox_homonyme_d_un_autre_utilisateur() {
+        let (state, alice, bob) = etat_semence().await;
+        // Bob a une sandbox `web` dans son propre projet `demo` (semé en premier :
+        // `seed_projet_sandbox` résout le projet par nom seul).
+        seed_projet_sandbox(&state.auth.db, bob, "demo", "web").await;
+        // Ana a un projet `demo` homonyme, SANS sandbox `web`.
+        Project::insert(ProjectActiveModel {
+            id: NotSet,
+            owner_id: Set(alice),
+            name: Set("demo".to_string()),
+            missing_since: NotSet,
+            created_at: NotSet,
+        })
+        .exec(&state.auth.db)
+        .await
+        .expect("projet d'Ana inséré");
+        let workflow = seed_rattachement(&state.auth.db, alice, "alice", "sandbox").await;
+
+        // Ana pose un workflow de portée sandbox avec `sandbox: "web"` : la sandbox
+        // homonyme de Bob ne doit pas être ramenée (contrôle restreint à l'appelant et
+        // au projet : `owner_id` + `project_id`).
+        let err = put(
+            &state,
+            "alice",
+            "demo",
+            workflow,
+            serde_json::json!({"every_hours": 6, "sandbox": "web", "enabled": true}),
+        )
+        .await
+        .expect_err("la sandbox homonyme de Bob ne doit pas être acceptée pour Ana");
+        let (statut, rendu) = render(err).await;
+        assert_eq!(statut, StatusCode::UNPROCESSABLE_ENTITY, "rendu {rendu}");
+        assert!(rendu.contains("VNL-APP-SCH-003"), "rendu {rendu}");
+        assert!(
+            ligne_de(&state, workflow).await.is_none(),
+            "aucune ligne écrite pour une sandbox refusée"
+        );
     }
 
     // ── Scenario: le workflow d'autrui ──────────────────────────────────────

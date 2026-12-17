@@ -48,6 +48,11 @@ Scenario: portée sandbox
   When `PUT` sans `sandbox`, puis avec une sandbox d'un autre projet
   Then 422 `VNL-APP-SCH-003`
 
+Scenario: sandbox homonyme d'un autre utilisateur
+  Given Ana a un projet `app` sans sandbox `web`, Bob une sandbox `web` dans son propre projet `app`
+  When Ana pose `PUT` sur un workflow de portée sandbox avec `sandbox: "web"`
+  Then 422 `VNL-APP-SCH-003` : la sandbox est cherchée parmi celles de l'appelant et du projet (`owner_id`, `project_id`)
+
 Scenario: le workflow d'autrui
   Given un workflow d'un autre utilisateur
   When les trois routes sont appelées
