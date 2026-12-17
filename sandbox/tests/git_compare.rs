@@ -299,6 +299,38 @@ async fn la_base_avancee_ne_compte_pas() {
     );
 }
 
+/// Scenario `fichier neuf de plus de 8 Kio` : un fichier non suivi de 500
+/// lignes (plus de 8 Kio, sans octet nul) — `additions` vaut 500 : seule la
+/// détection binaire est bornée à 8 Kio, jamais le comptage des lignes.
+#[tokio::test]
+async fn fichier_neuf_de_plus_de_8_kio() {
+    let topo = make_topology(&[]);
+    // 500 lignes de 26 octets ≈ 13 Kio : bien au-delà de la fenêtre de
+    // détection binaire (8 Kio), sans octet nul.
+    let mut content = String::new();
+    for i in 0..500u32 {
+        let _ = writeln!(content, "line {i:04} abcdefghijklmnop");
+    }
+    assert!(
+        content.len() > 8 * 1024,
+        "le fichier doit dépasser 8 Kio : {}",
+        content.len()
+    );
+    fs::write(topo.wt.join("big.txt"), &content).unwrap();
+
+    let app = app_for(&topo.wt);
+    let (status, json) = get_json(&app, "/git/compare").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+
+    let files = json["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{json}");
+    assert_eq!(files[0]["path"], "big.txt");
+    assert_eq!(files[0]["state"], "untracked");
+    assert_eq!(files[0]["additions"], 500, "{json}");
+    assert_eq!(files[0]["deletions"], 0, "{json}");
+    assert_eq!(files[0]["binary"], false, "{json}");
+}
+
 /// Scenario `renommage` : un fichier renommé et modifié — un seul fichier
 /// `renamed` dans la liste, et un patch (avec `old_path`) qui montre la
 /// modification.

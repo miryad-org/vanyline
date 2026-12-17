@@ -20,6 +20,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::{BufRead, Read};
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -343,11 +344,18 @@ fn merge_changed_files(
         .filter(|p| !p.is_empty())
         .map(String::from)
     {
-        // Lignes ajoutées comptées en lisant le fichier ; un octet nul dans
-        // les 8 premiers Kio le déclare binaire (additions/deletions absents).
+        // Lignes ajoutées comptées en lisant le fichier ENTIER en flux (la
+        // fenêtre de 8 Kio ne borne que la détection binaire) ; un octet nul
+        // dans les 8 premiers Kio le déclare binaire (additions/deletions
+        // absents).
         let (additions, deletions, binary) = match read_binary_probe(&root.join(&path)) {
             Some(bytes) if has_nul_prefix(&bytes) => (None, None, true),
-            Some(bytes) => (Some(count_lines(&bytes)), Some(0), false),
+            Some(_) => {
+                let lines = fs::File::open(root.join(&path))
+                    .ok()
+                    .and_then(|file| count_lines(std::io::BufReader::new(file)));
+                (lines, Some(0), false)
+            }
             // Illisible : comptages impossibles, jamais une erreur (la liste
             // reste truthful sur l'existence du fichier).
             None => (None, None, false),
@@ -516,7 +524,6 @@ fn parse_counts(add: &str, del: &str) -> Result<NumstatCounts, GitError> {
 /// fenêtre de détection binaire (`git_compare.sdd`, `Handles`). `None` si le
 /// fichier est absent ou illisible.
 fn read_binary_probe(path: &Path) -> Option<Vec<u8>> {
-    use std::io::Read;
     let file = fs::File::open(path).ok()?;
     let limit = u64::try_from(BINARY_PROBE_BYTES).unwrap_or(u64::MAX);
     let mut buf = Vec::new();
@@ -530,19 +537,37 @@ fn has_nul_prefix(bytes: &[u8]) -> bool {
     bytes.contains(&0)
 }
 
-/// Nombre de lignes d'un contenu de fichier : chaque `\n` compte, et une
-/// dernière ligne sans `\n` final compte aussi (`wc -l` + ligne partielle).
-fn count_lines(bytes: &[u8]) -> u32 {
+/// Nombre de lignes d'un flux : chaque `\n` compte, et une dernière ligne
+/// sans `\n` final compte aussi (`wc -l` + ligne partielle). Lecture par
+/// blocs — le fichier n'est jamais chargé entièrement en mémoire, et la
+/// fenêtre de 8 Kio de la détection binaire ne borne jamais le comptage
+/// (`git_compare.sdd`, Scenario `fichier neuf de plus de 8 Kio`). `None` si
+/// le flux devient illisible en cours de lecture.
+fn count_lines<R: BufRead>(mut reader: R) -> Option<u32> {
     let mut lines: u32 = 0;
-    for b in bytes {
-        if *b == b'\n' {
-            lines = lines.saturating_add(1);
+    // Un flux vide compte 0 ligne ; toute autre dernière ligne est partielle.
+    let mut last_byte_newline = true;
+    let mut chunk = [0u8; BINARY_PROBE_BYTES];
+    loop {
+        let read = match reader.read(&mut chunk) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        };
+        if read == 0 {
+            break;
         }
+        for &b in &chunk[..read] {
+            if b == b'\n' {
+                lines = lines.saturating_add(1);
+            }
+        }
+        last_byte_newline = chunk[read.saturating_sub(1)] == b'\n';
     }
-    if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
+    if !last_byte_newline {
         lines = lines.saturating_add(1);
     }
-    lines
+    Some(lines)
 }
 
 // ── Patch d'un fichier ────────────────────────────────────────────────────────
@@ -1105,11 +1130,13 @@ mod tests {
 
     #[test]
     fn count_lines_compte_lignes_et_ligne_partielle() {
-        assert_eq!(count_lines(b""), 0);
-        assert_eq!(count_lines(b"a"), 1);
-        assert_eq!(count_lines(b"a\n"), 1);
-        assert_eq!(count_lines(b"a\nb"), 2);
-        assert_eq!(count_lines(b"a\nb\n"), 2);
+        use std::io::Cursor;
+        let count = |bytes: &[u8]| count_lines(Cursor::new(bytes));
+        assert_eq!(count(b""), Some(0));
+        assert_eq!(count(b"a"), Some(1));
+        assert_eq!(count(b"a\n"), Some(1));
+        assert_eq!(count(b"a\nb"), Some(2));
+        assert_eq!(count(b"a\nb\n"), Some(2));
     }
 
     // ── finish_patch ─────────────────────────────────────────────────────────

@@ -73,6 +73,11 @@ Scenario: la base avancée ne compte pas
   When `GET /git/compare`
   Then son fichier n'est pas listé
 
+Scenario: fichier neuf de plus de 8 Kio
+  Given un fichier non suivi de 500 lignes (plus de 8 Kio, sans octet nul)
+  When `GET /git/compare`
+  Then `additions` vaut 500 : seule la détection binaire est bornée à 8 Kio, jamais le comptage des lignes
+
 Scenario: renommage
   Given un fichier renommé et modifié
   When la liste puis le diff avec `old_path` sont demandés
