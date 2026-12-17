@@ -677,11 +677,10 @@ mod tests {
     use sea_orm::{ActiveValue::NotSet, EntityTrait, Set};
     use serde_json::{Value, json};
 
-    /// Un projet, une sandbox, un run et un tableau d'un autre utilisateur — les quatre
-    /// objets du Scenario « l'objet d'autrui est introuvable ».
+    /// Un run et un tableau d'un autre utilisateur — les deux objets lus par identifiant
+    /// dans le Scenario « l'objet d'autrui est introuvable » ; le projet et la sandbox de
+    /// Bob sont posés en amont (adressés par nom dans les scripts du Scenario).
     struct Autrui {
-        projet: i32,
-        sandbox: i32,
         run: i32,
         tableau: i32,
     }
@@ -938,9 +937,10 @@ mod tests {
         let _ana = user(&db, "sub-ana").await;
         let bob = user(&db, "sub-bob").await;
         let projet_bob = projet(&db, bob, "prive").await;
+        // La sandbox de Bob existe — adressée par nom dans les scripts, introuvable
+        // pour Ana sans distinction.
+        sandbox(&db, bob, projet_bob, "perso").await;
         let autrui = Autrui {
-            projet: projet_bob,
-            sandbox: sandbox(&db, bob, projet_bob, "perso").await,
             run: run(&db, bob, "prive").await,
             tableau: tableau(&db, bob, "home").await,
         };

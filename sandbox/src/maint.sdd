@@ -118,9 +118,10 @@ Returns:
     `"containerfile"`, OU préfixé par `"dockerfile."`/`"containerfile."`, OU suffixé par
     `".dockerfile"` (avec le point). Chaîne vide ⟹ `false`.
   @detect_languages : @Vec<@String> — sous-ensemble de @LANGUAGE_ORDER dans SON ordre
-    fixe `["rust", "js-ts", "vue", "python", "dockerfile"]`, filtré par les marqueurs,
-    possiblement vide. Valeurs exactement ces cinq chaînes (alphabet contracté dans
-    /crds/src/lib.sdd @ProjectStatus::languages).
+    fixe `["rust", "js-ts", "vue", "python", "dockerfile", "specdd"]`, filtré par les marqueurs,
+    possiblement vide. Valeurs exactement ces six chaînes (alphabet contracté dans
+    /crds/src/lib.sdd @ProjectStatus::languages). Marqueur `specdd` : tout chemin suivi
+    suffixé par `.sdd` (dépôt piloté par SpecDD — /health/src/checks.sdd preset `specdd`).
   @run_detect et @run_detect_and_patch : @String JSON compact (`serde_json::json!` +
     `to_string`, sans espaces) à une seule clé `"languages"`, ex.
     `{"languages":["rust","js-ts"]}`, SANS newline final — le `println!` (et son `\n`) est
@@ -421,6 +422,9 @@ Depends on:
     exemptée en une ligne au profit du harnais.
 
 Tasks:
+  [x] Planification (`dsd/app/planning.md#P-3`) : `detect` ajoute le « langage » `specdd` quand le
+    dépôt suit au moins un fichier `*.sdd` (consommé par /health/src/checks.sdd) — FAIT 2026-12-17
+    (validateur Sonnet PASS ; Scenario `detect_ajoute_specdd`).
   [ ] Trancher chaque entrée `[?]`/`[!]` ci-dessous avec Sébastien avant toute tâche
     `[x]`. Relecture de reverse-engineering du 2026-09-26 (spec produite par
     `spec-reverse`).
@@ -1053,5 +1057,12 @@ Scenario: cluster_patch_ecrase_liste_langues_preexistante
     re-horodaté — un tableau en merge patch est REMPLACÉ globalement, `detect` est le
     producteur exclusif de la clé ; un re-detect sans marqueur patcherait `[]` (effacement
     effectif)
-  [ ] Planification : `detect` ajoute le « langage » `specdd` quand le dépôt suit au moins un fichier `*.sdd`
-    (consommé par `/health/src/checks.sdd`). Scenario à écrire avec le test.
+
+Scenario: detect_ajoute_specdd
+  Given un dépôt dont l'arbre HEAD suit au moins un chemin suffixé `.sdd` (toute profondeur,
+    sensible à la casse comme les autres marqueurs — `.SDD` seul ne compte pas)
+  When @run_detect / @detect_languages
+  Then `languages` contient `specdd`, en DERNIÈRE position de l'ordre fixe (après `dockerfile`
+    — /health/src/checks.sdd) ; sans aucun `*.sdd`, `specdd` absent (tests
+    `detect_specdd_sdd_detected`, `detect_specdd_order_fixed_last`, `detect_specdd_case_sensitive`,
+    `languages_from_paths_specdd`)

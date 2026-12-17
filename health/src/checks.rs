@@ -69,7 +69,7 @@ pub struct Check {
 /// répertoire de sortie du run.
 pub const OUT_DIR_TOKEN: &str = "{out_dir}";
 
-/// Preset d'UN langage (`rust`, `js-ts`, `vue`, `python`, `dockerfile`) ; `[]` si inconnu.
+/// Déclaration d'une vérification : une commande (argv, jamais de shell) et son sort.
 /// Construit une déclaration de vérification (cwd racine, jamais de shell).
 fn check(
     id: &str,
@@ -93,10 +93,12 @@ fn check(
 }
 
 /// Les langages reconnus, dans l'ordre fixe de concaténation ; `js-ts` et `vue` partagent
-/// un même preset (un seul jeu si les deux sont détectés).
-const PRESET_ORDER: [&str; 4] = ["rust", "js-ts", "python", "dockerfile"];
+/// un même preset (un seul jeu si les deux sont détectés). `specdd` (specs `.sdd` du dépôt,
+/// `dsd/app/planning.md#P-3`) ferme l'ordre, après `dockerfile`.
+const PRESET_ORDER: [&str; 5] = ["rust", "js-ts", "python", "dockerfile", "specdd"];
 
-/// Preset d'UN langage (`rust`, `js-ts`, `vue`, `python`, `dockerfile`) ; `[]` si inconnu.
+/// Preset d'UN langage (`rust`, `js-ts`, `vue`, `python`, `dockerfile`, `specdd`) ; `[]` si
+/// inconnu.
 #[must_use]
 pub fn preset_checks(language: &str) -> Vec<Check> {
     match language {
@@ -104,6 +106,7 @@ pub fn preset_checks(language: &str) -> Vec<Check> {
         "js-ts" | "vue" => ts_preset(),
         "python" => python_preset(),
         "dockerfile" => dockerfile_preset(),
+        "specdd" => specdd_preset(),
         _ => Vec::new(),
     }
 }
@@ -280,8 +283,24 @@ fn dockerfile_preset() -> Vec<Check> {
     )]
 }
 
+/// Preset `SpecDD` : `specdd lint` sur le dépôt (les specs `.sdd` sont validées par la CLI
+/// `SpecDD`, épinglée dans l'image toolchain node — `dsd/app/planning.md#P-1`/`DEC-3`). La
+/// toolchain node est montée pour tout projet dont la détection rend `specdd`
+/// (dérivation du controller) : pas de statut `skipped` à prévoir ici.
+fn specdd_preset() -> Vec<Check> {
+    vec![check(
+        "specdd-lint",
+        CheckKind::Lint,
+        &["specdd", "lint"],
+        OutputKind::None,
+        None,
+        None,
+        None,
+    )]
+}
+
 /// Concaténation des presets dans l'ordre fixe `rust`, `js-ts`/`vue`, `python`,
-/// `dockerfile`, sans doublon d'id.
+/// `dockerfile`, `specdd`, sans doublon d'id.
 #[must_use]
 pub fn checks_for_languages(languages: &[String]) -> Vec<Check> {
     let wanted: std::collections::BTreeSet<&str> = languages.iter().map(String::as_str).collect();
@@ -595,6 +614,44 @@ mod tests {
         assert_eq!(checks[3].output, OutputKind::HadolintJson);
     }
 
+    /// Scenario `preset_specdd` (checks.sdd Tasks « Planification », `dsd/app/planning.md#P-3`) :
+    /// le « langage » `specdd` a un preset — une seule vérification `specdd-lint` (kind `lint`,
+    /// argv `specdd lint`, racine du dépôt, output `None`). La toolchain node est montée pour
+    /// tout projet dont la détection rend `specdd` (dérivation du controller,
+    /// `controller/src/sandbox.sdd`) : aucun statut `skipped` à prévoir côté presets — les deux
+    /// `[?]` de checks.sdd (binaire absent / montage node) sont soldés par ce design.
+    #[test]
+    fn preset_specdd() {
+        let checks = preset_checks("specdd");
+        assert_eq!(
+            checks.len(),
+            1,
+            "specdd a exactement un preset : {checks:?}"
+        );
+        let check = &checks[0];
+        assert_eq!(check.id, "specdd-lint");
+        assert_eq!(check.kind, CheckKind::Lint);
+        assert_eq!(check.argv, ["specdd", "lint"]);
+        assert_eq!(check.cwd, "", "racine du dépôt");
+        assert_eq!(check.output, OutputKind::None);
+        assert_eq!(check.expand, None);
+        assert_eq!(check.serial_group, None);
+        assert_eq!(check.after, None);
+    }
+
+    /// Scenario `preset_specdd` — `["specdd"]` rend cette seule vérification, rangée après
+    /// `dockerfile` dans l'ordre de `checks_for_languages` (checks.sdd Tasks : « rangée
+    /// après `dockerfile` dans l'ordre de la concaténation »).
+    #[test]
+    fn specdd_apres_dockerfile() {
+        let checks = checks_for_languages(&langs(&["specdd", "dockerfile"]));
+        assert_eq!(
+            ids(&checks),
+            vec!["docker-hadolint", "specdd-lint"],
+            "ordre fixe : specdd après dockerfile"
+        );
+    }
+
     /// Scenario `langages_non_verifies`.
     #[test]
     fn langages_non_verifies() {
@@ -607,7 +664,7 @@ mod tests {
     /// Scenario `argv_sans_shell` — aucun preset ne passe par un shell.
     #[test]
     fn argv_sans_shell() {
-        for language in ["rust", "js-ts", "vue", "python", "dockerfile"] {
+        for language in ["rust", "js-ts", "vue", "python", "dockerfile", "specdd"] {
             for check in preset_checks(language) {
                 assert!(
                     !["sh", "bash", "zsh", "dash"].contains(&check.argv[0].as_str()),
@@ -683,7 +740,7 @@ mod tests {
     /// Les presets passent leur propre validation.
     #[test]
     fn presets_valident() {
-        for language in ["rust", "js-ts", "vue", "python", "dockerfile"] {
+        for language in ["rust", "js-ts", "vue", "python", "dockerfile", "specdd"] {
             for check in preset_checks(language) {
                 assert!(validate(&check).is_ok(), "{} invalide", check.id);
             }

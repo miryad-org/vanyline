@@ -133,7 +133,7 @@ Must:
     (`compute_status` returning `languages: Vec::new(), detected_at: None`,
     `controller/src/project.rs`) ne peut pas effacer les valeurs écrites par le Job `detect`.
     Les valeurs possibles de `languages` sont `["rust", "js-ts", "vue", "python",
-    "dockerfile"]` en ordre fixe filtré (producteur : `vanyline_sandbox::maint::detect_languages`),
+    "dockerfile", "specdd"]` en ordre fixe filtré (producteur : `vanyline_sandbox::maint::detect_languages`),
     mais ce type transporte des `String` sans les valider.
   Rendre @SandboxSpec : `project` et `branch` REQUIS ; `toolchains` et `egress` à
     `#[serde(default)]` (absents ⇒ vec vides) ; `image` et `resources`
@@ -311,6 +311,8 @@ Handles:
   Entrée vide de @service_name : retourne exactement `"sandbox-"` (aucun contrôle).
 
 Tasks:
+  [x] Planification (`dsd/app/planning.md#P-3`) : `specdd` rejoint les valeurs possibles de
+    `languages` (/sandbox/src/maint.sdd) — FAIT 2026-12-17 (doc de @ProjectStatus::languages).
   [x] S6c (2026-10-13) : ajouter `ApplicationSpec.restate: Option<RestateSpec>` à ./lib.rs
     (contrat posé ci-dessus — consommation : `controller/src/application.sdd` builders
     `build_restate_statefulset`/`build_restate_service`, `controller/src/sandbox.sdd`
@@ -686,4 +688,3 @@ Scenario: git_secret_transport_conservé
   Then le champ se désérialise (`Some("cle-git")`) et se resérialise sous `gitSecret` ; un
     @ProjectSpec par défaut rend `"gitSecret": null` (pas de `skip_serializing_if`) — le champ
     est DÉPRÉCIÉ (cf. `[?]` de la section `Tasks`) mais son transport reste contractuel
-  [ ] Planification : `specdd` rejoint les valeurs possibles de `languages` (/sandbox/src/maint.sdd).

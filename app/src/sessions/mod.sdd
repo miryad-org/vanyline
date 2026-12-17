@@ -40,9 +40,20 @@ Must:
     ainsi : `101..107`, `110` et `111` à ./host.rs (`110` : lecture du réglage `default_profile` en échec,
     `111` : sa valeur de mauvaise forme), `108` à
     ./catalog.rs et ./events.rs (refus de charge et de définition), et `109` au MONTAGE — panne de publication du catalogue au démarrage, montage
-    refusé sans hôte, plafond `subagent` hors plage refusé au registre (./../main.rs,
+    refusé sans hôte, plafond `subagent` hors plage refusé au registre, enregistrement d'un
+    module d'hôte (`ui`, `artifacts`) refusé au registre des dépendances d'assemblage
+    (@lymaille_session_manager rend alors `Err(@AppError::InternalError)`, `Result` depuis la
+    passe 2026-12-17 — les appelants propagent, aucune construction ne force) (./../main.rs,
     ./../workflow/runtime.rs) ; `109` est toujours une fatalité de démarrage, jamais une réponse
     à une requête.
+  Assembler toute session avec les modules d'hôte des écrans dans les `host_modules` des
+    dépendances (@modules_hote_des_ecrans : `ui` puis `artifacts`, seuls accès agents de
+    ./ui_module.sdd et ./artifacts_module.sdd) ; sans eux les toolsets `G_vanyline_ui` et
+    `G_vanyline_artifacts` nommés par les contextes `H_` (./host.sdd) seraient omis à
+    l'assemblage. Les dépendances d'assemblage sont construites par @deps_assemblage_des_sessions
+    en production comme dans les tests du montage (séam `pub(crate)`) ; un test d'unité basse qui
+    assemble ses propres deps ne peut le faire que si rien de ce qu'il nomme ne dépend des modules
+    `ui` ou `artifacts` (sinon : passer par le séam ou poser @modules_hote_des_ecrans).
   Ne poser aucun plafond de sessions ouvertes par utilisateur (`Limits::max_open_per_user` = `usize::MAX`, décision
     du 2026-12-11) : une session chargée ne coûte presque rien, la reprise ne compte pas contre ce plafond, et il
     bloquait l'usage normal du web (un écran = une session ; sebt3/miryad-core#126, #127). Le déchargement après 30 min
@@ -64,9 +75,12 @@ Depends on:
   ./catalog.rs — le catalogue publié au démarrage avant que les routes servent.
 
 Scenario: le module `ui` est enregistré
-  Given le `SessionManager` construit par l'app
-  When une session d'accueil est assemblée
-  Then `G_vanyline_ui` n'est pas omis et un appel `open` publie un événement dans cette session
+  Given le `SessionManager` construit par l'app (dépendances d'assemblage par @deps_assemblage_des_sessions)
+  When une session d'un écran qui nomme `G_vanyline_ui` (projet ou sandbox — `G_home` ne le
+    nomme pas, ./catalog.sdd) est assemblée
+  Then `G_vanyline_ui` n'est pas omis et un appel `open` publie un événement `navigate` dans
+    cette session (tests `les_deps_d_assemblage_portent_les_modules_des_ecrans` — verrou du
+    montage — et `le_module_ui_est_enregistre`)
 
 Scenario: pas de plafond de sessions
   Given le `SessionManager` construit par l'app et un utilisateur non administrateur
@@ -97,12 +111,14 @@ Tasks:
   [x] Montée 0.5.0 (2026-12-10) : bump des dépendances, compilation, puis test du Scenario `AC-9` (le premier qui
     assemble une vraie session : sans lui des agents sans aucun outil passent la batterie au vert). Dépend de
     `./toolsets.sdd`, `./catalog.sdd`, `./host.sdd`.
-  [ ] miryad-core corrigé (sebt3/miryad-core#118, bloque toute release et tout déploiement, 2026-12-11) : monter la version, puis un test qu'un non-admin
+  [x] miryad-core corrigé (sebt3/miryad-core#118, bloque toute release et tout déploiement, 2026-12-11) : montée 0.6.0 FAITE 2026-12-17, test qu'un non-admin
     ne peut ni activer ni assembler un toolset qui dépend du module brut `host`.
   [x] Bump miryad-core 0.4.0 / lymaille 0.3 (2026-11-16) : `ManagerDeps` gagne `turn_lock`
     (laissé absent, mono-réplique) ; les contournements des tickets livrés (#70 à #82) se retirent
     dans les specs concernées, pas ici.
   [x] B6-B9 du chantier lymaille : code de montage — batteries validator vertes 2026-11-12.
-  [ ] Actions d'interface (après la montée) : enregistrer @UiModule (./ui_module.sdd) dans les `host_modules` des
-    dépendances du `SessionManager`.
-  [ ] Artefacts : enregistrer @ArtifactsModule (./artifacts_module.sdd) dans les `host_modules`.
+  [x] Actions d'interface (après la montée) : enregistrer @UiModule (./ui_module.sdd) dans les `host_modules` des
+    dépendances du `SessionManager` — FAIT 2026-12-17 (validateur Sonnet PASS ; verrou de montage
+    `les_deps_d_assemblage_portent_les_modules_des_ecrans`).
+  [x] Artefacts : enregistrer @ArtifactsModule (./artifacts_module.sdd) dans les `host_modules` — FAIT 2026-12-17
+    (même verrou, validateur Sonnet PASS).

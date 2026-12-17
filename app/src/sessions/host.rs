@@ -364,8 +364,10 @@ pub(crate) fn parse_sandbox_id(id: &str) -> Option<(String, String)> {
 }
 
 /// Contexte projet `id` : paramètres parcimonieux dérivés de l'entité relue (`FR-3`) —
-/// level partagé, aucun rôle MCP, et le toolset des ressources nommé (`FR-13`,
-/// `DEC-12`, `./toolsets.sdd`).
+/// level partagé, aucun rôle MCP, et les toolsets nommés dans l'ordre de `host.sdd`
+/// (`FR-13`, `DEC-12`, `./toolsets.sdd`) : `G_vanyline_resources`, puis `G_vanyline_ui`
+/// (`dsd/app/ui-actions.md#P-2`), `G_vanyline_artifacts` (`dsd/app/artifacts.md#FR-3`) et
+/// `G_vanyline_specdd` (`dsd/app/planning.md#P-2`).
 fn project_context(
     id: &str,
     owner: &str,
@@ -376,6 +378,9 @@ fn project_context(
         .and_then(|c| c.with_parameter("owner".to_string(), serde_json::json!(owner)))
         .and_then(|c| c.with_parameter("name".to_string(), serde_json::json!(name)))
         .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_RESOURCES.to_string()))
+        .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_UI.to_string()))
+        .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_ARTIFACTS.to_string()))
+        .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_SPECDD.to_string()))
         .and_then(|c| with_namespace(c, entity));
     built.map_err(|e| {
         tracing::warn!("VNL-APP-SES-105: hôte lymaille — contexte projet {id} refusé par la crate toolsets: {e}");
@@ -386,8 +391,10 @@ fn project_context(
 /// Contexte sandbox `id` : mêmes paramètres, plus le rôle MCP que `resolve_mcp` pourvoit ;
 /// la référence du rôle est l'identifiant lui-même (résolue par l'hôte, jamais un secret).
 /// Nomme `G_vanyline_resources` et `G_vanyline_sandbox` (`FR-13`, `DEC-12`,
-/// `./toolsets.sdd`) — le rôle `"sandbox"` du contexte reste inchangé : il remplit la
-/// capacité dont le toolset dépend.
+/// `./toolsets.sdd`), puis `G_vanyline_ui` (`dsd/app/ui-actions.md#P-2`),
+/// `G_vanyline_artifacts` (`dsd/app/artifacts.md#FR-3`) et `G_vanyline_specdd`
+/// (`dsd/app/planning.md#P-2`), dans cet ordre (`host.sdd`) — le rôle `"sandbox"` du
+/// contexte reste inchangé : il remplit la capacité dont le toolset dépend.
 fn sandbox_context(
     id: &str,
     owner: &str,
@@ -399,6 +406,9 @@ fn sandbox_context(
         .and_then(|c| c.with_parameter("name".to_string(), serde_json::json!(name)))
         .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_RESOURCES.to_string()))
         .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_SANDBOX.to_string()))
+        .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_UI.to_string()))
+        .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_ARTIFACTS.to_string()))
+        .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_SPECDD.to_string()))
         .and_then(|c| with_namespace(c, entity))
         .and_then(|c| c.with_role(SANDBOX_ROLE.to_string(), id.to_string()));
     built.map_err(|e| {
@@ -1107,11 +1117,11 @@ mod tests {
         assert_eq!(role_names(&ctx), vec!["sandbox".to_string()]);
     }
 
-    /// Scenario « les contextes d'écran nomment leurs toolsets » (`host.sdd`, adapté à
-    /// cette passe : `G_vanyline_ui`, `G_vanyline_artifacts` et `G_vanyline_specdd` sont
-    /// les passes suivantes de `toolsets.sdd` `Tasks`) — le contexte du Project nomme
-    /// exactement `G_vanyline_resources` ; celui de la Sandbox le nomme plus
-    /// `G_vanyline_sandbox` (`FR-13`, `DEC-12`).
+    /// Scenario « les contextes d'écran nomment leurs toolsets » (`host.sdd`) — le contexte
+    /// du Project nomme exactement `G_vanyline_resources`, `G_vanyline_ui`,
+    /// `G_vanyline_artifacts` et `G_vanyline_specdd` ; celui de la Sandbox nomme ces quatre
+    /// et `G_vanyline_sandbox` (`FR-13`, `DEC-12`, `dsd/app/ui-actions.md#P-2`,
+    /// `dsd/app/artifacts.md#FR-3`, `dsd/app/planning.md#P-2`).
     #[tokio::test]
     async fn les_contextes_d_ecran_nomment_leurs_toolsets() {
         let (host, _state, ids, _) = host_with(&[("sub-ana", "ana")], |g| {
@@ -1127,8 +1137,13 @@ mod tests {
             .expect("le contexte du projet est rendu");
         assert_eq!(
             projet.toolset_names(),
-            [crate::sessions::toolsets::G_VANYLINE_RESOURCES],
-            "le contexte du projet nomme exactement G_vanyline_resources"
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
+            ],
+            "le contexte du projet nomme exactement les quatre toolsets de la spec"
         );
         let sandbox = host
             .resolve_context(&h_sandbox_id("ana", "web"), &caller_for(&ids, "sub-ana"))
@@ -1139,9 +1154,12 @@ mod tests {
             sandbox.toolset_names(),
             [
                 crate::sessions::toolsets::G_VANYLINE_RESOURCES,
-                crate::sessions::toolsets::G_VANYLINE_SANDBOX
+                crate::sessions::toolsets::G_VANYLINE_SANDBOX,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
             ],
-            "le contexte de la sandbox nomme G_vanyline_resources et G_vanyline_sandbox"
+            "le contexte de la sandbox nomme ces quatre et G_vanyline_sandbox"
         );
     }
 
@@ -1571,6 +1589,9 @@ mod tests {
             [
                 crate::sessions::toolsets::G_VANYLINE_RESOURCES,
                 crate::sessions::toolsets::G_VANYLINE_SANDBOX,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 "mes_outils",
             ],
             "le contexte d'Ana nomme son toolset personnel après ceux de l'application"
@@ -1585,7 +1606,10 @@ mod tests {
             contexte_bob.toolset_names(),
             [
                 crate::sessions::toolsets::G_VANYLINE_RESOURCES,
-                crate::sessions::toolsets::G_VANYLINE_SANDBOX
+                crate::sessions::toolsets::G_VANYLINE_SANDBOX,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
             ],
             "le contexte de Bob ne nomme le toolset personnel d'Ana ni d'autrui"
         );
@@ -1624,7 +1648,10 @@ mod tests {
             contexte.toolset_names(),
             [
                 crate::sessions::toolsets::G_VANYLINE_RESOURCES,
-                crate::sessions::toolsets::G_VANYLINE_SANDBOX
+                crate::sessions::toolsets::G_VANYLINE_SANDBOX,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
             ],
             "aucun des trois noms introuvables n'est nommé"
         );
@@ -1647,7 +1674,11 @@ mod tests {
             .await
             .expect("la résolution réussit")
             .expect("le contexte du projet se résout");
-        assert_eq!(sans.toolset_names().len(), 1, "aucune préférence posée");
+        assert_eq!(
+            sans.toolset_names().len(),
+            4,
+            "aucune préférence posée : les quatre toolsets de l'application"
+        );
 
         poser_preference(
             &db,
@@ -1665,6 +1696,9 @@ mod tests {
             avec.toolset_names(),
             [
                 crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 "mes_outils",
             ],
             "la ligne posée entre deux résolutions est lue"
@@ -1717,7 +1751,8 @@ mod tests {
             Arc::new(FakeGateway(Arc::new(Mutex::new(etat_gateway)))),
         ));
         let manager =
-            crate::sessions::lymaille_session_manager(Some(Arc::clone(&hote)), db.clone());
+            crate::sessions::lymaille_session_manager(Some(Arc::clone(&hote)), db.clone())
+                .expect("le montage construit le SessionManager");
         let id_projet = h_project_id("mon-projet");
         let session = manager
             .open(
@@ -1735,6 +1770,11 @@ mod tests {
             Arc::new(EventHub::new(None, 256)),
         );
         assemble.host = Some(hote);
+        // Dépendances montées comme au montage (`mod.rs`) : les modules d'hôte des écrans
+        // (`mod.sdd`) — sans eux `G_vanyline_ui` et `G_vanyline_artifacts`, nommés par le
+        // contexte `H_` (`host.sdd`), seraient omis à l'assemblage.
+        assemble.host_modules = crate::sessions::modules_hote_des_ecrans(&db)
+            .expect("les modules d'hôte des écrans s'enregistrent");
         let caller: miryad_core::lymaille::CallerPrincipal = Identity::new(db.clone())
             .resolve("sub-ana")
             .await

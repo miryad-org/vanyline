@@ -41,8 +41,8 @@ Exposes:
     est le programme. Après expansion NpmWorkspaces, l'`id` devient `<id>:<workspace>`.
   @preset_checks(language: &str) -> Vec<Check> — preset d'UN langage, `[]` si inconnu.
   @checks_for_languages(languages: &[String]) -> Vec<Check> — concaténation dans l'ordre fixe
-    `rust`, `js-ts`/`vue`, `python`, `dockerfile`, sans doublon d'id (`js-ts` et `vue` ensemble
-    ne produisent qu'un jeu) ; les noms de langages sont ceux de
+    `rust`, `js-ts`/`vue`, `python`, `dockerfile`, `specdd`, sans doublon d'id (`js-ts` et `vue`
+    ensemble ne produisent qu'un jeu) ; les noms de langages sont ceux de
     `vanyline-maint detect` (/sandbox/src/maint.sdd).
   @OUT_DIR_TOKEN — constante `"{out_dir}"` : sous-chaîne d'un élément d'argv remplacée par le
     runner par le répertoire de sortie du run.
@@ -91,6 +91,13 @@ Returns:
     9. `docker-hadolint` (kind `lint`, output `HadolintJson`, expand `Files` sur
         `Dockerfile`, `**/Dockerfile`, `**/Dockerfile.*`, `**/*.Dockerfile`, `**/Containerfile`) :
         `hadolint --format json {files}`.
+  Preset `specdd` (« langage » des dépôts qui suivent des `*.sdd` — planification SpecDD,
+    `dsd/app/planning.md#P-3`) :
+    10. `specdd-lint` (kind `lint`, output `None`, sans expand, cwd racine) : `specdd lint`.
+        L'outil vit dans la toolbox javascript (image node — /toolchains/toolchains.sdd) ; la
+        détection de `specdd` entraîne la toolchain node (/controller/src/sandbox.sdd), donc le
+        cas « binaire absent » n'existe pas par construction — la règle générale d'absence
+        (échec visible, jamais un vert) s'applique telle quelle, sans logic `skipped`.
   L'outil de chaque vérification (`cargo-llvm-cov`, `vue-tsc`/`vitest` via les dépendances du
   projet, `ruff`, `coverage`/`pytest` via l'environnement Python du projet, `hadolint`) doit
   être présent dans l'environnement du run ; son absence est un échec visible de CETTE
@@ -110,6 +117,13 @@ Must not:
   Déclarer une règle de qualité (liste de lints, seuil).
 
 Tasks:
+  [x] Planification (`dsd/app/planning.md#P-3`) : preset du « langage » `specdd` — vérification
+    `specdd-lint` (kind `lint`, output `None`, argv `specdd lint`, racine du dépôt), rangée après
+    `dockerfile` — FAIT 2026-12-17 (validateur Sonnet PASS).
+  [x] TRANCHÉ 2026-12-17 (arbitrage Sébastien) : le cas « binaire `specdd` absent » n'existe pas —
+    l'outil est épinglé dans la toolbox javascript (/toolchains/toolchains.sdd) et la détection de
+    `specdd` entraîne la toolchain node (/controller/src/sandbox.sdd, /sandbox/src/maint.sdd).
+    Aucune logique `skipped` ; l'absence éventuelle reste un échec visible comme pour tout outil.
   [-] TRANCHÉ (2026-10-04) : l'ordre n'est PAS un fail-fast. On vise « catch all the failures » :
     toutes les vérifications s'exécutent et toutes sont rapportées, en parallèle quand rien ne les
     en empêche (./runner.sdd). Les diagnostics des serveurs LSP (rust-analyzer…) sont collectés
@@ -192,10 +206,11 @@ Scenario: validate_rejette_argv_vide
   Given un @Check à `argv` vide
   When @validate
   Then @InvalidCheck
-  [ ] Planification (`dsd/app/planning.md#P-3`) : preset du « langage » `specdd` — une vérification `specdd-lint`
-    (kind `lint`, output `None`, argv `specdd lint`, racine du dépôt), rangée après `dockerfile` dans l'ordre de
-    @checks_for_languages. Scenario à écrire avec le test : `["specdd"]` rend cette seule vérification.
-  [?] Si `specdd` est absent (sandbox sans toolchain node), la vérification doit être `skipped` et non rouge : voir
-    comment le runner traite un programme introuvable.
-  [?] Un dépôt sans JavaScript ne monte pas la toolchain node : il faut y ajouter `node` pour avoir `specdd`, ou
-    décider que la détection de `specdd` l'entraîne (controller).
+
+Scenario: preset_specdd
+  Given le langage `specdd`
+  When @preset_checks("specdd") ou @checks_for_languages(["specdd"])
+  Then une seule vérification d'id `specdd-lint`, kind `lint`, output `None`, argv
+    `["specdd", "lint"]`, sans expand, cwd racine — rangée après `dockerfile` dans la
+    concaténation (`dsd/app/planning.md#P-3`)
+

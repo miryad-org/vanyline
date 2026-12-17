@@ -92,7 +92,9 @@ Must:
     ⇒ le clone tel quel, JAMAIS fusionné avec la dérivation (tout ou rien) ; sinon
     @Project.status.languages ⇒ toolchains avec images du contexte, ordre FIGÉ push
     séquentiel `rust` puis `node` puis `python` puis `docker` (indépendamment de l'ordre
-    des marqueurs d'entrée) ; marqueurs `js-ts` OU `vue` ⇒ un seul `node` ; marqueur
+    des marqueurs d'entrée) ; marqueurs `js-ts` OU `vue` OU `specdd` ⇒ un seul `node`
+    (`specdd` : l'outil `specdd lint` vit dans la toolbox javascript —
+    /toolchains/toolchains.sdd, /health/src/checks.sdd) ; marqueur
     `python` ⇒ `python` ; `dockerfile` ⇒ `docker` ; status absent ou langues vides ⇒
     liste vide.
   Résoudre le LSP (@resolve_toolchain_lsp) : `toolchain.lsp = Some` ⇒ clone verbatim ;
@@ -743,6 +745,14 @@ Scenario: toolchains_effectives_derivent_node_depuis_vue_seul
   When @effective_toolchains résout
   Then une toolchain `node` (invariant 5 vue-lsp : `vue` implique `node` seul) (test
     existant `effective_toolchains_derives_node_from_vue_alone`)
+
+Scenario: toolchains_effectives_derivent_node_depuis_specdd_seul
+  Given `languages` = ["specdd"] sans aucun marqueur JavaScript
+  When @effective_toolchains résout
+  Then une SEULE toolchain `node` — `specdd` entraîne la toolbox javascript, qui embarque
+    l'outil `specdd lint` (/toolchains/toolchains.sdd, /health/src/checks.sdd) (tests
+    `effective_toolchains_derives_node_from_specdd_alone`,
+    `effective_toolchains_specdd_no_duplicate_node`)
 
 Scenario: toolchains_effectives_vue_et_js_ts_un_seul_node
   Given `languages` = ["js-ts", "vue"] puis ["rust", "vue"]

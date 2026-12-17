@@ -335,13 +335,15 @@ pub fn aggregate_toolchain_env(toolchains: &[Toolchain]) -> Vec<EnvVar> {
 /// Toolchains effectives d'une Sandbox : `spec.toolchains` s'il est non vide
 /// (priorité explicite — jamais fusionnée avec la dérivation), sinon dérivées
 /// de `project.status.languages` : `"rust"` → toolchain `rust` avec
-/// `ctx.toolchain_image_rust` ; `"js-ts"` **ou `"vue"`** → toolchain `node`
-/// avec `ctx.toolchain_image_node` (le marqueur `vue` implique `node`
-/// indépendamment de `js-ts` — un seul `node` même si les deux marqueurs sont
-/// présents, invariant 5 de la feature vue-lsp) ; `"python"` → toolchain
+/// `ctx.toolchain_image_rust` ; `"js-ts"`, `"vue"` **ou `"specdd"`** →
+/// toolchain `node` avec `ctx.toolchain_image_node` (les marqueurs `vue` et
+/// `specdd` impliquent `node` indépendamment de `js-ts` — un seul `node` même
+/// si plusieurs marqueurs sont présents : invariant 5 de la feature vue-lsp,
+/// étendu à `specdd` car `specdd` est installé dans l'image node à version
+/// épinglée, `dsd/app/planning.md#P-1`/`DEC-3`) ; `"python"` → toolchain
 /// `python` avec `ctx.toolchain_image_python` (feature python-support) ;
-/// `"dockerfile"` → toolchain `docker` avec `ctx.toolchain_image_docker` (feature
-/// docker-lsp). Env vide
+/// `"dockerfile"` → toolchain `docker` avec `ctx.toolchain_image_docker`
+/// (feature docker-lsp). Env vide
 /// => preset connu (`toolchain_preset`) appliqué par `resolve_toolchain_env`.
 /// Ordre fixe : rust puis node puis python puis docker.
 pub fn effective_toolchains(
@@ -366,7 +368,10 @@ pub fn effective_toolchains(
             lsp: None,
         });
     }
-    if languages.iter().any(|l| l == "js-ts" || l == "vue") {
+    if languages
+        .iter()
+        .any(|l| l == "js-ts" || l == "vue" || l == "specdd")
+    {
         toolchains.push(Toolchain {
             name: "node".to_string(),
             image: ctx.toolchain_image_node.clone(),
@@ -2289,6 +2294,61 @@ mod tests {
         assert_eq!(result[0].image, ctx.toolchain_image_rust);
         assert_eq!(result[1].image, ctx.toolchain_image_node);
         assert_eq!(result[2].image, ctx.toolchain_image_docker);
+    }
+
+    #[test]
+    fn effective_toolchains_derives_node_from_specdd_alone() {
+        // Le marqueur `specdd` entraîne la toolchain node : `specdd` est installé dans
+        // l'image node à version épinglée (dsd/app/planning.md#P-1, DEC-3) — comme `vue`
+        // implique `node` (invariant 5), un projet de specs a la toolchain qui lui donne
+        // `specdd lint` (preset `specdd-lint`, health/src/checks.sdd).
+        let sandbox = make_sandbox("sb", vec![], None);
+        let project = make_project_with_languages(&["specdd"]);
+        let ctx = make_ctx();
+
+        let result = effective_toolchains(&sandbox, &project, &ctx);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].name, "node");
+        assert_eq!(result[0].image, ctx.toolchain_image_node);
+        assert!(result[0].env.is_empty());
+    }
+
+    #[test]
+    fn effective_toolchains_specdd_no_duplicate_node() {
+        // `specdd` occupe la position `node` : js-ts ou vue + specdd → un seul `node`
+        // (même invariant que vue/js-ts, étendu à specdd).
+        let sandbox = make_sandbox("sb", vec![], None);
+        let ctx = make_ctx();
+
+        let result = effective_toolchains(
+            &sandbox,
+            &make_project_with_languages(&["js-ts", "specdd"]),
+            &ctx,
+        );
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].name, "node");
+
+        let result = effective_toolchains(
+            &sandbox,
+            &make_project_with_languages(&["vue", "specdd"]),
+            &ctx,
+        );
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].name, "node");
+    }
+
+    #[test]
+    fn effective_toolchains_specdd_keeps_fixed_order() {
+        // Ordre figé de la dérivation : rust puis node puis python puis docker —
+        // `specdd` ne fait que remplir la position `node`, quel que soit l'ordre des
+        // langages détectés.
+        let sandbox = make_sandbox("sb", vec![], None);
+        let project = make_project_with_languages(&["dockerfile", "specdd", "rust"]);
+        let ctx = make_ctx();
+
+        let result = effective_toolchains(&sandbox, &project, &ctx);
+        let names: Vec<_> = result.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, vec!["rust", "node", "docker"]);
     }
 
     #[test]

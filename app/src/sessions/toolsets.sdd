@@ -76,7 +76,9 @@ Scenario: le toolset d'un administrateur reste intact
 Scenario: les sources s'assemblent
   Given un registre de capacités portant `resources` et des modules factices `sandbox`, `ui` et `artifacts`
   When les cinq toolsets sont assemblés
-  Then aucun n'est omis, la présentation porte les quatre modules et les skills `specdd` et `dsd`
+  Then aucun n'est omis, la présentation porte les quatre modules hôtes — nommés d'après leur
+    toolset `G_vanyline_*`, le cinquième (`G_vanyline_specdd`) n'en consommant aucun — et les
+    skills `specdd` et `dsd` rattachés à `G_vanyline_specdd`
 
 Scenario: un toolset dépendant du module brut `host` est réservé aux administrateurs
   Given un utilisateur non administrateur
@@ -86,8 +88,13 @@ Scenario: un toolset dépendant du module brut `host` est réservé aux administ
 
 Tasks:
   [x] Tests d'abord, puis `toolsets.rs` et `resources_toolset.rhai`.
-  [x] Actions d'interface (après la montée) : `ui_toolset.rhai` et sa publication — FAIT 2026-12-17 (validateur Sonnet PASS ; quatre toolsets publiés sur cinq, le Scenario complet attend `G_vanyline_specdd`).
+  [x] Actions d'interface (après la montée) : `ui_toolset.rhai` et sa publication — FAIT 2026-12-17 (validateur Sonnet PASS ; cinquième toolset : la passe Planification).
   [x] Artefacts : `artifacts_toolset.rhai` et sa publication — FAIT 2026-12-17 (validateur Sonnet PASS ; trois toolsets publiés sur cinq, Scenario complet à la passe ui/specdd).
-  [ ] Planification : `specdd_toolset.rhai`, les deux skills (rédigés depuis `.specdd/bootstrap.md` et le greffon DSD,
-    résumés, pas recopiés) et la publication.
-  [?] Vérifier qu'un toolset sans fonction (source vide ou commentaire seul) est accepté à la publication.
+  [x] Planification (`dsd/app/planning.md#P-2`) : `specdd_toolset.rhai` (commentaire seul, aucune
+    fonction), les deux skills `./skills/specdd.md` et `./skills/dsd.md` (résumés depuis
+    `.specdd/bootstrap.md` et le greffon DSD, pas recopiés) et la publication `G_vanyline_specdd` —
+    FAIT 2026-12-17 (validateur Sonnet PASS ; cinq toolsets publiés, Scenario « les sources
+    s'assemblent » couvert intégralement).
+  [x] Constaté 2026-12-17 : un toolset sans fonction (source commentaire seul, le cas de
+    `G_vanyline_specdd`) est accepté à la publication et à l'assemblage — jamais omis
+    (test `les_toolsets_sont_publies`, cinq publiés).

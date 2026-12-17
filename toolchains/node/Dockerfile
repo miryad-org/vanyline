@@ -37,3 +37,9 @@ RUN npm install -g typescript-language-server typescript
 # vérifié sur l'image construite (risque n° 3 du design, itérage 2).
 RUN npm install -g @vue/typescript-plugin@3.3.11
 RUN npm install -g --install-links @vue/language-server@3.3.11
+
+# SpecDD (méthode SpecDD + DSD, dsd/app/planning.md#P-1/DEC-3) : la CLI `specdd`
+# valide les specs `.sdd` des dépôts (preset `specdd-lint` de vanyline-health,
+# health/src/checks.sdd). Version épinglée — la faire avancer = modifier cette
+# ligne. `npm install -g` la pose dans /usr/local/bin (préfixe npm de l'image).
+RUN npm install -g specdd@1.2.0

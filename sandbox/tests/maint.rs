@@ -1273,6 +1273,63 @@ fn detect_python_negative() {
     assert_eq!(result, r#"{"languages":[]}"#);
 }
 
+// ===== detect_specdd_sdd_detected =====
+// Marqueur `specdd` (dsd/app/planning.md#P-3, sandbox/src/maint.sdd Tasks
+// « Planification ») : tout `*.sdd` de l'arbre HEAD, toute profondeur — un
+// dépôt de specs SpecDD est détecté même sans aucun autre langage.
+#[test]
+fn detect_specdd_sdd_detected() {
+    let tmp = TempDir::new().unwrap();
+    let src = make_source_repo_with_files(
+        &tmp.path().join("src"),
+        &[("dsd/app/planning.sdd", "Spec: planification\n")],
+    );
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    maint::run_init(&ws, src.to_str().unwrap(), &[]).unwrap();
+
+    let result = maint::run_detect(&ws).unwrap();
+    assert_eq!(result, r#"{"languages":["specdd"]}"#);
+}
+
+// ===== detect_specdd_order_fixed_last =====
+// Ordre figé complet : `specdd` en dernière position, après `dockerfile`
+// (cohérent avec l'ordre de `checks_for_languages`, health/src/checks.sdd).
+#[test]
+fn detect_specdd_order_fixed_last() {
+    let tmp = TempDir::new().unwrap();
+    let src = make_source_repo_with_files(
+        &tmp.path().join("src"),
+        &[
+            ("Cargo.toml", "[package]\nname=\"x\"\nversion=\"0.1.0\"\n"),
+            ("Dockerfile", "FROM scratch\n"),
+            ("plan.sdd", "Spec: plan\n"),
+        ],
+    );
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    maint::run_init(&ws, src.to_str().unwrap(), &[]).unwrap();
+
+    let result = maint::run_detect(&ws).unwrap();
+    assert_eq!(result, r#"{"languages":["rust","dockerfile","specdd"]}"#);
+}
+
+// ===== detect_specdd_case_sensitive =====
+// Comparaison sensible à la casse comme les autres marqueurs : `.SDD` n'est
+// pas un marqueur (seul `.vue`/`.sdd` minuscules comptent ; `dockerfile` est
+// l'exception insensible à la casse, règle propre à `is_dockerfile_path`).
+#[test]
+fn detect_specdd_case_sensitive() {
+    let tmp = TempDir::new().unwrap();
+    let src = make_source_repo_with_files(&tmp.path().join("src"), &[("PLAN.SDD", "Spec: plan\n")]);
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    maint::run_init(&ws, src.to_str().unwrap(), &[]).unwrap();
+
+    let result = maint::run_detect(&ws).unwrap();
+    assert_eq!(result, r#"{"languages":[]}"#);
+}
+
 // ===== detect_without_bare_fails =====
 #[test]
 fn detect_without_bare_fails() {

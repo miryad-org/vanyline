@@ -14,6 +14,8 @@ Owns:
   ./rust/test-toolchain-health.sh
   ./vscode/Dockerfile
   ./vscode/test-toolchain-vscode.sh
+  ./node/Dockerfile
+  ./node/test-toolchain-node.sh
 
 Can read:
   ../health/src/checks.sdd
@@ -76,11 +78,21 @@ Scenario: code_server_sert_sur_une_socket_unix
     `--extensions-dir` sur le tmpfs, puis `GET /healthz` est envoyé sur la socket
   Then la réponse est 200
 
+Scenario: specdd_installe_dans_l_image_node
+  Given l'image `node` construite depuis `./node/Dockerfile`
+  When `specdd lint --help` s'exécute dans l'image (PATH de la base, `/usr/local/bin`)
+  Then la commande sort 0 — l'outil du preset `specdd-lint` (/health/src/checks.sdd) est
+    disponible sans installation au runtime ; la version servie est celle épinglée par la
+    ligne `npm install -g specdd@1.2.0` du Dockerfile, jamais dupliquée ailleurs
+    (`dsd/app/planning.md#FR-1`, `DEC-3`)
+
 Tasks:
   [x] Image `vscode` : écrire `./vscode/test-toolchain-vscode.sh` (les deux Scenarios, version
     lue dans le Dockerfile, jamais dupliquée), puis `./vscode/Dockerfile`.
   [x] Ajouter `llvm-tools-preview` + `cargo-llvm-cov` épinglé à `./rust/Dockerfile` ;
     écrire `./rust/test-toolchain-health.sh` (mêmes conditions que `test-toolchain.sh`).
-  [ ] Reverse-spécifier les images node, docker et python (et le reste de l'image rust).
-  [ ] Planification (`dsd/app/planning.md#FR-1`, `DEC-3`) : l'image `node` installe `specdd` à la version épinglée
-    `1.2.0` (`npm install -g specdd@1.2.0`) ; la faire avancer = modifier cette ligne.
+  [x] Planification (`dsd/app/planning.md#FR-1`, `DEC-3`) : l'image `node` installe `specdd` à la
+    version épinglée `1.2.0` (`npm install -g specdd@1.2.0`) — FAIT 2026-12-17 dans
+    `./node/Dockerfile` (validateur Sonnet PASS). La faire avancer = modifier cette ligne.
+  [ ] Reverse-spécifier les images node (hors `specdd` ci-dessus), docker et python (et le reste
+    de l'image rust).

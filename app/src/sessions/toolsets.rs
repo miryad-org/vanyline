@@ -1,10 +1,10 @@
 //! Les toolsets de catalogue par lesquels les agents de `app` agissent — contrat :
-//! `./toolsets.sdd`. Quatre toolsets dans cette passe : `G_vanyline_resources`
-//! (dépendance `resources`, tous les écrans), `G_vanyline_sandbox` (dépendance
-//! `sandbox`, écran sandbox seulement — source portée par `vanyline-lib`),
-//! `G_vanyline_artifacts` (dépendance du module d'hôte `artifacts`) et
-//! `G_vanyline_ui` (dépendance du module d'hôte `ui`). `G_vanyline_specdd` reste
-//! à la passe suivante de `toolsets.sdd` `Tasks`.
+//! `./toolsets.sdd`. Cinq toolsets : `G_vanyline_resources` (dépendance
+//! `resources`, tous les écrans), `G_vanyline_sandbox` (dépendance `sandbox`,
+//! écran sandbox seulement — source portée par `vanyline-lib`),
+//! `G_vanyline_artifacts` (dépendance du module d'hôte `artifacts`),
+//! `G_vanyline_ui` (dépendance du module d'hôte `ui`) et `G_vanyline_specdd`
+//! (aucune dépendance, deux skills embarqués — `dsd/app/planning.md#P-2`).
 
 use lymaille::{RoleDecl, Toolset};
 use miryad_core::lymaille::store::publish::{Provenance, ensure_toolset};
@@ -29,6 +29,9 @@ pub(crate) const G_VANYLINE_ARTIFACTS: &str = "G_vanyline_artifacts";
 /// Identifiant du toolset des actions d'interface — le seul accès des agents aux
 /// actions d'interface (`toolsets.sdd` `Exposes`, `./ui_module.sdd`).
 pub(crate) const G_VANYLINE_UI: &str = "G_vanyline_ui";
+/// Identifiant du toolset de la méthode `SpecDD` — skills seuls, aucune
+/// dépendance (`toolsets.sdd` `Exposes`, `dsd/app/planning.md#P-2`).
+pub(crate) const G_VANYLINE_SPECDD: &str = "G_vanyline_specdd";
 /// Version du contrat des fonctions du toolset des ressources (`toolsets.sdd` `Must`) :
 /// les sept fonctions du module `resources`, mêmes noms et mêmes arités.
 const VERSION_RESSOURCES: &str = "1.0.0";
@@ -48,6 +51,12 @@ const VERSION_UI: &str = "1.0.0";
 /// Description du toolset des actions d'interface — non blanche (une description
 /// blanche est refusée à la construction d'un `Toolset` lymaille).
 const DESCRIPTION_UI: &str = "Actions d'interface : ouvrir un écran de l'application et présenter un tableau de bord éphémère.";
+/// Version du contrat du toolset `SpecDD` (`toolsets.sdd` `Must`) : deux skills
+/// (`specdd`, `dsd`), aucune fonction, aucune dépendance.
+const VERSION_SPECDD: &str = "1.0.0";
+/// Description du toolset `SpecDD` — non blanche (une description blanche est
+/// refusée à la construction d'un `Toolset` lymaille).
+const DESCRIPTION_SPECDD: &str = "Méthode SpecDD + DSD : skills de planification — lire le bootstrap du dépôt, écrire et suivre des specs `.sdd`, tests d'abord depuis les Scenario, lancer `specdd lint`.";
 
 /// Publie les toolsets du catalogue, de façon idempotente, avec la provenance du
 /// catalogue : mêmes règles que les agents (une ligne modifiée ou créée par un
@@ -110,6 +119,22 @@ pub(crate) async fn publier_toolsets(
     .map_err(panne_crate)?
     .with_dependency(UI_MODULE.to_string())
     .map_err(panne_crate)?;
+    // Le toolset SpecDD ne porte aucune fonction ni dépendance : ses deux skills
+    // (méthode SpecDD, méthode DSD) sont embarqués à la compilation depuis
+    // ./skills/ — jamais lus dans le dépôt du projet (`dsd/app/planning.md#P-2`,
+    // `DEC-2`). La méthode guide, les toolsets du contexte bornent
+    // (`dsd/app/planning.md#FR-3`).
+    let specdd = Toolset::new(
+        G_VANYLINE_SPECDD.to_string(),
+        DESCRIPTION_SPECDD.to_string(),
+        vynil_core::Semver::parse(VERSION_SPECDD).map_err(panne_crate)?,
+        include_str!("./specdd_toolset.rhai").to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_skill(lymaille::Skill::parse(include_str!("./skills/specdd.md")).map_err(panne_crate)?)
+    .map_err(panne_crate)?
+    .with_skill(lymaille::Skill::parse(include_str!("./skills/dsd.md")).map_err(panne_crate)?)
+    .map_err(panne_crate)?;
     ensure_toolset(db, provenance, &ressources)
         .await
         .map(|_| ())
@@ -123,6 +148,10 @@ pub(crate) async fn publier_toolsets(
         .map(|_| ())
         .map_err(panne_crate)?;
     ensure_toolset(db, provenance, &ui)
+        .await
+        .map(|_| ())
+        .map_err(panne_crate)?;
+    ensure_toolset(db, provenance, &specdd)
         .await
         .map(|_| ())
         .map_err(panne_crate)?;
@@ -287,10 +316,40 @@ mod tests {
         );
     }
 
-    /// Scenario « les toolsets sont publiés » (adapté à cette passe : quatre toolsets —
-    /// `G_vanyline_specdd` est la passe suivante de `toolsets.sdd` `Tasks`, le Scenario
-    /// complet en attend cinq) : une base vide, deux exécutions, exactement les quatre
-    /// toolsets, gérés par `vanyline`, et la seconde exécution ne change rien.
+    /// Le toolset `SpecDD` : aucune dépendance, aucun rôle, source =
+    /// `./specdd_toolset.rhai` (commentaire seul — aucune fonction), skills
+    /// exactement `dsd` et `specdd` (`toolsets.sdd` `Must`).
+    async fn verifier_toolset_specdd(db: &DatabaseConnection) {
+        let (_, specdd) = ligne(db, G_VANYLINE_SPECDD)
+            .await
+            .expect("le toolset specdd est publié");
+        let specdd: Toolset =
+            serde_json::from_value(specdd).expect("la colonne active relit un Toolset");
+        assert!(
+            specdd.dependencies().is_empty(),
+            "aucune dépendance : la méthode ne donne aucun droit"
+        );
+        assert!(
+            specdd.roles().is_empty(),
+            "la méthode n'est pas un rôle MCP"
+        );
+        assert_eq!(
+            specdd.source(),
+            include_str!("./specdd_toolset.rhai"),
+            "le source publié est celui de `./specdd_toolset.rhai`"
+        );
+        let mut noms: Vec<&str> = specdd.skills().keys().map(String::as_str).collect();
+        noms.sort_unstable();
+        assert_eq!(
+            noms,
+            vec!["dsd", "specdd"],
+            "exactement les deux skills de la méthode"
+        );
+    }
+
+    /// Scenario « les toolsets sont publiés » (`toolsets.sdd`) : une base vide, deux
+    /// exécutions, exactement les cinq toolsets du catalogue, gérés par `vanyline`,
+    /// et la seconde exécution ne change rien.
     #[tokio::test]
     async fn les_toolsets_sont_publies() {
         let db = real_db().await;
@@ -313,19 +372,21 @@ mod tests {
             G_VANYLINE_SANDBOX.to_string(),
             G_VANYLINE_ARTIFACTS.to_string(),
             G_VANYLINE_UI.to_string(),
+            G_VANYLINE_SPECDD.to_string(),
         ];
         expectes.sort();
         let mut observes = noms;
         observes.sort();
         assert_eq!(
             observes, expectes,
-            "exactement les quatre toolsets de cette passe, sans doublon"
+            "exactement les cinq toolsets du catalogue, sans doublon"
         );
         for id in [
             &G_VANYLINE_RESOURCES,
             &G_VANYLINE_SANDBOX,
             &G_VANYLINE_ARTIFACTS,
             &G_VANYLINE_UI,
+            &G_VANYLINE_SPECDD,
         ] {
             assert_eq!(
                 managed_by(&db, id).await.as_deref(),
@@ -338,6 +399,7 @@ mod tests {
         verifier_toolset_sandbox(&db).await;
         verifier_toolset_artefacts(&db).await;
         verifier_toolset_ui(&db).await;
+        verifier_toolset_specdd(&db).await;
     }
 
     /// Scenario « le toolset d'un administrateur reste intact » : une ligne
@@ -545,6 +607,198 @@ mod tests {
                 "la documentation doit mentionner `{attendu}`"
             );
         }
+    }
+
+    /// Le `Must` de `toolsets.sdd` pour les deux skills du toolset `SpecDD` : chacun est
+    /// un `SKILL.md` lisible (`Skill::parse` — frontmatter `name`/`description`), dit
+    /// que les règles du dépôt (`.specdd/bootstrap.project.md`, `AGENTS.md`) priment,
+    /// et cite `SpecDD` et sa licence (Apache-2.0). Le skill `specdd` couvre la boucle
+    /// (bootstrap du dépôt, specs `.sdd`, tests d'abord depuis les `Scenario`,
+    /// `specdd lint`) ; le skill `dsd` couvre le domaine, la Solution et la descente
+    /// en specs.
+    #[test]
+    fn les_skills_specdd_et_dsd_respectent_le_must() {
+        for (fichier, nom_attendu, attestations) in [
+            (
+                include_str!("./skills/specdd.md"),
+                "specdd",
+                [
+                    ".specdd/bootstrap.project.md",
+                    "AGENTS.md",
+                    "SpecDD",
+                    "Apache-2.0",
+                    // La boucle : bootstrap, specs `.sdd`, Scenario, `specdd lint`.
+                    ".sdd",
+                    "Scenario",
+                    "specdd lint",
+                ],
+            ),
+            (
+                include_str!("./skills/dsd.md"),
+                "dsd",
+                [
+                    ".specdd/bootstrap.project.md",
+                    "AGENTS.md",
+                    "SpecDD",
+                    "Apache-2.0",
+                    // Domaine, Solution, descente en specs.
+                    "Domaine",
+                    "Solution",
+                    "specs",
+                ],
+            ),
+        ] {
+            let skill = lymaille::Skill::parse(fichier).expect("un SKILL.md valide se lit");
+            assert_eq!(skill.name(), nom_attendu, "le nom du frontmatter");
+            for attestation in attestations {
+                assert!(
+                    skill.body().contains(attestation),
+                    "le corps du skill `{nom_attendu}` doit mentionner `{attestation}`"
+                );
+            }
+        }
+    }
+
+    /// Module factice vide : l'assemblage n'a besoin que du NOM d'une dépendance
+    /// (les imports des sources sont résolus par nom, aucune fonction n'est
+    /// appelée à l'assemblage).
+    fn module_factice_vide() -> rhai::Shared<rhai::Module> {
+        rhai::Shared::new(rhai::Module::new())
+    }
+
+    /// Les cinq toolsets du catalogue, construits comme `publier_toolsets` le fait
+    /// (mêmes sources, mêmes dépendances, mêmes skills) — pour l'assemblage pur.
+    fn les_cinq_toolsets() -> [Toolset; 5] {
+        let ressources = Toolset::new(
+            G_VANYLINE_RESOURCES.to_string(),
+            DESCRIPTION_RESSOURCES.to_string(),
+            vynil_core::Semver::parse(VERSION_RESSOURCES).expect("la version s'écrit"),
+            include_str!("./resources_toolset.rhai").to_string(),
+        )
+        .expect("le toolset se construit")
+        .with_dependency("resources".to_string())
+        .expect("la dépendance est distincte du nom du toolset");
+        let sandbox = Toolset::new(
+            G_VANYLINE_SANDBOX.to_string(),
+            SANDBOX_TOOLSET_DESCRIPTION.to_string(),
+            vynil_core::Semver::parse(SANDBOX_TOOLSET_VERSION).expect("la version s'écrit"),
+            SANDBOX_TOOLSET_SOURCE.to_string(),
+        )
+        .expect("le toolset se construit")
+        .with_dependency(SANDBOX_DEPENDENCY.to_string())
+        .expect("la dépendance est distincte du nom du toolset");
+        let artefacts = Toolset::new(
+            G_VANYLINE_ARTIFACTS.to_string(),
+            DESCRIPTION_ARTEFACTS.to_string(),
+            vynil_core::Semver::parse(VERSION_ARTEFACTS).expect("la version s'écrit"),
+            include_str!("./artifacts_toolset.rhai").to_string(),
+        )
+        .expect("le toolset se construit")
+        .with_dependency(ARTIFACTS_MODULE.to_string())
+        .expect("la dépendance est distincte du nom du toolset");
+        let ui = Toolset::new(
+            G_VANYLINE_UI.to_string(),
+            DESCRIPTION_UI.to_string(),
+            vynil_core::Semver::parse(VERSION_UI).expect("la version s'écrit"),
+            include_str!("./ui_toolset.rhai").to_string(),
+        )
+        .expect("le toolset se construit")
+        .with_dependency(UI_MODULE.to_string())
+        .expect("la dépendance est distincte du nom du toolset");
+        let specdd = Toolset::new(
+            G_VANYLINE_SPECDD.to_string(),
+            DESCRIPTION_SPECDD.to_string(),
+            vynil_core::Semver::parse(VERSION_SPECDD).expect("la version s'écrit"),
+            include_str!("./specdd_toolset.rhai").to_string(),
+        )
+        .expect("le toolset se construit")
+        .with_skill(
+            lymaille::Skill::parse(include_str!("./skills/specdd.md"))
+                .expect("le skill `SpecDD` se lit"),
+        )
+        .expect("le skill `SpecDD` est accepté")
+        .with_skill(
+            lymaille::Skill::parse(include_str!("./skills/dsd.md")).expect("le skill DSD se lit"),
+        )
+        .expect("le skill DSD est accepté");
+        [ressources, sandbox, artefacts, ui, specdd]
+    }
+
+    /// Scenario « les sources s'assemblent » (`toolsets.sdd`) : un registre de
+    /// capacités portant `resources` et des modules factices `sandbox`, `ui` et
+    /// `artifacts` ; les cinq toolsets assemblés — aucun n'est omis (failures
+    /// vides), la présentation porte les modules et les skills `specdd` et `dsd`.
+    ///
+    /// Clause « la présentation porte les quatre modules » : la présentation de
+    /// lymaille nomme chaque module d'après son toolset (`Presentation::modules`)
+    /// — donc cinq modules nommés `G_vanyline_*`, portant les quatre modules
+    /// hôtes (`resources`, `sandbox`, `ui`, `artifacts`) consommés par les
+    /// quatre toolsets enveloppants. Le cinquième (`G_vanyline_specdd`) ne
+    /// consomme aucun module : il porte les skills.
+    #[test]
+    fn les_sources_s_assemblent() {
+        let capacites = Capabilities::compiled()
+            .with_module("resources", module_factice_vide())
+            .expect("un nom frais au registre")
+            .with_module(SANDBOX_DEPENDENCY, module_factice_vide())
+            .expect("un nom frais au registre")
+            .with_module(UI_MODULE, module_factice_vide())
+            .expect("un nom frais au registre")
+            .with_module(ARTIFACTS_MODULE, module_factice_vide())
+            .expect("un nom frais au registre");
+        let contexte = ToolsetContext::new("ctx-test".to_owned(), ContextLevel::Session)
+            .expect("un contexte valide se construit")
+            .resolve(Vec::<(String, String, serde_json::Value)>::new())
+            .expect("un contexte vide se résout");
+        let assemblage = assemble(
+            &les_cinq_toolsets(),
+            &capacites,
+            &contexte,
+            &ScratchpadLimits::new(),
+        );
+        assert!(
+            assemblage.failures().is_empty(),
+            "aucun des cinq toolsets n'est omis : {:?}",
+            assemblage.failures()
+        );
+        let presentation = assemblage.presentation();
+        let mut modules: Vec<&str> = presentation
+            .modules()
+            .iter()
+            .map(lymaille::PresentedModule::name)
+            .collect();
+        modules.sort_unstable();
+        let mut attendus: Vec<&str> = vec![
+            G_VANYLINE_RESOURCES,
+            G_VANYLINE_SANDBOX,
+            G_VANYLINE_ARTIFACTS,
+            G_VANYLINE_UI,
+            G_VANYLINE_SPECDD,
+        ];
+        attendus.sort_unstable();
+        assert_eq!(
+            modules, attendus,
+            "la présentation nomme chaque module d'après son toolset — les cinq"
+        );
+        assert_eq!(
+            presentation.toolsets().len(),
+            5,
+            "les cinq toolsets sont présentés"
+        );
+        let mut skills: Vec<(&str, Option<&str>)> = presentation
+            .skills()
+            .iter()
+            .map(|skill| (skill.name(), skill.toolset()))
+            .collect();
+        skills.sort_unstable();
+        assert_eq!(
+            skills,
+            vec![
+                ("dsd", Some(G_VANYLINE_SPECDD)),
+                ("specdd", Some(G_VANYLINE_SPECDD)),
+            ],
+            "les skills `specdd` et `dsd` suivent leur toolset"
+        );
     }
 
     /// Le module factice enregistré sous `ui` : enregistre le nom et l'argument (représentation
@@ -1128,7 +1382,8 @@ mod tests {
         sauvegarde_doit_etre_refusee(&db, "sub-ana", &brouillon).await;
         activation_doit_etre_refusee(&db, ana.id, &ana_appelante, &brouillon).await;
         poser_contexte_personnel(&db, ana.id, "contexte_ana").await;
-        let manager = crate::sessions::lymaille_session_manager(None, db.clone());
+        let manager = crate::sessions::lymaille_session_manager(None, db.clone())
+            .expect("le montage construit le SessionManager");
         let assemble = couture_assemblage(&db);
         let (session, assemblage) = ouvrir_et_assembler(
             &manager,

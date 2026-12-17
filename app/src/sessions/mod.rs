@@ -4,10 +4,6 @@
 //! `SessionManager` et les routes de conversation sous `/api/v1/lymaille`, et le refus fermé
 //! sans hôte (`FR-1`).
 
-#[allow(dead_code)]
-// `ArtifactsModule` : consommé par le montage des sessions à la passe suivante — le seul
-// accès agent passe par `./artifacts_module.sdd` et le toolset `G_vanyline_artifacts`
-// (`./toolsets.sdd`) ; aucun publieur branché dans cette passe.
 mod artifacts_module;
 pub(crate) mod catalog;
 #[allow(dead_code)]
@@ -17,10 +13,6 @@ pub(crate) mod catalog;
 mod events;
 mod host;
 mod toolsets;
-#[allow(dead_code)]
-// `UiModule` : consommé par le montage des sessions à la passe suivante — le seul accès
-// agent passe par `./ui_module.sdd` et le toolset `G_vanyline_ui` (`./toolsets.sdd`) ;
-// aucun publieur branché dans cette passe (précédent `artifacts_module`).
 mod ui_module;
 
 /// Formes des identifiants de contexte `H_…` (`./host.sdd`), consommées par `widgets/run.rs`.
@@ -33,8 +25,10 @@ use sea_orm::DatabaseConnection;
 
 use lymaille::TurnGate;
 use miryad_core::lymaille::EventHub;
+use miryad_core::lymaille::LymailleError;
 use miryad_core::lymaille::SharedHost;
 use miryad_core::lymaille::conversations_router;
+use miryad_core::lymaille::host_module::HostModules;
 use miryad_core::lymaille::interactive::assemble::AssembleDeps;
 use miryad_core::lymaille::interactive::manager::{Limits, ManagerDeps, SessionManager};
 use miryad_core::lymaille::resource_module::ResourceRegistry;
@@ -79,16 +73,24 @@ pub(crate) fn lymaille_shared_host_des(
     ))
 }
 
-/// Le `SessionManager` de l'app : deps d'assemblage de miryad-core avec l'hôte fourni au
-/// montage — `AssembleDeps::host` est le SEUL point où miryad-core 0.4.0 accepte l'hôte
-/// (`MiryadAuthState` ne porte aucun champ hôte) — secrets par le résolveur de l'app
-/// (`AppSecretResolver`, `../secrets.sdd`) et registre de ressources vide (les modules d'hôte
-/// ne sont pas montés dans cette tranche). Séam `pub(crate)` (jurisprudence `start_with`) :
-/// les Scenario d'ouverture par écran l'exercent sans servir de HTTP.
-pub(crate) fn lymaille_session_manager(
+/// Les dépendances d'assemblage que miryad-core monte en production (`AssembleDeps`) :
+/// l'hôte fourni (`AssembleDeps::host` est le SEUL point où miryad-core 0.4.0 accepte
+/// l'hôte — `MiryadAuthState` ne porte aucun champ hôte), registre de ressources vide
+/// (`toolsets.sdd` `Must not`), secrets par le résolveur de l'app (`AppSecretResolver`,
+/// `../secrets.sdd`) et modules d'hôte des écrans (`ui`, `artifacts`) dans `host_modules`
+/// (tâches de `mod.sdd`) : sans eux l'assemblage omet `G_vanyline_ui` et
+/// `G_vanyline_artifacts`, que les contextes `H_` nomment (`host.sdd`). Séam `pub(crate)`
+/// (jurisprudence `start_with`) : `lymaille_session_manager` en est le SEUL consommateur
+/// en production et le test de verrou du montage l'exerce sans servir de HTTP.
+///
+/// # Errors
+///
+/// [`AppError::InternalError`] citant `VNL-APP-SES-109` quand un module d'hôte est refusé
+/// au registre — fatalité de montage, comme la publication du catalogue.
+pub(crate) fn deps_assemblage_des_sessions(
     host: Option<SharedHost>,
     db: DatabaseConnection,
-) -> SessionManager {
+) -> Result<AssembleDeps, AppError> {
     let mut assemble = AssembleDeps::new(
         db,
         Arc::new(ResourceRegistry::new()),
@@ -96,8 +98,26 @@ pub(crate) fn lymaille_session_manager(
         Arc::new(EventHub::new(None, CAPACITE_HUB)),
     );
     assemble.host = host;
-    SessionManager::new(ManagerDeps {
-        assemble,
+    assemble.host_modules = modules_hote_des_ecrans(&assemble.db)?;
+    Ok(assemble)
+}
+
+/// Le `SessionManager` de l'app : les dépendances d'assemblage sont montées par
+/// `deps_assemblage_des_sessions` — le SEUL constructeur des deps en production (test de
+/// verrou du montage : `les_deps_d_assemblage_portent_les_modules_des_ecrans`). Séam
+/// `pub(crate)` (jurisprudence `start_with`) : les Scenario d'ouverture par écran
+/// l'exercent sans servir de HTTP.
+///
+/// # Errors
+///
+/// [`AppError::InternalError`] citant `VNL-APP-SES-109` quand un module d'hôte est refusé
+/// au registre — fatalité de montage, comme la publication du catalogue.
+pub(crate) fn lymaille_session_manager(
+    host: Option<SharedHost>,
+    db: DatabaseConnection,
+) -> Result<SessionManager, AppError> {
+    Ok(SessionManager::new(ManagerDeps {
+        assemble: deps_assemblage_des_sessions(host, db)?,
         gate: TurnGate::new(),
         turn_lock: None,
         // Aucun plafond de sessions ouvertes par utilisateur (`mod.sdd` `Must`,
@@ -105,7 +125,32 @@ pub(crate) fn lymaille_session_manager(
         // (sebt3/miryad-core#126, #127 livrés) — `Limits` ne porte plus que
         // `idle_ttl`. Le déchargement après 30 min d'inactivité reste.
         limits: Limits::default(),
-    })
+    }))
+}
+
+/// Les modules d'hôte des écrans (`ui`, `artifacts`) enregistrés dans les `host_modules`
+/// des dépendances du `SessionManager` (tâches de `mod.sdd`) : l'assemblage les monte pour
+/// tout agent (`build_capabilities`) et seul un toolset qui les déclare les atteint. Les
+/// noms sont valides et non réservés (`./ui_module.sdd`, `./artifacts_module.sdd`) :
+/// l'enregistrement ne peut échouer que d'un bug de construction — propagé quand même
+/// (fatalité de montage, échec fermé).
+fn modules_hote_des_ecrans(db: &DatabaseConnection) -> Result<Arc<HostModules>, AppError> {
+    let mut modules = HostModules::new();
+    modules
+        .register(Arc::new(ui_module::UiModule::new(db.clone())))
+        .map_err(|cause| enregistrement_module_refuse(&cause))?;
+    modules
+        .register(Arc::new(artifacts_module::ArtifactsModule::new(db.clone())))
+        .map_err(|cause| enregistrement_module_refuse(&cause))?;
+    Ok(Arc::new(modules))
+}
+
+/// Refus d'enregistrement d'un module d'hôte au montage : `109` est une fatalité de
+/// démarrage, jamais une réponse à une requête (`mod.sdd` `Must`).
+fn enregistrement_module_refuse(cause: &LymailleError) -> AppError {
+    AppError::InternalError(format!(
+        "VNL-APP-SES-109: montage des sessions lymaille — enregistrement du module d'hôte refusé: {cause}"
+    ))
 }
 
 /// Les routes de conversation de miryad-core (`conversations_router`, préfixe
@@ -130,7 +175,7 @@ pub(crate) fn lymaille_router(
     Ok(conversations_router::<AppState>(lymaille_session_manager(
         Some(host),
         db,
-    )))
+    )?))
 }
 
 #[cfg(test)]
@@ -227,7 +272,8 @@ mod tests {
             .await
             .expect("utilisateur miryad résolu");
 
-        let manager = lymaille_session_manager(None, db.clone());
+        let manager = lymaille_session_manager(None, db.clone())
+            .expect("le montage construit le SessionManager");
 
         for rang in 1..=9 {
             manager
@@ -298,7 +344,8 @@ mod tests {
             db.clone(),
             Arc::new(PorteurFactice::avec_project("ana", "mon-projet")),
         ));
-        let manager = lymaille_session_manager(Some(hote), db.clone());
+        let manager = lymaille_session_manager(Some(hote), db.clone())
+            .expect("le montage construit le SessionManager");
 
         // Accueil (`DEC-7`) : nature et agent viennent du type, l'appelant ne nomme rien.
         let accueil = manager
@@ -540,6 +587,26 @@ mod tests {
         let _ = connexion.shutdown().await;
     }
 
+    /// Verrou du montage de production (`mod.sdd`) : le séam `deps_assemblage_des_sessions`
+    /// — seul constructeur des dépendances d'assemblage, appelé par `lymaille_session_manager` —
+    /// porte les modules d'hôte des écrans `ui` et `artifacts`. Sans eux l'assemblage omet
+    /// `G_vanyline_ui` et `G_vanyline_artifacts`, que les contextes `H_` nomment (`host.sdd`).
+    #[tokio::test]
+    async fn les_deps_d_assemblage_portent_les_modules_des_ecrans() {
+        let db = real_db().await;
+        let deps = deps_assemblage_des_sessions(None, db)
+            .expect("les dépendances d'assemblage se montent");
+        let noms = deps.host_modules.names();
+        assert!(
+            noms.contains(&"ui"),
+            "le module d'hôte `ui` est monté, obtenus : {noms:?}"
+        );
+        assert!(
+            noms.contains(&"artifacts"),
+            "le module d'hôte `artifacts` est monté, obtenus : {noms:?}"
+        );
+    }
+
     /// Scenario `AC-9` : quatre sessions réellement assemblées — accueil, configuration,
     /// projet, sandbox — l'agent de chaque écran appelle une fonction de
     /// `G_vanyline_resources` ; seule la session sandbox appelle une fonction de
@@ -547,9 +614,7 @@ mod tests {
     /// d'omission de rôle sur aucune session.
     #[tokio::test(flavor = "multi_thread")]
     async fn ac9_les_agents_de_chaque_ecran_agissent() {
-        use miryad_core::lymaille::{
-            CallerPrincipal, Identity, interactive::assemble::AssembleDeps,
-        };
+        use miryad_core::lymaille::{CallerPrincipal, Identity};
 
         let db = real_db().await;
         ensure_catalog(&db).await.expect("catalogue publié");
@@ -563,7 +628,8 @@ mod tests {
                 mcp_url: mcp.url.clone(),
             }),
         ));
-        let manager = lymaille_session_manager(Some(Arc::clone(&hote)), db.clone());
+        let manager = lymaille_session_manager(Some(Arc::clone(&hote)), db.clone())
+            .expect("le montage construit le SessionManager");
 
         // Les quatre sessions, ouvertes par écran — les `H_` avec l'agent de la table
         // compilée (`DEC-6`), les stockés sans agent nommé (`DEC-7`).
@@ -594,16 +660,11 @@ mod tests {
             .await
             .expect("sandbox");
 
-        // Les dépendances d'assemblage, montées comme en production (`mod.rs`) : l'hôte
-        // fourni, le registre de ressources vide (`toolsets.sdd` `Must not`), les secrets
-        // par le résolveur de l'app (`AppSecretResolver`).
-        let mut assemble = AssembleDeps::new(
-            db.clone(),
-            Arc::new(ResourceRegistry::new()),
-            Arc::new(AppSecretResolver),
-            Arc::new(EventHub::new(None, CAPACITE_HUB)),
-        );
-        assemble.host = Some(hote);
+        // Les dépendances d'assemblage, montées par le séam de production (`mod.rs`) —
+        // sans les modules d'hôte des écrans, `G_vanyline_ui` et `G_vanyline_artifacts`
+        // nommés par les contextes `H_` seraient omis à l'assemblage.
+        let assemble = deps_assemblage_des_sessions(Some(hote), db.clone())
+            .expect("les dépendances d'assemblage se montent");
 
         let caller: CallerPrincipal = Identity::new(db.clone())
             .resolve("sub-ana")
@@ -629,6 +690,105 @@ mod tests {
             appels[0].1,
             serde_json::json!({"path": "a"}),
             "l'argument traverse l'enrobage sans transformation"
+        );
+    }
+
+    /// Scenario « le module `ui` est enregistré » (`mod.sdd`) — adapté à la vérité
+    /// observable : la liste du contexte est autoritaire (`select_toolsets`) et c'est la
+    /// session d'un écran `H_` qui nomme `G_vanyline_ui` (`host.sdd` le nomme depuis la
+    /// passe planification ; `G_home` ne nomme que `G_vanyline_resources`, `catalog.sdd`).
+    /// Une session projet réellement ouverte et assemblée avec les dépendances montées
+    /// comme en production : `G_vanyline_ui` n'est pas omis et un appel `open` publie
+    /// `navigate` dans cette session.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn le_module_ui_est_enregistre() {
+        use lymaille::{CancelHandle, Redactor, RunEnv, RunStatus, Scratchpad, SystemClock};
+        use miryad_core::lymaille::{
+            CallerPrincipal, Identity, SessionEventKind, interactive::assemble::assemble_session,
+        };
+
+        let db = real_db().await;
+        ensure_catalog(&db).await.expect("catalogue publié");
+        semer_configuration_modelle(&db).await;
+        lier_ana(&db).await;
+
+        let hote: SharedHost = Arc::new(VnlLymailleHost::new(
+            db.clone(),
+            Arc::new(PorteurFactice::avec_project("ana", "mon-projet")),
+        ));
+        let manager = lymaille_session_manager(Some(Arc::clone(&hote)), db.clone())
+            .expect("le montage construit le SessionManager");
+        let id_projet = h_project_id("mon-projet");
+        let projet = manager
+            .open(
+                "sub-ana",
+                &id_projet,
+                Some(crate::sessions::catalog::G_VANYLINE_PROJECT),
+            )
+            .await
+            .expect("le projet ouvre une session");
+
+        // Dépendances d'assemblage montées par le séam de production (`mod.rs`) : le hub
+        // qu'elles portent reçoit l'enregistrement de la session et l'abonné, pour
+        // recevoir l'événement publié par `open`.
+        let assemble = deps_assemblage_des_sessions(Some(hote), db.clone())
+            .expect("les dépendances d'assemblage se montent");
+        assemble.hub.register(&projet.id, "sub-ana");
+        let mut abonné = assemble.hub.subscribe("sub-ana", &projet.id);
+
+        let caller: CallerPrincipal = Identity::new(db.clone())
+            .resolve("sub-ana")
+            .await
+            .expect("principal relu");
+        let assembled = assemble_session(
+            &assemble,
+            &caller,
+            projet.kind,
+            &projet.agent_id,
+            &projet.id,
+            None,
+            None,
+        )
+        .await
+        .expect("la session s'assemble");
+        assert!(
+            assembled
+                .notices()
+                .iter()
+                .all(|avis| !avis.contains("toolset omitted")),
+            "G_vanyline_ui n'est pas omis sur le projet, avis : {:?}",
+            assembled.notices()
+        );
+
+        // L'appel `open` du toolset : publie `navigate` dans la session appelante.
+        let pad = Scratchpad::new(assembled.engine());
+        let clock = SystemClock::new();
+        let redactor = Redactor::default();
+        let env = RunEnv::new(projet.agent_id.as_str(), &redactor, &clock);
+        let sortie = pad
+            .run(
+                "G_vanyline_ui::open(#{ to: \"home\" })",
+                &CancelHandle::new(),
+                &env,
+            )
+            .await;
+        assert!(
+            matches!(sortie.status(), RunStatus::Ok),
+            "l'agent appelle `open` du toolset ui : {:?}",
+            sortie.status()
+        );
+        let recu = tokio::time::timeout(std::time::Duration::from_millis(500), abonné.recv())
+            .await
+            .expect("un événement publié doit être reçu")
+            .expect("l'abonné reçoit l'événement");
+        let SessionEventKind::Host { kind, payload } = recu.kind else {
+            panic!("attendu un événement Host, obtenu {:?}", recu.kind);
+        };
+        assert_eq!(kind, "navigate", "l'événement est `navigate`");
+        assert_eq!(
+            payload,
+            serde_json::json!({ "to": "home" }),
+            "la charge nomme la destination"
         );
     }
 

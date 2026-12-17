@@ -593,6 +593,13 @@ const PYTHON_MARKER_EXTS: [&str; 2] = [".py", ".pyi"];
 /// pas : `.py` le couvre déjà.
 const PYTHON_FILE_MARKERS: [&str; 2] = ["pyproject.toml", "setup.cfg"];
 
+/// Extension marquant la présence de specs `SpecDD` — n'importe quel fichier
+/// `*.sdd` dans l'arbre HEAD (tout niveau de profondeur). Comparaison
+/// sensible à la casse comme les autres marqueurs (hors `dockerfile`) :
+/// `.SDD` n'est pas détecté (`dsd/app/planning.md#P-3`, `./maint.sdd` Tasks
+/// « Planification »).
+const SPECDD_MARKER_EXT: &str = ".sdd";
+
 /// Vrai si le nom de BASE de `path` (dernier segment après le dernier `/`) est
 /// un nom Docker/Compose-style : `Dockerfile`, `Containerfile`,
 /// `Dockerfile.*`, `Containerfile.*`, `*.dockerfile` — insensible à la casse.
@@ -679,13 +686,16 @@ fn list_head_tree(workspace: &Path) -> Result<Vec<String>, MaintError> {
 
 /// Ordre de sortie figé, filtré par la détection. `dockerfile` n'est plus
 /// « réservé » : son marqueur est posé par la feature `docker-lsp`
-/// (cf. `is_dockerfile_path`) — il reste en dernière position, juste après
-/// `python` (marqueur posé par la feature `python-support`).
-const LANGUAGE_ORDER: [&str; 5] = ["rust", "js-ts", "vue", "python", "dockerfile"];
+/// (cf. `is_dockerfile_path`) — il reste en avant-dernière position, juste
+/// après `python` (marqueur posé par la feature `python-support`). `specdd`
+/// (marqueur `*.sdd`, `dsd/app/planning.md#P-3`) ferme l'ordre, en dernière
+/// position — cohérent avec l'ordre de `checks_for_languages`
+/// (health/src/checks.sdd).
+const LANGUAGE_ORDER: [&str; 6] = ["rust", "js-ts", "vue", "python", "dockerfile", "specdd"];
 
 /// Détecte les langages utilisés à partir des marqueurs de fichiers de
 /// l'arbre HEAD. Résultat dans l'ordre fixe
-/// `["rust", "js-ts", "vue", "python", "dockerfile"]` (filtré).
+/// `["rust", "js-ts", "vue", "python", "dockerfile", "specdd"]` (filtré).
 ///
 /// Wrapper git : liste l'arbre HEAD ([`list_head_tree`]) puis délègue à la
 /// fonction pure [`languages_from_paths`] (décision 2026-10-04, `./health.sdd`
@@ -703,8 +713,9 @@ pub fn detect_languages(workspace: &Path) -> Result<Vec<String>, MaintError> {
 
 /// Fonction pure « chemins → langages » : mapping des marqueurs de fichiers
 /// (chemins relatifs POSIX, format `git ls-tree` / `git ls-files`) vers les
-/// langages, dans l'ordre fixe `["rust", "js-ts", "vue", "python", "dockerfile"]`
-/// (filtré). Aucun git, aucun I/O — partagée par [`detect_languages`]
+/// langages, dans l'ordre fixe
+/// `["rust", "js-ts", "vue", "python", "dockerfile", "specdd"]` (filtré).
+/// Aucun git, aucun I/O — partagée par [`detect_languages`]
 /// (`vanyline-maint detect`, arbre HEAD du bare) et par la santé du code
 /// (`./health.rs`, fichiers du worktree).
 #[must_use]
@@ -721,6 +732,7 @@ pub fn languages_from_paths(paths: &[String]) -> Vec<String> {
         }
     });
     let has_dockerfile = paths.iter().any(|p| is_dockerfile_path(p));
+    let has_specdd = paths.iter().any(|p| p.ends_with(SPECDD_MARKER_EXT));
 
     let mut languages = Vec::new();
     for lang in LANGUAGE_ORDER {
@@ -730,6 +742,7 @@ pub fn languages_from_paths(paths: &[String]) -> Vec<String> {
             "vue" => has_vue,
             "python" => has_python,
             "dockerfile" => has_dockerfile,
+            "specdd" => has_specdd,
             _ => false,
         };
         if present {
@@ -1073,6 +1086,39 @@ mod tests {
             languages_from_paths(&rev),
             vec!["rust", "python", "dockerfile"],
             "ordre de sortie figé, pas l'ordre d'entrée"
+        );
+    }
+
+    // ===== languages_from_paths_specdd =====
+
+    // Marqueur `specdd` (dsd/app/planning.md#P-3, sandbox/src/maint.sdd Tasks
+    // « Planification ») : tout `*.sdd` de l'arbre HEAD, toute profondeur,
+    // sensible à la casse comme les autres marqueurs. Ordre figé : `specdd`
+    // ferme la liste, après `dockerfile` (cohérent avec l'ordre de
+    // `checks_for_languages`, health/src/checks.sdd).
+    #[test]
+    fn languages_from_paths_specdd() {
+        assert_eq!(
+            languages_from_paths(&[String::from("plan.sdd")]),
+            vec!["specdd"],
+            "un fichier `.sdd` seul suffit"
+        );
+        assert_eq!(
+            languages_from_paths(&[String::from("dsd/app/planning.sdd")]),
+            vec!["specdd"],
+            "toute profondeur de l'arbre"
+        );
+        assert!(
+            languages_from_paths(&[String::from("PLAN.SDD")]).is_empty(),
+            "comparaison sensible à la casse comme les autres marqueurs"
+        );
+        let paths: Vec<String> = ["x.sdd", "Dockerfile", "Cargo.toml"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            languages_from_paths(&paths),
+            vec!["rust", "dockerfile", "specdd"],
+            "ordre figé : specdd après dockerfile, quel que soit l'ordre d'entrée"
         );
     }
 }
