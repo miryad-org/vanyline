@@ -55,4 +55,4 @@ Scenario: une ligne par écran
   Then 409
 
 Tasks:
-  [ ] Tests d'abord, puis `screen_toolsets.rs` ; montage REST et OpenAPI dans `../../main.sdd`. Après la montée 0.5.0.
+  [x] Tests d'abord, puis `screen_toolsets.rs` ; montage REST, OpenAPI et registre MCP de configuration dans `../../main.sdd` — FAIT 2026-12-17 (montée 0.6.0 faite, validateur Sonnet PASS).

@@ -4,6 +4,7 @@ mod m20261005_000002_create_vanyline_workflow_runs;
 mod m20261005_000004_create_vanyline_app_settings;
 mod m20261023_000001_create_vanyline_projects;
 mod m20261023_000002_create_vanyline_sandboxes;
+mod m20261210_000001_create_vanyline_screen_toolsets;
 mod m20261210_000002_create_vanyline_artifacts;
 mod m20261210_000003_create_vanyline_workflow_schedules;
 
@@ -21,6 +22,9 @@ impl MigratorTrait for Migrator {
             Box::new(m20261005_000004_create_vanyline_app_settings::Migration),
             Box::new(m20261023_000001_create_vanyline_projects::Migration),
             Box::new(m20261023_000002_create_vanyline_sandboxes::Migration),
+            // Ordre des timestamps : `m20261210_000001` précède `m20261210_000002` (bases
+            // propres — le vec porte l'ordre d'application, cf. ./mod.sdd).
+            Box::new(m20261210_000001_create_vanyline_screen_toolsets::Migration),
             Box::new(m20261210_000002_create_vanyline_artifacts::Migration),
             Box::new(m20261210_000003_create_vanyline_workflow_schedules::Migration),
         ]
@@ -58,7 +62,7 @@ mod migrations_apply_cleanly {
         assert!(count.is_empty());
     }
 
-    /// Scenario: `les six migrations s'appliquent dans l'ordre exact enregistré`
+    /// Scenario: `les neuf migrations s'appliquent dans l'ordre exact enregistré`
     /// (`./mod.sdd`, Must amendé 2026-12-11 : la table des tableaux de bord passe dans
     /// `miryad_core::dashboards`, sa migration `m20261113_000001` quitte donc la chaîne app
     /// — elle est posée par le `Migrator` de miryad-core sous la feature `dashboards`, dans
@@ -67,9 +71,12 @@ mod migrations_apply_cleanly {
     /// « Artefacts » de `./m20261210_000002_create_vanyline_artifacts.sdd` — la spec
     /// `./mod.sdd` doit être alignée par spec-dd). Redimensionné « sept »→« huit » le
     /// 2026-12-17 (`m20261210_000003_create_vanyline_workflow_schedules` ajoutée en fin de
-    /// chaîne, passe « planification » — `./mod.sdd` doit être alignée par spec-dd). L'ordre
-    /// est lu par `rowid` : la table de suivi est une table SQLite à clé `version` TEXT, le
-    /// `rowid` implicite suit l'ordre d'insertion = ordre d'application.
+    /// chaîne, passe « planification » — `./mod.sdd` doit être alignée par spec-dd).
+    /// Redimensionné « huit »→« neuf » le 2026-12-17 (`m20261210_000001_create_vanyline_screen
+    /// _toolsets` insérée AVANT `m20261210_000002` — ordre des timestamps, bases propres ;
+    /// `./mod.sdd` doit être alignée par spec-dd). L'ordre est lu par `rowid` : la table de
+    /// suivi est une table SQLite à clé `version` TEXT, le `rowid` implicite suit l'ordre
+    /// d'insertion = ordre d'application.
     #[tokio::test]
     async fn les_migrations_sappliquent_dans_lordre_exact_enregistre() {
         use sea_orm::{ConnectionTrait, Statement};
@@ -106,10 +113,11 @@ mod migrations_apply_cleanly {
                 "m20261005_000004_create_vanyline_app_settings",
                 "m20261023_000001_create_vanyline_projects",
                 "m20261023_000002_create_vanyline_sandboxes",
+                "m20261210_000001_create_vanyline_screen_toolsets",
                 "m20261210_000002_create_vanyline_artifacts",
                 "m20261210_000003_create_vanyline_workflow_schedules",
             ],
-            "la table de suivi doit porter exactement huit lignes dans l'ordre de `Must`"
+            "la table de suivi doit porter exactement neuf lignes dans l'ordre de `Must`"
         );
         for withdrawn in [
             "m20260825_000001_create_vanyline_skills",
@@ -202,6 +210,7 @@ mod migrations_apply_cleanly {
             "m20261005_000004_create_vanyline_app_settings",
             "m20261023_000001_create_vanyline_projects",
             "m20261023_000002_create_vanyline_sandboxes",
+            "m20261210_000001_create_vanyline_screen_toolsets",
             "m20261210_000002_create_vanyline_artifacts",
             "m20261210_000003_create_vanyline_workflow_schedules",
         ] {
@@ -601,18 +610,19 @@ mod workflow_migrations {
     }
 
     /// Scenario: `down_supprime_la_table` (les deux specs) — appel de `down` annulant la fin
-    /// de chaîne : depuis la chaîne à HUIT migrations (`m20261210_000003_create_vanyline_workflow
-    /// _schedules` ajoutée le 2026-12-17, passe « planification »), six pas (planification,
-    /// artefacts, les deux d'identité `m20261023_*`, `000004` `app_settings`, puis `000002`)
-    /// annulent `vanyline_workflow_runs` (disparaît, `vanyline_project_workflows` reste) ; un
-    /// pas de plus annule la première.
+    /// de chaîne : depuis la chaîne à NEUF migrations (`m20261210_000001_create_vanyline_screen
+    /// _toolsets` insérée avant `m20261210_000002_create_vanyline_artifacts` le 2026-12-17,
+    /// passe « toolsets personnels »), sept pas (planification, artefacts, toolsets personnels,
+    /// les deux d'identité `m20261023_*`, `000004` `app_settings`, puis `000002`) annulent
+    /// `vanyline_workflow_runs` (disparaît, `vanyline_project_workflows` reste) ; un pas de
+    /// plus annule la première.
     #[tokio::test]
     async fn down_supprime_les_tables() {
         let db = real_db().await;
         assert!(table_sql(&db, "vanyline_workflow_runs").await.is_some());
 
-        crate::migration::Migrator::down(&db, Some(6)).await.expect(
-            "six-step down succeeds (schedules, artefacts, sandboxes, projects, app_settings, 000002)",
+        crate::migration::Migrator::down(&db, Some(7)).await.expect(
+            "seven-step down succeeds (schedules, artefacts, screen toolsets, sandboxes, projects, app_settings, 000002)",
         );
         assert!(
             table_sql(&db, "vanyline_workflow_runs").await.is_none(),
@@ -710,17 +720,18 @@ mod system_migrations {
         assert!(dup.is_err(), "duplicate key must violate UNIQUE");
     }
 
-    /// Scenario: `down_supprime_la_table` (`m20261005_000004`) — cinq pas de `down` (la
-    /// planification `m20261210_000003`, la migration artefacts `m20261210_000002` et les
-    /// deux migrations d'identité `m20261023_*` sont annulées d'abord, puis `000004`) DROP la
-    /// table, la chaîne workflow reste posée.
+    /// Scenario: `down_supprime_la_table` (`m20261005_000004`) — six pas de `down` (la
+    /// planification `m20261210_000003`, la migration artefacts `m20261210_000002`, la
+    /// migration toolsets personnels `m20261210_000001` et les deux migrations d'identité
+    /// `m20261023_*` sont annulées d'abord, puis `000004`) DROP la table, la chaîne workflow
+    /// reste posée.
     #[tokio::test]
     async fn down_supprime_app_settings() {
         let db = real_db().await;
         assert!(table_sql(&db, "vanyline_app_settings").await.is_some());
 
-        crate::migration::Migrator::down(&db, Some(5)).await.expect(
-            "five-step down succeeds (schedules, artefacts, sandboxes, projects, then 000004)",
+        crate::migration::Migrator::down(&db, Some(6)).await.expect(
+            "six-step down succeeds (schedules, artefacts, screen toolsets, sandboxes, projects, then 000004)",
         );
         assert!(
             table_sql(&db, "vanyline_app_settings").await.is_none(),
@@ -1610,5 +1621,159 @@ mod schedules_migration {
                 .is_empty(),
             "down must drop vanyline_workflow_schedules"
         );
+    }
+}
+
+/// Tests de la migration `m20261210_000001_create_vanyline_screen_toolsets`
+/// (`./m20261210_000001_create_vanyline_screen_toolsets.sdd`), dérivés de son Scenario
+/// (`aller-retour`) et du `Must` (colonnes, index unique `(owner_id, screen)`, aucune FK vers
+/// les tables de miryad-core), dans le harnais `real_db()` (chaîne complète miryad-core + app
+/// sur sqlite en mémoire). Insertions en SQL brut : ces tests visent le DDL seul,
+/// indépendamment de l'entité. Chaque assertion négative est précédée d'un témoin positif.
+#[cfg(test)]
+mod screen_toolsets_migration {
+
+    use sea_orm::{ConnectionTrait, DbErr, Statement, Value};
+    use sea_orm_migration::MigratorTrait;
+
+    use crate::db::test_support::real_db;
+
+    /// Exécute une instruction SQL brute avec paramètres `?`.
+    async fn exec(db: &impl ConnectionTrait, sql: &str, values: Vec<Value>) -> Result<u64, DbErr> {
+        let stmt = Statement::from_sql_and_values(db.get_database_backend(), sql, values);
+        db.execute_raw(stmt).await.map(|res| res.rows_affected())
+    }
+
+    /// Valeur entière d'une requête scalaire (`COUNT(*)`).
+    async fn scalar(db: &impl ConnectionTrait, sql: &str, values: Vec<Value>) -> i64 {
+        let stmt = Statement::from_sql_and_values(db.get_database_backend(), sql, values);
+        db.query_one_raw(stmt)
+            .await
+            .expect("scalar query runs")
+            .expect("scalar query returns a row")
+            .try_get_by_index::<i64>(0)
+            .expect("scalar decodes as integer")
+    }
+
+    /// Identifiant d'un utilisateur, via le chemin officiel miryad-core.
+    async fn user(db: &impl ConnectionTrait, subject: &str) -> i32 {
+        miryad_core::users::resolve_user(db, subject, None)
+            .await
+            .expect("user resolves")
+            .id
+    }
+
+    /// Colonnes de `PRAGMA table_info(<table>)` : `(nom, notnull, pk)` dans l'ordre `cid`.
+    /// Vide si la table n'existe pas.
+    async fn table_columns(db: &impl ConnectionTrait, table: &str) -> Vec<(String, i32, i32)> {
+        let stmt = Statement::from_string(
+            db.get_database_backend(),
+            format!("PRAGMA table_info({table})"),
+        );
+        db.query_all_raw(stmt)
+            .await
+            .expect("table_info is queryable")
+            .iter()
+            .map(|row| {
+                (
+                    row.try_get_by_index::<String>(1).expect("name decodes"),
+                    row.try_get_by_index::<i32>(3).expect("notnull decodes"),
+                    row.try_get_by_index::<i32>(5).expect("pk decodes"),
+                )
+            })
+            .collect()
+    }
+
+    /// `Must` : la table existe avec ses quatre colonnes contractées et l'index unique
+    /// `(owner_id, screen)`, posé sans clé étrangère vers les tables de miryad-core.
+    #[tokio::test]
+    async fn ddl_applique_sur_une_vraie_base() {
+        let db = real_db().await;
+        let colonnes = table_columns(&db, "vanyline_screen_toolsets").await;
+        assert!(
+            colonnes
+                .iter()
+                .any(|(nom, notnull, pk)| nom == "id" && *notnull == 1 && *pk == 1),
+            "id entier auto-incrémenté clé primaire attendu, got: {colonnes:?}"
+        );
+        for colonne in ["owner_id", "screen"] {
+            assert!(
+                colonnes
+                    .iter()
+                    .any(|(nom, notnull, _)| nom == colonne && *notnull == 1),
+                "colonne {colonne} non nulle attendue, got: {colonnes:?}"
+            );
+        }
+        assert!(
+            colonnes
+                .iter()
+                .any(|(nom, notnull, _)| nom == "toolsets" && *notnull == 1),
+            "colonne toolsets non nulle attendue, got: {colonnes:?}"
+        );
+        // Index unique (owner_id, screen) — `PRAGMA index_list` + `index_info`.
+        let stmt = Statement::from_string(
+            db.get_database_backend(),
+            "SELECT name, \"unique\" FROM pragma_index_list('vanyline_screen_toolsets')"
+                .to_string(),
+        );
+        let index = db
+            .query_all_raw(stmt)
+            .await
+            .expect("index_list is queryable");
+        assert!(
+            !index.is_empty(),
+            "au moins un index sur vanyline_screen_toolsets, got aucune ligne"
+        );
+        let unicite = index
+            .iter()
+            .any(|res| res.try_get_by_index::<i64>(1).expect("unique decodes") != 0);
+        assert!(unicite, "un index UNIQUE est attendu");
+        // Aucune FK vers les tables de miryad-core (`Must not`).
+        let fks = scalar(
+            &db,
+            "SELECT COUNT(*) FROM pragma_foreign_key_list('vanyline_screen_toolsets')",
+            vec![],
+        )
+        .await;
+        assert_eq!(fks, 0, "aucune clé étrangère ne doit être posée");
+    }
+
+    /// Scenario: `aller-retour` — deux insertions de même (`owner_id`, `screen`) : la
+    /// seconde échoue (index unique) ; après `down`, la table n'existe plus.
+    #[tokio::test]
+    async fn aller_retour() {
+        let db = real_db().await;
+        let alice = user(&db, "alice").await;
+        let insert = |owner: i32| {
+            exec(
+                &db,
+                "INSERT INTO vanyline_screen_toolsets (owner_id, screen, toolsets) \
+                 VALUES (?, 'sandbox', '[\"a\"]')",
+                vec![owner.into()],
+            )
+        };
+        insert(alice)
+            .await
+            .expect("première insertion du couple (owner_id, screen)");
+        let refus = insert(alice).await.expect_err(
+            "la seconde insertion du même (owner_id, screen) doit être refusée par l'index unique",
+        );
+        assert!(
+            refus.to_string().contains("UNIQUE"),
+            "le refus doit venir de l'index unique, got: {refus}"
+        );
+
+        // `down` de la chaîne app (neuf pas) : la table doit disparaître.
+        crate::migration::Migrator::down(&db, Some(9))
+            .await
+            .expect("neuf pas de down sur la chaîne app");
+        let presente = scalar(
+            &db,
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' \
+             AND name = 'vanyline_screen_toolsets'",
+            vec![],
+        )
+        .await;
+        assert_eq!(presente, 0, "la table doit disparaître après down");
     }
 }

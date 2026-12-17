@@ -20,9 +20,10 @@ use miryad_core::lymaille::host::{
 use miryad_core::lymaille::identity::CallerPrincipal;
 use vanyline_lib::k8s::{OwnerToken, VnlK8sClient};
 
-use crate::db::entities::{app_settings, owner_links};
+use crate::db::entities::{app_settings, owner_links, screen_toolsets};
 use crate::sessions::catalog::{G_PROJECT, G_SANDBOX};
 use miryad_core::lymaille::definitions::context_type;
+use miryad_core::lymaille::definitions::{private_toolset, toolset};
 
 /// Préfixe des identifiants de contexte projet (`FR-3`).
 pub(crate) const PROJECT_PREFIX: &str = "H_project_";
@@ -227,6 +228,91 @@ impl VnlLymailleHost {
                 HostError
             })?;
         Ok(link.and_then(|l| l.k8s_owner_name))
+    }
+
+    /// Ajoute LES toolsets personnels de l'appelant (`FR-15`, `DEC-14`) : la ligne
+    /// `vanyline_screen_toolsets` du principal pour le type d'écran, relue À CHAQUE
+    /// résolution ; chaque nom est nommé dans l'ordre s'il n'est pas déjà nommé et s'il a
+    /// une version active parmi les toolsets PRIVÉS de l'appelant ou ceux du CATALOGUE.
+    /// Tout autre nom est ignoré avec une trace sans contenu (le nommer ferait échouer
+    /// l'assemblage). Une panne de cette lecture n'empêche pas d'ouvrir l'écran : le
+    /// contexte est rendu SANS toolset personnel.
+    async fn ajouter_toolsets_personnels(
+        &self,
+        ctx: lymaille::ToolsetContext,
+        caller_id: i32,
+        screen: &str,
+    ) -> lymaille::ToolsetContext {
+        let ligne = screen_toolsets::Entity::find()
+            .filter(screen_toolsets::Column::OwnerId.eq(caller_id))
+            .filter(screen_toolsets::Column::Screen.eq(screen))
+            .one(&self.db)
+            .await;
+        let ligne = match ligne {
+            Ok(Some(ligne)) => ligne,
+            Ok(None) => return ctx,
+            Err(e) => {
+                tracing::warn!(
+                    "VNL-APP-SES-114: hôte lymaille — lecture des toolsets personnels de {screen} échouée: {e}"
+                );
+                return ctx;
+            }
+        };
+        let Some(liste) = ligne.toolsets.as_array() else {
+            return ctx;
+        };
+        let mut ctx = ctx;
+        let mut deja_nommes: Vec<String> = ctx.toolset_names().to_vec();
+        for valeur in liste {
+            let Some(nom) = valeur.as_str() else {
+                continue;
+            };
+            if deja_nommes.iter().any(|nomme| nomme == nom) {
+                continue;
+            }
+            if !self.toolset_actif_existe(caller_id, nom).await {
+                tracing::debug!(
+                    "VNL-APP-SES-115: hôte lymaille — nom de toolset personnel sans version active, ignoré"
+                );
+                continue;
+            }
+            // `with_toolset` consomme le contexte ; sur refus de la crate on conserve le
+            // clone — le nom est ignoré, l'écran s'ouvre quand même.
+            match ctx.clone().with_toolset(nom.to_string()) {
+                Ok(suivant) => {
+                    deja_nommes.push(nom.to_string());
+                    ctx = suivant;
+                }
+                Err(_) => {
+                    tracing::debug!(
+                        "VNL-APP-SES-115: hôte lymaille — nom de toolset personnel refusé par la crate toolsets, ignoré"
+                    );
+                }
+            }
+        }
+        ctx
+    }
+
+    /// Le toolset `nom` a-t-il une version ACTIVE parmi les toolsets privés de l'appelant
+    /// (`miryad_lymaille_toolsets`, cloisonné par `owner_id`) ou ceux du catalogue
+    /// (`miryad_lymaille_catalog_toolsets`) ? Toute lecture en échec compte « pas de
+    /// version active » — le nom est ignoré, l'écran s'ouvre quand même (`Must`).
+    async fn toolset_actif_existe(&self, caller_id: i32, nom: &str) -> bool {
+        let prive = private_toolset::Entity::find()
+            .filter(private_toolset::Column::OwnerId.eq(caller_id))
+            .filter(private_toolset::Column::ToolsetId.eq(nom))
+            .filter(private_toolset::Column::Active.is_not_null())
+            .one(&self.db)
+            .await;
+        if let Ok(Some(_)) = prive {
+            return true;
+        }
+        let catalogue = toolset::Entity::find()
+            .filter(toolset::Column::ToolsetId.eq(nom))
+            .filter(toolset::Column::Active.is_not_null())
+            .one(&self.db)
+            .await;
+        matches!(catalogue, Ok(Some(_)))
     }
 }
 
@@ -438,7 +524,13 @@ impl LymailleHost for VnlLymailleHost {
                     return Err(HostError);
                 }
             };
-            return Ok(Some(project_context(id, &owner, &name, &entity)?));
+            let ctx = project_context(id, &owner, &name, &entity)?;
+            // Toolsets personnels de l'APPELANT, ajoutés après ceux de l'application
+            // (`FR-15`, `DEC-14`) — l'écran projet.
+            let ctx = self
+                .ajouter_toolsets_personnels(ctx, caller.user_id, screen_toolsets::SCREEN_PROJECT)
+                .await;
+            return Ok(Some(ctx));
         }
         let Some((owner, name)) = parse_sandbox_id(id) else {
             return Ok(None);
@@ -459,7 +551,13 @@ impl LymailleHost for VnlLymailleHost {
                 return Err(HostError);
             }
         };
-        Ok(Some(sandbox_context(id, &owner, &name, &entity)?))
+        let ctx = sandbox_context(id, &owner, &name, &entity)?;
+        // Toolsets personnels de l'APPELANT, ajoutés après ceux de l'application
+        // (`FR-15`, `DEC-14`) — l'écran sandbox.
+        let ctx = self
+            .ajouter_toolsets_personnels(ctx, caller.user_id, screen_toolsets::SCREEN_SANDBOX)
+            .await;
+        Ok(Some(ctx))
     }
 
     /// Droits de script des écrans projet et sandbox (`FR-2`, ticket #70) : ceux de la version
@@ -1381,5 +1479,337 @@ mod tests {
             host.default_profile().await.is_err(),
             "valeur sans forme valide : HostError"
         );
+    }
+
+    // ── Toolsets personnels (`dsd/app/sessions.md#FR-15`, `DEC-14`) ──
+
+    /// Le toolset personnel de la reproduction : un module Rhai trivial, actif.
+    fn toolset_personnel(nom: &str) -> lymaille::Toolset {
+        lymaille::Toolset::new(
+            nom.to_string(),
+            "Outils personnels de l'utilisateur".to_string(),
+            vynil_core::Semver::parse("1.0.0").expect("la fixture porte une version valide"),
+            "fn saluer() { \"salut\" }".to_string(),
+        )
+        .expect("la fixture est un toolset de forme valide")
+    }
+
+    /// Pose DIRECTEMENT (hors hook — fixture) une ligne de toolset privé : `actif` Some
+    /// = version active présente, None = brouillon seul.
+    async fn poser_toolset_prive(
+        db: &sea_orm::DatabaseConnection,
+        owner: i32,
+        nom: &str,
+        actif: bool,
+    ) {
+        use miryad_core::lymaille::definitions::private_toolset;
+        private_toolset::Entity::insert(private_toolset::ActiveModel {
+            id: NotSet,
+            owner_id: Set(owner),
+            toolset_id: Set(nom.to_string()),
+            version: Set("1.0.0".to_string()),
+            active: Set(actif.then(|| {
+                serde_json::to_value(toolset_personnel(nom)).expect("le toolset sérialise")
+            })),
+            draft: Set(None),
+            created_at: Set(chrono::Utc::now()),
+        })
+        .exec(db)
+        .await
+        .expect("toolset privé posé");
+    }
+
+    /// Pose DIRECTEMENT la préférence `screen_toolsets` d'un utilisateur.
+    async fn poser_preference(
+        db: &sea_orm::DatabaseConnection,
+        owner: i32,
+        screen: &str,
+        toolsets: serde_json::Value,
+    ) {
+        crate::db::entities::screen_toolsets::Entity::insert(
+            crate::db::entities::screen_toolsets::ActiveModel {
+                id: NotSet,
+                owner_id: Set(owner),
+                screen: Set(screen.to_string()),
+                toolsets: Set(toolsets),
+            },
+        )
+        .exec(db)
+        .await
+        .expect("préférence posée");
+    }
+
+    /// Scenario: `toolsets personnels ajoutés pour leur seul auteur` (`AC-11`) — Ana a la
+    /// préférence `sandbox` = [`mes_outils`] avec un toolset privé actif de ce nom ; la
+    /// sandbox `web` est à portée des deux (chaque owner a la sienne, les deux liens sont
+    /// posés). Le contexte d'Ana nomme `mes_outils` APRÈS ceux de l'application ; celui de
+    /// Bob ne le nomme pas.
+    #[tokio::test]
+    async fn toolsets_personnels_ajoutes_pour_leur_seul_auteur() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana"), ("sub-bob", "bob")], |g| {
+            g.sandboxes.insert(("ana".to_string(), "web".to_string()));
+            g.sandboxes.insert(("bob".to_string(), "web".to_string()));
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        poser_toolset_prive(&db, ana, "mes_outils", true).await;
+        poser_preference(
+            &db,
+            ana,
+            crate::db::entities::screen_toolsets::SCREEN_SANDBOX,
+            serde_json::json!(["mes_outils"]),
+        )
+        .await;
+
+        let contexte_ana = host
+            .resolve_context(&h_sandbox_id("ana", "web"), &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit")
+            .expect("la sandbox d'Ana se résout");
+        assert_eq!(
+            contexte_ana.toolset_names(),
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_SANDBOX,
+                "mes_outils",
+            ],
+            "le contexte d'Ana nomme son toolset personnel après ceux de l'application"
+        );
+
+        let contexte_bob = host
+            .resolve_context(&h_sandbox_id("bob", "web"), &caller_for(&ids, "sub-bob"))
+            .await
+            .expect("la résolution réussit")
+            .expect("la sandbox de Bob se résout");
+        assert_eq!(
+            contexte_bob.toolset_names(),
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_SANDBOX
+            ],
+            "le contexte de Bob ne nomme le toolset personnel d'Ana ni d'autrui"
+        );
+    }
+
+    /// Scenario: `nom personnel introuvable ignoré` — une préférence citant un toolset
+    /// supprimé, un brouillon jamais activé et le toolset privé d'un autre : aucun des
+    /// trois n'est nommé, la résolution réussit (l'assemblage, lui, échouerait si l'un
+    /// des trois était nommé — d'où le filtrage à la lecture).
+    #[tokio::test]
+    async fn nom_personnel_introuvable_ignore() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana"), ("sub-bob", "bob")], |g| {
+            g.sandboxes.insert(("ana".to_string(), "web".to_string()));
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        let bob = *ids.get("sub-bob").expect("Bob dans les fixtures");
+        // Un brouillon jamais activé (d'Ana) et le toolset actif d'un autre (de Bob) ;
+        // « supprime » ne désigne aucune ligne.
+        poser_toolset_prive(&db, ana, "brouillon_seul", false).await;
+        poser_toolset_prive(&db, bob, "outil_d_autrui", true).await;
+        poser_preference(
+            &db,
+            ana,
+            crate::db::entities::screen_toolsets::SCREEN_SANDBOX,
+            serde_json::json!(["supprime", "brouillon_seul", "outil_d_autrui"]),
+        )
+        .await;
+
+        let contexte = host
+            .resolve_context(&h_sandbox_id("ana", "web"), &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte se rend malgré les noms introuvables");
+        assert_eq!(
+            contexte.toolset_names(),
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_SANDBOX
+            ],
+            "aucun des trois noms introuvables n'est nommé"
+        );
+    }
+
+    /// `Must` : la préférence est relue À CHAQUE résolution — changer la ligne entre deux
+    /// appels change le contexte rendu.
+    #[tokio::test]
+    async fn preference_relue_a_chaque_resolution() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |g| {
+            g.projects
+                .insert(("ana".to_string(), "mon-projet".to_string()));
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        poser_toolset_prive(&db, ana, "mes_outils", true).await;
+        let id = h_project_id("mon-projet");
+        let sans = host
+            .resolve_context(&id, &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte du projet se résout");
+        assert_eq!(sans.toolset_names().len(), 1, "aucune préférence posée");
+
+        poser_preference(
+            &db,
+            ana,
+            crate::db::entities::screen_toolsets::SCREEN_PROJECT,
+            serde_json::json!(["mes_outils"]),
+        )
+        .await;
+        let avec = host
+            .resolve_context(&id, &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte du projet se résout");
+        assert_eq!(
+            avec.toolset_names(),
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                "mes_outils",
+            ],
+            "la ligne posée entre deux résolutions est lue"
+        );
+    }
+
+    /// Scenario: `une session assemblée voit le toolset personnel` — la préférence
+    /// `project` d'Ana nomme un toolset privé actif ; une session réelle ouverte sur son
+    /// projet s'assemble et son agent appelle la fonction du toolset personnel.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn une_session_assemblee_voit_le_toolset_personnel() {
+        use lymaille::{CancelHandle, Redactor, RunEnv, RunStatus, Scratchpad, SystemClock};
+        use miryad_core::lymaille::EventHub;
+        use miryad_core::lymaille::Identity;
+        use miryad_core::lymaille::interactive::assemble::{AssembleDeps, assemble_session};
+        use miryad_core::lymaille::resource_module::ResourceRegistry;
+
+        let db = real_db().await;
+        crate::sessions::catalog::ensure_catalog(&db)
+            .await
+            .expect("catalogue publié");
+        semer_configuration_modele(&db).await;
+        let ana = miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé");
+        owner_links::ActiveModel {
+            id: NotSet,
+            user_id: Set(ana.id),
+            k8s_owner_name: Set(Some("ana".to_string())),
+        }
+        .insert(&db)
+        .await
+        .expect("lien d'owner posé");
+        poser_toolset_prive(&db, ana.id, "mes_outils", true).await;
+        poser_preference(
+            &db,
+            ana.id,
+            crate::db::entities::screen_toolsets::SCREEN_PROJECT,
+            serde_json::json!(["mes_outils"]),
+        )
+        .await;
+
+        // Gateway existante : le projet `mon-projet` d'`ana` existe ; aucun appel MCP ici.
+        let mut etat_gateway = GatewayState::default();
+        etat_gateway
+            .projects
+            .insert(("ana".to_string(), "mon-projet".to_string()));
+        let hote: miryad_core::lymaille::SharedHost = Arc::new(VnlLymailleHost::new(
+            db.clone(),
+            Arc::new(FakeGateway(Arc::new(Mutex::new(etat_gateway)))),
+        ));
+        let manager =
+            crate::sessions::lymaille_session_manager(Some(Arc::clone(&hote)), db.clone());
+        let id_projet = h_project_id("mon-projet");
+        let session = manager
+            .open(
+                "sub-ana",
+                &id_projet,
+                Some(crate::sessions::catalog::G_VANYLINE_PROJECT),
+            )
+            .await
+            .expect("le projet ouvre une session");
+
+        let mut assemble = AssembleDeps::new(
+            db.clone(),
+            Arc::new(ResourceRegistry::new()),
+            Arc::new(crate::secrets::AppSecretResolver),
+            Arc::new(EventHub::new(None, 256)),
+        );
+        assemble.host = Some(hote);
+        let caller: miryad_core::lymaille::CallerPrincipal = Identity::new(db.clone())
+            .resolve("sub-ana")
+            .await
+            .expect("principal relu");
+        let assembled = assemble_session(
+            &assemble,
+            &caller,
+            session.kind,
+            &session.agent_id,
+            &session.id,
+            None,
+            None,
+        )
+        .await
+        .expect("la session s'assemble avec le toolset personnel");
+        assert!(
+            assembled.notices().is_empty(),
+            "aucun avis d'assemblage attendu, got: {:?}",
+            assembled.notices()
+        );
+        let pad = Scratchpad::new(assembled.engine());
+        let clock = SystemClock::new();
+        let redactor = Redactor::default();
+        let env = RunEnv::new(session.agent_id.as_str(), &redactor, &clock);
+        let sortie = pad
+            .run("mes_outils::saluer()", &CancelHandle::new(), &env)
+            .await;
+        assert!(
+            matches!(sortie.status(), RunStatus::Ok),
+            "l'agent de la session project appelle la fonction du toolset personnel : {:?}",
+            sortie.status()
+        );
+    }
+
+    /// Sème le profil `default` et son fournisseur (auth `None`, aucune résolution de
+    /// secret) — même semis que `../mod.rs` (`AC-9`) et `./toolsets.rs`.
+    async fn semer_configuration_modele(db: &sea_orm::DatabaseConnection) {
+        use lymaille::{
+            ModelProfile, ProfileStore as _, Provider, ProviderLevel, ProviderStore as _,
+        };
+        use miryad_core::lymaille::LymailleStores;
+        use miryad_core::users::{ADMIN_GROUP_NAME, resolve_user, sync_group_memberships};
+
+        let admin = resolve_user(db, "sub-admin", None)
+            .await
+            .expect("compte administrateur créé");
+        sync_group_memberships(db, admin.id, &[ADMIN_GROUP_NAME.to_string()])
+            .await
+            .expect("appartenance au groupe admin");
+        let stores = LymailleStores::new(db.clone(), "sub-admin");
+        stores
+            .profiles()
+            .put_profile(
+                &ModelProfile::new(
+                    "default".to_string(),
+                    "local".to_string(),
+                    "modele-test".to_string(),
+                )
+                .with_context_size(8192),
+            )
+            .await
+            .expect("le profil par défaut est semé");
+        stores
+            .providers()
+            .put_provider(
+                &Provider::new(
+                    "local".to_string(),
+                    "openai".to_string(),
+                    "http://127.0.0.1:9/v1".to_string(),
+                    None,
+                    ProviderLevel::User,
+                )
+                .expect("des références simples font un provider"),
+            )
+            .await
+            .expect("le fournisseur est semé");
     }
 }

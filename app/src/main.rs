@@ -289,8 +289,8 @@ fn build_router(state: AppState, static_dir: &str) -> Result<Router, AppError> {
 
 /// Les ressources CRUD `resource_router` de miryad-core, montées en chemins complets
 /// `/api/v1/{resource}` (`main.sdd`, Exposes : ordre de merge — les dix définitions lymaille
-/// de miryad-core puis `app-settings`, `dashboards` et `artifacts`, depuis le retrait C3 des
-/// six entités de config maison).
+/// de miryad-core puis `app-settings`, `dashboards`, `artifacts` et `screen-toolsets`, depuis
+/// le retrait C3 des six entités de config maison).
 fn resources_router() -> Router<AppState> {
     use miryad_core::lymaille::definitions;
     Router::new()
@@ -322,10 +322,20 @@ fn resources_router() -> Router<AppState> {
             AppState,
         >())
         .merge(resource_router::<db::entities::artifacts::Entity, AppState>())
+        // Toolsets personnels par écran (`../db/entities/screen_toolsets.sdd`) — monté « comme
+        // `app-settings` » : REST, OpenAPI et registre MCP de configuration ; jamais dans le
+        // registre de ressources des sessions (`Must not` de la spec).
+        .merge(resource_router::<
+            db::entities::screen_toolsets::Entity,
+            AppState,
+        >())
 }
 
-/// `POST /mcp` : CRUD de la configuration (les onze entités du `resource_router`) par le
-/// serveur MCP générique de miryad-core, avec l'identité de l'appelant (`main.sdd`).
+/// `POST /mcp` : CRUD de la configuration (les TREIZE entités de configuration) par le
+/// serveur MCP générique de miryad-core, avec l'identité de l'appelant (`main.sdd`) : les
+/// dix définitions lymaille, `app-settings`, `dashboards` et `screen-toolsets`
+/// (`../db/entities/screen_toolsets.sdd`, monté « comme `app-settings` ») ; `artifacts`
+/// jamais ici — REST + `OpenAPI` seuls.
 pub(crate) fn mcp_config_router() -> Router<AppState> {
     use miryad_core::lymaille::definitions;
     use miryad_core::mcp::{McpToolRegistry, OutputFormat, mcp_router};
@@ -342,7 +352,8 @@ pub(crate) fn mcp_config_router() -> Router<AppState> {
         .register::<definitions::user_context::Entity>()
         .register::<definitions::mcp_server::Entity>()
         .register::<db::entities::app_settings::Entity>()
-        .register::<miryad_core::dashboards::entity::Entity>();
+        .register::<miryad_core::dashboards::entity::Entity>()
+        .register::<db::entities::screen_toolsets::Entity>();
     mcp_router(registry)
 }
 
@@ -350,11 +361,11 @@ async fn health() -> &'static str {
     "ok"
 }
 
-/// Document `OpenAPI` combiné des 13 ressources `resource_router` — fusion par
-/// `OpenApi::merge` de TREIZE fragments `resource_openapi` dans l'ordre d'Exposes (dix
-/// lymaille, puis `app-settings`, `dashboards` et `artifacts`), `info` renseigné une seule
-/// fois sur le document final (les fragments n'en portent pas). Sert `GET /api/swagger-ui`
-/// (feature Cargo `swagger-ui` de miryad-core) et `/api/openapi.json`.
+/// Document `OpenAPI` combiné des 14 ressources `resource_router` — fusion par
+/// `OpenApi::merge` de QUATORZE fragments `resource_openapi` dans l'ordre d'Exposes (dix
+/// lymaille, puis `app-settings`, `dashboards`, `artifacts` et `screen-toolsets`), `info`
+/// renseigné une seule fois sur le document final (les fragments n'en portent pas). Sert
+/// `GET /api/swagger-ui` (feature Cargo `swagger-ui` de miryad-core) et `/api/openapi.json`.
 fn openapi_spec() -> utoipa::openapi::OpenApi {
     use miryad_core::lymaille::definitions as d;
 
@@ -371,6 +382,7 @@ fn openapi_spec() -> utoipa::openapi::OpenApi {
     spec.merge(resource_openapi::<db::entities::app_settings::Entity>());
     spec.merge(resource_openapi::<miryad_core::dashboards::entity::Entity>());
     spec.merge(resource_openapi::<db::entities::artifacts::Entity>());
+    spec.merge(resource_openapi::<db::entities::screen_toolsets::Entity>());
     spec.info = utoipa::openapi::Info::new("vanyline", env!("CARGO_PKG_VERSION"));
     spec
 }
@@ -379,13 +391,12 @@ fn openapi_spec() -> utoipa::openapi::OpenApi {
 mod tests {
     use super::*;
 
-    /// Scenario: `openapi_spec fusionne douze ressources avec un seul schéma de sécurité`
-    /// (`main.sdd`, douze ressources depuis la vague G : les dix définitions lymaille de
-    /// miryad-core + `app-settings` + `dashboards`, aucun chemin de la config maison).
-    /// Treize depuis la passe artefacts : `artifacts` rejoint l'union (`main.sdd` dit
-    /// encore « douze » — écart remonté, la spec n'est pas retouchée ici).
+    /// Scenario: `openapi_spec fusionne quatorze ressources avec un seul schéma de sécurité`
+    /// (`main.sdd`, nom historique « douze » — treize ressources depuis la passe artefacts,
+    /// quatorze depuis la passe toolsets personnels : `screen-toolsets` rejoint l'union,
+    /// montage `../db/entities/screen_toolsets.sdd`).
     #[test]
-    fn openapi_spec_exposes_all_twelve_resources_without_duplicate_security_scheme() {
+    fn openapi_spec_exposes_all_fourteen_resources_without_duplicate_security_scheme() {
         let spec = openapi_spec();
 
         for resource in [
@@ -402,6 +413,7 @@ mod tests {
             "app-settings",
             "dashboards",
             "artifacts",
+            "screen-toolsets",
         ] {
             assert!(
                 spec.paths
@@ -444,7 +456,7 @@ mod tests {
         assert_eq!(spec.info.version, env!("CARGO_PKG_VERSION"));
 
         // And du Scenario : les `schemas` du document sont l'union des fragments
-        // `resource_openapi` des treize entités (lymaille comme app).
+        // `resource_openapi` des quatorze entités (lymaille comme app).
         let mut expected_schemas: Vec<String> = Vec::new();
         macro_rules! collect {
             ($($entity:ty),+ $(,)?) => {$(
@@ -472,6 +484,7 @@ mod tests {
                 db::entities::app_settings::Entity,
                 miryad_core::dashboards::entity::Entity,
                 db::entities::artifacts::Entity,
+                db::entities::screen_toolsets::Entity,
             );
         }
         let mut doc_schemas: Vec<String> = spec
@@ -487,7 +500,7 @@ mod tests {
         // unique — chaque schéma porte son nom propre (AgentModel, ToolsetModel, …), déjà
         // couverts par l'union ci-dessus. (main.sdd, montée 0.5.0.)
 
-        // OpenApi::merge dédoublonne security_schemes/security par nom/égalité — les treize
+        // OpenApi::merge dédoublonne security_schemes/security par nom/égalité — les quatorze
         // fragments déclarent le même schéma Bearer, il ne doit apparaître qu'une fois.
         let components = spec.components.expect("components present");
         assert_eq!(
@@ -605,6 +618,182 @@ mod tests {
             .await
             .expect("le routeur ne échoue pas");
         assert_eq!(lecture.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// Scenario: `sa préférence seulement` (`../db/entities/screen_toolsets.sdd`) — Bob ne
+    /// voit pas la préférence d'Ana sur le montage REST `resources_router` : liste vide,
+    /// lecture et mise à jour par identifiant refusées (404, sans distinction) —
+    /// `AccessPolicy::OwnerOnly` en lecture ET en écriture du `resource_router` de
+    /// miryad-core (« un administrateur n'écrit pas les outils d'un autre », `Must`).
+    #[tokio::test]
+    async fn screen_toolsets_invisibles_d_autrui_sur_le_montage_rest() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use sea_orm::{ActiveValue::NotSet, EntityTrait, Set};
+        use tower::ServiceExt;
+
+        let db = crate::db::test_support::real_db().await;
+        let ana = miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé");
+        crate::db::entities::screen_toolsets::Entity::insert(
+            crate::db::entities::screen_toolsets::ActiveModel {
+                id: NotSet,
+                owner_id: Set(ana.id),
+                screen: Set("sandbox".to_string()),
+                toolsets: Set(serde_json::json!(["mes_outils"])),
+            },
+        )
+        .exec(&db)
+        .await
+        .expect("préférence d'Ana posée");
+        miryad_core::users::resolve_user(&db, "sub-bob", None)
+            .await
+            .expect("compte de Bob créé");
+
+        let state = state_sur(db.clone());
+        let token = miryad_core::auth::issue_token(
+            &state.auth.db,
+            "sub-bob",
+            "test",
+            None,
+            crate::auth::test_support::TEST_TOKEN_PEPPER,
+        )
+        .await
+        .expect("jeton de Bob émis")
+        .token;
+        let app = resources_router().with_state(state);
+
+        // Bob liste : la préférence d'Ana lui est invisible — page vide.
+        let liste = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/screen-toolsets")
+                    .header("Authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur ne échoue pas");
+        assert_eq!(liste.status(), StatusCode::OK, "la liste de Bob répond");
+        let corps: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(liste.into_body(), 1_048_576)
+                .await
+                .expect("corps lu"),
+        )
+        .expect("JSON valide");
+        assert_eq!(
+            corps["items"].as_array().map(Vec::len),
+            Some(0),
+            "la liste de Bob est vide : {corps}"
+        );
+
+        // Bob lit puis modifie la préférence d'Ana par son identifiant : 404, sans
+        // distinction — l'écriture chez autrui est refusée.
+        let preference = crate::db::entities::screen_toolsets::Entity::find()
+            .one(&db)
+            .await
+            .expect("relecture réussit")
+            .expect("la préférence d'Ana existe");
+        for methode in ["GET", "PUT"] {
+            let requete = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(methode)
+                        .uri(format!("/api/v1/screen-toolsets/{}", preference.id))
+                        .header("Authorization", format!("Bearer {token}"))
+                        .header("Content-Type", "application/json")
+                        .body(Body::from(
+                            serde_json::json!({"screen": "sandbox", "toolsets": ["tout-pour-moi"]})
+                                .to_string(),
+                        ))
+                        .expect("requête valide"),
+                )
+                .await
+                .expect("le routeur ne échoue pas");
+            assert_eq!(
+                requete.status(),
+                StatusCode::NOT_FOUND,
+                "{methode} sur la préférence d'Ana doit répondre 404"
+            );
+        }
+    }
+
+    /// Scenario: le registre MCP de configuration expose les TREIZE entités de
+    /// configuration — `POST /mcp` (serveur générique miryad-core, `main.sdd` Exposes) :
+    /// 401 sans session (jamais 404) ; avec une session, `tools/list` rend 200 avec les
+    /// cinq outils `screen-toolsets` (`../db/entities/screen_toolsets.sdd`, monté « comme
+    /// `app-settings` » — jamais dans le registre de ressources des sessions).
+    #[tokio::test]
+    async fn mcp_config_registre_expose_treize_entites_de_configuration() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let state = test_state().await;
+        let cookie = session_cookie(&state, "alice", false).await;
+        let app = crate::mcp_config_router().with_state(state);
+        let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+
+        let anonyme = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/mcp")
+                    .header("content-type", "application/json")
+                    .body(Body::from(list))
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur ne échoue pas");
+        assert_eq!(
+            anonyme.status(),
+            StatusCode::UNAUTHORIZED,
+            "POST /mcp sans session doit répondre 401 (jamais 404)"
+        );
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/mcp")
+                    .header("content-type", "application/json")
+                    .header("Cookie", cookie.as_str())
+                    .body(Body::from(list))
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur ne échoue pas");
+        assert_eq!(res.status(), StatusCode::OK, "POST /mcp avec session");
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .expect("corps lisible");
+        let json: serde_json::Value = serde_json::from_slice(&body).expect("JSON valide");
+        let outils = json["result"]["tools"]
+            .as_array()
+            .expect("result.tools est un tableau");
+        let noms: Vec<String> = outils
+            .iter()
+            .filter_map(|outil| outil["name"].as_str().map(String::from))
+            .collect();
+
+        // Treize entités × cinq outils (`{resource}_list/_get/_create/_update/_delete`) :
+        // les dix définitions lymaille, `app-settings`, `dashboards` et `screen-toolsets`
+        // (`artifacts` n'est jamais au registre — REST + OpenAPI seuls).
+        assert_eq!(
+            noms.len(),
+            65,
+            "treize entités de configuration × cinq outils attendus : {noms:?}"
+        );
+        for suffix in ["list", "get", "create", "update", "delete"] {
+            assert!(
+                noms.contains(&format!("screen-toolsets_{suffix}")),
+                "l'outil screen-toolsets_{suffix} doit être exposé par le registre : {noms:?}"
+            );
+        }
     }
 
     /// `AppState` de test sur la base fournie (même forme que `api/projects.rs`).

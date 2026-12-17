@@ -20,7 +20,7 @@ Purpose:
   ./api/mod.sdd est celle-là : le préfixe `/api` est la propriété
   EXCLUSIVE du @nest d'ici ; `/api/v1` n'est plus un nest (retrait C3 de
   @api_v1_router) et n'existe que dans les chemins complets des @merge ;
-  (4) @openapi_spec, la fusion des treize fragments OpenAPI.
+  (4) @openapi_spec, la fusion des quatorze fragments OpenAPI.
   Le serveur est en HTTP PLAIN (@tokio::net::TcpListener sans TLS) : le TLS est terminé
   en amont (Ingress de l'Application — cf. ../../docs/architecture.md). Les comportements
   internes des modules (handlers, WS, migrations enfants, config par variable, mapping
@@ -68,23 +68,25 @@ Structure:
   @tracing::error! avec identifiant `VNL-*` puis @std::process::exit(1).
   @health — fonction privée `async fn health() -> &'static str`, corps littéral `"ok"`.
   @openapi_spec — fonction privée (documentée par le commentaire de code) : fusion par
-  @OpenApi::merge de TREIZE fragments @resource_openapi, un par ressource : les dix définitions
+  @OpenApi::merge de QUATORZE fragments @resource_openapi, un par ressource : les dix définitions
   lymaille (dont les `Model` dérivent `ToSchema` depuis miryad-core 0.4.0, ticket #79) puis les
   entités `app_settings` (de l'app), `dashboards` (`miryad_core::dashboards::entity`, 2026-12-10) et
-  `artifacts` (de l'app, passe artefacts 2026-12-17 — ./db/entities/artifacts.sdd). `info` posé une
+  `artifacts` (de l'app, passe artefacts 2026-12-17 — ./db/entities/artifacts.sdd) et
+  `screen-toolsets` (de l'app, toolsets personnels 2026-12-17 — ./db/entities/screen_toolsets.sdd). `info` posé une
   seule fois sur le document final.
-  @mod tests (cfg(test)) — @openapi_spec_exposes_all_twelve_resources_without_duplicate_security_scheme
-  (nom historique « douze », treize ressources depuis la passe artefacts — renommage à faire à la passe
-  toolsets personnels) et le test de cloisonnement `artifacts_invisibles_d_autrui_sur_le_montage_rest` ;
+  @mod tests (cfg(test)) — @openapi_spec_exposes_all_fourteen_resources_without_duplicate_security_scheme
+  (renommé aux passes artefacts et toolsets personnels — avant, « douze ») et les tests de
+  cloisonnement `artifacts_invisibles_d_autrui_sur_le_montage_rest` et
+  `screen_toolsets_invisibles_d_autrui_sur_le_montage_rest` ;
   tout le reste de ./main.rs (séquence, assemblage, codes de
   sortie) n'est testé par aucun test du dépôt (cf. Tasks).
-  Ordre de merge des 13 ressources dans le router ET de fusion dans @openapi_spec (deux
+  Ordre de merge des 14 ressources dans le router ET de fusion dans @openapi_spec (deux
   listes IDENTIQUES depuis C3 — `[?]` d'alignement soldé ; `dashboards` (vague G) et
   `artifacts` (passe artefacts 2026-12-17)
   sont des entités de l'app : leur fragment OpenAPI vient de @resource_openapi, contrairement
   aux dix lymaille ; l'ancienne divergence router/openapi
   est sans objet, les ressources n'ont jamais de routes communes ; la méthode de production
-  des fragments est la même pour les treize, @resource_openapi) : les dix entités de
+  des fragments est la même pour les quatorze, @resource_openapi) : les dix entités de
   `miryad_core::lymaille::definitions` — `agent`, `toolset`, `profile`, `provider`,
   `private_agent`, `private_toolset`, `context_type`, `catalog_context`, `user_context`,
   `mcp_server` (chemins `/api/v1/{resource_name}` verbatims : `lymaille_catalog_agents`,
@@ -244,10 +246,10 @@ Returns:
     lymaille des six entités de config maison et de `skills`, sans équivalent lymaille).
   - @merge(@mcp_config_router()) — monté revue 2026-10-14 (part `[x]` de la tâche « Moteur
     de workflow et MCP » ci-dessous) : `miryad_core::mcp::@mcp_router` sur @route
-    `"/mcp"`, `POST` seul, registre @McpToolRegistry (@OutputFormat::Json) avec les DOUZE
+    `"/mcp"`, `POST` seul, registre @McpToolRegistry (@OutputFormat::Json) avec les TREIZE
     entités de configuration (les dix lymaille + app_settings +
-    dashboards) — CRUD de la configuration par MCP avec l'identité de l'appelant
-    (401 sans jeton, jamais 404 ; test `mcp_config_monte_et_authentifie`) ; sans collision
+    dashboards + screen-toolsets — toolsets personnels 2026-12-17 ; `artifacts` jamais ici) — CRUD de la configuration par MCP avec l'identité de l'appelant
+    (401 sans jeton, jamais 404 ; test `mcp_config_registre_expose_treize_entites_de_configuration` (le test cité en historique, `mcp_config_monte_et_authentifie`, a été retiré en C2 — le garde de registre et le 401 sans session sont repris par ce test et `routeur_de_production_assemble_sans_panique`)) ; sans collision
     avec `/mcp/domain` (chemins distincts, pas de préfixe partagé en service).
   - @merge(mcp_domain::@mcp_domain_router()) — monté M1 2026-10-11 (avant les deux
     @nest) ; le routeur interne porte @route(`"/mcp/domain"`, @post(@handle)) : MCP de
@@ -383,7 +385,7 @@ Must:
     @resource_openapi ne le portent pas),
     avec `title` `"vanyline"` et `version` la
     version du crate.
-  Obtenir les treize fragments par @resource_openapi (aucun fragment construit à la main), dans
+  Obtenir les quatorze fragments par @resource_openapi (aucun fragment construit à la main), dans
     l'ordre d'Exposes.
   Exposer la connexion DB via @MiryadAuthState.db uniquement (le `db` est mové dans
     l'état d'auth ; pas de second champ DB dans @AppState).
@@ -637,19 +639,18 @@ Scenario: routeur_de_production_assemble_sans_panique
   # Resserré en C3 du chantier lymaille : les chemins `/api/v1/lymaille_*` des définitions
   # mergées sont vérifiés par le test d'@openapi_spec (mêmes sources), pas sondés ici.
 
-Scenario: openapi_spec fusionne treize ressources avec un seul schéma de sécurité
+Scenario: openapi_spec fusionne quatorze ressources avec un seul schéma de sécurité
   Given un appel direct à @openapi_spec() dans le module de test de ./main.rs (test
-    `openapi_spec_exposes_all_twelve_resources_without_duplicate_security_scheme` — nom
-    historique, treize ressources depuis la passe artefacts)
+    `openapi_spec_exposes_all_fourteen_resources_without_duplicate_security_scheme`)
   When le document est inspecté
   Then les chemins `/api/v1/{resource}` et `/api/v1/{resource}/{id}` existent pour
     `lymaille_catalog_agents`, `lymaille_catalog_toolsets`, `lymaille_profiles`,
     `lymaille_providers`, `lymaille_agents`, `lymaille_toolsets`,
     `lymaille_catalog_context_types`, `lymaille_catalog_contexts`, `lymaille_contexts`,
-    `lymaille_mcp_servers`, `app-settings`, `dashboards`, `artifacts`
+    `lymaille_mcp_servers`, `app-settings`, `dashboards`, `artifacts`, `screen-toolsets`
     And aucun chemin `llm-providers`, `mcp-servers`, `model-profiles`, `toolsets`,
     `skills` ni `agents` nu n'apparaît (retrait C3 du chantier lymaille)
-    And les composants `schemas` du document sont exactement l'union des `schemas` des treize
+    And les composants `schemas` du document sont exactement l'union des `schemas` des quatorze
     fragments @resource_openapi (miryad-core 0.5.0 : aucun schéma nommé `Model` n'est plus attendu)
     And `info.title` vaut `"vanyline"` et `info.version` la version du crate
     And `components.security_schemes` compte exactement 1 entrée (Bearer dédoublonné)
@@ -696,6 +697,7 @@ Scenario: Démarrage sur base vide applique les migrations miryad-core avant cel
     And les tables miryad-core (dont `miryad_users`) existent — le succès sur Postgres
     (FK actives) PROUVE l'ordre miryad-core→app : l'inverse aurait produit
     `"VNL-DB-005"` et le code de sortie `1`
-  [ ] Toolsets personnels (`./db/entities/screen_toolsets.sdd`) : monter la ressource `screen-toolsets` (REST,
-    OpenAPI, registre MCP utilisateur) comme `app-settings` ; jamais dans le registre de ressources des sessions.
+  [x] Toolsets personnels (`./db/entities/screen_toolsets.sdd`) : monter la ressource `screen-toolsets` (REST,
+    OpenAPI, registre MCP de configuration) comme `app-settings` ; jamais dans le registre de ressources des
+    sessions — FAIT 2026-12-17 (validateur Sonnet PASS).
   [x] Artefacts : monter la ressource `artifacts` (REST, OpenAPI) ; jamais dans le registre de ressources des sessions — FAIT 2026-12-17 (validateur Sonnet PASS).

@@ -1,7 +1,7 @@
 Spec: Migration
 
 Purpose:
-  Orchestrateur des migrations SeaORM de l'`app` : déclaration des huit migrations enfants,
+  Orchestrateur des migrations SeaORM de l'`app` : déclaration des neuf migrations enfants,
   contrat d'ORDRE d'application (vec d'enregistrement = ordre d'application en production),
   table de suivi dédiée `seaql_migrations_app` pour cohabiter avec le migrateur
   `miryad-core` sur la même base. ./mod.rs ne contient aucune fonction `run`/`migrate`
@@ -13,7 +13,7 @@ Purpose:
   vérification « les deux migrateurs s'appliquent contre une vraie base » du crate.
 
 Structure:
-  ./mod.rs — déclarations des huit sous-modules (000007 à 000009 retirées en C2, 000001
+  ./mod.rs — déclarations des neuf sous-modules (000007 à 000009 retirées en C2, 000001
     à 000006 et m20261005_000003 retirées en C3 du chantier lymaille ;
     m20261113_000001, tableaux de bord, retirée à la montée miryad-core 0.5), `@Migrator`, table de suivi, test de
     régression `migrations_apply_cleanly`.
@@ -39,7 +39,7 @@ Must:
   Laisser l'ordre miryad-core → app protégé par la séquence de `../main.rs` (FK `miryad_users`,
     non appliquées en SQLite en mémoire, vérifiées sur PostgreSQL réel) : pas de garde-fou
     supplémentaire.
-  Exiger que `@Migrator::migrations` retourne exactement huit migrations, dans l'ordre du
+  Exiger que `@Migrator::migrations` retourne exactement neuf migrations, dans l'ordre du
     vec, cet ordre étant l'ordre d'application SeaORM (chaque migration est enregistrée par
     son nom dans la table de suivi avant la suivante) :
     `m20260825_000010_create_vanyline_owner_links`,
@@ -98,7 +98,7 @@ Must not:
 Depends on:
   ./m20260825_000010_*.rs et ./m20261005_000001_*.rs / ./m20261005_000002_*.rs /
     ./m20261005_000004_*.rs / ./m20261023_000001_*.rs /
-    ./m20261023_000002_*.rs / ./m20261210_000002_*.rs / ./m20261210_000003_*.rs — les huit
+    ./m20261023_000002_*.rs / ./m20261210_000001_*.rs / ./m20261210_000002_*.rs / ./m20261210_000003_*.rs — les neuf
     modules enfants, chacun sous sa spec.
   `@miryad_core::migration::Migrator` (crate externe `miryad-core`) — doit précéder ce
     migrateur (FK vers `miryad_users`).
@@ -109,12 +109,12 @@ Exposes:
   @Migrator — type public implémentant `@MigratorTrait` ; le module `migration` est privé
     (déclaré `mod migration;` dans `../main.rs`), donc atteignable depuis le crate `app`
     uniquement, jamais hors binaire.
-  @Migrator::migrations — enregistrement des huit enfants.
+  @Migrator::migrations — enregistrement des neuf enfants.
   @Migrator::migration_table_name — table de suivi `seaql_migrations_app`.
   `@MigratorTrait::up` (méthode héritée, seule utilisée par les appelants).
 
 Returns:
-  `@Migrator::migrations` : `Vec<Box<dyn @MigrationTrait>>` — exactement huit éléments,
+  `@Migrator::migrations` : `Vec<Box<dyn @MigrationTrait>>` — exactement neuf éléments,
     ordre d'application = ordre du vec.
   `@Migrator::migration_table_name` : `@sea_orm::sea_query::DynIden` identifiant
     `seaql_migrations_app`.
@@ -152,7 +152,7 @@ Done when:
     de step, appel de `down`) ou toute onzième migration exige d'étendre cette spec et ses
     `Scenario` au préalable.
 
-Scenario: les huit migrations s'appliquent dans l'ordre exact enregistré
+Scenario: les neuf migrations s'appliquent dans l'ordre exact enregistré
   # Redimensionné « dix »→« douze » le 2026-10-10 (W0 : deux migrations ajoutées en
   # fin de chaîne ; le test dérivé reste à écrire — voir Tasks). Redimensionné
   # « douze »→« seize » le 2026-10-13 (étape 8 : m20261005_000003/000004 ajoutées en
@@ -165,24 +165,26 @@ Scenario: les huit migrations s'appliquent dans l'ordre exact enregistré
   # de chaîne — dsd/app/dashboards.md DEC-3). « sept »→« six » le 2026-12-11 (cette migration retirée).
   # « six »→« sept » le 2026-12-17 (passe artefacts : m20261210_000002 en fin de chaîne).
   # « sept »→« huit » le 2026-12-17 (passe planification : m20261210_000003 en fin de chaîne).
+  # « huit »→« neuf » le 2026-12-17 (toolsets personnels : m20261210_000001 inscrite en 7ᵉ position,
+  # avant m20261210_000002 — ordre des timestamps, bases propres).
   Given une base SQLite en mémoire vide avec `@miryad_core::migration::Migrator::up` déjà appliqué
   When `@Migrator::up` est appelé avec step `None`
-  Then la table `seaql_migrations_app` contient exactement huit lignes et l'ordre d'application est celui de `Must` : `m20260825_000010_create_vanyline_owner_links` en premier, `m20261210_000003_create_vanyline_workflow_schedules` en dernier, les six noms intercalaires dans l'ordre croissant de leurs timestamps, et aucune ligne pour `m20260825_000001` à `000009` ni `m20261005_000003` (les tables `vanyline_skills`, `vanyline_toolsets`, `vanyline_llm_providers`, `vanyline_mcp_servers`, `vanyline_model_profiles`, `vanyline_agents`, `vanyline_chat_contexts`, `vanyline_conversations`, `vanyline_messages` n'existent pas)
+  Then la table `seaql_migrations_app` contient exactement neuf lignes et l'ordre d'application est celui de `Must` : `m20260825_000010_create_vanyline_owner_links` en premier, `m20261210_000003_create_vanyline_workflow_schedules` en dernier, les sept noms intercalaires dans l'ordre croissant de leurs timestamps, et aucune ligne pour `m20260825_000001` à `000009` ni `m20261005_000003` (les tables `vanyline_skills`, `vanyline_toolsets`, `vanyline_llm_providers`, `vanyline_mcp_servers`, `vanyline_model_profiles`, `vanyline_agents`, `vanyline_chat_contexts`, `vanyline_conversations`, `vanyline_messages` n'existent pas)
 
 Scenario: l'historique de l'app est isolé dans seaql_migrations_app
   Given une base SQLite en mémoire vide
   When les deux migrateurs sont appliqués dans l'ordre (miryad-core puis app)
-  Then les huit lignes d'historique de l'app figurent uniquement dans `seaql_migrations_app` et aucune n'apparaît dans la table de suivi de miryad-core
+  Then les neuf lignes d'historique de l'app figurent uniquement dans `seaql_migrations_app` et aucune n'apparaît dans la table de suivi de miryad-core
 
 Scenario: un second up complet est sans effet
   Given une base où `@Migrator::up` (step `None`) a déjà été appliqué
   When `@Migrator::up` est rappelé avec step `None`
-  Then aucun `DbErr` n'est retourné et `seaql_migrations_app` contient toujours exactement huit lignes — aucune migration enfant n'est rejouée
+  Then aucun `DbErr` n'est retourné et `seaql_migrations_app` contient toujours exactement neuf lignes — aucune migration enfant n'est rejouée
 
 Scenario: un step partiel n'applique que le préfixe
   Given une base SQLite en mémoire vide avec miryad-core déjà appliqué
   When `@Migrator::up` est appelé avec step `Some(3)`
-  Then les trois premières migrations de `Must` (`m20260825_000010_create_vanyline_owner_links` à `m20261005_000002_create_vanyline_workflow_runs`) sont appliquées et enregistrées, et les cinq suivantes sont absentes de `seaql_migrations_app`
+  Then les trois premières migrations de `Must` (`m20260825_000010_create_vanyline_owner_links` à `m20261005_000002_create_vanyline_workflow_runs`) sont appliquées et enregistrées, et les six suivantes sont absentes de `seaql_migrations_app`
 
 Scenario: la paire complète de migrations s'applique contre un vrai schéma
   Given la base sqlite en mémoire de `@crate::db::test_support::real_db`, construite en appliquant les migrateurs miryad-core puis app
@@ -190,6 +192,6 @@ Scenario: la paire complète de migrations s'applique contre un vrai schéma
     (entité conservée au retrait C3 du chantier lymaille ; l'ancienne fixture
     `entities::skills::Entity` est partie avec la table)
   Then la requête réussit et retourne un résultat vide — le schéma est réellement utilisable, pas seulement « non paniqué »
-  [ ] Toolsets personnels : inscrire `m20261210_000001_create_vanyline_screen_toolsets` en dernier.
+  [x] Toolsets personnels : inscrire `m20261210_000001_create_vanyline_screen_toolsets` — FAIT 2026-12-17 en 7ᵉ position (avant `m20261210_000002`, ordre des timestamps — validateur Sonnet PASS).
   [x] Artefacts : inscrire `m20261210_000002_create_vanyline_artifacts` — FAIT 2026-12-17 en fin de chaîne (la migration des toolsets par écran l'y précédera à sa passe, bases propres).
   [x] Planification : inscrire `m20261210_000003_create_vanyline_workflow_schedules` après celle des artefacts — FAIT 2026-12-17 (validateur Sonnet PASS).

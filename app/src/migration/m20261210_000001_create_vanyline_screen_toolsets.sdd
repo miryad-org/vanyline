@@ -22,4 +22,4 @@ Scenario: aller-retour
   Then la seconde insertion échoue et la table n'existe plus après `down`
 
 Tasks:
-  [ ] Test d'abord, puis la migration ; l'inscrire dans `./mod.sdd`.
+  [x] Test d'abord, puis la migration ; inscrite dans `./mod.sdd` en 7ᵉ position — FAIT 2026-12-17 (validateur Sonnet PASS).

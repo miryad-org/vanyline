@@ -80,7 +80,8 @@ Must:
     l'ordre, s'il n'est pas déjà nommé et s'il a une version active parmi les toolsets privés de l'appelant ou ceux du
     catalogue. Tout autre nom est ignoré avec une trace sans contenu (le nommer ferait échouer l'assemblage). La liste
     est relue à chaque résolution. Une panne de cette lecture n'empêche pas d'ouvrir l'écran : le contexte est rendu
-    sans toolset personnel, trace à identifiant `VNL-APP-SES-*`.
+    sans toolset personnel, trace à identifiant `VNL-APP-SES-114` (panne de lecture, warn sans
+    contenu) ; nom personnel sans version active ignoré, trace `VNL-APP-SES-115` (debug, sans le nom).
 
 Must not:
   Créer un second client Kubernetes ou un second cache de jeton pour les sessions (`DEC-3`).
@@ -184,4 +185,4 @@ Tasks:
     `K8sHostGateway`) : non testée en unitaire (convention anti-mock `../../../lib/src/k8s.sdd`),
     couverte par les integration cluster de `../../../lib/src/k8s.sdd` ; le seam
     `HostGateway` est testé avec un factice léger.
-  [ ] Toolsets personnels (après la montée) : tests des trois Scenario, puis la lecture dans @resolve_context.
+  [x] Toolsets personnels (après la montée 0.6.0) : tests des trois Scenario, puis la lecture dans @resolve_context — FAIT 2026-12-17 (validateur Sonnet PASS ; montage de la ressource : `../../main.sdd`).
