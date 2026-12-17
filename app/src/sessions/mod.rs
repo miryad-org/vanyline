@@ -91,15 +91,10 @@ pub(crate) fn lymaille_session_manager(
         gate: TurnGate::new(),
         turn_lock: None,
         // Aucun plafond de sessions ouvertes par utilisateur (`mod.sdd` `Must`,
-        // décision du 2026-12-11) : une session chargée ne coûte presque rien, la
-        // reprise ne compte pas contre ce plafond, et le défaut (8) bloquait
-        // l'usage normal du web (un écran = une session,
-        // sebt3/miryad-core#126, #127). Le déchargement après 30 min d'inactivité
-        // (`idle_ttl` par défaut) reste.
-        limits: Limits {
-            max_open_per_user: usize::MAX,
-            ..Limits::default()
-        },
+        // décision du 2026-12-11) : miryad-core 0.6.0 l'a retiré de la crate
+        // (sebt3/miryad-core#126, #127 livrés) — `Limits` ne porte plus que
+        // `idle_ttl`. Le déchargement après 30 min d'inactivité reste.
+        limits: Limits::default(),
     })
 }
 
@@ -210,7 +205,8 @@ mod tests {
     }
 
     /// Scenario : « pas de plafond de sessions » (`mod.sdd`) — l'app ne pose aucun
-    /// plafond (`Limits::max_open_per_user` = `usize::MAX`) : un utilisateur non
+    /// plafond, et miryad-core 0.6.0 n'en porte plus (`Limits` n'a que `idle_ttl`,
+    /// sebt3/miryad-core#126 livré) : un utilisateur non
     /// administrateur ouvre neuf sessions d'accueil sans en fermer ; les neuf
     /// ouvertures réussissent.
     #[tokio::test]

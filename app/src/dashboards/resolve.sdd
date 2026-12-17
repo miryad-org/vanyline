@@ -1,6 +1,6 @@
 Spec: Resolve — route de résolution du tableau effectif d'un écran
 
-Platform: Rust/vanyline-app/bin — axum (handler monté par `../api/mod.rs`), miryad-core 0.5, SeaORM
+Platform: Rust/vanyline-app/bin — axum (handler monté par `../api/mod.rs`), miryad-core 0.6, SeaORM
 
 Purpose:
   La seule route HTTP propre aux tableaux (`dsd/app/dashboards.md#FR-2`, `DEC-5`) :

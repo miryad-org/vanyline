@@ -1,6 +1,6 @@
 Spec: Registry — les types de widget de domaine de vanyline
 
-Platform: Rust/vanyline-app — miryad-core 0.5 (feature `dashboards`)
+Platform: Rust/vanyline-app — miryad-core 0.6 (feature `dashboards`)
 
 Purpose:
   Enregistre dans le registre de la crate les types de widget propres à vanyline (`dsd/app/dashboards.md#FR-4`,

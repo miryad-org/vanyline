@@ -1,6 +1,6 @@
 Spec: Sessions UI Module — le module d'hôte `ui`
 
-Platform: Rust/vanyline-app — miryad-core 0.5 (features `lymaille`, `dashboards`), rhai, ts-rs
+Platform: Rust/vanyline-app — miryad-core 0.6 (features `lymaille`, `dashboards`), rhai, ts-rs
 
 Purpose:
   Les deux actions d'interface qu'un agent peut déclencher (`dsd/app/ui-actions.md#FR-1`, `FR-2`) : ouvrir un écran

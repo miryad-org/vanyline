@@ -38,6 +38,14 @@ const MCP_MAX_OUTILS: usize = 200;
 const MCP_MAX_NOM_CARACTERES: usize = 200;
 const MCP_MAX_DESCRIPTION_CARACTERES: usize = 2000;
 
+/// Borne des octets d'une réponse lue par la sonde. Depuis lymaille 0.7.2
+/// (sebt3/lymaille#41 livré), le connecteur borne chaque réponse (1 Mio par défaut) :
+/// la valeur par défaut couperait en 502 les serveurs bavards que la sonde doit borner
+/// elle-même à 200 outils / 2000 caractères (`./probes.sdd` Scenario `serveur MCP
+/// bavard`). 16 Mio : au-dessus de tout listing plausible, le plafond reste borné et
+/// un dépassement rend le 502 contractuel.
+const MCP_SONDE_OCTETS_MAX: usize = 16 * 1024 * 1024;
+
 /// Coupe `texte` à `max` caractères (frontière de caractère : les caractères multioctets
 /// restent intacts).
 fn couper_caracteres(texte: &str, max: usize) -> String {
@@ -274,7 +282,8 @@ async fn sonder_mcp(state: &AppState, id: i32) -> Result<ToolsResponse, AppError
     miryad_core::lymaille::install_crypto_provider();
     let config = lymaille::McpClientConfig::new(&ligne.url)
         .with_request_timeout(MCP_GARDE_FOU)
-        .with_connect_timeout(MCP_GARDE_FOU);
+        .with_connect_timeout(MCP_GARDE_FOU)
+        .with_max_response_bytes(MCP_SONDE_OCTETS_MAX);
     let connecteur = lymaille::RmcpConnector::new(config, Arc::new(SondeMcpAuth(secret)));
     let outils = connecteur.list_tools().await.map_err(|_cause| {
         // Le texte de `McpError` ne porte ni URL ni secret (contrat lymaille), mais la

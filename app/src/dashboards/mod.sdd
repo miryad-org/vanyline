@@ -1,6 +1,6 @@
 Spec: Mod — branchement des tableaux de bord de miryad-core
 
-Platform: Rust/vanyline-app — miryad-core 0.5 (feature `dashboards`)
+Platform: Rust/vanyline-app — miryad-core 0.6 (feature `dashboards`)
 
 Purpose:
   Le module `app/src/dashboards/` ne porte plus de moteur de tableaux (`dsd/app/dashboards.md#DEC-8`,

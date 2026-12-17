@@ -1,6 +1,6 @@
 Spec: Sessions Toolsets — les toolsets de catalogue de `app`
 
-Platform: Rust — miryad-core 0.5 (feature `lymaille`), lymaille 0.7
+Platform: Rust — miryad-core 0.6 (feature `lymaille`), lymaille 0.7
 
 Purpose:
   Les toolsets par lesquels les agents de `app` agissent (`dsd/app/sessions.md#DEC-12`,
@@ -77,6 +77,12 @@ Scenario: les sources s'assemblent
   Given un registre de capacités portant `resources` et des modules factices `sandbox`, `ui` et `artifacts`
   When les cinq toolsets sont assemblés
   Then aucun n'est omis, la présentation porte les quatre modules et les skills `specdd` et `dsd`
+
+Scenario: un toolset dépendant du module brut `host` est réservé aux administrateurs
+  Given un utilisateur non administrateur
+  When il sauvegarde, active ou fait assembler un toolset dont une dépendance nomme le module brut `host`
+  Then chacune de ces opérations est refusée et aucune de ses sessions ne présente les fonctions de `host`
+  But un administrateur sauvegarde, active et assemble le même toolset
 
 Tasks:
   [x] Tests d'abord, puis `toolsets.rs` et `resources_toolset.rhai`.

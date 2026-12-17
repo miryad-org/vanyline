@@ -1,6 +1,6 @@
 Spec: Schedule — exécution périodique des workflows
 
-Platform: Rust/vanyline-app — miryad-core 0.5 (feature `workflow`, `workflow::periodic`)
+Platform: Rust/vanyline-app — miryad-core 0.6 (feature `workflow`, `workflow::periodic`)
 
 Purpose:
   La tâche récurrente branchée sur l'horloge durable de miryad-core (`PeriodicJob`) qui lance les workflows planifiés

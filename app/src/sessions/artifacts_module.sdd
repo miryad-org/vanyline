@@ -1,6 +1,6 @@
 Spec: Sessions Artifacts Module — le module d'hôte `artifacts`
 
-Platform: Rust/vanyline-app — miryad-core 0.5 (feature `lymaille`), rhai
+Platform: Rust/vanyline-app — miryad-core 0.6 (feature `lymaille`), rhai
 
 Purpose:
   La façon dont un agent de projet ou de sandbox écrit et relit des artefacts (`dsd/app/artifacts.md#FR-3`).

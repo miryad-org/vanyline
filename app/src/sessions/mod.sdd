@@ -27,8 +27,8 @@ Must:
   Monter les routes de conversation servies par miryad-core (`conversations_router`) sous
     `/api/v1/lymaille` et nulle part ailleurs — l'app n'ajoute aucune route de conversation
     propre et ne proxy pas le SSE.
-  Dépendre de `miryad-core >= 0.5.0` avec les features `lymaille`, `matrix` et `dashboards` activées
-    (`CON-1`, 2026-12-10), de `lymaille` 0.7 et de `vynil-core` >= 0.10.1. La délégation interactive
+  Dépendre de `miryad-core >= 0.6.0` avec les features `lymaille`, `matrix` et `dashboards` activées
+    (`CON-1`, 2026-12-10 ; montée 0.6.0 le 2026-12-17), de `lymaille` 0.7.2 et de `vynil-core` >= 0.10.3. La délégation interactive
     (`AssembleDeps::delegation`) et la recherche sémantique (feature `embedding`) ne sont pas câblées.
     La feature `matrix` n'est montée nulle part :
     ses migrations seules sont appliquées, aucun pont Matrix configuré (`DEC-10`).

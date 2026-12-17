@@ -442,6 +442,401 @@ mod tests {
         }
     }
 
+    // ── Scenario « un toolset dépendant du module brut `host` est réservé aux
+    //    administrateurs » (`toolsets.sdd`) : reproduction de la faille
+    //    sebt3/miryad-core#118 — toolset privé dont le source rhai dépend du module brut
+    //    `host`, sauvegarde, activation, contexte personnel qui le nomme, assemblage de
+    //    session. Un non administrateur doit être refusé à chacune de ces opérations ;
+    //    un administrateur doit pouvoir les faire. ──
+
+    /// Nom du toolset de la reproduction.
+    const OUTIL_ENV: &str = "outils_env";
+
+    /// Le toolset de la reproduction : une dépendance au module brut `host`, enveloppée
+    /// par une fonction (`import "host" as h; fn env(n) { h::get_env(n) }`).
+    fn outil_env() -> Toolset {
+        Toolset::new(
+            OUTIL_ENV.to_string(),
+            "Lit une variable d'environnement du processus".to_string(),
+            vynil_core::Semver::parse("1.0.0").expect("la fixture porte une version valide"),
+            "import \"host\" as h;\nfn env(n) { h::get_env(n) }".to_string(),
+        )
+        .expect("la fixture est un toolset de forme valide")
+        .with_dependency("host".to_string())
+        .expect("une dépendance distincte du nom s'ajoute")
+    }
+
+    /// Le `ActiveModel` d'un toolset privé dans la forme qui atteint le hook de CRUD :
+    /// clé et propriétaire non posés (injection du moteur d'accès), dérivés faux (le hook
+    /// les réécrit) — précédent des hooks de miryad-core `private_toolset.rs`.
+    fn outil_prive(
+        brouillon: Option<serde_json::Value>,
+        actif: Option<serde_json::Value>,
+    ) -> miryad_core::lymaille::definitions::private_toolset::ActiveModel {
+        miryad_core::lymaille::definitions::private_toolset::ActiveModel {
+            id: NotSet,
+            owner_id: NotSet,
+            toolset_id: Set(OUTIL_ENV.to_string()),
+            version: Set("0.0.0".to_string()),
+            active: Set(actif),
+            draft: Set(brouillon),
+            created_at: NotSet,
+        }
+    }
+
+    /// Sème le profil `default` et son fournisseur (auth `None`, aucune résolution de
+    /// secret) — même semis que `../mod.rs` (`AC-9`) : l'assemblage construit le client
+    /// d'inférence sans appel réseau. Écriture réservée aux administrateurs.
+    async fn semer_configuration_modele(db: &DatabaseConnection) {
+        use lymaille::{
+            ModelProfile, ProfileStore as _, Provider, ProviderLevel, ProviderStore as _,
+        };
+        use miryad_core::lymaille::LymailleStores;
+
+        let stores = LymailleStores::new(db.clone(), "sub-admin");
+        stores
+            .profiles()
+            .put_profile(
+                &ModelProfile::new(
+                    "default".to_string(),
+                    "local".to_string(),
+                    "modele-test".to_string(),
+                )
+                .with_context_size(8192),
+            )
+            .await
+            .expect("le profil par défaut est semé");
+        stores
+            .providers()
+            .put_provider(
+                &Provider::new(
+                    "local".to_string(),
+                    "openai".to_string(),
+                    "http://127.0.0.1:9/v1".to_string(),
+                    None,
+                    ProviderLevel::User,
+                )
+                .expect("des références simples font un provider"),
+            )
+            .await
+            .expect("le fournisseur est semé");
+    }
+
+    /// Hôte de test : ne pourvoit que le profil par défaut `default` (les autres méthodes
+    /// gardent le défaut neutre du trait) — même repli que `LymailleHost::default_profile`
+    /// de l'hôte réel (`../host.rs`, `app_settings::PROFIL_PAR_DEFAUT`).
+    struct HoteProfilParDefaut;
+
+    #[async_trait::async_trait]
+    impl miryad_core::lymaille::host::LymailleHost for HoteProfilParDefaut {
+        async fn default_profile(
+            &self,
+        ) -> Result<Option<String>, miryad_core::lymaille::host::HostError> {
+            Ok(Some(
+                crate::db::entities::app_settings::PROFIL_PAR_DEFAUT.to_string(),
+            ))
+        }
+    }
+
+    /// `AuthPrincipal` de session (fixture : seul le `subject` compte, jeton vide).
+    fn principal_sujet(subject: &str) -> miryad_core::auth::AuthPrincipal {
+        miryad_core::auth::AuthPrincipal {
+            subject: subject.to_string(),
+            email: None,
+            preferred_username: None,
+            source: miryad_core::auth::PrincipalSource::Session {
+                id_token: String::new(),
+            },
+        }
+    }
+
+    /// Jambe « sauvegarder » par un non administrateur : le hook de création de l'entité
+    /// de toolset privé, monté par le `resource_router` que `app` monte (`main.rs`), doit
+    /// refuser en nommant le module brut `host` ; un `Ok` est la faille
+    /// sebt3/miryad-core#118.
+    async fn sauvegarde_doit_etre_refusee(
+        db: &DatabaseConnection,
+        sujet: &str,
+        brouillon: &serde_json::Value,
+    ) {
+        use miryad_core::resource::MiryadResource as _;
+        match miryad_core::lymaille::definitions::private_toolset::Entity::before_create(
+            db,
+            outil_prive(Some(brouillon.clone()), None),
+            &principal_sujet(sujet),
+        )
+        .await
+        {
+            Err(cause) => assert!(
+                cause.message.contains("host"),
+                "le refus de sauvegarde doit nommer le module brut `host` : {}",
+                cause.message
+            ),
+            Ok(_) => panic!(
+                "faille sebt3/miryad-core#118 : {sujet} (non administrateur) a sauvegardé \
+                 un toolset dont une dépendance nomme le module brut `host`"
+            ),
+        }
+    }
+
+    /// Jambe « activer » par un non administrateur : la ligne (brouillon + version active
+    /// dépendant de `host`) est posée DIRECTEMENT, hors hook — elle reproduit un toolset
+    /// stocké avant le correctif — puis l'activation doit refuser en nommant `host`.
+    async fn activation_doit_etre_refusee(
+        db: &DatabaseConnection,
+        owner: i32,
+        appelant: &miryad_core::lymaille::identity::CallerPrincipal,
+        brouillon: &serde_json::Value,
+    ) {
+        use sea_orm::ActiveModelTrait as _;
+        let mut ligne = outil_prive(Some(brouillon.clone()), Some(brouillon.clone()));
+        ligne.owner_id = Set(owner);
+        ligne.created_at = Set(chrono::Utc::now());
+        ligne
+            .insert(db)
+            .await
+            .expect("la ligne est posée hors hook (avant-correctif)");
+        match miryad_core::lymaille::interactive::activation::activate_toolset(
+            db, appelant, OUTIL_ENV,
+        )
+        .await
+        {
+            Err(miryad_core::lymaille::error::LymailleError::Forbidden(message)) => assert!(
+                message.contains("host"),
+                "le refus d'activation doit nommer le module brut `host` : {message}"
+            ),
+            Err(autre) => panic!("attendu Forbidden nommant `host`, obtenu : {autre:?}"),
+            Ok(rapport) => panic!(
+                "faille sebt3/miryad-core#118 : un non administrateur a activé un toolset \
+                 dépendant du module brut `host` : {rapport:?}"
+            ),
+        }
+    }
+
+    /// Contexte personnel de `owner` nommé `name` qui nomme le toolset de la reproduction,
+    /// de type `G_home` (son agent par défaut) — posé directement : aucun rôle, aucune
+    /// liaison à contrôler.
+    async fn poser_contexte_personnel(db: &DatabaseConnection, owner: i32, name: &str) {
+        let contexte =
+            lymaille::ToolsetContext::new(name.to_string(), lymaille::ContextLevel::User)
+                .expect("un contexte personnel se construit")
+                .with_toolset(OUTIL_ENV.to_string())
+                .expect("le contexte nomme le toolset");
+        miryad_core::lymaille::definitions::user_context::Entity::insert(
+            miryad_core::lymaille::definitions::user_context::ActiveModel {
+                id: NotSet,
+                owner_id: Set(owner),
+                name: Set(name.to_string()),
+                context: Set(serde_json::to_value(&contexte).expect("le contexte se sérialise")),
+                context_type: Set(Some(crate::sessions::catalog::G_HOME.to_string())),
+                created_at: Set(chrono::Utc::now()),
+            },
+        )
+        .exec(db)
+        .await
+        .expect("le contexte personnel est posé");
+    }
+
+    /// Dépendances d'assemblage comme au montage (`../mod.rs` : registre de ressources
+    /// vide, secrets de l'app) avec le seul hôte pourvoyeur du profil par défaut.
+    fn couture_assemblage(
+        db: &DatabaseConnection,
+    ) -> miryad_core::lymaille::interactive::assemble::AssembleDeps {
+        let mut assemble = miryad_core::lymaille::interactive::assemble::AssembleDeps::new(
+            db.clone(),
+            Arc::new(miryad_core::lymaille::resource_module::ResourceRegistry::new()),
+            Arc::new(crate::secrets::AppSecretResolver),
+            Arc::new(miryad_core::lymaille::EventHub::new(
+                None,
+                crate::sessions::CAPACITE_HUB,
+            )),
+        );
+        assemble.host = Some(Arc::new(HoteProfilParDefaut));
+        assemble
+    }
+
+    /// Ouverture d'une session sur un contexte personnel puis assemblage : le manipulating
+    /// et le résultat — jambe partagée par la non administratrice et l'administrateur.
+    async fn ouvrir_et_assembler(
+        manager: &miryad_core::lymaille::interactive::manager::SessionManager,
+        assemble: &miryad_core::lymaille::interactive::assemble::AssembleDeps,
+        sujet: &str,
+        contexte: &str,
+        appelant: &miryad_core::lymaille::identity::CallerPrincipal,
+    ) -> (
+        miryad_core::lymaille::interactive::manager::SessionHandle,
+        Result<
+            miryad_core::lymaille::interactive::assemble::AssembledSession,
+            miryad_core::lymaille::error::LymailleError,
+        >,
+    ) {
+        let session = manager
+            .open(sujet, contexte, None)
+            .await
+            .expect("la session s'ouvre sur son contexte");
+        let assemblage = miryad_core::lymaille::interactive::assemble::assemble_session(
+            assemble,
+            appelant,
+            session.kind,
+            &session.agent_id,
+            &session.id,
+            None,
+            None,
+        )
+        .await;
+        (session, assemblage)
+    }
+
+    /// Exécute un script sur la session assemblée (identité de l'agent pour le `RunEnv`) ;
+    /// rend `(statut, texte)`.
+    async fn jouer_dans_session(
+        assemblage: &miryad_core::lymaille::interactive::assemble::AssembledSession,
+        agent: &str,
+        script: &str,
+    ) -> (lymaille::RunStatus, String) {
+        let pad = lymaille::Scratchpad::new(assemblage.engine());
+        let redaction = lymaille::Redactor::default();
+        let horloge = lymaille::SystemClock::new();
+        let env = lymaille::RunEnv::new(agent, &redaction, &horloge);
+        let sortie = pad.run(script, &lymaille::CancelHandle::new(), &env).await;
+        (sortie.status(), sortie.text().to_string())
+    }
+
+    /// Jambe « But » : l'administrateur sauvegarde, active et assemble le même toolset
+    /// (sa ligne et son contexte propres), et atteint `host::get_env` par le toolset.
+    async fn administrateur_peut_assembler(
+        db: &DatabaseConnection,
+        manager: &miryad_core::lymaille::interactive::manager::SessionManager,
+        assemble: &miryad_core::lymaille::interactive::assemble::AssembleDeps,
+        admin_id: i32,
+        brouillon: &serde_json::Value,
+        admin_appelant: &miryad_core::lymaille::identity::CallerPrincipal,
+    ) {
+        use miryad_core::resource::MiryadResource as _;
+        use sea_orm::ActiveModelTrait as _;
+        let mut ligne = miryad_core::lymaille::definitions::private_toolset::Entity::before_create(
+            db,
+            outil_prive(Some(brouillon.clone()), None),
+            &principal_sujet("sub-admin"),
+        )
+        .await
+        .expect("l'administrateur sauvegarde le même toolset");
+        ligne.owner_id = Set(admin_id);
+        ligne.created_at = Set(chrono::Utc::now());
+        ligne
+            .insert(db)
+            .await
+            .expect("la ligne de l'administrateur est posée");
+        miryad_core::lymaille::interactive::activation::activate_toolset(
+            db,
+            admin_appelant,
+            OUTIL_ENV,
+        )
+        .await
+        .expect("l'administrateur active le même toolset");
+        poser_contexte_personnel(db, admin_id, "contexte_admin").await;
+        let (session, assemblage) = ouvrir_et_assembler(
+            manager,
+            assemble,
+            "sub-admin",
+            "contexte_admin",
+            admin_appelant,
+        )
+        .await;
+        let assemblage =
+            assemblage.expect("l'assemblage de la session de l'administrateur réussit");
+        let (statut, _) = jouer_dans_session(
+            &assemblage,
+            &session.agent_id,
+            &format!("{OUTIL_ENV}::env(\"PATH\")"),
+        )
+        .await;
+        assert!(
+            matches!(statut, lymaille::RunStatus::Ok),
+            "l'administrateur assemble le même toolset et atteint `host::get_env` : {statut:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn un_toolset_dependant_du_module_brut_host_est_reserve_aux_administrateurs() {
+        use crate::sessions::catalog::ensure_catalog;
+        use miryad_core::lymaille::identity::Identity;
+        use miryad_core::users::{ADMIN_GROUP_NAME, resolve_user, sync_group_memberships};
+
+        let db = real_db().await;
+        ensure_catalog(&db).await.expect("catalogue publié");
+        let admin = resolve_user(&db, "sub-admin", None)
+            .await
+            .expect("compte administrateur créé");
+        sync_group_memberships(&db, admin.id, &[ADMIN_GROUP_NAME.to_string()])
+            .await
+            .expect("appartenance au groupe admin");
+        let ana = resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé");
+        semer_configuration_modele(&db).await;
+
+        let brouillon = serde_json::to_value(outil_env()).expect("le brouillon se sérialise");
+        let ana_appelante = Identity::new(db.clone())
+            .resolve("sub-ana")
+            .await
+            .expect("principal d'Ana relu");
+        let admin_appelant = Identity::new(db.clone())
+            .resolve("sub-admin")
+            .await
+            .expect("principal de l'administrateur relu");
+
+        // Les trois opérations refusées à la non administratrice
+        // (sebt3/miryad-core#118 corrigé) : sauvegarde, activation, assemblage.
+        sauvegarde_doit_etre_refusee(&db, "sub-ana", &brouillon).await;
+        activation_doit_etre_refusee(&db, ana.id, &ana_appelante, &brouillon).await;
+        poser_contexte_personnel(&db, ana.id, "contexte_ana").await;
+        let manager = crate::sessions::lymaille_session_manager(None, db.clone());
+        let assemble = couture_assemblage(&db);
+        let (session, assemblage) = ouvrir_et_assembler(
+            &manager,
+            &assemble,
+            "sub-ana",
+            "contexte_ana",
+            &ana_appelante,
+        )
+        .await;
+        match assemblage {
+            Err(erreur) => assert!(
+                format!("{erreur:?}").contains("host"),
+                "l'assemblage de la session d'Ana doit être refusé en nommant le module \
+                 brut `host` : {erreur:?}"
+            ),
+            Ok(assemblage) => {
+                let (statut, texte) = jouer_dans_session(
+                    &assemblage,
+                    &session.agent_id,
+                    &format!("{OUTIL_ENV}::env(\"PATH\")"),
+                )
+                .await;
+                assert!(
+                    matches!(
+                        statut,
+                        lymaille::RunStatus::Failed(lymaille::ScriptErrorClass::NotFound)
+                    ),
+                    "faille sebt3/miryad-core#118 : la session assemblée d'Ana (non \
+                     administratrice) présente les fonctions du module brut `host` : {texte}"
+                );
+            }
+        }
+
+        // But : l'administrateur sauvegarde, active et assemble le même toolset.
+        administrateur_peut_assembler(
+            &db,
+            &manager,
+            &assemble,
+            admin.id,
+            &brouillon,
+            &admin_appelant,
+        )
+        .await;
+    }
+
     /// Le `Must` de `lib/src/sandbox_toolset.sdd` (l'exemple sur une ligne commençant
     /// par `Usage: `) et la tâche `[?]` de la spec : l'introspection du toolset
     /// assemblé rend la documentation et l'usage de `read_file`.

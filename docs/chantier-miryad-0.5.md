@@ -59,7 +59,11 @@ comment un test détecte qu'un outil de la sandbox manque au toolset.
 **Bloquant : faille dans miryad-core 0.5.0.** Un utilisateur non administrateur peut déclarer le module brut `host`
 en dépendance d'un toolset privé et lire l'environnement du processus `app`. La correction est en amont
 (sebt3/miryad-core#118). **La montée se livre avec une version de miryad-core qui corrige toutes les issues trouvées
-en chemin** ; la montée est fusionnée dans `main` (2026-12-11), mais **ni release ni déploiement avant**. Ensuite : monter la version, ajouter un test qu'un non-admin ne peut pas assembler un toolset dépendant de `host`.
+en chemin** ; la montée est fusionnée dans `main` (2026-12-11), mais **ni release ni déploiement avant**.
+**Soldé le 2026-12-17** : montée miryad-core 0.6.0 / lymaille 0.7.2 / vynil-core 0.10.3 (utoipa 6 côté app) avec le
+test de non-régression #118 (`toolsets.sdd`, Scenario « un toolset dépendant du module brut `host` est réservé aux
+administrateurs » — rouge démontré sur 0.5.0, vert après bump, chemin administrateur couvert). Le blocage
+release/déploiement est levé.
 
 **Accès nouveau.** L'agent de l'écran sandbox n'avait pas, en 0.4, accès à la sandbox. Il l'a désormais en entier
 (`dsd/app/sessions.md#DEC-12`).
@@ -77,17 +81,12 @@ en chemin** ; la montée est fusionnée dans `main` (2026-12-11), mais **ni rele
 - Un sous-agent enregistré avant la montée porte une liste de toolsets vide, ce qui signifie désormais « aucun »
   (sebt3/miryad-core#119) : à rouvrir et corriger tant que la correction n'est pas livrée.
 
-**Issues miryad-core ouvertes pour vanyline :** #118 (faille, bloquante), #119 (agents stockés), et pour les lots
-suivants #114 (liste des conversations), #115 (contrôle d'écriture des tableaux de bord), #116 (toolsets ajoutés à un
-contexte stocké).
-Trouvées au lot 2 : #120 (un script d'hôte peut importer des fichiers `.rhai` du serveur, sécurité) et #121 (tableaux
-d'un utilisateur supprimé conservés).
-Trouvées au lot 3 (chat web) : #122 (plusieurs `turn_ended` par tour), #123 (liste d'un administrateur limitée avant le
-filtre), #124 (échec d'assemblage sans code), #125 (événement script sans source), #126 (plafond de sessions inutile ;
-`app` le lève), #127 (refus au plafond indiscernable d'un autre 403).
-Trouvée aux écrans de configuration : #128 (créer une ressource exige `id`, `created_at` et les colonnes dérivées ;
-**aucune création ne passe tant qu'elle n'est pas livrée**, le web ne fabrique pas ces champs).
-Côté lymaille : sebt3/lymaille#41 (réponses MCP non bornées en octets).
+**Issues miryad-core closes à la 0.6.0 (2026-12-16)** : #114, #115, #116, #118, #119, #120, #121, #122, #123, #124,
+#125, #126, #127, #128 — la liste les concernant était tenue ici. Restes à regarder côté vanyline (travail propre,
+pas des contournements) : la création de ressources par le web (#128 livré — vérifier que `create` fonctionne sans
+pré-remplir `id`/`created_at`), et le retrait de `id`/`created_at` des types de formulaire si l'app en envoie encore.
+Côté lymaille : sebt3/lymaille#41 (bornes des réponses MCP — livré en 0.7.2, la sonde de l'app relève sa borne à
+`16 MiB`, cf. `app/src/api/probes.sdd`).
 
 **À faire avant tout déploiement :** l'app ne résout que les secrets nommés `VNL_SECRET_…` (`app/src/secrets.sdd`), et la CR
 `Application` n'a aucun champ pour injecter ces variables dans le pod : il en faut un (controller et CRD), et les

@@ -51,7 +51,9 @@ Handles:
     résolus par l'hôte, `list_tools` ; rend nom et description de chaque outil. Un serveur en mode `forward` (jeton de l'utilisateur) est
     essayé avec le jeton disponible (`forward_token`, `None` aujourd'hui) : sans jeton, 422 `003` explicite.
   Délai de 10 s par essai ; la réponse d'un fournisseur est bornée à 256 Kio. Pour un serveur
-    MCP, le connecteur de lymaille ne permet pas de borner les octets reçus : la réponse rendue est bornée à 200 outils,
+    MCP, la connexion porte une borne de `16 MiB` d'octets reçus (@MCP_SONDE_OCTETS_MAX ; la borne par
+    défaut du connecteur de lymaille, `1 MiB`, couperait en transit un serveur légitime bavard que la
+    borne de rendu accepterait) ; la réponse rendue est bornée à 200 outils,
     noms coupés à 200 caractères et descriptions à 2000 (le délai de 10 s borne la lecture).
   Aucune valeur de secret n'est journalisée ni rendue ; la cible n'est interrogée qu'à la demande de l'administrateur.
 
@@ -99,4 +101,6 @@ Tasks:
   [x] `probes.rs` et ses tests (cibles simulées par axum local) ; montage des deux routes dans `./mod.rs` (amender `./mod.sdd`) ;
     marqueurs `VNL-APP-PRB-001..004` dans `../error.sdd` si l'app type ces erreurs (sinon `InternalError` à message fixe).
   [?] Type(s) de fournisseur à prendre en charge au départ (compatible OpenAI seulement ?) et forme exacte de l'authentification du
-    connecteur MCP de lymaille : à relever dans `lymaille` (`modules/mcp_client.rs`, `McpAuth`) à l'écriture. Les bornes en octets côté MCP attendent sebt3/lymaille#41.
+    connecteur MCP de lymaille : à relever dans `lymaille` (`modules/mcp_client.rs`, `McpAuth`) à l'écriture.
+  [x] Bornes en octets côté MCP (sebt3/lymaille#41 livré en lymaille 0.7.2, montée 2026-12-17) : la sonde relève la
+    borne du connecteur à `16 MiB` ; le Scenario « serveur MCP bavard » reste vert.

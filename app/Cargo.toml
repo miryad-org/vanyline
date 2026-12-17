@@ -40,7 +40,7 @@ url = "2"
 parking_lot = "0.12"
 bytes = "1"
 percent-encoding = "2"
-miryad-core = { version = "0.5.0", default-features = false, features = [
+miryad-core = { version = "0.6.0", default-features = false, features = [
     "swagger-ui",
     "workflow",
     "mcp",
@@ -52,25 +52,25 @@ miryad-core = { version = "0.5.0", default-features = false, features = [
     "dashboards",
 ] }
 # `app/src/sessions/host.sdd` — @ToolsetContext construit par @VnlLymailleHost::resolve_context
-# (lymaille 0.7, version déclarée par miryad-core 0.5.0 : le graphe résolu est
+# (lymaille 0.7.2, version déclarée par miryad-core 0.6.0 : le graphe résolu est
 # le même, une seule et même identité du type dans le trait) et @Zeroizing du jeton MCP
 # (`McpGrant.token`). Aucune dépendance nouvelle au graphe : les deux crates venaient déjà
 # via miryad-core.
-lymaille = "0.7"
+lymaille = "0.7.2"
 zeroize = "1"
 # W1 `app/src/widgets/runtime.sdd` : le jeton d'annulation de `ScriptRunner::run_cancellable`
-# est `vynil_core::cancel::CancelToken` (miryad-core 0.5.0 le désigne par ce chemin). Crate déjà
-# résolue via miryad-core (0.10.1, `Cargo.lock`) : ajout direct sans feature, module `cancel` seul.
-vynil-core = { version = "0.10.1", default-features = false }
+# est `vynil_core::cancel::CancelToken` (miryad-core 0.6.0 le désigne par ce chemin). Crate déjà
+# résolue via miryad-core (0.10.3, `Cargo.lock`) : ajout direct sans feature, module `cancel` seul.
+vynil-core = { version = "0.10.3", default-features = false }
 # W3 `app/src/workflow/runtime.rs` (runtime.sdd, Platform `restate-sdk`) : liaison des services
 # `DagInterpreter`/`StepDispatcher` à l'`Endpoint` et serveur HTTP/2 interne. Version identique à
-# celle déclarée par miryad-core 0.5.0 (`"0.12"`) et feature `http_server` identique.
+# celle déclarée par miryad-core 0.6.0 (`"0.12"`) et feature `http_server` identique.
 # Contrairement à miryad-core (dépendance optionnelle, montée par son
 # feature `workflow`, SANS `default-features = false`), le `default-features = false` ci-dessous
 # est propre à l'app : harnais de l'app (aucune feature par défaut importée sans décision) ;
 # graphe résolu inchangé (validation W3).
 restate-sdk = { version = "0.12", default-features = false, features = ["http_server"] }
-utoipa = "5"
+utoipa = "6"
 sea-orm = { version = "2", features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "mock"] }
 sea-orm-migration = { version = "2", features = ["sqlx-postgres", "runtime-tokio-rustls"] }
 # W2 `app/src/workflow/steps/` : `rhai.sdd` enregistre des fonctions sur le moteur Rhai de
