@@ -35,6 +35,8 @@ fi
 container_script="$(cat <<'SH'
 v="$(cargo llvm-cov --version)"
 echo "LLVM_COV: $v"
+echo "FMT: $(cargo fmt --version)"
+echo "CLIPPY: $(cargo clippy --version)"
 echo "RUSTUP_LIST_BEGIN"
 rustup component list --installed
 echo "RUSTUP_LIST_END"
@@ -61,4 +63,13 @@ case "$rustup_list" in
         echo "LLVM_TOOLS_FAIL: llvm-tools absent de rustup component list --installed" >&2
         exit 1
         ;;
+esac
+
+case "$out" in
+    *"FMT: rustfmt"*) echo RUSTFMT_OK ;;
+    *) echo "RUSTFMT_FAIL: cargo fmt --version n'imprime pas de version rustfmt" >&2; exit 1 ;;
+esac
+case "$out" in
+    *"CLIPPY: clippy"*) echo CLIPPY_OK ;;
+    *) echo "CLIPPY_FAIL: cargo clippy --version n'imprime pas de version clippy" >&2; exit 1 ;;
 esac

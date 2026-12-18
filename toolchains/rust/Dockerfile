@@ -28,7 +28,7 @@ FROM docker.io/library/rust:slim-trixie
 # pas la SOURCE de la std — sans elle rust-analyzer ne peut pas résoudre le
 # sysroot ("can't load standard library from sysroot ... try installing
 # rust-src the same way you installed rustc", trouvé en usage réel).
-RUN rustup component add rust-analyzer rust-src \
+RUN rustup component add rust-analyzer rust-src rustfmt clippy \
     && ln -srf "$(rustup which rust-analyzer)" /usr/local/bin/rust-analyzer
 
 # Couverture de la santé du code (check `rust-coverage`, health/src/checks.sdd) :

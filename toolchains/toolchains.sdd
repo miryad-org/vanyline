@@ -26,6 +26,9 @@ Must:
   Embarquer dans l'image `rust` tout ce qu'exige le check `rust-coverage` de
   `../health/src/checks.sdd` : la commande `cargo llvm-cov` fonctionnelle et le composant
   rustup `llvm-tools-preview`.
+  Embarquer aussi les composants rustup `rustfmt` et `clippy` : les checks `rust-fmt` et `rust-clippy` de
+  `../health/src/checks.sdd` échouent sans eux (constaté alpha.14 : « 'cargo-fmt' is not installed »), et le volume
+  étant en lecture seule rien ne s'installe au runtime.
   Épingler `cargo-llvm-cov` à une version exacte (`cargo install --locked --version X.Y.Z`),
   jamais flottante ; changer de version = modifier cette ligne.
   Poser le binaire dans le répertoire `cargo/bin` de la base (déjà dans le `PATH` injecté pour cette
@@ -65,6 +68,11 @@ Scenario: llvm_tools_presents
   When `rustup component list --installed` est exécuté
   Then `llvm-tools` (ou `llvm-tools-preview`) figure dans la liste
 
+Scenario: rustfmt_et_clippy_presents
+  Given la même image et les mêmes conditions
+  When `cargo fmt --version` puis `cargo clippy --version` sont exécutés
+  Then les deux réussissent
+
 Scenario: code_server_demarre_depuis_une_base_nue
   Given l'image `vscode` montée en lecture seule sur `/toolchains/vscode` d'un conteneur
     `debian:trixie-slim` sans paquet ajouté, `--read-only`, utilisateur 65534, tmpfs
@@ -87,6 +95,8 @@ Scenario: specdd_installe_dans_l_image_node
     (`dsd/app/planning.md#FR-1`, `DEC-3`)
 
 Tasks:
+  [x] `rustfmt` et `clippy` dans `./rust/Dockerfile` et leurs vérifications dans `./rust/test-toolchain-health.sh` — FAIT 2026-12-18
+    (cause de `rust-fmt`/`rust-clippy` en Échec sur toute sandbox, constatée alpha.14) ; à rebuilder au prochain tag.
   [x] Image `vscode` : écrire `./vscode/test-toolchain-vscode.sh` (les deux Scenarios, version
     lue dans le Dockerfile, jamais dupliquée), puis `./vscode/Dockerfile`.
   [x] Ajouter `llvm-tools-preview` + `cargo-llvm-cov` épinglé à `./rust/Dockerfile` ;
