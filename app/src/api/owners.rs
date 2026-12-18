@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use miryad_core::auth::AuthPrincipal;
+use miryad_core::auth::{AuthPrincipal, PrincipalSource};
 use sea_orm::{ActiveValue::NotSet, ColumnTrait, EntityTrait, QueryFilter, Set};
 use vanyline_crds::{OwnerSpec, ProjectDefaults};
 
@@ -170,6 +170,38 @@ pub async fn ensure_owner(
         .map_err(AppError::from)?;
 
     Ok(name)
+}
+
+/// Variante de [`ensure_owner`] prenant l'identité en valeurs nues (`subject`,
+/// `email`, `preferred_username`) au lieu d'un `AuthPrincipal` — comportement
+/// strictement identique : elle reconstruit un `AuthPrincipal` avec ces valeurs
+/// et délègue à [`ensure_owner`] (seule implémentation). Appelée par la couche
+/// service (`create_project_for`), qui n'a pas d'extracteur axum.
+///
+/// `source` est posé à [`PrincipalSource::Agent`] — la seule variante sans
+/// charge utile, documentée par miryad-core pour un « principal reconstruit »
+/// et JAMAIS lue par aucun consommateur (ni miryad-core, ni [`ensure_owner`]
+/// ici). `email` n'entre jamais dans la chaîne de nommage (owners.sdd `Must`,
+/// décision Sébastien 2026-10-07).
+///
+/// # Errors
+/// Mêmes erreurs que [`ensure_owner`] : panne de base (lien ou upsert —
+/// `VNL-DB-006`), panne du client K8s (`AppError::K8sConfigError` → 502) ou de
+/// l'API Kubernetes (création de l'Owner).
+pub(crate) async fn ensure_owner_for(
+    state: &AppState,
+    user_id: i32,
+    subject: &str,
+    email: Option<&str>,
+    preferred_username: Option<&str>,
+) -> Result<String, AppError> {
+    let principal = AuthPrincipal {
+        subject: subject.to_string(),
+        email: email.map(str::to_string),
+        preferred_username: preferred_username.map(str::to_string),
+        source: PrincipalSource::Agent,
+    };
+    ensure_owner(state, user_id, &principal).await
 }
 
 #[cfg(test)]

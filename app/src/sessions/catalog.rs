@@ -47,7 +47,9 @@ pub(crate) async fn ensure_catalog_version(
     // nomment `G_vanyline_resources` — publié d'abord, ils le référencent toujours.
     toolsets::publier_toolsets(db, &provenance).await?;
     publier_type(db, &provenance, G_HOME, G_VANYLINE_HOME, SessionKind::Work).await?;
-    publier_contexte(db, &provenance, G_HOME).await?;
+    // `G_home` nomme `G_vanyline_domain` en plus (`catalog.sdd` `Must`,
+    // `dsd/app/sessions.md#DEC-15`) ; `G_config` ne le nomme pas.
+    publier_contexte(db, &provenance, G_HOME, &[toolsets::G_VANYLINE_DOMAIN]).await?;
     publier_type(
         db,
         &provenance,
@@ -56,7 +58,7 @@ pub(crate) async fn ensure_catalog_version(
         SessionKind::Config,
     )
     .await?;
-    publier_contexte(db, &provenance, G_CONFIG).await?;
+    publier_contexte(db, &provenance, G_CONFIG, &[]).await?;
     // Types d'écran sans contexte stocké : ils portent les `script_grants` des contextes `H_…`
     // (`host.sdd`, ticket #70).
     publier_type(
@@ -154,17 +156,24 @@ async fn publier_type(
 }
 
 /// Publie le contexte `nom`, de niveau `Shared`, référencé par son propre nom comme type
-/// (`DEC-7`) : aucun paramètre, aucun rôle, et le toolset des ressources nommé
-/// (`catalog.sdd` `Must`, `FR-13`, `DEC-12`) — aucun des deux contextes d'écran ne nomme
-/// `G_vanyline_sandbox`.
+/// (`DEC-7`) : aucun paramètre, aucun rôle, le toolset des ressources nommé, et les
+/// toolsets `en_plus` (`catalog.sdd` `Must`, `FR-13`, `DEC-12`,
+/// `dsd/app/sessions.md#DEC-15` — `G_home` nomme `G_vanyline_domain` en plus) ; aucun
+/// des deux contextes d'écran ne nomme `G_vanyline_sandbox`.
 async fn publier_contexte(
     db: &DatabaseConnection,
     provenance: &Provenance,
     nom: &str,
+    en_plus: &[&str],
 ) -> Result<(), AppError> {
-    let contexte = ToolsetContext::new(nom.to_string(), ContextLevel::Shared)
+    let mut contexte = ToolsetContext::new(nom.to_string(), ContextLevel::Shared)
         .and_then(|c| c.with_toolset(G_VANYLINE_RESOURCES.to_string()))
         .map_err(panne_crate)?;
+    for toolset in en_plus {
+        contexte = contexte
+            .with_toolset((*toolset).to_string())
+            .map_err(panne_crate)?;
+    }
     ensure_catalog_context(db, provenance, &contexte, Some(nom))
         .await
         .map(|_| ())
@@ -219,8 +228,8 @@ mod tests {
     use crate::db::test_support::real_db;
     use crate::sessions::host::{h_project_id, h_sandbox_id};
     use crate::sessions::toolsets::{
-        G_VANYLINE_ARTIFACTS, G_VANYLINE_RESOURCES, G_VANYLINE_SANDBOX, G_VANYLINE_SPECDD,
-        G_VANYLINE_UI,
+        G_VANYLINE_ARTIFACTS, G_VANYLINE_DOMAIN, G_VANYLINE_RESOURCES, G_VANYLINE_SANDBOX,
+        G_VANYLINE_SPECDD, G_VANYLINE_UI,
     };
     use chrono::{DateTime, Utc};
     use lymaille::{AgentDefinition, AgentKind, ContextType, SessionKind, ToolsetContext};
@@ -339,21 +348,35 @@ mod tests {
                 G_VANYLINE_SANDBOX,
                 G_VANYLINE_ARTIFACTS,
                 G_VANYLINE_UI,
+                G_VANYLINE_DOMAIN,
                 G_VANYLINE_SPECDD,
             ]),
-            "exactement les cinq toolsets du catalogue"
+            "exactement les six toolsets du catalogue"
         );
     }
 
-    /// Scenario « les contextes d'écran nomment leur toolset » (`catalog.sdd`, adapté à cette
-    /// passe : `G_vanyline_ui` est la passe suivante) — après `ensure_catalog`, `G_home` et
-    /// `G_config` nomment chacun exactement `G_vanyline_resources`, et aucun des deux ne nomme
-    /// `G_vanyline_sandbox` (`catalog.sdd` `Must`).
+    /// Scenario « les contextes d'écran nomment leur toolset » (`catalog.sdd`) — après
+    /// `ensure_catalog`, `G_home` nomme `G_vanyline_resources` et, en plus,
+    /// `G_vanyline_domain` (`dsd/app/sessions.md#DEC-15`) ; `G_config` inchangé. Aucun
+    /// des deux contextes ne nomme `G_vanyline_sandbox`.
+    ///
+    /// NOTE : la clause `G_vanyline_ui` du Scenario de `catalog.sdd` n'est pas câblée
+    /// dans le code à cette passe (écart spec↔code tracé au rapport) — les assertions
+    /// verrouillent l'état réel, sans l'affaiblir sur le domaine.
     #[tokio::test]
     async fn les_contextes_d_ecran_nomment_leur_toolset() {
         let db = real_db().await;
         ensure_catalog(&db).await.expect("démarrage");
-        for nom in [G_HOME, G_CONFIG] {
+        for (nom, attendus) in [
+            (G_CONFIG, vec![G_VANYLINE_RESOURCES.to_string()]),
+            (
+                G_HOME,
+                vec![
+                    G_VANYLINE_RESOURCES.to_string(),
+                    G_VANYLINE_DOMAIN.to_string(),
+                ],
+            ),
+        ] {
             let contexte = catalog_context::Entity::find()
                 .filter(catalog_context::Column::Name.eq(nom))
                 .one(&db)
@@ -364,8 +387,8 @@ mod tests {
                 .expect("la colonne context relit un `ToolsetContext`");
             assert_eq!(
                 lu.toolset_names(),
-                [G_VANYLINE_RESOURCES],
-                "{nom} nomme exactement G_vanyline_resources"
+                attendus.as_slice(),
+                "{nom} nomme exactement {attendus:?}"
             );
         }
     }
@@ -420,7 +443,16 @@ mod tests {
             .await
             .expect("démarrage à la version courante");
 
-        for nom in [G_HOME, G_CONFIG] {
+        for (nom, attendus) in [
+            (G_CONFIG, vec![G_VANYLINE_RESOURCES.to_string()]),
+            (
+                G_HOME,
+                vec![
+                    G_VANYLINE_RESOURCES.to_string(),
+                    G_VANYLINE_DOMAIN.to_string(),
+                ],
+            ),
+        ] {
             let lu = serde_json::from_value::<ToolsetContext>(
                 catalog_context::Entity::find()
                     .filter(catalog_context::Column::Name.eq(nom))
@@ -433,8 +465,8 @@ mod tests {
             .expect("relit");
             assert_eq!(
                 lu.toolset_names(),
-                [G_VANYLINE_RESOURCES],
-                "{nom} reçoit G_vanyline_resources à la montée de version"
+                attendus.as_slice(),
+                "{nom} reçoit {attendus:?} à la montée de version"
             );
         }
     }

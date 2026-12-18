@@ -1,10 +1,12 @@
 //! Les toolsets de catalogue par lesquels les agents de `app` agissent — contrat :
-//! `./toolsets.sdd`. Cinq toolsets : `G_vanyline_resources` (dépendance
+//! `./toolsets.sdd`. Six toolsets : `G_vanyline_resources` (dépendance
 //! `resources`, tous les écrans), `G_vanyline_sandbox` (dépendance `sandbox`,
 //! écran sandbox seulement — source portée par `vanyline-lib`),
 //! `G_vanyline_artifacts` (dépendance du module d'hôte `artifacts`),
-//! `G_vanyline_ui` (dépendance du module d'hôte `ui`) et `G_vanyline_specdd`
-//! (aucune dépendance, deux skills embarqués — `dsd/app/planning.md#P-2`).
+//! `G_vanyline_ui` (dépendance du module d'hôte `ui`), `G_vanyline_domain`
+//! (dépendance du module d'hôte `domain` — `dsd/app/sessions.md#DEC-15`) et
+//! `G_vanyline_specdd` (aucune dépendance, deux skills embarqués —
+//! `dsd/app/planning.md#P-2`).
 
 use lymaille::{RoleDecl, Toolset};
 use miryad_core::lymaille::store::publish::{Provenance, ensure_toolset};
@@ -15,6 +17,7 @@ use vanyline_lib::sandbox_toolset::{
 };
 
 use super::artifacts_module::ARTIFACTS_MODULE;
+use super::domain_module::DOMAIN_MODULE;
 use super::ui_module::UI_MODULE;
 
 /// Identifiant du toolset des ressources — nommé par tous les contextes d'écran
@@ -32,6 +35,10 @@ pub(crate) const G_VANYLINE_UI: &str = "G_vanyline_ui";
 /// Identifiant du toolset de la méthode `SpecDD` — skills seuls, aucune
 /// dépendance (`toolsets.sdd` `Exposes`, `dsd/app/planning.md#P-2`).
 pub(crate) const G_VANYLINE_SPECDD: &str = "G_vanyline_specdd";
+/// Identifiant du toolset du domaine — le seul accès des agents aux projets et
+/// sandboxes de l'utilisateur (`toolsets.sdd` `Exposes`, `./domain_module.sdd`,
+/// `dsd/app/sessions.md#DEC-15`).
+pub(crate) const G_VANYLINE_DOMAIN: &str = "G_vanyline_domain";
 /// Version du contrat des fonctions du toolset des ressources (`toolsets.sdd` `Must`) :
 /// les sept fonctions du module `resources`, mêmes noms et mêmes arités.
 const VERSION_RESSOURCES: &str = "1.0.0";
@@ -57,6 +64,12 @@ const VERSION_SPECDD: &str = "1.0.0";
 /// Description du toolset `SpecDD` — non blanche (une description blanche est
 /// refusée à la construction d'un `Toolset` lymaille).
 const DESCRIPTION_SPECDD: &str = "Méthode SpecDD + DSD : skills de planification — lire le bootstrap du dépôt, écrire et suivre des specs `.sdd`, tests d'abord depuis les Scenario, lancer `specdd lint`.";
+/// Version du contrat des fonctions du toolset du domaine (`toolsets.sdd` `Must`) :
+/// les cinq fonctions du module `domain`, mêmes noms et mêmes arités.
+const VERSION_DOMAIN: &str = "1.0.0";
+/// Description du toolset du domaine — non blanche (une description blanche est
+/// refusée à la construction d'un `Toolset` lymaille).
+const DESCRIPTION_DOMAIN: &str = "Domaine de l'utilisateur : lister et créer ses projets et ses sandboxes, les suspendre et les reprendre — sans aucune suppression.";
 
 /// Publie les toolsets du catalogue, de façon idempotente, avec la provenance du
 /// catalogue : mêmes règles que les agents (une ligne modifiée ou créée par un
@@ -135,6 +148,24 @@ pub(crate) async fn publier_toolsets(
     .map_err(panne_crate)?
     .with_skill(lymaille::Skill::parse(include_str!("./skills/dsd.md")).map_err(panne_crate)?)
     .map_err(panne_crate)?;
+    // Le toolset du domaine enrobe le module d'hôte `domain`
+    // (`./domain_module.sdd`, `dsd/app/sessions.md#DEC-15`) : une fonction par
+    // fonction du module, plus le skill `vanyline-domain` qui explique au modèle
+    // comment créer un projet, puis une sandbox — dépendance sans rôle (le module
+    // vit dans l'app — pas un serveur MCP à déclarer).
+    let domain = Toolset::new(
+        G_VANYLINE_DOMAIN.to_string(),
+        DESCRIPTION_DOMAIN.to_string(),
+        vynil_core::Semver::parse(VERSION_DOMAIN).map_err(panne_crate)?,
+        include_str!("./domain_toolset.rhai").to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_dependency(DOMAIN_MODULE.to_string())
+    .map_err(panne_crate)?
+    .with_skill(
+        lymaille::Skill::parse(include_str!("./skills/vanyline-domain.md")).map_err(panne_crate)?,
+    )
+    .map_err(panne_crate)?;
     ensure_toolset(db, provenance, &ressources)
         .await
         .map(|_| ())
@@ -152,6 +183,10 @@ pub(crate) async fn publier_toolsets(
         .map(|_| ())
         .map_err(panne_crate)?;
     ensure_toolset(db, provenance, &specdd)
+        .await
+        .map(|_| ())
+        .map_err(panne_crate)?;
+    ensure_toolset(db, provenance, &domain)
         .await
         .map(|_| ())
         .map_err(panne_crate)?;
@@ -347,8 +382,40 @@ mod tests {
         );
     }
 
+    /// Le toolset du domaine : dépendance du module d'hôte `domain`, sans rôle,
+    /// source = `./domain_toolset.rhai`, et le skill `vanyline-domain` rattaché
+    /// (`toolsets.sdd` `Must` pour `G_vanyline_domain`, `dsd/app/sessions.md#DEC-15`).
+    async fn verifier_toolset_domain(db: &DatabaseConnection) {
+        let (_, domain) = ligne(db, G_VANYLINE_DOMAIN)
+            .await
+            .expect("le toolset du domaine est publié");
+        let domain: Toolset =
+            serde_json::from_value(domain).expect("la colonne active relit un Toolset");
+        assert_eq!(
+            domain.dependencies().iter().collect::<Vec<_>>(),
+            vec![&DOMAIN_MODULE.to_string()],
+            "dépendance `domain`"
+        );
+        assert!(
+            domain.roles().is_empty(),
+            "le domaine n'est pas un rôle MCP"
+        );
+        assert_eq!(
+            domain.source(),
+            include_str!("./domain_toolset.rhai"),
+            "le source publié est celui de `./domain_toolset.rhai`"
+        );
+        let mut noms: Vec<&str> = domain.skills().keys().map(String::as_str).collect();
+        noms.sort_unstable();
+        assert_eq!(
+            noms,
+            vec!["vanyline-domain"],
+            "exactement le skill du domaine, rattaché à son toolset"
+        );
+    }
+
     /// Scenario « les toolsets sont publiés » (`toolsets.sdd`) : une base vide, deux
-    /// exécutions, exactement les cinq toolsets du catalogue, gérés par `vanyline`,
+    /// exécutions, exactement les six toolsets du catalogue, gérés par `vanyline`,
     /// et la seconde exécution ne change rien.
     #[tokio::test]
     async fn les_toolsets_sont_publies() {
@@ -372,6 +439,7 @@ mod tests {
             G_VANYLINE_SANDBOX.to_string(),
             G_VANYLINE_ARTIFACTS.to_string(),
             G_VANYLINE_UI.to_string(),
+            G_VANYLINE_DOMAIN.to_string(),
             G_VANYLINE_SPECDD.to_string(),
         ];
         expectes.sort();
@@ -379,13 +447,14 @@ mod tests {
         observes.sort();
         assert_eq!(
             observes, expectes,
-            "exactement les cinq toolsets du catalogue, sans doublon"
+            "exactement les six toolsets du catalogue, sans doublon"
         );
         for id in [
             &G_VANYLINE_RESOURCES,
             &G_VANYLINE_SANDBOX,
             &G_VANYLINE_ARTIFACTS,
             &G_VANYLINE_UI,
+            &G_VANYLINE_DOMAIN,
             &G_VANYLINE_SPECDD,
         ] {
             assert_eq!(
@@ -399,6 +468,7 @@ mod tests {
         verifier_toolset_sandbox(&db).await;
         verifier_toolset_artefacts(&db).await;
         verifier_toolset_ui(&db).await;
+        verifier_toolset_domain(&db).await;
         verifier_toolset_specdd(&db).await;
     }
 
@@ -609,6 +679,108 @@ mod tests {
         }
     }
 
+    /// Le `Must` de `toolsets.sdd` pour `G_vanyline_domain` : le source déclare
+    /// exactement `list_projects/1`, `create_project/1`, `list_sandboxes/1`,
+    /// `create_sandbox/1`, `set_suspended/1` — les cinq fonctions du module
+    /// `domain`, mêmes noms et mêmes arités — et dit qu'aucune suppression n'est
+    /// exposée (geste de l'utilisateur, `./domain_module.sdd` `Must not`).
+    #[test]
+    fn le_source_domain_declare_les_fonctions_du_module() {
+        let source = include_str!("./domain_toolset.rhai");
+        let mut declarees: Vec<(String, usize)> = source
+            .lines()
+            .filter_map(|ligne| {
+                let declaration = ligne.trim().strip_prefix("fn ")?;
+                let (nom, apres) = declaration.split_once('(')?;
+                let params = apres.split(')').next().unwrap_or("");
+                let arity = params
+                    .split(',')
+                    .filter(|param| !param.trim().is_empty())
+                    .count();
+                Some((nom.trim().to_string(), arity))
+            })
+            .collect();
+        declarees.sort();
+        let mut attendues = vec![
+            ("create_project".to_string(), 1usize),
+            ("create_sandbox".to_string(), 1),
+            ("list_projects".to_string(), 1),
+            ("list_sandboxes".to_string(), 1),
+            ("set_suspended".to_string(), 1),
+        ];
+        attendues.sort();
+        assert_eq!(
+            declarees, attendues,
+            "une fonction par fonction du module `domain`, mêmes noms et arités"
+        );
+        for nom in [
+            "list_projects",
+            "create_project",
+            "list_sandboxes",
+            "create_sandbox",
+            "set_suspended",
+        ] {
+            let lignes: Vec<&str> = source.lines().collect();
+            let index = lignes
+                .iter()
+                .position(|ligne| ligne.trim().starts_with(&format!("fn {nom}(")))
+                .unwrap_or_else(|| panic!("`fn {nom}(` est déclarée"));
+            let precedente = lignes[..index]
+                .iter()
+                .rfind(|ligne| !ligne.trim().is_empty())
+                .copied()
+                .unwrap_or_default();
+            assert!(
+                precedente.trim_start().starts_with("///"),
+                "`{nom}` est documentée par un commentaire `///` : {precedente}"
+            );
+        }
+        assert!(
+            source.contains("suppression"),
+            "le source dit qu'aucune suppression n'est exposée (geste de l'utilisateur)"
+        );
+    }
+
+    /// Le skill `vanyline-domain` (`toolsets.sdd` `Tasks`, tâche Domaine) : un
+    /// `SKILL.md` lisible (`Skill::parse` — frontmatter `name`/`description`) qui
+    /// explique au modèle COMMENT faire — lister ses projets, créer un projet puis
+    /// une sandbox, suspendre et reprendre — avec des exemples de scripts rhai
+    /// courts, les quatre codes d'erreur `VNL-APP-DOM-00N` et la règle « jamais de
+    /// suppression ».
+    #[test]
+    fn le_skill_vanyline_domain_explique_le_domaine() {
+        let skill = lymaille::Skill::parse(include_str!("./skills/vanyline-domain.md"))
+            .expect("un SKILL.md valide se lit");
+        assert_eq!(skill.name(), "vanyline-domain", "le nom du frontmatter");
+        for attestation in [
+            // Les fonctions du toolset, nommées.
+            "list_projects",
+            "create_project",
+            "list_sandboxes",
+            "create_sandbox",
+            "set_suspended",
+            // Les champs du contrat.
+            "repo_url",
+            "default_branch",
+            "branch",
+            "suspended",
+            // Des exemples de scripts rhai courts.
+            "G_vanyline_domain::",
+            // Les quatre codes d'erreur et leur correction.
+            "VNL-APP-DOM-001",
+            "VNL-APP-DOM-002",
+            "VNL-APP-DOM-003",
+            "VNL-APP-DOM-004",
+            // La règle de non-suppression.
+            "suppression",
+        ] {
+            assert!(
+                skill.body().contains(attestation),
+                "le corps du skill doit mentionner `{attestation}`"
+            );
+        }
+    }
+
     /// Le `Must` de `toolsets.sdd` pour les deux skills du toolset `SpecDD` : chacun est
     /// un `SKILL.md` lisible (`Skill::parse` — frontmatter `name`/`description`), dit
     /// que les règles du dépôt (`.specdd/bootstrap.project.md`, `AGENTS.md`) priment,
@@ -666,9 +838,9 @@ mod tests {
         rhai::Shared::new(rhai::Module::new())
     }
 
-    /// Les cinq toolsets du catalogue, construits comme `publier_toolsets` le fait
+    /// Les six toolsets du catalogue, construits comme `publier_toolsets` le fait
     /// (mêmes sources, mêmes dépendances, mêmes skills) — pour l'assemblage pur.
-    fn les_cinq_toolsets() -> [Toolset; 5] {
+    fn les_six_toolsets() -> [Toolset; 6] {
         let ressources = Toolset::new(
             G_VANYLINE_RESOURCES.to_string(),
             DESCRIPTION_RESSOURCES.to_string(),
@@ -721,20 +893,35 @@ mod tests {
             lymaille::Skill::parse(include_str!("./skills/dsd.md")).expect("le skill DSD se lit"),
         )
         .expect("le skill DSD est accepté");
-        [ressources, sandbox, artefacts, ui, specdd]
+        let domain = Toolset::new(
+            G_VANYLINE_DOMAIN.to_string(),
+            DESCRIPTION_DOMAIN.to_string(),
+            vynil_core::Semver::parse(VERSION_DOMAIN).expect("la version s'écrit"),
+            include_str!("./domain_toolset.rhai").to_string(),
+        )
+        .expect("le toolset se construit")
+        .with_dependency(DOMAIN_MODULE.to_string())
+        .expect("la dépendance est distincte du nom du toolset")
+        .with_skill(
+            lymaille::Skill::parse(include_str!("./skills/vanyline-domain.md"))
+                .expect("le skill du domaine se lit"),
+        )
+        .expect("le skill du domaine est accepté");
+        [ressources, sandbox, artefacts, ui, specdd, domain]
     }
 
     /// Scenario « les sources s'assemblent » (`toolsets.sdd`) : un registre de
-    /// capacités portant `resources` et des modules factices `sandbox`, `ui` et
-    /// `artifacts` ; les cinq toolsets assemblés — aucun n'est omis (failures
-    /// vides), la présentation porte les modules et les skills `specdd` et `dsd`.
+    /// capacités portant `resources` et des modules factices `sandbox`, `ui`,
+    /// `artifacts` et `domain` ; les six toolsets assemblés — aucun n'est omis
+    /// (failures vides), la présentation porte les modules et les skills `specdd`,
+    /// `dsd` et `vanyline-domain`.
     ///
-    /// Clause « la présentation porte les quatre modules » : la présentation de
+    /// Clause « la présentation porte les cinq modules hôtes » : la présentation de
     /// lymaille nomme chaque module d'après son toolset (`Presentation::modules`)
-    /// — donc cinq modules nommés `G_vanyline_*`, portant les quatre modules
-    /// hôtes (`resources`, `sandbox`, `ui`, `artifacts`) consommés par les
-    /// quatre toolsets enveloppants. Le cinquième (`G_vanyline_specdd`) ne
-    /// consomme aucun module : il porte les skills.
+    /// — donc six modules nommés `G_vanyline_*`, portant les cinq modules hôtes
+    /// (`resources`, `sandbox`, `ui`, `artifacts`, `domain`) consommés par les
+    /// cinq toolsets enveloppants. Le sixième (`G_vanyline_specdd`) ne consomme
+    /// aucun module : il porte les skills.
     #[test]
     fn les_sources_s_assemblent() {
         let capacites = Capabilities::compiled()
@@ -745,20 +932,22 @@ mod tests {
             .with_module(UI_MODULE, module_factice_vide())
             .expect("un nom frais au registre")
             .with_module(ARTIFACTS_MODULE, module_factice_vide())
+            .expect("un nom frais au registre")
+            .with_module(DOMAIN_MODULE, module_factice_vide())
             .expect("un nom frais au registre");
         let contexte = ToolsetContext::new("ctx-test".to_owned(), ContextLevel::Session)
             .expect("un contexte valide se construit")
             .resolve(Vec::<(String, String, serde_json::Value)>::new())
             .expect("un contexte vide se résout");
         let assemblage = assemble(
-            &les_cinq_toolsets(),
+            &les_six_toolsets(),
             &capacites,
             &contexte,
             &ScratchpadLimits::new(),
         );
         assert!(
             assemblage.failures().is_empty(),
-            "aucun des cinq toolsets n'est omis : {:?}",
+            "aucun des six toolsets n'est omis : {:?}",
             assemblage.failures()
         );
         let presentation = assemblage.presentation();
@@ -773,17 +962,18 @@ mod tests {
             G_VANYLINE_SANDBOX,
             G_VANYLINE_ARTIFACTS,
             G_VANYLINE_UI,
+            G_VANYLINE_DOMAIN,
             G_VANYLINE_SPECDD,
         ];
         attendus.sort_unstable();
         assert_eq!(
             modules, attendus,
-            "la présentation nomme chaque module d'après son toolset — les cinq"
+            "la présentation nomme chaque module d'après son toolset — les six"
         );
         assert_eq!(
             presentation.toolsets().len(),
-            5,
-            "les cinq toolsets sont présentés"
+            6,
+            "les six toolsets sont présentés"
         );
         let mut skills: Vec<(&str, Option<&str>)> = presentation
             .skills()
@@ -796,8 +986,9 @@ mod tests {
             vec![
                 ("dsd", Some(G_VANYLINE_SPECDD)),
                 ("specdd", Some(G_VANYLINE_SPECDD)),
+                ("vanyline-domain", Some(G_VANYLINE_DOMAIN)),
             ],
-            "les skills `specdd` et `dsd` suivent leur toolset"
+            "les skills `specdd`, `dsd` et `vanyline-domain` suivent leur toolset"
         );
     }
 
@@ -869,6 +1060,129 @@ mod tests {
                 "show_dashboard",
                 "G_vanyline_ui::show_dashboard(#{ title: \"Vue\" })",
                 "#{\"title\": \"Vue\"}",
+            ),
+        ];
+        for (nom, script, _) in attendus {
+            let redaction = Redactor::new();
+            let horloge = ManualClock::new(Timestamp::from_millis(0));
+            let annulation = CancelHandle::new();
+            let env = RunEnv::new("agent", &redaction, &horloge);
+            let sortie = pad.run(script, &annulation, &env).await;
+            assert!(
+                matches!(sortie.status(), RunStatus::Ok),
+                "`{nom}` doit réussir : {}",
+                sortie.text()
+            );
+            assert_eq!(
+                sortie.text(),
+                format!("valeur-factice-{nom}"),
+                "la valeur du factice revient telle quelle"
+            );
+        }
+        let appels = journal.lock().expect("le journal se verrouille");
+        assert_eq!(
+            appels.len(),
+            attendus.len(),
+            "un appel par fonction, rien d'autre"
+        );
+        for (index, (nom, _, argument_attendu)) in attendus.iter().enumerate() {
+            assert_eq!(
+                appels[index].0, *nom,
+                "chacune atteint la fonction de son propre nom, dans l'ordre des appels"
+            );
+            assert_eq!(
+                appels[index].1, *argument_attendu,
+                "`{nom}` transmet la map inchangée"
+            );
+        }
+    }
+
+    /// Le module factice enregistré sous `domain` : enregistre le nom et l'argument
+    /// (représentation Rhai) de chaque appel, et rend un marqueur qui nomme la
+    /// fonction — les cinq fonctions du contrat (`./domain_module.sdd` `Exposes`).
+    fn module_factice_domain(journal: &Journal) -> rhai::Shared<rhai::Module> {
+        let mut module = rhai::Module::new();
+        for nom in [
+            "list_projects",
+            "create_project",
+            "list_sandboxes",
+            "create_sandbox",
+            "set_suspended",
+        ] {
+            let journal = Arc::clone(journal);
+            let _enregistrement = rhai::FuncRegistration::new(nom).set_into_module(
+                &mut module,
+                move |args: rhai::Dynamic| {
+                    journal
+                        .lock()
+                        .expect("le journal se verrouille")
+                        .push((nom.to_owned(), args.to_string()));
+                    rhai::Dynamic::from(format!("valeur-factice-{nom}"))
+                },
+            );
+        }
+        rhai::Shared::new(module)
+    }
+
+    /// Scenario « les sources s'assemblent » (volet `G_vanyline_domain`) et son `Must` :
+    /// le source est évalué avec un module factice enregistré sous `domain` ; chaque
+    /// fonction du contrat atteint la fonction de son propre nom et la map revient sans
+    /// transformation.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn le_source_domain_s_assemble_sur_sa_dependance() {
+        let journal: Journal = Arc::new(Mutex::new(Vec::new()));
+        let toolset = Toolset::new(
+            G_VANYLINE_DOMAIN.to_string(),
+            "Domaine : projets et sandboxes de l'utilisateur.".to_string(),
+            vynil_core::Semver::parse("1.0.0").expect("la version s'écrit"),
+            include_str!("./domain_toolset.rhai").to_string(),
+        )
+        .expect("le toolset se construit")
+        .with_dependency(DOMAIN_MODULE.to_string())
+        .expect("la dépendance est distincte du nom du toolset");
+        let capacites = Capabilities::compiled()
+            .with_module(DOMAIN_MODULE, module_factice_domain(&journal))
+            .expect("un nom frais au registre");
+        let contexte = ToolsetContext::new("ctx-test".to_owned(), ContextLevel::Session)
+            .expect("un contexte valide se construit")
+            .resolve(Vec::<(String, String, serde_json::Value)>::new())
+            .expect("un contexte vide se résout");
+        let assemblage = assemble(&[toolset], &capacites, &contexte, &ScratchpadLimits::new());
+        assert!(
+            assemblage.failures().is_empty(),
+            "l'assemblage ne doit rien omettre : {:?}",
+            assemblage.failures()
+        );
+        let pad = Scratchpad::new(Arc::new(
+            ScratchpadEngine::builder(ScratchpadLimits::new(), assemblage.into_presentation())
+                .build()
+                .expect("le moteur se construit sur la présentation"),
+        ));
+        let attendus = [
+            (
+                "list_projects",
+                "G_vanyline_domain::list_projects(#{})",
+                "#{}",
+            ),
+            (
+                "create_project",
+                "G_vanyline_domain::create_project(#{ name: \"vynil\", repo_url: \"git@github.com:vynil-org/vynil.git\" })",
+                "#{\"name\": \"vynil\", \"repo_url\": \"git@github.com:vynil-org/vynil.git\"}",
+            ),
+            (
+                "list_sandboxes",
+                "G_vanyline_domain::list_sandboxes(#{ project: \"vynil\" })",
+                "#{\"project\": \"vynil\"}",
+            ),
+            (
+                "create_sandbox",
+                "G_vanyline_domain::create_sandbox(#{ name: \"dev\", project: \"vynil\", branch: \"main\" })",
+                "#{\"branch\": \"main\", \"name\": \"dev\", \"project\": \"vynil\"}",
+            ),
+            (
+                "set_suspended",
+                "G_vanyline_domain::set_suspended(#{ name: \"dev\", suspended: true })",
+                "#{\"name\": \"dev\", \"suspended\": true}",
             ),
         ];
         for (nom, script, _) in attendus {
@@ -1382,7 +1696,7 @@ mod tests {
         sauvegarde_doit_etre_refusee(&db, "sub-ana", &brouillon).await;
         activation_doit_etre_refusee(&db, ana.id, &ana_appelante, &brouillon).await;
         poser_contexte_personnel(&db, ana.id, "contexte_ana").await;
-        let manager = crate::sessions::lymaille_session_manager(None, db.clone())
+        let manager = crate::sessions::lymaille_session_manager(None, db.clone(), None)
             .expect("le montage construit le SessionManager");
         let assemble = couture_assemblage(&db);
         let (session, assemblage) = ouvrir_et_assembler(

@@ -133,23 +133,39 @@ pub(crate) async fn remove_project_identity(
     Ok(())
 }
 
+/// Liste les projets visibles par l'utilisateur : résolution du compte
+/// (`resolve_user`), de l'Owner (`resolve_owner_name`), puis liste K8s filtrée
+/// côté app sur l'égalité stricte `p.spec.owner == owner`. Aucun Owner →
+/// liste vide (jamais 403), sans aucun appel K8s.
+///
+/// # Errors
+/// Panne de base (`VNL-DB-006`), client K8s indisponible (`VNL-K8S-001` → 502)
+/// ou erreur de l'API Kubernetes.
+pub(crate) async fn list_projects_for(
+    state: &AppState,
+    subject: &str,
+    email: Option<&str>,
+) -> Result<Vec<Project>, AppError> {
+    let principal_user = resolve_user(&state.auth.db, subject, email)
+        .await
+        .map_err(AppError::from)?;
+    let Some(owner) = owners::resolve_owner_name(state, principal_user.id).await? else {
+        return Ok(Vec::new()); // aucun Owner -> liste vide
+    };
+    let client = k8s::client(state).await?;
+    let projects = client.list_projects(&owner).await?;
+    Ok(projects
+        .into_iter()
+        .filter(|p| p.spec.owner == owner)
+        .collect())
+}
+
 pub async fn list_projects(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<Vec<Project>>, AppError> {
-    let principal_user = resolve_user(&state.auth.db, &user.subject, user.email.as_deref())
-        .await
-        .map_err(AppError::from)?;
-    let Some(owner) = owners::resolve_owner_name(&state, principal_user.id).await? else {
-        return Ok(Json(Vec::new())); // aucun Owner -> liste vide
-    };
-    let client = k8s::client(&state).await?;
-    let projects = client.list_projects(&owner).await?;
     Ok(Json(
-        projects
-            .into_iter()
-            .filter(|p| p.spec.owner == owner)
-            .collect(),
+        list_projects_for(&state, &user.subject, user.email.as_deref()).await?,
     ))
 }
 
@@ -172,15 +188,35 @@ pub async fn get_project(
     Ok(Json(project))
 }
 
-pub async fn create_project(
-    State(state): State<AppState>,
-    user: AuthPrincipal,
-    Json(body): Json<CreateProjectBody>,
-) -> Result<(StatusCode, Json<Project>), AppError> {
-    let principal_user = resolve_user(&state.auth.db, &user.subject, user.email.as_deref())
+/// Crée le projet de l'utilisateur : résolution du compte (`resolve_user`),
+/// Owner garanti via [`owners::ensure_owner_for`] (provisioning paresseux —
+/// décision développeur « owner dérivé »), construction du `ProjectSpec` (champs
+/// du corps déplacés tels quels, seul `owner` dérivé), écriture immédiate de
+/// l'identité AVANT la CR (retrait conditionnel si la CR échoue et que CET appel
+/// a inséré la ligne), attente que l'Owner soit prêt, puis création K8s.
+///
+/// `preferred_username` est porté pour le nommage de l'Owner (owners.sdd `Must`,
+/// décision Sébastien 2026-10-07 : `preferred_username` non vide après `trim()`,
+/// sinon `subject` ; l'email n'entre jamais dans le calcul) — le retirer
+/// changerait le nom des Owners créés par la route REST.
+///
+/// # Errors
+/// Panne de base (`VNL-DB-006`), client K8s indisponible (`VNL-K8S-001` → 502),
+/// erreur de l'API Kubernetes (création du Project), ou échec de l'écriture/du
+/// retrait de la ligne d'identité.
+pub(crate) async fn create_project_for(
+    state: &AppState,
+    subject: &str,
+    email: Option<&str>,
+    preferred_username: Option<&str>,
+    body: CreateProjectBody,
+) -> Result<Project, AppError> {
+    let principal_user = resolve_user(&state.auth.db, subject, email)
         .await
         .map_err(AppError::from)?;
-    let owner = owners::ensure_owner(&state, principal_user.id, &user).await?;
+    let owner =
+        owners::ensure_owner_for(state, principal_user.id, subject, email, preferred_username)
+            .await?;
     let spec = ProjectSpec {
         owner: owner.clone(),
         repo_url: body.repo_url,
@@ -197,10 +233,10 @@ pub async fn create_project(
     // posée AVANT la CR, de façon idempotente ; elle ne sera retirée si la création de
     // la CR échoue QUE si cet appel l'a réellement insérée.
     let identity = ensure_project_identity(&state.auth.db, principal_user.id, &body.name).await?;
-    let client = k8s::client(&state).await?;
+    let client = k8s::client(state).await?;
     wait_owner_ready(&client, &owner).await;
     match client.create_project(&owner, &body.name, spec).await {
-        Ok(project) => Ok((StatusCode::CREATED, Json(project))),
+        Ok(project) => Ok(project),
         Err(e) => {
             if identity.inserted {
                 remove_project_identity(&state.auth.db, principal_user.id, &body.name).await?;
@@ -208,6 +244,22 @@ pub async fn create_project(
             Err(e.into())
         }
     }
+}
+
+pub async fn create_project(
+    State(state): State<AppState>,
+    user: AuthPrincipal,
+    Json(body): Json<CreateProjectBody>,
+) -> Result<(StatusCode, Json<Project>), AppError> {
+    let project = create_project_for(
+        &state,
+        &user.subject,
+        user.email.as_deref(),
+        user.preferred_username.as_deref(),
+        body,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(project)))
 }
 
 pub async fn delete_project(

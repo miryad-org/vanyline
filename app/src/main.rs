@@ -270,7 +270,10 @@ async fn main() {
 /// est l'oracle du refus, verrouillé par le test `montage_refuse_sans_hote`.
 fn build_router(state: AppState, static_dir: &str) -> Result<Router, AppError> {
     let hote: miryad_core::lymaille::SharedHost = sessions::lymaille_shared_host(&state);
-    let lymaille = sessions::lymaille_router(Some(hote), state.auth.db.clone())?;
+    // L'état est fourni aux dépendances d'assemblage : le module d'hôte `domain`
+    // (`./domain_module.sdd`) ne se monte que sur ce chemin de production.
+    let lymaille =
+        sessions::lymaille_router(Some(hote), state.auth.db.clone(), Some(state.clone()))?;
     Ok(Router::new()
         .route("/health", get(health))
         .merge(miryad_core::auth::auth_router())

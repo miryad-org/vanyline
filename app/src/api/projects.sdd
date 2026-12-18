@@ -262,6 +262,10 @@ Must:
     supprime la CR puis la ligne (idempotent). Un échec de ces écritures de base est une erreur 500 `VNL-DB-006`. Le
     réconciliateur (`../identity.sdd`) reste le filet pour tout ce qui naît hors de cette route.
 
+  Fonctions de service (2026-12-18, partagées avec le module d'hôte `domain`, `../sessions/domain_module.sdd`) : @list_projects_for et
+    @create_project_for (sujet, email et `preferred_username` en paramètres, sans extracteur axum), que les routes appellent et dont
+    elles gardent les statuts ; l'Owner est créé par @ensure_owner_for (`./owners.sdd`).
+
 Must not:
   - Valider, normaliser ou sanitizer `name`, `repoUrl` ou un autre champ du corps avant
     kube (aucune validation n'existe aujourd'hui ; en ajouter une serait un changement de

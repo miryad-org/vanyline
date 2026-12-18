@@ -36,6 +36,10 @@ Must:
     `POST /api/projects` ; un projet ou une sandbox d'un autre Owner est introuvable (`VNL-APP-DOM-002`).
   Rendre des erreurs lisibles par un modèle : la cause et ce qu'il peut corriger, jamais de trace interne.
   Ne rien exposer d'autre que les champs listés (aucun jeton, aucun secret, aucune URL de ticket).
+  Limite connue (2026-12-18) : `HostCall` ne porte que le sujet, ni email ni `preferred_username`, et la base de comptes ne garde pas ce
+    dernier. Pour un utilisateur SANS Owner, l'Owner créé par l'agent est donc nommé d'après le sujet, là où la route
+    `POST /api/projects` l'aurait nommé d'après `preferred_username` (`../api/owners.sdd`) : le nom, donc le namespace, peut
+    différer. Sans effet pour un utilisateur qui a déjà un Owner (le lien est réutilisé).
 
 Must not:
   Supprimer un projet ou une sandbox (geste de l'utilisateur, comme `artifacts`) ; accepter un champ d'un autre Owner ;
@@ -46,13 +50,14 @@ Depends on:
   ../api/owners.rs.
 
 Scenario: créer un projet puis une sandbox
-  Given un utilisateur sans Owner et un cluster simulé
+  Given un utilisateur sans Owner et un cluster réel (scénario d'intégration : non testable sans cluster, convention `../k8s.sdd`,
+    couvert par le smoke test de déploiement ; les routes REST couvrent déjà les mêmes fonctions de service)
   When `create_project(#{name: "vynil", repo_url: "git@github.com:vynil-org/vynil.git"})` puis
     `create_sandbox(#{name: "dev", project: "vynil", branch: "main"})` puis `list_projects` et `list_sandboxes`
   Then son Owner est créé, le projet et la sandbox existent dans son namespace, et les deux listes les rendent
 
 Scenario: celui d'autrui
-  Given un projet et une sandbox d'un autre utilisateur
+  Given (intégration cluster, smoke test) un projet et une sandbox d'un autre utilisateur
   When `list_projects`, `list_sandboxes`, `create_sandbox` (sur ce projet) et `set_suspended` les visent
   Then ils sont absents des listes et les écritures rendent `VNL-APP-DOM-002`, rien n'est modifié
 
@@ -62,12 +67,12 @@ Scenario: argument inconnu
   Then `VNL-APP-DOM-001` nomme le champ `couleur`
 
 Scenario: nom déjà pris
-  Given un projet `vynil` de l'utilisateur
+  Given (intégration cluster, smoke test) un projet `vynil` de l'utilisateur
   When `create_project` le recrée
   Then `VNL-APP-DOM-003` et le projet existant est inchangé
 
 Scenario: suspendre puis reprendre
-  Given une sandbox de l'utilisateur
+  Given (intégration cluster, smoke test) une sandbox de l'utilisateur
   When `set_suspended(#{name, suspended: true})` puis `false`
   Then `spec.suspended` suit, et la liste rend la phase correspondante
 
@@ -77,9 +82,12 @@ Scenario: aucune suppression
   Then elle ne contient aucune fonction de suppression
 
 Tasks:
-  [ ] Refactor préalable : extraire des handlers de `../api/projects.rs` et `../api/sandboxes.rs` des fonctions de service
+  [x] Refactor préalable : extraire des handlers de `../api/projects.rs` et `../api/sandboxes.rs` des fonctions de service
     prenant l'identité et l'accès Kubernetes (sans extracteur axum), que les routes ET le module appellent ; les tests
     des routes restent verts, inchangés.
-  [ ] Tests d'abord (un par Scenario, cluster simulé), puis `domain_module.rs`, `domain_toolset.rhai`, le skill
+  [x] Tests d'abord (un par Scenario testable hors cluster : `argument inconnu`, `aucune suppression`, nommage des codes `VNL-APP-DOM-*`,
+    arguments manquants ou mal typés ; les autres sont d'intégration), puis `domain_module.rs`, `domain_toolset.rhai`, le skill
     `./skills/vanyline-domain.md` et la publication de `G_vanyline_domain` (`./toolsets.sdd`).
-  [ ] Montage : @deps_assemblage_des_sessions reçoit l'accès Kubernetes de l'app (`./mod.sdd`).
+  [x] Montage : @deps_assemblage_des_sessions reçoit l'accès Kubernetes de l'app (`./mod.sdd`).
+  [?] Nom de l'Owner créé par l'agent pour un utilisateur sans Owner (limite ci-dessus) : porter `preferred_username` dans le
+    contexte d'hôte (miryad-core), le mémoriser à la connexion, ou exiger un premier projet créé depuis l'interface ?

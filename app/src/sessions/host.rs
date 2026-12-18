@@ -1751,7 +1751,7 @@ mod tests {
             Arc::new(FakeGateway(Arc::new(Mutex::new(etat_gateway)))),
         ));
         let manager =
-            crate::sessions::lymaille_session_manager(Some(Arc::clone(&hote)), db.clone())
+            crate::sessions::lymaille_session_manager(Some(Arc::clone(&hote)), db.clone(), None)
                 .expect("le montage construit le SessionManager");
         let id_projet = h_project_id("mon-projet");
         let session = manager
@@ -1773,7 +1773,7 @@ mod tests {
         // Dépendances montées comme au montage (`mod.rs`) : les modules d'hôte des écrans
         // (`mod.sdd`) — sans eux `G_vanyline_ui` et `G_vanyline_artifacts`, nommés par le
         // contexte `H_` (`host.sdd`), seraient omis à l'assemblage.
-        assemble.host_modules = crate::sessions::modules_hote_des_ecrans(&db)
+        assemble.host_modules = crate::sessions::modules_hote_des_ecrans(&db, None)
             .expect("les modules d'hôte des écrans s'enregistrent");
         let caller: miryad_core::lymaille::CallerPrincipal = Identity::new(db.clone())
             .resolve("sub-ana")

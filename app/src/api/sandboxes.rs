@@ -117,17 +117,31 @@ pub(crate) async fn remove_sandbox_identity(
     Ok(())
 }
 
-pub async fn list_sandboxes(
-    State(state): State<AppState>,
-    user: AuthUser,
-) -> Result<Json<Vec<Sandbox>>, AppError> {
-    let principal_user = resolve_user(&state.auth.db, &user.subject, user.email.as_deref())
+/// Liste les sandboxes visibles par l'utilisateur : résolution du compte
+/// (`resolve_user`), de l'Owner (`resolve_owner_name`), puis liste K8s filtrée
+/// côté app sur l'appartenance du projet de la sandbox à un projet du même
+/// Owner. Aucun Owner → liste vide (jamais 403), sans aucun appel K8s.
+///
+/// `project` : si `Some`, restreint la liste aux sandboxes de ce projet
+/// (contrôle d'appartenance inclus — un projet d'un autre Owner ne passe
+/// jamais). La route REST passe `None` (liste complète).
+///
+/// # Errors
+/// Panne de base (`VNL-DB-006`), client K8s indisponible (`VNL-K8S-001` → 502)
+/// ou erreur de l'API Kubernetes.
+pub(crate) async fn list_sandboxes_for(
+    state: &AppState,
+    subject: &str,
+    email: Option<&str>,
+    project: Option<&str>,
+) -> Result<Vec<Sandbox>, AppError> {
+    let principal_user = resolve_user(&state.auth.db, subject, email)
         .await
         .map_err(AppError::from)?;
-    let Some(owner) = owners::resolve_owner_name(&state, principal_user.id).await? else {
-        return Ok(Json(Vec::new())); // aucun Owner -> liste vide
+    let Some(owner) = owners::resolve_owner_name(state, principal_user.id).await? else {
+        return Ok(Vec::new()); // aucun Owner -> liste vide
     };
-    let client = k8s::client(&state).await?;
+    let client = k8s::client(state).await?;
     let projects = client.list_projects(&owner).await?;
     let owner_projects: Vec<String> = projects
         .into_iter()
@@ -135,11 +149,22 @@ pub async fn list_sandboxes(
         .filter_map(|p| p.metadata.name)
         .collect();
     let sandboxes = client.list_sandboxes(&owner).await?;
+    Ok(sandboxes
+        .into_iter()
+        .filter(|s| owner_projects.contains(&s.spec.project))
+        .filter(|s| match project {
+            Some(wanted) => s.spec.project == wanted,
+            None => true,
+        })
+        .collect())
+}
+
+pub async fn list_sandboxes(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Vec<Sandbox>>, AppError> {
     Ok(Json(
-        sandboxes
-            .into_iter()
-            .filter(|s| owner_projects.contains(&s.spec.project))
-            .collect(),
+        list_sandboxes_for(&state, &user.subject, user.email.as_deref(), None).await?,
     ))
 }
 
@@ -163,22 +188,38 @@ pub async fn get_sandbox(
     Ok(Json(sandbox))
 }
 
-pub async fn create_sandbox(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Json(body): Json<CreateSandboxBody>,
-) -> Result<(StatusCode, Json<Sandbox>), AppError> {
-    if body.spec.branch.trim().is_empty() {
+/// Crée la sandbox de l'utilisateur : refus d'une branche vide ou blanche
+/// (`SandboxBranchEmpty`, AVANT tout accès DB/K8s — contrat gelé par
+/// `./sandboxes.sdd`), résolution du compte (`resolve_user`), Owner résolu
+/// (`resolve_owner_name`, pas de provisioning ici), contrôle d'appartenance du
+/// projet (`spec.project` doit être un projet du même Owner), écritures
+/// immédiates d'identité (ligne du projet garantie AVANT la ligne sandbox ;
+/// retrait conditionnel de la ligne sandbox si la CR échoue et que CET appel
+/// l'a réellement insérée), puis création K8s.
+///
+/// # Errors
+/// `AppError::SandboxBranchEmpty` (branche vide/blanche), `AppError::Forbidden`
+/// (aucun Owner, ou projet d'un autre Owner), panne de base (`VNL-DB-006`),
+/// client K8s indisponible (`VNL-K8S-001` → 502) ou erreur de l'API
+/// Kubernetes.
+pub(crate) async fn create_sandbox_for(
+    state: &AppState,
+    subject: &str,
+    email: Option<&str>,
+    name: &str,
+    spec: SandboxSpec,
+) -> Result<Sandbox, AppError> {
+    if spec.branch.trim().is_empty() {
         return Err(AppError::SandboxBranchEmpty);
     }
-    let principal_user = resolve_user(&state.auth.db, &user.subject, user.email.as_deref())
+    let principal_user = resolve_user(&state.auth.db, subject, email)
         .await
         .map_err(AppError::from)?;
-    let Some(owner) = owners::resolve_owner_name(&state, principal_user.id).await? else {
+    let Some(owner) = owners::resolve_owner_name(state, principal_user.id).await? else {
         return Err(AppError::Forbidden);
     };
-    let client = k8s::client(&state).await?;
-    let project = client.get_project(&owner, &body.spec.project).await?;
+    let client = k8s::client(state).await?;
+    let project = client.get_project(&owner, &spec.project).await?;
     if project.spec.owner != owner {
         return Err(AppError::Forbidden);
     }
@@ -188,24 +229,40 @@ pub async fn create_sandbox(
     // cet appel l'a réellement insérée. `cr_name` = nom demandé (le nommage
     // `<projet>-<nom>` est une tâche distincte).
     let project_identity =
-        ensure_project_identity(&state.auth.db, principal_user.id, &body.spec.project).await?;
+        ensure_project_identity(&state.auth.db, principal_user.id, &spec.project).await?;
     let inserted = ensure_sandbox_identity(
         &state.auth.db,
         principal_user.id,
         project_identity.id,
-        &body.name,
-        &body.name,
+        name,
+        name,
     )
     .await?;
-    match client.create_sandbox(&owner, &body.name, body.spec).await {
-        Ok(sandbox) => Ok((StatusCode::CREATED, Json(sandbox))),
+    match client.create_sandbox(&owner, name, spec).await {
+        Ok(sandbox) => Ok(sandbox),
         Err(e) => {
             if inserted {
-                remove_sandbox_identity(&state.auth.db, principal_user.id, &body.name).await?;
+                remove_sandbox_identity(&state.auth.db, principal_user.id, name).await?;
             }
             Err(e.into())
         }
     }
+}
+
+pub async fn create_sandbox(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<CreateSandboxBody>,
+) -> Result<(StatusCode, Json<Sandbox>), AppError> {
+    let sandbox = create_sandbox_for(
+        &state,
+        &user.subject,
+        user.email.as_deref(),
+        &body.name,
+        body.spec,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(sandbox)))
 }
 
 pub async fn delete_sandbox(
@@ -232,28 +289,55 @@ pub async fn delete_sandbox(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Bascule l'état suspendu d'une sandbox de l'utilisateur : résolution du
+/// compte (`resolve_user`), Owner résolu (`resolve_owner_name`), contrôle
+/// d'appartenance (la sandbox et son projet doivent être du même Owner), puis
+/// mise à jour K8s de `spec.suspended`.
+///
+/// # Errors
+/// `AppError::Forbidden` (aucun Owner, ou sandbox/projet d'un autre Owner),
+/// panne de base (`VNL-DB-006`), client K8s indisponible (`VNL-K8S-001` → 502)
+/// ou erreur de l'API Kubernetes.
+pub(crate) async fn set_sandbox_suspended_for(
+    state: &AppState,
+    subject: &str,
+    email: Option<&str>,
+    name: &str,
+    suspended: bool,
+) -> Result<Sandbox, AppError> {
+    let principal_user = resolve_user(&state.auth.db, subject, email)
+        .await
+        .map_err(AppError::from)?;
+    let Some(owner) = owners::resolve_owner_name(state, principal_user.id).await? else {
+        return Err(AppError::Forbidden);
+    };
+    let client = k8s::client(state).await?;
+    let sandbox = client.get_sandbox(&owner, name).await?;
+    let project = client.get_project(&owner, &sandbox.spec.project).await?;
+    if project.spec.owner != owner {
+        return Err(AppError::Forbidden);
+    }
+    let updated = client
+        .set_sandbox_suspended(&owner, name, suspended)
+        .await?;
+    Ok(updated)
+}
+
 pub async fn set_sandbox_suspended(
     State(state): State<AppState>,
     user: AuthUser,
     Path(name): Path<String>,
     Json(body): Json<SuspendBody>,
 ) -> Result<Json<Sandbox>, AppError> {
-    let principal_user = resolve_user(&state.auth.db, &user.subject, user.email.as_deref())
-        .await
-        .map_err(AppError::from)?;
-    let Some(owner) = owners::resolve_owner_name(&state, principal_user.id).await? else {
-        return Err(AppError::Forbidden);
-    };
-    let client = k8s::client(&state).await?;
-    let sandbox = client.get_sandbox(&owner, &name).await?;
-    let project = client.get_project(&owner, &sandbox.spec.project).await?;
-    if project.spec.owner != owner {
-        return Err(AppError::Forbidden);
-    }
-    let updated = client
-        .set_sandbox_suspended(&owner, &name, body.suspended)
-        .await?;
-    Ok(Json(updated))
+    let sandbox = set_sandbox_suspended_for(
+        &state,
+        &user.subject,
+        user.email.as_deref(),
+        &name,
+        body.suspended,
+    )
+    .await?;
+    Ok(Json(sandbox))
 }
 
 /// Réponse de `POST /api/sandboxes/{name}/ws-ticket` : le ticket court-vécu

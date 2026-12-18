@@ -47,7 +47,7 @@ Must:
     ./../workflow/runtime.rs) ; `109` est toujours une fatalité de démarrage, jamais une réponse
     à une requête.
   Assembler toute session avec les modules d'hôte des écrans dans les `host_modules` des
-    dépendances (@modules_hote_des_ecrans : `ui` puis `artifacts`, seuls accès agents de
+    dépendances (@modules_hote_des_ecrans : `ui` puis `artifacts`, plus `domain` quand l'`AppState` est fourni — jamais pour `workflow/runtime.rs` ni `widgets/runtime.rs` —, seuls accès agents de
     ./ui_module.sdd et ./artifacts_module.sdd) ; sans eux les toolsets `G_vanyline_ui` et
     `G_vanyline_artifacts` nommés par les contextes `H_` (./host.sdd) seraient omis à
     l'assemblage. Les dépendances d'assemblage sont construites par @deps_assemblage_des_sessions
@@ -107,14 +107,14 @@ Scenario: chaque écran agit par ses toolsets (`AC-9`)
     sandbox, et n'existe pas sur les deux autres ; aucune des trois n'a d'avis « toolset omitted »
 
 Tasks:
-  [ ] Registre de ressources (`dsd/app/sessions.md#DEC-15`) : @deps_assemblage_des_sessions enregistre, en lecture ET
+  [x] Registre de ressources (`dsd/app/sessions.md#DEC-15`) : @deps_assemblage_des_sessions enregistre, en lecture ET
     écriture (`register`), les entités `definitions::{agent, toolset, profile, provider, private_agent, private_toolset,
     context_type, catalog_context, user_context, mcp_server}` de miryad-core et `miryad_core::dashboards::entity`, et
     JAMAIS `app_settings`, `screen_toolsets` ni `artifacts` ; un test verrouille cette liste exacte (noms de
     `describe()`), un autre qu'un utilisateur non administrateur ne modifie pas une définition partagée. Mêmes
     registre et liste pour `workflow/runtime.rs` et `widgets/runtime.rs` : NON, ils gardent un registre vide (`Must not` de
     leurs specs).
-  [ ] Domaine : enregistrer @DomainModule (`./domain_module.sdd`) dans les `host_modules`, à côté de `ui` et `artifacts` ;
+  [x] Domaine : enregistrer @DomainModule (`./domain_module.sdd`) dans les `host_modules`, à côté de `ui` et `artifacts` ;
     `deps_assemblage_des_sessions` reçoit pour cela l'accès Kubernetes de l'app.
   [x] Lever le plafond de sessions ouvertes (2026-12-11, test d'abord).
   [x] Montée 0.5.0 (2026-12-10) : bump des dépendances, compilation, puis test du Scenario `AC-9` (le premier qui

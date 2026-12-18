@@ -6,6 +6,7 @@
 
 mod artifacts_module;
 pub(crate) mod catalog;
+mod domain_module;
 #[allow(dead_code)]
 // `publish_host`/`HostEvent` : aucun publieur branché avant la Solution `app/ui-actions`
 // (`./events.sdd` `Tasks`) — le montage B9 branche l'hôte et le catalogue, pas les
@@ -75,11 +76,15 @@ pub(crate) fn lymaille_shared_host_des(
 
 /// Les dépendances d'assemblage que miryad-core monte en production (`AssembleDeps`) :
 /// l'hôte fourni (`AssembleDeps::host` est le SEUL point où miryad-core 0.4.0 accepte
-/// l'hôte — `MiryadAuthState` ne porte aucun champ hôte), registre de ressources vide
-/// (`toolsets.sdd` `Must not`), secrets par le résolveur de l'app (`AppSecretResolver`,
-/// `../secrets.sdd`) et modules d'hôte des écrans (`ui`, `artifacts`) dans `host_modules`
-/// (tâches de `mod.sdd`) : sans eux l'assemblage omet `G_vanyline_ui` et
-/// `G_vanyline_artifacts`, que les contextes `H_` nomment (`host.sdd`). Séam `pub(crate)`
+/// l'hôte — `MiryadAuthState` ne porte aucun champ hôte), le registre des ressources de
+/// configuration (`registre_des_sessions`, `dsd/app/sessions.md#DEC-15`), secrets par le
+/// résolveur de l'app (`AppSecretResolver`, `../secrets.sdd`) et modules d'hôte des écrans
+/// (`ui`, `artifacts`) plus — quand l'`AppState` de l'app est fourni — le module d'hôte
+/// `domain` (`./domain_module.sdd`, tâche « Domaine » de `mod.sdd`) dans `host_modules` : sans
+/// eux l'assemblage omet `G_vanyline_ui` et `G_vanyline_artifacts`, que les contextes
+/// `H_` nomment (`host.sdd`), et `G_vanyline_domain`, que `G_home` nomme
+/// (`catalog.sdd`). `state` vaut `None` chez les appelants sans domaine (registre vide
+/// exigé par leurs `Must not`). Séam `pub(crate)`
 /// (jurisprudence `start_with`) : `lymaille_session_manager` en est le SEUL consommateur
 /// en production et le test de verrou du montage l'exerce sans servir de HTTP.
 ///
@@ -90,16 +95,45 @@ pub(crate) fn lymaille_shared_host_des(
 pub(crate) fn deps_assemblage_des_sessions(
     host: Option<SharedHost>,
     db: DatabaseConnection,
+    state: Option<AppState>,
 ) -> Result<AssembleDeps, AppError> {
     let mut assemble = AssembleDeps::new(
         db,
-        Arc::new(ResourceRegistry::new()),
+        Arc::new(registre_des_sessions()),
         Arc::new(AppSecretResolver),
         Arc::new(EventHub::new(None, CAPACITE_HUB)),
     );
     assemble.host = host;
-    assemble.host_modules = modules_hote_des_ecrans(&assemble.db)?;
+    assemble.host_modules = modules_hote_des_ecrans(&assemble.db, state)?;
     Ok(assemble)
+}
+
+/// Le registre de ressources des sessions (`mod.sdd`, tâche « Registre de ressources »,
+/// `dsd/app/sessions.md#DEC-15`) : les dix définitions de configuration de miryad-core et
+/// les tableaux de bord, enregistrées en LECTURE ET ÉCRITURE (`register`) — les mêmes
+/// politiques que la REST et le MCP (`resource_module` ne prend aucune décision d'accès
+/// propre), donc un non-administrateur ne modifie que ce que ses droits permettent.
+/// JAMAIS `app-settings`, `screen-toolsets` ni `artifacts` (`toolsets.sdd` `Must not`) ;
+/// les registres de `../workflow/runtime.rs` et `../widgets/runtime.rs` restent vides
+/// (`Must not` de leurs specs). Fonction pure : aucune entrée par défaut dans miryad-core,
+/// l'application choisit celles qu'elle ouvre aux agents.
+fn registre_des_sessions() -> ResourceRegistry {
+    use miryad_core::lymaille::definitions;
+
+    let mut registre = ResourceRegistry::new();
+    registre
+        .register::<definitions::agent::Entity>()
+        .register::<definitions::toolset::Entity>()
+        .register::<definitions::profile::Entity>()
+        .register::<definitions::provider::Entity>()
+        .register::<definitions::private_agent::Entity>()
+        .register::<definitions::private_toolset::Entity>()
+        .register::<definitions::context_type::Entity>()
+        .register::<definitions::catalog_context::Entity>()
+        .register::<definitions::user_context::Entity>()
+        .register::<definitions::mcp_server::Entity>()
+        .register::<miryad_core::dashboards::entity::Entity>();
+    registre
 }
 
 /// Le `SessionManager` de l'app : les dépendances d'assemblage sont montées par
@@ -115,9 +149,10 @@ pub(crate) fn deps_assemblage_des_sessions(
 pub(crate) fn lymaille_session_manager(
     host: Option<SharedHost>,
     db: DatabaseConnection,
+    state: Option<AppState>,
 ) -> Result<SessionManager, AppError> {
     Ok(SessionManager::new(ManagerDeps {
-        assemble: deps_assemblage_des_sessions(host, db)?,
+        assemble: deps_assemblage_des_sessions(host, db, state)?,
         gate: TurnGate::new(),
         turn_lock: None,
         // Aucun plafond de sessions ouvertes par utilisateur (`mod.sdd` `Must`,
@@ -129,12 +164,19 @@ pub(crate) fn lymaille_session_manager(
 }
 
 /// Les modules d'hôte des écrans (`ui`, `artifacts`) enregistrés dans les `host_modules`
-/// des dépendances du `SessionManager` (tâches de `mod.sdd`) : l'assemblage les monte pour
-/// tout agent (`build_capabilities`) et seul un toolset qui les déclare les atteint. Les
-/// noms sont valides et non réservés (`./ui_module.sdd`, `./artifacts_module.sdd`) :
+/// des dépendances du `SessionManager` (tâches de `mod.sdd`), plus le module d'hôte
+/// `domain` (`./domain_module.sdd`) quand l'état de l'app est fourni — chemin de
+/// production (`../main.rs`), tâche « Domaine » de `mod.sdd` : sans lui l'assemblage
+/// omet `G_vanyline_domain`, que `G_home` nomme (`catalog.sdd`). Sans `AppState`
+/// (appelants sans domaine — registre vide exigé par leurs specs), seuls `ui` et
+/// `artifacts` sont montés. Les noms sont valides et non réservés
+/// (`./ui_module.sdd`, `./artifacts_module.sdd`, `./domain_module.sdd`) :
 /// l'enregistrement ne peut échouer que d'un bug de construction — propagé quand même
 /// (fatalité de montage, échec fermé).
-fn modules_hote_des_ecrans(db: &DatabaseConnection) -> Result<Arc<HostModules>, AppError> {
+fn modules_hote_des_ecrans(
+    db: &DatabaseConnection,
+    state: Option<AppState>,
+) -> Result<Arc<HostModules>, AppError> {
     let mut modules = HostModules::new();
     modules
         .register(Arc::new(ui_module::UiModule::new(db.clone())))
@@ -142,6 +184,11 @@ fn modules_hote_des_ecrans(db: &DatabaseConnection) -> Result<Arc<HostModules>, 
     modules
         .register(Arc::new(artifacts_module::ArtifactsModule::new(db.clone())))
         .map_err(|cause| enregistrement_module_refuse(&cause))?;
+    if let Some(state) = state {
+        modules
+            .register(Arc::new(domain_module::DomainModule::new(state)))
+            .map_err(|cause| enregistrement_module_refuse(&cause))?;
+    }
     Ok(Arc::new(modules))
 }
 
@@ -166,6 +213,7 @@ fn enregistrement_module_refuse(cause: &LymailleError) -> AppError {
 pub(crate) fn lymaille_router(
     host: Option<SharedHost>,
     db: DatabaseConnection,
+    state: Option<AppState>,
 ) -> Result<Router<AppState>, AppError> {
     let Some(host) = host else {
         return Err(AppError::InternalError(
@@ -175,6 +223,7 @@ pub(crate) fn lymaille_router(
     Ok(conversations_router::<AppState>(lymaille_session_manager(
         Some(host),
         db,
+        state,
     )?))
 }
 
@@ -272,7 +321,7 @@ mod tests {
             .await
             .expect("utilisateur miryad résolu");
 
-        let manager = lymaille_session_manager(None, db.clone())
+        let manager = lymaille_session_manager(None, db.clone(), None)
             .expect("le montage construit le SessionManager");
 
         for rang in 1..=9 {
@@ -291,7 +340,7 @@ mod tests {
     async fn montage_refuse_sans_hote() {
         let db = real_db().await;
 
-        let Err(err) = lymaille_router(None, db) else {
+        let Err(err) = lymaille_router(None, db, None) else {
             panic!("un montage sans hôte doit être refusé, jamais servir des routes");
         };
         let rendu = err.to_string();
@@ -314,7 +363,8 @@ mod tests {
         ));
 
         drop(
-            lymaille_router(Some(hote), db).expect("avec l'hôte, le montage construit le routeur"),
+            lymaille_router(Some(hote), db, None)
+                .expect("avec l'hôte, le montage construit le routeur"),
         );
     }
 
@@ -344,7 +394,7 @@ mod tests {
             db.clone(),
             Arc::new(PorteurFactice::avec_project("ana", "mon-projet")),
         ));
-        let manager = lymaille_session_manager(Some(hote), db.clone())
+        let manager = lymaille_session_manager(Some(hote), db.clone(), None)
             .expect("le montage construit le SessionManager");
 
         // Accueil (`DEC-7`) : nature et agent viennent du type, l'appelant ne nomme rien.
@@ -594,7 +644,7 @@ mod tests {
     #[tokio::test]
     async fn les_deps_d_assemblage_portent_les_modules_des_ecrans() {
         let db = real_db().await;
-        let deps = deps_assemblage_des_sessions(None, db)
+        let deps = deps_assemblage_des_sessions(None, db, None)
             .expect("les dépendances d'assemblage se montent");
         let noms = deps.host_modules.names();
         assert!(
@@ -605,6 +655,173 @@ mod tests {
             noms.contains(&"artifacts"),
             "le module d'hôte `artifacts` est monté, obtenus : {noms:?}"
         );
+    }
+
+    /// Verrou du montage du module `domain` (tâche « Domaine : enregistrer
+    /// `@DomainModule` », `mod.sdd` `Tasks`, `./domain_module.sdd`) : quand un `AppState`
+    /// est fourni — le chemin de production, `../main.rs` —
+    /// `deps_assemblage_des_sessions` monte `domain` à côté de `ui` et `artifacts` ; sans
+    /// `AppState` (appelants sans domaine — registre vide exigé par leurs specs), le
+    /// module n'est pas monté.
+    #[tokio::test]
+    async fn les_deps_d_assemblage_portent_le_module_domain_avec_appstate() {
+        let db = real_db().await;
+
+        // Avec un AppState : les trois modules d'hôte.
+        let deps = deps_assemblage_des_sessions(None, db.clone(), Some(etat_de_test(db.clone())))
+            .expect("les dépendances d'assemblage se montent");
+        let noms = deps.host_modules.names();
+        assert!(
+            noms.contains(&"domain"),
+            "le module d'hôte `domain` est monté avec un AppState, obtenus : {noms:?}"
+        );
+        assert!(
+            noms.contains(&"ui") && noms.contains(&"artifacts"),
+            "`ui` et `artifacts` restent montés, obtenus : {noms:?}"
+        );
+
+        // Sans AppState : `ui` et `artifacts` seulement — le domaine n'est pas monté.
+        let deps = deps_assemblage_des_sessions(None, db, None)
+            .expect("les dépendances d'assemblage se montent");
+        let noms = deps.host_modules.names();
+        assert!(
+            !noms.contains(&"domain"),
+            "sans AppState le module `domain` n'est pas monté, obtenus : {noms:?}"
+        );
+        assert!(
+            noms.contains(&"ui") && noms.contains(&"artifacts"),
+            "`ui` et `artifacts` restent montés sans AppState, obtenus : {noms:?}"
+        );
+    }
+
+    /// Tâche « Registre de ressources » (`mod.sdd`, `dsd/app/sessions.md#DEC-15`) : la liste
+    /// EXACTE des noms rendus par `describe()` du registre construit par
+    /// `registre_des_sessions` — les dix définitions lymaille de miryad-core et les tableaux
+    /// de bord, triées (`BTreeMap` du registre), et JAMAIS `app-settings`, `screen-toolsets`
+    /// ni `artifacts`. `describe()` est rendu par un utilisateur administrateur (toutes les
+    /// ressources sont lisibles par un admin), via le module Rhai `resources` de miryad-core
+    /// — mêmes chemins que l'assemblage d'une session.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn le_registre_des_sessions_verrouille_sa_liste() {
+        use miryad_core::users::{ADMIN_GROUP_NAME, resolve_user, sync_group_memberships};
+
+        let db = real_db().await;
+        let admin = resolve_user(&db, "sub-admin", None)
+            .await
+            .expect("compte administrateur créé");
+        sync_group_memberships(&db, admin.id, &[ADMIN_GROUP_NAME.to_string()])
+            .await
+            .expect("appartenance au groupe admin");
+
+        let moteur = moteur_ressources(registre_des_sessions(), db, "sub-admin");
+        let decrit = moteur
+            .eval::<rhai::Array>("resources::describe()")
+            .expect("describe() du registre construit réussit");
+        let noms: Vec<String> = decrit
+            .iter()
+            .map(|entree| {
+                let carte = entree
+                    .clone()
+                    .try_cast::<rhai::Map>()
+                    .expect("une entrée de describe est une carte");
+                carte
+                    .get("name")
+                    .expect("chaque entrée porte son nom")
+                    .clone()
+                    .into_string()
+                    .unwrap_or_else(|_erreur| panic!("le nom d'une ressource est une chaîne"))
+            })
+            .collect();
+        assert_eq!(
+            noms,
+            vec![
+                "dashboards",
+                "lymaille_agents",
+                "lymaille_catalog_agents",
+                "lymaille_catalog_context_types",
+                "lymaille_catalog_contexts",
+                "lymaille_catalog_toolsets",
+                "lymaille_contexts",
+                "lymaille_mcp_servers",
+                "lymaille_profiles",
+                "lymaille_providers",
+                "lymaille_toolsets",
+            ],
+            "la liste exacte des ressources ouvertes aux agents (`DEC-15`)"
+        );
+        for interdit in ["app-settings", "screen-toolsets", "artifacts"] {
+            assert!(
+                !noms.iter().any(|nom| nom == interdit),
+                "`{interdit}` n'est jamais ouvert au registre des sessions (`toolsets.sdd` Must not)"
+            );
+        }
+    }
+
+    /// Tâche « Registre de ressources » (`mod.sdd`) : un utilisateur NON administrateur ne
+    /// modifie pas une définition partagée. La règle vient de miryad-core (`rbac` :
+    /// `write_policy` `AdminOnly` sur les définitions du catalogue, verdict statique avant
+    /// toute écriture — tests de la crate `lymaille/resource_module` et `rest/core`) ; ici
+    /// le test de bout en bout minimal sur le registre construit : le verbe `update` rendu
+    /// par le module Rhai `resources` refuse `forbidden`, et aucune ligne n'a été touchée
+    /// (le verdict `AdminOnly` statue sans lire la table de l'entité).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn un_non_admin_ne_modifie_pas_une_definition_partagee() {
+        use miryad_core::users::resolve_user;
+
+        let db = real_db().await;
+        resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé (non administrateur)");
+
+        let moteur = moteur_ressources(registre_des_sessions(), db, "sub-ana");
+        let resultat = moteur.eval::<rhai::Dynamic>(
+            r#"resources::update("lymaille_catalog_agents", 1, #{
+                id: 1,
+                agent_id: "G_test",
+                kind: "work",
+                profile: "defaut",
+                definition: #{},
+                created_at: "2026-01-01T00:00:00Z",
+                managed_by: (),
+                managed_version: (),
+                managed_digest: (),
+            })"#,
+        );
+        let Err(erreur) = resultat else {
+            panic!("la modification d'une définition partagée par un non-admin doit être refusée");
+        };
+        // Texte de l'erreur : le message utile porté par `ErrorRuntime` (forme des messages
+        // fixes du module `resources`), sinon le `Display` de l'erreur de Rhai elle-même.
+        let message = match *erreur {
+            rhai::EvalAltResult::ErrorRuntime(valeur, _) => valeur
+                .into_string()
+                .unwrap_or_else(|_erreur| "valeur non textuelle".to_string()),
+            autre => autre.to_string(),
+        };
+        assert_eq!(
+            message, "forbidden",
+            "le refus est le `Forbidden` délégué par miryad-core, sans fuite de détail"
+        );
+    }
+
+    /// Moteur Rhai portant le module `resources` de miryad-core sur un registre — exécution
+    /// de scripts réels (même patron que les tests internes de miryad-core
+    /// `lymaille/resource_module/tests.rs`), jamais d'appel Rust contournant le module.
+    /// Session interactive (`scope = None`).
+    fn moteur_ressources(
+        registre: ResourceRegistry,
+        db: DatabaseConnection,
+        sujet: &str,
+    ) -> rhai::Engine {
+        let module = miryad_core::lymaille::resource_module::resources_module(
+            Arc::new(registre),
+            db,
+            sujet.to_string(),
+            None,
+        );
+        let mut moteur = rhai::Engine::new();
+        let _enregistre = moteur.register_static_module("resources", Arc::new(module));
+        moteur
     }
 
     /// Scenario `AC-9` : quatre sessions réellement assemblées — accueil, configuration,
@@ -628,8 +845,12 @@ mod tests {
                 mcp_url: mcp.url.clone(),
             }),
         ));
-        let manager = lymaille_session_manager(Some(Arc::clone(&hote)), db.clone())
-            .expect("le montage construit le SessionManager");
+        // L'`AppState` est fourni au montage comme en production (`../main.rs`) : le
+        // module d'hôte `domain` se monte à côté de `ui` et `artifacts`.
+        let state = etat_de_test(db.clone());
+        let manager =
+            lymaille_session_manager(Some(Arc::clone(&hote)), db.clone(), Some(state.clone()))
+                .expect("le montage construit le SessionManager");
 
         // Les quatre sessions, ouvertes par écran — les `H_` avec l'agent de la table
         // compilée (`DEC-6`), les stockés sans agent nommé (`DEC-7`).
@@ -660,10 +881,11 @@ mod tests {
             .await
             .expect("sandbox");
 
-        // Les dépendances d'assemblage, montées par le séam de production (`mod.rs`) —
-        // sans les modules d'hôte des écrans, `G_vanyline_ui` et `G_vanyline_artifacts`
-        // nommés par les contextes `H_` seraient omis à l'assemblage.
-        let assemble = deps_assemblage_des_sessions(Some(hote), db.clone())
+        // Les dépendances d'assemblage, montées par le séam de production (`mod.rs`) avec
+        // l'`AppState` — sans les modules d'hôte des écrans, `G_vanyline_ui` et
+        // `G_vanyline_artifacts` nommés par les contextes `H_` seraient omis à
+        // l'assemblage, comme `G_vanyline_domain` que `G_home` nomme (`catalog.sdd`).
+        let assemble = deps_assemblage_des_sessions(Some(hote), db.clone(), Some(state))
             .expect("les dépendances d'assemblage se montent");
 
         let caller: CallerPrincipal = Identity::new(db.clone())
@@ -716,7 +938,7 @@ mod tests {
             db.clone(),
             Arc::new(PorteurFactice::avec_project("ana", "mon-projet")),
         ));
-        let manager = lymaille_session_manager(Some(Arc::clone(&hote)), db.clone())
+        let manager = lymaille_session_manager(Some(Arc::clone(&hote)), db.clone(), None)
             .expect("le montage construit le SessionManager");
         let id_projet = h_project_id("mon-projet");
         let projet = manager
@@ -731,7 +953,7 @@ mod tests {
         // Dépendances d'assemblage montées par le séam de production (`mod.rs`) : le hub
         // qu'elles portent reçoit l'enregistrement de la session et l'abonné, pour
         // recevoir l'événement publié par `open`.
-        let assemble = deps_assemblage_des_sessions(Some(hote), db.clone())
+        let assemble = deps_assemblage_des_sessions(Some(hote), db.clone(), None)
             .expect("les dépendances d'assemblage se montent");
         assemble.hub.register(&projet.id, "sub-ana");
         let mut abonné = assemble.hub.subscribe("sub-ana", &projet.id);
@@ -854,10 +1076,55 @@ mod tests {
         .expect("lien d'owner posé");
     }
 
+    /// `AppState` de test (même forme que `state_sur` de `../main.rs`) : aucun appel réseau
+    /// ni cluster — il ne sert qu'au montage du module d'hôte `domain`
+    /// (`./domain_module.sdd`), dont les fonctions ne sont pas invoquées ici.
+    fn etat_de_test(db: sea_orm::DatabaseConnection) -> AppState {
+        AppState {
+            config: crate::config::Config {
+                oidc_issuer_url: "https://issuer.example.com".to_string(),
+                oidc_client_id: "client-id".to_string(),
+                oidc_client_secret: "client-secret".to_string(),
+                oidc_redirect_url: "https://app.example.com/callback".to_string(),
+                oidc_scopes: vec![],
+                oidc_ca_cert: None,
+                oidc_connect_timeout: std::time::Duration::from_secs(5),
+                oidc_timeout: std::time::Duration::from_secs(15),
+                cookie_secret: "0".repeat(64),
+                database_url: "sqlite::memory:".to_string(),
+                listen_addr: "0.0.0.0:8080".to_string(),
+                static_dir: "./static".to_string(),
+                k8s_namespace: None,
+                application_name: None,
+                default_home_storage_class: None,
+                default_home_access_mode: None,
+                default_project_storage_class: None,
+                default_project_access_mode: None,
+                restate_admin_url: None,
+                restate_ingress_url: None,
+                workflow_listen: "0.0.0.0:9080".to_string(),
+                workflow_deployment_url: None,
+                subagent_max_secs: 2700,
+                widget_max_duration: std::time::Duration::from_secs(300),
+                widget_max_operations: 0,
+                widget_max_result_bytes: 1_048_576,
+            },
+            cookie_key: cookie::Key::from(&[0u8; 64]),
+            k8s: Arc::new(tokio::sync::Mutex::new(None)),
+            auth: crate::auth::test_support::test_auth_state_with_db(db),
+            shared_sandbox_state: crate::ws::sandbox_state::SharedState::new(),
+            workflow: None,
+            widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
+        }
+    }
+
     /// Une session assemblée pour de vrai (`AC-9`) : l'agent appelle une fonction de
     /// `G_vanyline_resources` ; la fonction sandbox n'atteint le serveur MCP factice que
     /// sur la session sandbox (`NotFound` ailleurs — module non monté). Aucun avis
-    /// d'omission de rôle ne subsiste.
+    /// d'omission ne subsiste : le module d'hôte `domain` est monté (l'`AppState` est
+    /// fourni au montage — `./domain_module.sdd`, tâche « Montage »), donc l'avis
+    /// transitoire de `G_vanyline_domain` sur `G_home`, toléré tant que le module
+    /// n'était pas monté, n'est plus admis.
     async fn verifier_session_ac9(
         assemble: &miryad_core::lymaille::interactive::assemble::AssembleDeps,
         caller: &miryad_core::lymaille::CallerPrincipal,
@@ -880,15 +1147,13 @@ mod tests {
         )
         .await
         .unwrap_or_else(|erreur| panic!("la session {} s'assemble : {erreur}", anse.context));
-        assert!(
-            assembled
-                .notices()
-                .iter()
-                .all(|avis| !avis.contains("omitted")),
-            "aucun rôle omis sur {}, avis : {:?}",
-            anse.context,
-            assembled.notices()
-        );
+        for avis in assembled.notices() {
+            assert!(
+                !avis.contains("omitted"),
+                "aucun avis d'omission n'est toléré (le module d'hôte `domain` est \
+                 monté, `./domain_module.sdd`) : {avis}"
+            );
+        }
         let pad = Scratchpad::new(assembled.engine());
         let clock = SystemClock::new();
         let redactor = Redactor::default();

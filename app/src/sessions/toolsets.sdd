@@ -11,6 +11,8 @@ Owns:
   ./resources_toolset.rhai
   ./ui_toolset.rhai
   ./artifacts_toolset.rhai
+  ./domain_toolset.rhai
+  ./skills/vanyline-domain.md
   ./specdd_toolset.rhai
   ./skills/specdd.md
   ./skills/dsd.md
@@ -93,7 +95,7 @@ Scenario: un toolset dépendant du module brut `host` est réservé aux administ
 
 Tasks:
   [x] Tests d'abord, puis `toolsets.rs` et `resources_toolset.rhai`.
-  [ ] Domaine (`dsd/app/sessions.md#DEC-15`) : `domain_toolset.rhai`, le skill `./skills/vanyline-domain.md` (comment créer un
+  [x] Domaine (`dsd/app/sessions.md#DEC-15`) : `domain_toolset.rhai`, le skill `./skills/vanyline-domain.md` (comment créer un
     projet, puis une sandbox, avec les fonctions du module ; les erreurs `VNL-APP-DOM-00N` et leur remède) et la publication
     `G_vanyline_domain` ; adapter les tests de comptage (`les_toolsets_sont_publies`, six) et d'assemblage.
   [x] Actions d'interface (après la montée) : `ui_toolset.rhai` et sa publication — FAIT 2026-12-17 (validateur Sonnet PASS ; cinquième toolset : la passe Planification).
