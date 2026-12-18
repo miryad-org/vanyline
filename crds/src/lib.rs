@@ -352,6 +352,11 @@ pub struct ApplicationSpec {
     /// Secret contenant le cookie secret (clé `cookieSecret`). None => généré et
     /// stocké par le reconciler lui-même (`<application-name>-cookie`).
     pub cookie_secret_ref: Option<String>,
+    /// Nom d'un Secret du namespace de l'Application dont chaque clé devient la
+    /// variable `VNL_SECRET_<CLÉ>` de `app` (contrat :
+    /// `controller/src/application.sdd`). None => aucune variable injectée
+    /// (décision 2026-12-18) ; sérialisé en `null`, comme les autres `Option`.
+    pub secrets_from: Option<String>,
     /// Nom de domaine public de l'Ingress. Sert aussi à dériver
     /// `OIDC_REDIRECT_URL` (`https://{host}/auth/callback`).
     pub host: String,
@@ -839,6 +844,7 @@ mod tests {
             oidc_secret_ref: "my-oidc".to_string(),
             database_secret_ref: "my-db".to_string(),
             cookie_secret_ref: Some("my-cookie".to_string()),
+            secrets_from: None,
             host: "app.example.com".to_string(),
             ingress_class_name: "nginx".to_string(),
             tls_issuer_name: "letsencrypt".to_string(),
@@ -1229,6 +1235,45 @@ mod tests {
         }
     }
 
+    // Scenario: application_spec_secrets_from
+    #[test]
+    fn application_spec_secrets_from() {
+        const MINIMAL: &str = r#"{"host":"app.example.com","ingressClassName":"nginx","oidcSecretRef":"oidc","databaseSecretRef":"db","tlsIssuerName":"self-sign"}"#;
+        // CR sans `secretsFrom` : la re-serialisation écrit `null` (convention
+        // des autres `Option` de la spec).
+        let without: ApplicationSpec =
+            serde_json::from_str(MINIMAL).expect("une CR minimale doit se deserialiser");
+        assert!(
+            without.secrets_from.is_none(),
+            "secretsFrom absent => None (Scenario application_spec_secrets_from)"
+        );
+        let json = serde_json::to_string(&without).unwrap();
+        assert!(
+            json.contains(r#""secretsFrom":null"#),
+            "un None doit s'ecrire `secretsFrom: null`, got: {json}"
+        );
+        // CR avec `"secretsFrom":"llm-keys"` : la cle camelCase survit au
+        // roundtrip, aucune forme snake_case.
+        let with: ApplicationSpec = serde_json::from_str(
+            r#"{"host":"app.example.com","ingressClassName":"nginx","oidcSecretRef":"oidc","databaseSecretRef":"db","tlsIssuerName":"self-sign","secretsFrom":"llm-keys"}"#,
+        )
+        .expect("une CR avec secretsFrom doit se deserialiser");
+        assert_eq!(
+            with.secrets_from.as_deref(),
+            Some("llm-keys"),
+            "secretsFrom present => Some (Scenario application_spec_secrets_from)"
+        );
+        let json = serde_json::to_string(&with).unwrap();
+        assert!(
+            json.contains(r#""secretsFrom":"llm-keys""#),
+            "la cle secretsFrom (camelCase) doit survivre au roundtrip, got: {json}"
+        );
+        assert!(
+            !json.contains("secrets_from"),
+            "aucune forme snake_case ne doit apparaitre, got: {json}"
+        );
+    }
+
     // Scenario: project_status_autres_champs_optionnels_en_null
     #[test]
     fn project_status_autres_champs_optionnels_en_null() {
@@ -1438,6 +1483,7 @@ mod tests {
             oidc_secret_ref: "oidc".to_string(),
             database_secret_ref: "db".to_string(),
             cookie_secret_ref: None,
+            secrets_from: None,
             host: "app.example.com".to_string(),
             ingress_class_name: "nginx".to_string(),
             tls_issuer_name: "self-sign".to_string(),

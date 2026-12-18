@@ -975,6 +975,14 @@ spec:
                     nullable: true
                     type: string
                 type: object
+              secretsFrom:
+                description: |-
+                  Nom d'un Secret du namespace de l'Application dont chaque clé devient la
+                  variable `VNL_SECRET_<CLÉ>` de `app` (contrat :
+                  `controller/src/application.sdd`). None => aucune variable injectée
+                  (décision 2026-12-18) ; sérialisé en `null`, comme les autres `Option`.
+                nullable: true
+                type: string
               storageDefaults:
                 description: |-
                   Défauts de stockage (storageClass + accessMode) posés en env sur le

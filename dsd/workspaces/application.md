@@ -93,6 +93,9 @@ Hors périmètre :
 - **FR-12 - MUST:** Chaque cycle applique dans l'ordre le Secret cookie (si nécessaire), le ServiceAccount, le Role et le RoleBinding, puis lit le Deployment existant pour calculer la phase, puis applique Deployment, Service et Ingress, puis réconcilie Restate, puis écrit le statut.
     - **Source:** SpecDD /controller/src/application.sdd, Must (`@reconcile`) ; Tasks (DÉCIDÉ 2026-10-14, bloc Restate après l'Ingress et avant le statut)
     - **Verified by:** `AC-10`
+- **FR-17 - MUST:** Si `spec.secretsFrom` est présent, chaque clé du Secret nommé devient la variable `VNL_SECRET_<CLÉ>` du conteneur `app` (références de secret des fournisseurs LLM, `app/configuration#DEC-4`) ; le controller ne lit ni ne vérifie ce Secret, et sans le champ aucun `envFrom` n'est posé.
+    - **Source:** décision du développeur, 2026-12-18 (les serveurs MCP, déployés en pods qui portent leurs propres secrets, n'en ont pas besoin) ; SpecDD /controller/src/application.sdd, Must
+    - **Verified by:** `AC-13`
 - **FR-13 - MUST:** Le statut porte `phase` (`Running`, `Provisioning` ou `Failed`) et une condition unique `Ready`, `True` (reason `DeploymentReady`) si et seulement si la phase est `Running`.
     - **Source:** SpecDD /controller/src/application.sdd, Must (`@compute_status`, `@deployment_phase`)
     - **Verified by:** `AC-10`
@@ -165,7 +168,7 @@ Le controller ne possède aucun watch sur les enfants : la dérive d'un Deployme
 
 ## Réalisation SpecDD
 
-- `SpecDD /controller/src/application.sdd` : FR-1 à FR-16, DEC-1 à DEC-5, AC-1 à AC-12 ; implémentation `controller/src/application.rs`.
+- `SpecDD /controller/src/application.sdd` : FR-1 à FR-17, DEC-1 à DEC-5, AC-1 à AC-13 ; implémentation `controller/src/application.rs`.
 - `SpecDD /crds/src/lib.sdd` : `ApplicationSpec`, `ApplicationStorageDefaults`, `RestateSpec`, `ApplicationStatus` ; implémentation `crds/src/lib.rs` (CON-5, FR-6, FR-9).
 - `SpecDD /controller/src/owner.sdd` : `FIELD_MANAGER` (CON-4), importé et non dupliqué.
 - `SpecDD /controller/src/sandbox.sdd` : consommateur de `@cert_manager_annotation_key`, `@tls_secret_name`, du label `vanyline.solidite.fr/application` et des règles réseau vers Restate (FR-10, CON-4). Ce document ne décrit pas ce côté.
@@ -185,6 +188,7 @@ Le controller ne possède aucun watch sur les enfants : la dérive d'un Deployme
 - **AC-10:** Phase, condition `Ready` et requeue 15 s ou 300 s sont conformes ; le requeue 15 s du premier passage lit la phase avant le apply (Scenarios `compute_status_running`, `compute_status_provisioning`, `reconcile_requeue_quinze_secondes_premier_passage`, `reconcile_requeue_trois_cents_secondes_quand_running`).
 - **AC-11:** Toute erreur produit un requeue de 30 s (Scenario `error_policy_requeue_trente_secondes`).
 - **AC-12:** Chaque enfant porte une ownerReference de contrôle et aucun finalizer n'est posé ; la suppression de la CR supprime les enfants (Scenarios `owner_reference_controller_sur_tous_les_builders`, `suppression_application_gc_supprime_les_enfants`).
+- **AC-13:** `secretsFrom` pose un unique `envFrom` de préfixe `VNL_SECRET_` sur le conteneur `app`, et son absence n'en pose aucun (Scenarios `build_application_deployment_secrets_from`, `build_application_deployment_sans_secrets_from`, `application_spec_secrets_from`).
 
 Vérification actuelle : tests purs du module `tests` de `controller/src/application.rs` pour les builders et le statut ; les Scenarios d'intégration sur cluster réel restent à exécuter (SpecDD /controller/src/application.sdd, Tasks).
 

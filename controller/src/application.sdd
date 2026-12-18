@@ -147,6 +147,13 @@ Must:
     démarre quand même) ; `DATABASE_URL` depuis `spec.database_secret_ref` clé `uri` ;
     `COOKIE_SECRET` depuis @effective_cookie_secret_ref clé `cookieSecret` (`optional` non
     posé). Sans `storage_defaults` : exactement 10 variables.
+    Clés de provider LLM (décision du 2026-12-18, `dsd/app/configuration.md#DEC-4`) : si `spec.secrets_from` est
+    présent, le container `app` reçoit EN PLUS un `envFrom` d'un seul élément {`prefix` `"VNL_SECRET_"`,
+    `secretRef` {`name` = `spec.secrets_from`, `optional` non posé}} : chaque clé du Secret devient la variable
+    `VNL_SECRET_<CLÉ>`, seule forme de référence que `app` résout (`app/src/secrets.sdd`). Le controller ne lit
+    jamais le Secret ni ne vérifie son existence ; un Secret absent laisse le pod en `CreateContainerConfigError`
+    (échec visible, jamais silencieux). Sans `secrets_from` : aucun `envFrom` (champ `None`), et les 10 variables
+    ci-dessus ne changent pas.
   Construire @build_application_service : Service sans `spec.type` explicite (ClusterIP par
     défaut d'apiserver), nommé @application_name, selector `{APP_LABEL: <nom CR>}`, port
     unique `http` 8080 -> targetPort numérique 8080.
@@ -597,6 +604,17 @@ Scenario: build_application_deployment_storage_defaults_env
     `VNL_DEFAULT_PROJECT_ACCESS_MODE` portent ces valeurs littérales AUCUNE `valueFrom`, et
     `VNL_DEFAULT_PROJECT_STORAGE_CLASS` est ABSENTE — un champ `None` ne crée pas de variable
     vide (test existant `build_application_deployment_storage_defaults_env`)
+
+Scenario: build_application_deployment_secrets_from
+  Given une @Application `"demo"` avec `secrets_from == Some("llm-keys")`
+  When @build_application_deployment est appelée
+  Then le container porte `env_from` EXACTEMENT égal à un élément {prefix `"VNL_SECRET_"`, secretRef {name
+    `"llm-keys"`, optional `None`}, config_map_ref `None`}, et les 10 variables d'env sont inchangées
+
+Scenario: build_application_deployment_sans_secrets_from
+  Given une @Application `"demo"` sans `secrets_from`
+  When @build_application_deployment est appelée
+  Then le container porte `env_from == None`
 
 Scenario: build_application_deployment_namespace_absent
   Given une @Application `"demo"` synthétique SANS namespace (cas inatteignable via

@@ -8,9 +8,10 @@ use k8s_openapi::api::apps::v1::{
     StatefulSetPersistentVolumeClaimRetentionPolicy, StatefulSetSpec,
 };
 use k8s_openapi::api::core::v1::{
-    Container, ContainerPort, EnvVar, EnvVarSource, HTTPGetAction, PersistentVolumeClaim,
-    PersistentVolumeClaimSpec, PodSpec, PodTemplateSpec, Probe, Secret, SecretKeySelector, Service,
-    ServiceAccount, ServicePort, ServiceSpec, VolumeMount, VolumeResourceRequirements,
+    Container, ContainerPort, EnvFromSource, EnvVar, EnvVarSource, HTTPGetAction,
+    PersistentVolumeClaim, PersistentVolumeClaimSpec, PodSpec, PodTemplateSpec, Probe, Secret,
+    SecretEnvSource, SecretKeySelector, Service, ServiceAccount, ServicePort, ServiceSpec,
+    VolumeMount, VolumeResourceRequirements,
 };
 use k8s_openapi::api::networking::v1::{
     HTTPIngressPath, HTTPIngressRuleValue, Ingress, IngressBackend, IngressRule,
@@ -354,6 +355,23 @@ pub fn build_application_deployment(app: &Application, default_image: &str) -> D
         });
     }
 
+    // Clés de provider LLM (décision 2026-12-18, application.sdd « Clés de
+    // provider LLM », dsd/app/configuration.md#DEC-4) : si `spec.secrets_from`
+    // est présent, chaque clé du Secret devient la variable
+    // `VNL_SECRET_<CLÉ>` du container `app`. Le controller ne lit jamais le
+    // Secret ni ne vérifie son existence (un Secret absent laisse le pod en
+    // `CreateContainerConfigError` — échec visible, jamais silencieux).
+    let env_from = app.spec.secrets_from.as_ref().map(|name| {
+        vec![EnvFromSource {
+            prefix: Some("VNL_SECRET_".to_string()),
+            secret_ref: Some(SecretEnvSource {
+                name: name.clone(),
+                optional: None,
+            }),
+            config_map_ref: None,
+        }]
+    });
+
     // Port `http` en tête (inchangé) ; port `workflow` seulement avec `spec.restate`.
     let mut container_ports = vec![ContainerPort {
         container_port: APP_PORT,
@@ -415,6 +433,7 @@ pub fn build_application_deployment(app: &Application, default_image: &str) -> D
                         ),
                         ports: Some(container_ports),
                         env: Some(env),
+                        env_from,
                         readiness_probe: Some(probe.clone()),
                         liveness_probe: Some(probe),
                         ..Default::default()
@@ -1079,6 +1098,7 @@ mod tests {
                 oidc_secret_ref: "oidc-secret".to_string(),
                 database_secret_ref: "db-secret".to_string(),
                 cookie_secret_ref: None,
+                secrets_from: None,
                 host: "app.example.com".to_string(),
                 ingress_class_name: "nginx".to_string(),
                 tls_issuer_name: "self-sign".to_string(),
@@ -1422,6 +1442,81 @@ mod tests {
                 .value,
             Some("ReadWriteOnce".to_string())
         );
+    }
+
+    // Scenario: build_application_deployment_secrets_from — clés de provider
+    // LLM (décision 2026-12-18, application.sdd « Clés de provider LLM ») :
+    // `spec.secrets_from` présent => le container `app` reçoit EN PLUS un
+    // `envFrom` d'un seul élément {prefix "VNL_SECRET_", secretRef {name,
+    // optional non posé}, config_map_ref None}, et les 10 variables d'env de
+    // base sont inchangées.
+    #[test]
+    fn build_application_deployment_secrets_from() {
+        use k8s_openapi::api::core::v1::{EnvFromSource, SecretEnvSource};
+
+        let mut app = make_application("demo");
+        app.spec.secrets_from = Some("llm-keys".to_string());
+        let deployment = build_application_deployment(&app, TEST_APP_IMAGE);
+        let container = deployment
+            .spec
+            .as_ref()
+            .unwrap()
+            .template
+            .spec
+            .as_ref()
+            .unwrap()
+            .containers
+            .first()
+            .expect("should have 1 container");
+        let env_from = container
+            .env_from
+            .as_ref()
+            .expect("envFrom attendu quand spec.secrets_from est présent");
+        assert_eq!(
+            env_from,
+            &vec![EnvFromSource {
+                prefix: Some("VNL_SECRET_".to_string()),
+                secret_ref: Some(SecretEnvSource {
+                    name: "llm-keys".to_string(),
+                    optional: None,
+                }),
+                config_map_ref: None,
+            }],
+            "envFrom exactement égal a un unique element prefix VNL_SECRET_ + secretRef llm-keys"
+        );
+        let env = container.env.as_ref().expect("should have env");
+        assert_eq!(
+            env.len(),
+            10,
+            "les 10 variables d'env de base sont inchangées, got {}",
+            env.len()
+        );
+    }
+
+    // Scenario: build_application_deployment_sans_secrets_from — sans
+    // `spec.secrets_from`, aucun `envFrom` (champ None) et les 10 variables
+    // d'env ne changent pas.
+    #[test]
+    fn build_application_deployment_sans_secrets_from() {
+        let app = make_application("demo");
+        let deployment = build_application_deployment(&app, TEST_APP_IMAGE);
+        let container = deployment
+            .spec
+            .as_ref()
+            .unwrap()
+            .template
+            .spec
+            .as_ref()
+            .unwrap()
+            .containers
+            .first()
+            .expect("should have 1 container");
+        assert_eq!(
+            container.env_from, None,
+            "aucun envFrom sans spec.secrets_from"
+        );
+        let env = container.env.as_ref().expect("should have env");
+        assert_eq!(env.len(), 10, "les 10 variables d'env sont inchangées");
     }
 
     // Scenario (Must « Moteur de workflow », S6c) : quand `spec.restate` est

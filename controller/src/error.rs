@@ -194,6 +194,7 @@ mod tests {
                 oidc_secret_ref: "oidc".to_string(),
                 database_secret_ref: "db".to_string(),
                 cookie_secret_ref: None,
+                secrets_from: None,
                 host: "example.invalid".to_string(),
                 ingress_class_name: "traefik".to_string(),
                 tls_issuer_name: "letsencrypt".to_string(),

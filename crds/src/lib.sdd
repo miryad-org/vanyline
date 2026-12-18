@@ -155,7 +155,7 @@ Must:
     `Provisioning` | `Running` | `Failed`, pas un enum, pas de validation) et `service`
     optionnels, `conditions` à `#[serde(default)]`.
   Rendre @ApplicationSpec : `oidcSecretRef`, `databaseSecretRef`, `host`, `ingressClassName`
-    et `tlsIssuerName` REQUIS ; `image`, `replicas`, `cookieSecretRef`, `tlsIssuerKind`,
+    et `tlsIssuerName` REQUIS ; `image`, `replicas`, `cookieSecretRef`, `secretsFrom`, `tlsIssuerKind`,
     `ingressController`, `storageDefaults`, `restate` optionnels ; `ingressAnnotations` à
     `#[serde(default)]` (absent ⇒ map vide). Le dérivé `redirectUrl` depuis `host`, le secret
     cookie auto-généré (`<name>-cookie`) et le repli d'image sont du ressort du reconciler
@@ -565,6 +565,13 @@ Scenario: application_schema_fields
   Then `host`, `ingressClassName`, `oidcSecretRef`, `databaseSecretRef`, `cookieSecretRef`,
     `ingressAnnotations`, `tlsIssuerName`, `tlsIssuerKind`, `ingressController` et `restate` en
     font partie (test existant `application_schema_fields`, extension `restate`)
+
+Scenario: application_spec_secrets_from
+  Given une CR sans `secretsFrom`, puis une CR avec `"secretsFrom":"llm-keys"`
+  When elles sont désérialisées en @ApplicationSpec puis resérialisées
+  Then `secrets_from` vaut `None` puis `Some("llm-keys")`, la clé JSON est `secretsFrom` (camelCase), et un
+    `None` s'écrit `"secretsFrom":null` comme les autres `Option` (décision du 2026-12-18 : nom d'un Secret du namespace de l'Application dont
+    chaque clé devient une variable `VNL_SECRET_<CLÉ>` de `app` — contrat dans `controller/src/application.sdd`)
 
 Scenario: restate_spec_camel_case_roundtrip
   Given un @ApplicationSpec dont `restate` porte un @RestateSpec complet (`image` = `"img"`,
