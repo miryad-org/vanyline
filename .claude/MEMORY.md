@@ -470,3 +470,4 @@ de test à recréer) ; `app` mono-réplique pour les sessions ; contextes `H_` (
   (`error.sdd`), besoins du widget `chat` (`dashboards/registry.sdd`) — détail et suite dans la note de session ci-dessus.
 - Limites connues portées par le DSD : événements `Host` non rejoués, horodatage d'historique approximatif, tableaux non
   partagés entre utilisateurs (`dashboards#DEC-4`).
+- [Identité alpha.15](memory/identite-alpha15-2026-12-18.md) — réconciliateur, annotation Owner, flaky vscode, reste à faire
