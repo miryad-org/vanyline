@@ -383,7 +383,7 @@ impl McpBridge {
         let text: String = result
             .get("content")
             .and_then(Value::as_array)
-            .map(|parts| {
+            .map_or_default(|parts| {
                 parts
                     .iter()
                     .filter_map(|p| {
@@ -394,8 +394,7 @@ impl McpBridge {
                         }
                     })
                     .collect::<String>()
-            })
-            .unwrap_or_default();
+            });
         if result
             .get("isError")
             .and_then(Value::as_bool)

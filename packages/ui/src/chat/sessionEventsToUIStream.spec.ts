@@ -140,6 +140,8 @@ describe('sessionEventsToUIStream', () => {
           ev({
             type: 'script',
             agent: 'G_vanyline_sandbox',
+            script: 'ecrire()',
+            script_truncated: false,
             duration_ms: 1200,
             result: 'sortie du script',
             truncated: false,

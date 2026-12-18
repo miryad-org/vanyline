@@ -162,7 +162,7 @@ pub struct WsTicketOut {
 /// sort JAMAIS de l'app. La panne complète (reqwest, URL) est consignée ici en
 /// `tracing::warn!` — jamais dans le message `@Display` rendu au navigateur.
 fn map_relay_err(e: &reqwest::Error) -> AppError {
-    let url = e.url().map(ToString::to_string).unwrap_or_default();
+    let url = e.url().map_or_default(ToString::to_string);
     tracing::warn!("panne du relais sandbox ({url}): {e}");
     AppError::SandboxRelayUnavailable
 }

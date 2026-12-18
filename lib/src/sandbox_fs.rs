@@ -741,15 +741,11 @@ mod tests {
             // Échec d'authentification côté connect : le journal ne doit rien contenir non plus.
             let _ =
                 SandboxFs::connect(&base, &jeton_owner(JETON_FAUX), &reqwest::Client::new()).await;
-            let tickets = p2
-                .lock()
-                .map(|s| s.tickets_emis.clone())
-                .unwrap_or_default();
+            let tickets = p2.lock().map_or_default(|s| s.tickets_emis.clone());
             let journal = tampon
                 .0
                 .lock()
-                .map(|v| String::from_utf8_lossy(&v).into_owned())
-                .unwrap_or_default();
+                .map_or_default(|v| String::from_utf8_lossy(&v).into_owned());
             assert!(!journal.contains(JETON_VALIDE));
             assert!(!journal.contains(JETON_FAUX));
             for t in tickets {
@@ -768,10 +764,7 @@ mod tests {
         let _fs = SandboxFs::connect(&base, &jeton_owner(JETON_VALIDE), &reqwest::Client::new())
             .await
             .expect("connect");
-        let ticket = p
-            .lock()
-            .map(|s| s.tickets_emis[0].clone())
-            .unwrap_or_default();
+        let ticket = p.lock().map_or_default(|s| s.tickets_emis[0].clone());
         let url = format!("{}/ws/fs?ticket={ticket}", base.replacen("http", "ws", 1));
         let rejeu = tokio_tungstenite::connect_async(url.as_str()).await;
         assert!(
@@ -949,7 +942,7 @@ mod tests {
             .expect("connect");
         let texte = format!("{fs:?}");
         assert!(!texte.contains(JETON_VALIDE));
-        let tickets = p.lock().map(|s| s.tickets_emis.clone()).unwrap_or_default();
+        let tickets = p.lock().map_or_default(|s| s.tickets_emis.clone());
         for t in tickets {
             assert!(!texte.contains(&t));
         }

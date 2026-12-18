@@ -418,7 +418,7 @@ fn ready_single(
 fn default_group(check: &Check) -> String {
     format!(
         "{}\u{1}{}",
-        check.argv.first().map(String::as_str).unwrap_or_default(),
+        check.argv.first().map_or_default(String::as_str),
         check.cwd
     )
 }

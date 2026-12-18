@@ -739,7 +739,7 @@ mod tests {
             }
         }
         fn snapshot(&self) -> Vec<String> {
-            self.events.lock().map(|v| v.clone()).unwrap_or_default()
+            self.events.lock().map_or_default(|v| v.clone())
         }
     }
 

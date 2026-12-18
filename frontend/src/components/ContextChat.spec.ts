@@ -54,7 +54,7 @@ async function settle(): Promise<void> {
 }
 
 function sessionItem(id: string, title = 'Session'): lymaille.SessionItem {
-  return { id, title, agent: '', kind: 'work', turns: 0, review: null, armed: false };
+  return { id, title, agent: '', kind: 'work', turns: 0, review: null, armed: false, context: '', updated_at: '2026-12-01T00:00:00Z' };
 }
 
 /** Trames SSE d'un tour de texte complet. */

@@ -417,8 +417,7 @@ fn read_log_size_and_tail(path: &Path) -> (u64, String) {
                 size.saturating_sub(LOG_TAIL_MAX_BYTES),
                 LOG_TAIL_MAX_BYTES,
             )
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-            .unwrap_or_default();
+            .map_or_default(|bytes| String::from_utf8_lossy(&bytes).into_owned());
             (size, tail)
         }
         Err(_) => (0, String::new()),

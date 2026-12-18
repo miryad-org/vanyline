@@ -497,8 +497,7 @@ fn lire_skills(racine: &Path) -> Result<Vec<Skill>, HostError> {
             let annexe = annexe?;
             let nom = annexe
                 .file_name()
-                .map(|nom| nom.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map_or_default(|nom| nom.to_string_lossy().into_owned());
             if nom == SKILL_FILE {
                 continue;
             }
@@ -636,8 +635,7 @@ impl FileToolsets {
                 let fichier = fichier?;
                 let nom = fichier
                     .file_stem()
-                    .map(|nom| nom.to_string_lossy().into_owned())
-                    .unwrap_or_default();
+                    .map_or_default(|nom| nom.to_string_lossy().into_owned());
                 if let Some(nom) = nom.strip_suffix(TYPE_SUFFIX) {
                     entrees.push(DraftEntry::new(DraftKind::ContextType, nom.to_owned()));
                 }

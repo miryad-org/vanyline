@@ -357,8 +357,7 @@ pub fn effective_toolchains(
     let languages = project
         .status
         .as_ref()
-        .map(|s| s.languages.clone())
-        .unwrap_or_default();
+        .map_or_default(|s| s.languages.clone());
     let mut toolchains = Vec::new();
     if languages.iter().any(|l| l == "rust") {
         toolchains.push(Toolchain {

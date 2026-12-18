@@ -37,7 +37,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function sessionItem(id: string, title = 'titre'): lymaille.SessionItem {
-  return { id, title, agent: '', kind: 'work', turns: 1, review: null, armed: false };
+  return { id, title, agent: '', kind: 'work', turns: 1, review: null, armed: false, context: '', updated_at: '2026-12-01T00:00:00Z' };
 }
 
 function fakeClient(overrides: Partial<LymailleClient> = {}): LymailleClient {

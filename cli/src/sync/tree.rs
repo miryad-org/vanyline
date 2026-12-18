@@ -393,7 +393,7 @@ pub(crate) mod essai {
             let segments: Vec<&str> = chemin.split('/').collect();
             let dernier = segments.len().saturating_sub(1);
             for (i, nom) in segments.iter().enumerate() {
-                let parent = segments.get(..i).map(|p| p.join("/")).unwrap_or_default();
+                let parent = segments.get(..i).map_or_default(|p| p.join("/"));
                 let listage = self.listages.entry(parent).or_insert_with(|| Listing {
                     entrees: Vec::new(),
                     tronque: false,
@@ -413,8 +413,7 @@ pub(crate) mod essai {
             let segments: Vec<&str> = chemin.split('/').collect();
             let parent = segments
                 .get(..segments.len().saturating_sub(1))
-                .map(|p| p.join("/"))
-                .unwrap_or_default();
+                .map_or_default(|p| p.join("/"));
             let nom = segments.last().copied().unwrap_or_default();
             if let Some(listage) = self.listages.get_mut(&parent) {
                 listage.entrees.retain(|e| e.nom != nom);

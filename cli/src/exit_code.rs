@@ -21,7 +21,6 @@ pub enum Outcome {
 }
 
 /// Code de sortie du processus pour une issue (`exit_code.sdd`, `@from_outcome`).
-#[must_use]
 pub fn from_outcome(outcome: Outcome) -> ExitCode {
     match outcome {
         Outcome::Success => ExitCode::SUCCESS,
