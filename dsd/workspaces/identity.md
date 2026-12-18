@@ -103,6 +103,10 @@ Statut des tâches `vanyline.sdd` : « Adoption et suppression par réconciliati
     - **Statut :** décidé (`DEC-6`) ; les specs d'API actuelles répondent encore 500 et sont à réécrire.
     - **Verified by:** `AC-8`
 
+- **FR-11 - MUST:** Un Owner dont la CR porte l'annotation `vanyline.solidite.fr/user` (sujet OIDC) et qui n'a aucune ligne `vanyline_owner_links` reçoit, au passage du réconciliateur, la ligne `(user_id, k8s_owner_name)` de l'utilisateur de ce sujet. Une base recréée se reconstruit ainsi depuis le cluster. Si l'utilisateur est déjà lié à un autre Owner, ou si le sujet est inconnu, rien n'est écrit et le cas est signalé (log et métrique).
+    - **Source:** décision du développeur, 2026-12-18 (`DEC-7`) ; `OI-3`.
+    - **Verified by:** `AC-7`
+
 ## Sécurité
 
 - La table d'identité ne contient ni jeton, ni valeur de `spec` ou de `status` (CON-1). Le jeton de l'Owner n'entre jamais dans ces lignes.
@@ -185,6 +189,13 @@ Cas d'erreur :
     - **Consequences:** les Scenarios qui figent le 500 dans `app/src/api/projects.sdd` et `app/src/api/sandboxes.sdd`, et leurs tâches `[!]`, sont à réécrire.
     - **Source:** décision du développeur, 2026-11-07 ; `workspaces#BR-3`, `workspaces#AC-3`
 
+- **DEC-7 - Le lien utilisateur↔Owner se porte par une annotation de la CR** (2026-12-18)
+    - **Context:** après une base recréée (alpha.13), les Owners, projets et sandboxes existaient dans le cluster mais l'app ne savait plus à qui ils étaient : la CR `Owner` ne porte aucune trace de l'utilisateur et le lien n'existait que dans `vanyline_owner_links`.
+    - **Decision:** l'app (à la création de l'Owner, `@ensure_owner`) et la CLI (`owner apply`) posent l'annotation `vanyline.solidite.fr/user` = sujet OIDC (`miryad_users.subject`). Le réconciliateur (`app/src/identity.sdd`) recrée le lien depuis l'annotation ; le controller ne la lit ni ne la modifie. Un Owner existant sans annotation se rattache en l'ajoutant une fois (`kubectl annotate`). Aucun email ni donnée autre que le sujet.
+    - **Alternatives:** rattachement au premier login (l'état de liaison reste en base, une base recréée redemande le choix) ; lien manuel (rien ne change pour l'opérateur).
+    - **Consequences:** ferme `OI-3` ; l'adoption des projets et sandboxes (`FR-2`) peut suivre le lien rétabli dans le même passage.
+    - **Source:** user instruction, 2026-12-18
+
 ## Réalisation SpecDD
 
 - `SpecDD /app/src/db/entities/projects.sdd` : entité `vanyline_projects` (FR-1 à FR-4, FR-9, DEC-2).
@@ -206,13 +217,14 @@ Cas d'erreur :
 - **AC-4:** Un nom `<projet>-<nom>` de plus de 63 caractères est refusé sans troncature. Scenarios : `longueur_maximale` et `nom_invalide_refuse` (`app/src/naming.sdd`). Le code HTTP 422 n'est pas couvert (OI-4). Référence : `workspaces#AC-3`.
 - **AC-5:** Le nom affiché d'une CR adoptée retire le préfixe du projet. Scenario : `nom_affiche_d_une_cr_adoptee` (`app/src/naming.sdd`).
 - **AC-6:** La création d'une Sandbox insère la ligne avant la CR, et la retire si la CR échoue. Vérification : TBD (OI-5).
+- **AC-7:** Sur une base vide, un Owner annoté `vanyline.solidite.fr/user` retrouve son lien, puis ses projets et sandboxes sont adoptés au même passage (Scenarios de `app/src/identity.sdd`).
 - **AC-7:** La suppression d'une Sandbox supprime la CR puis la ligne, et un second appel est sans effet. Vérification : TBD (OI-5).
 - **AC-8:** Une collision de nom répond 409 avec la cause. Vérification : à écrire avec `DEC-6` ; contredit par les specs d'API actuelles. Référence : `workspaces#AC-3`.
 
 ## Open Issues
 
 - **OI-2 - Owner et projet d'une Sandbox:** `SandboxSpec` n'a pas de champ `owner`. L'Owner d'une sandbox adoptée n'est pas défini, ni la lecture de `project_id` à partir de `spec.project`. La cascade `project` vers `sandbox` peut supprimer une ligne sandbox dont la CR existe encore. **TBD.**
-- **OI-3 - Lien inverse Owner vers utilisateur:** `vanyline.sdd` parle d'un « lien utilisateur connu », mais aucune spec ne définit la recherche par `k8s_owner_name`, qui n'est pas unique en base (`app/src/db/entities/owner_links.sdd`). **TBD.**
+- **OI-3 - Lien inverse Owner vers utilisateur (tranché par `DEC-7`, 2026-12-18) :** `vanyline.sdd` parle d'un « lien utilisateur connu », mais aucune spec ne définit la recherche par `k8s_owner_name`, qui n'est pas unique en base (`app/src/db/entities/owner_links.sdd`). **TBD.**
 - **OI-5 - Ordre de création et portée:** la règle « ligne avant CR, retrait si échec » figure dans `vanyline.sdd` mais ni `app/src/api/sandboxes.sdd` ni `app/src/api/projects.sdd` ne l'appliquent. Il n'est pas dit si elle vaut aussi pour les Project. **TBD.**
 - **OI-6 - Watch sur un namespace unique:** `app/src/ws/sandbox_state.sdd` décrit un watch de « tous les Sandbox du namespace du client », sans paramètre, alors que `lib/src/k8s.sdd` décrit un watch par Owner, jamais cluster-wide. `app/src/api/projects.sdd` parle encore d'un namespace unique d'application. **TBD.**
 - **OI-7 - Cadence 60 s ou 30 s:** `vanyline.sdd` retient 60 s à titre provisoire, avec une alternative à 30 s marquée `[?]` ; voir `workspaces#OI-2`. **TBD.**

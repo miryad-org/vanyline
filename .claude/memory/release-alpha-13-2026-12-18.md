@@ -36,3 +36,17 @@ d'app, Restate enregistré (quelques réessais au démarrage), sandbox de test `
 **Reste à faire par Sébastien (OIDC, navigateur)** : runbook §8 étapes 2 à 7 (connexion, création de
 projet/sandbox via le web, IDE, mise en page 5bis, workflow, chat avec modèle par défaut) ; vague UI
 (événement `navigate`, `ReviewView`, iframe artefacts, widgets) pas encore faite.
+
+## Suite du 2026-12-18 (après le déploiement)
+- **alpha.14** : `spec.secretsFrom` (Secret dont chaque clé devient `VNL_SECRET_<CLÉ>`) ; déployé, `smart-proxy-key`
+  (clé `SMART_PROXY`) référencé par l'Application `vanyline-test`. Référence de secret du provider :
+  `VNL_SECRET_SMART_PROXY`.
+- **Le schéma réinitialisé a perdu le lien utilisateur↔Owner (`vanyline_owner_links`) ET l'identité des projets
+  (`vanyline_projects`)** : l'app répondait `VNL-APP-DSH-010` sur `/p/<projet>`. Réparé à la main (INSERT). Cause de
+  fond : **aucun code de production n'écrit les lignes d'identité** (seuls des tests) ; le réconciliateur décidé le
+  2026-11-07 n'a jamais été écrit. Spec rédigée : `app/src/identity.sdd` + `dsd/workspaces/identity.md#DEC-7`
+  (annotation `vanyline.solidite.fr/user` = sujet OIDC sur la CR Owner, lien recréé depuis le cluster). À implémenter
+  avant tout, puis le module `domain` (`app/src/sessions/domain_module.sdd`, `dsd/app/sessions.md#DEC-15`).
+- Le registre de ressources des sessions est vide en production (`DEC-12`) : un agent d'accueil ne peut rien créer ;
+  `DEC-15` ouvre la configuration et passe le domaine par un module d'hôte.
+- Prochaine réinitialisation de base : restaurer `vanyline_owner_links` depuis le dump plutôt que tout supprimer.

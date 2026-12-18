@@ -27,6 +27,7 @@ Exposes:
   @G_VANYLINE_SANDBOX: `&str` = `"G_vanyline_sandbox"`.
   @G_VANYLINE_UI: `&str` = `"G_vanyline_ui"`.
   @G_VANYLINE_ARTIFACTS: `&str` = `"G_vanyline_artifacts"`.
+  @G_VANYLINE_DOMAIN: `&str` = `"G_vanyline_domain"`.
   @G_VANYLINE_SPECDD: `&str` = `"G_vanyline_specdd"`.
   @publier_toolsets(db, provenance) -> `Result<(), AppError>` (async) — idempotent.
 
@@ -54,9 +55,13 @@ Must:
   Une publication refusée (source qui ne passe pas `check_toolset`) ⇒ @AppError citant `VNL-APP-SES-108`, le
     démarrage échoue.
 
+  `G_vanyline_domain` : dépendance @DOMAIN_MODULE (`./domain_module.sdd`) ; son source (./domain_toolset.rhai) déclare
+    une fonction par fonction du module, mêmes noms et mêmes arités, argument transmis sans transformation, chacune
+    documentée par un commentaire `///` (`dsd/app/sessions.md#DEC-15`).
+
 Must not:
-  Enregistrer une entité dans le registre de ressources des sessions : le registre reste vide, ouvrir une donnée aux
-    agents est une décision de droits distincte (`DEC-12`, Consequences).
+  Enregistrer dans le registre de ressources des sessions une entité autre que les entités de configuration de
+    `dsd/app/sessions.md#DEC-15` (liste portée par `./mod.sdd`) : jamais `app-settings`, `screen-toolsets`, `artifacts`.
   Publier d'autre toolset que ceux déclarés ici.
 
 Depends on:
@@ -65,7 +70,7 @@ Depends on:
 Scenario: les toolsets sont publiés
   Given une base vide
   When @publier_toolsets s'exécute deux fois
-  Then le catalogue des toolsets compte exactement `G_vanyline_artifacts`, `G_vanyline_resources`,
+  Then le catalogue des toolsets compte exactement `G_vanyline_artifacts`, `G_vanyline_domain`, `G_vanyline_resources`,
     `G_vanyline_sandbox`, `G_vanyline_specdd` et `G_vanyline_ui`, gérés par `vanyline`
 
 Scenario: le toolset d'un administrateur reste intact
@@ -74,11 +79,11 @@ Scenario: le toolset d'un administrateur reste intact
   Then sa ligne est inchangée
 
 Scenario: les sources s'assemblent
-  Given un registre de capacités portant `resources` et des modules factices `sandbox`, `ui` et `artifacts`
-  When les cinq toolsets sont assemblés
-  Then aucun n'est omis, la présentation porte les quatre modules hôtes — nommés d'après leur
-    toolset `G_vanyline_*`, le cinquième (`G_vanyline_specdd`) n'en consommant aucun — et les
-    skills `specdd` et `dsd` rattachés à `G_vanyline_specdd`
+  Given un registre de capacités portant `resources` et des modules factices `sandbox`, `ui`, `artifacts` et `domain`
+  When les six toolsets sont assemblés
+  Then aucun n'est omis, la présentation porte les cinq modules hôtes — nommés d'après leur
+    toolset `G_vanyline_*`, le sixième (`G_vanyline_specdd`) n'en consommant aucun — et les
+    skills `specdd` et `dsd` rattachés à `G_vanyline_specdd`, et `vanyline-domain` à `G_vanyline_domain`
 
 Scenario: un toolset dépendant du module brut `host` est réservé aux administrateurs
   Given un utilisateur non administrateur
@@ -88,6 +93,9 @@ Scenario: un toolset dépendant du module brut `host` est réservé aux administ
 
 Tasks:
   [x] Tests d'abord, puis `toolsets.rs` et `resources_toolset.rhai`.
+  [ ] Domaine (`dsd/app/sessions.md#DEC-15`) : `domain_toolset.rhai`, le skill `./skills/vanyline-domain.md` (comment créer un
+    projet, puis une sandbox, avec les fonctions du module ; les erreurs `VNL-APP-DOM-00N` et leur remède) et la publication
+    `G_vanyline_domain` ; adapter les tests de comptage (`les_toolsets_sont_publies`, six) et d'assemblage.
   [x] Actions d'interface (après la montée) : `ui_toolset.rhai` et sa publication — FAIT 2026-12-17 (validateur Sonnet PASS ; cinquième toolset : la passe Planification).
   [x] Artefacts : `artifacts_toolset.rhai` et sa publication — FAIT 2026-12-17 (validateur Sonnet PASS ; trois toolsets publiés sur cinq, Scenario complet à la passe ui/specdd).
   [x] Planification (`dsd/app/planning.md#P-2`) : `specdd_toolset.rhai` (commentaire seul, aucune

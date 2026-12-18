@@ -297,7 +297,7 @@ Hors périmètre :
     - **Alternatives:** droits resserrés par écran ; plusieurs toolsets métier avec leurs skills. Écartées pour ne pas mêler
       une conception de droits à la montée.
     - **Consequences:** les fonctions appelées par le LLM sont préfixées du nom du toolset. Le registre de ressources des
-      sessions est vide à ce jour : `G_vanyline_resources` n'expose aucune entité ; en ouvrir est une décision distincte.
+      sessions était vide à ce jour (`G_vanyline_resources` n'exposait aucune entité) ; `DEC-15` (2026-12-18) y ouvre la configuration.
     - **Source:** user instruction, 2026-12-10
 
 - **DEC-13 - Un toolset enrobe, fonction par fonction** (2026-12-10)
@@ -318,6 +318,25 @@ Hors périmètre :
     - **Consequences:** un toolset personnel n'obtient que les capacités du contexte, exercées sous les droits de
       l'utilisateur : il n'étend aucun droit. Ce code touche aux droits et se relit comme tel.
     - **Source:** user instruction, 2026-12-10
+
+- **DEC-15 - Le registre ouvre la configuration ; le domaine passe par un module d'hôte** (2026-12-18)
+    - **Context:** le premier essai réel (alpha.13) a montré qu'un agent d'accueil ne peut ni décrire ni créer quoi que ce soit : le
+      registre de ressources des sessions est vide (`DEC-12`, Consequences) et le MCP de domaine (`/mcp/domain`) n'est branché à
+      aucun contexte. L'agent ne voit que le `rhai_pad` et les skills : toute capacité est un module du pad, expliquée par un skill.
+    - **Decision:** (1) le registre de ressources reçoit les entités de **configuration**, en lecture et écriture, sous les droits
+      de l'appelant (`resource_router`/RBAC de miryad-core : un non-administrateur ne modifie que ce que ses droits permettent) :
+      agents, toolsets, profils, fournisseurs, agents et toolsets privés, types de contexte, contextes du catalogue, contextes
+      utilisateur, serveurs MCP et tableaux de bord. Jamais `app-settings`, `screen-toolsets` ni `artifacts` (déjà contractés
+      ailleurs). Aucune valeur de secret n'est lisible : les définitions ne portent que des références. (2) Les projets et les
+      sandboxes, qui sont des CR Kubernetes, s'ouvrent par un module d'hôte `domain` (`./domain_module.sdd`), enrobé par le
+      toolset `G_vanyline_domain` et expliqué par le skill `vanyline-domain`, nommés par `G_home`. Aucune suppression : geste de
+      l'utilisateur.
+    - **Alternatives:** brancher `/mcp/domain` comme serveur MCP (jeton d'API par session, outils MCP bruts hors du pad) ;
+      n'ouvrir que la lecture. Écartées par le développeur principal : « les outils devraient être des modules accessibles depuis
+      le rhai pad, et les skills expliquer comment faire ».
+    - **Consequences:** amende `DEC-12` (le registre n'est plus vide) ; `G_config` devient utilisable ; les écrans projet et
+      sandbox pourront nommer `G_vanyline_domain` plus tard (hors périmètre ici).
+    - **Source:** user instruction, 2026-12-18
 
 ## Réalisation SpecDD
 

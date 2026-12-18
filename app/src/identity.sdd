@@ -1,0 +1,128 @@
+Spec: Identity — le réconciliateur d'identité
+
+Platform: Rust/vanyline-app — kube-rs, SeaORM
+
+Purpose:
+  Garde la base alignée sur le cluster : le cluster est la golden source, la base ne porte que l'IDENTITÉ des Owners
+  (lien utilisateur), des projets et des sandboxes (`dsd/workspaces/identity.md`, `vanyline.sdd` « Modèle de données
+  Project/Sandbox »). Sans lui, une base recréée, un objet créé par `kubectl`/GitOps/CLI, ou une création par l'API qui
+  n'écrit pas sa ligne, laissent des écrans en `VNL-APP-DSH-010` (constaté en alpha.13). Tâche de fond de l'app, sans
+  route.
+
+Owns:
+  ./identity.rs
+
+References:
+  /dsd/workspaces/identity.md — `FR-1` à `FR-4`, `FR-8`, `FR-11`, `DEC-3` à `DEC-5`, `DEC-7`
+  /vanyline.sdd — contrat « Modèle de données Project/Sandbox »
+  ./api/owners.sdd — @ensure_owner, lien utilisateur
+  ./db/entities/owner_links.sdd ./db/entities/projects.sdd ./db/entities/sandboxes.sdd — tables d'identité
+  /lib/src/k8s.sdd — listages, un namespace à la fois (aucun listage cluster-wide)
+
+Exposes:
+  @OWNER_USER_ANNOTATION: `&str` = `"vanyline.solidite.fr/user"`.
+  @reconcile_once(deps: &IdentityDeps) -> `Result<PassReport, AppError>` (async) — un passage complet.
+  @PassReport — compteurs `owners_linked`, `projects_adopted`, `sandboxes_adopted`, `marked_missing`, `restored`,
+    `deleted` et liste `unlinked_owners` (Owners signalés, non adoptés).
+  @spawn_identity_reconciler(state: &AppState) -> `JoinHandle<()>` — passage immédiat au démarrage puis toutes les
+    `identity_resync_secs` (60 par défaut, `VNL_IDENTITY_RESYNC_SECS`, plancher 5).
+
+Handles:
+  Un passage, dans cet ordre :
+  1. Lister les CR `Owner` du namespace d'application. Une erreur de listage abandonne le passage SANS rien écrire
+      (journalisée `VNL-APP-IDN-001`).
+  2. Lien (`FR-11`) : pour chaque Owner portant @OWNER_USER_ANNOTATION et sans ligne `vanyline_owner_links` de ce
+      `k8s_owner_name` : retrouver l'utilisateur par `miryad_users.subject` ; l'insérer (idempotent) ; si l'utilisateur est
+      déjà lié à un autre Owner, ou si le sujet est inconnu : ne rien écrire, signaler.
+  3. Adoption (`FR-2`) : pour chaque Owner lié, lister les Projects puis les Sandboxes de `<app-ns>-<owner>` (nommage de
+      `vanyline-crds`) ; une CR sans ligne reçoit sa ligne, `owner_id` = utilisateur du lien. Un projet : `(owner_id, name =
+      metadata.name)`. Une sandbox : `project_id` de la ligne du projet `spec.project` du même Owner (adopté dans le même passage
+      si besoin), `cr_name` = `metadata.name`, nom affiché = `cr_name` privé du préfixe `<projet>-` si le reste est non vide, sinon `cr_name` tel quel (`FR-8`). Une sandbox dont le projet est inconnu
+      est signalée et non adoptée. Un Owner sans lien : toutes ses CR sont signalées, aucune n'est adoptée (`unlinked_owners`).
+  4. Absence (`FR-3`, `FR-4`) : pour chaque ligne dont la CR n'est pas dans un listing COMPLET : à la première constatation
+      `missing_since` = maintenant ; une CR réapparue remet `missing_since` à NULL ; une ligne n'est supprimée que si
+      `missing_since` + 180 s est dépassé ET qu'un GET de la CR rend `NotFound` (jamais sur sa seule absence d'un listing). Un
+      listing en erreur ou incomplet ne supprime rien et abandonne le passage. La suppression cascade sur les lignes enfants.
+  Toutes les écritures sont idempotentes (`ON CONFLICT DO NOTHING` sur les unicités) : plusieurs réplicas peuvent passer
+    en même temps sans se gêner.
+
+Raises:
+  `VNL-APP-IDN-001` listage ou GET cluster en échec (passage abandonné) ; `VNL-APP-IDN-002` panne de base (passage
+    abandonné) ; les cas signalés (Owner sans lien, sujet inconnu, utilisateur déjà lié ailleurs, sandbox sans projet)
+    sont des journaux `warn` portant le nom de la CR, jamais des erreurs.
+
+Must:
+  Ne jamais écrire dans le cluster : le réconciliateur lit les CR, il n'en crée, n'en modifie ni n'en supprime aucune.
+  Ne jamais supprimer sur l'absence d'un listing ; ne jamais écraser un lien existant.
+  Rester borné : un passage est un nombre de listages proportionnel aux Owners, pas aux objets.
+
+Must not:
+  Lister hors du namespace d'application et des namespaces `<app-ns>-<owner>` ; lire autre chose que le sujet dans
+    l'annotation ; journaliser l'annotation en clair au-delà du nom de la CR.
+
+Depends on:
+  `vanyline-lib` (client Kubernetes), `vanyline-crds`, ./db/entities/{owner_links,projects,sandboxes}.rs,
+  miryad-core (`users`).
+
+Scenario: base vide, cluster rempli
+  Given un cluster simulé avec l'Owner `seb` annoté `vanyline.solidite.fr/user: sub-1`, ses projets `vanyline` et `vynil`
+    et une sandbox `vanyline-dev` (projet `vanyline`), un utilisateur de sujet `sub-1`, et une base sans lien ni identité
+  When @reconcile_once
+  Then le lien `seb` existe, les deux projets et la sandbox ont leur ligne (nom affiché `dev`), et un second passage ne
+    change rien
+
+Scenario: Owner sans annotation
+  Given l'Owner `seb` sans annotation et sans lien, avec un projet
+  When @reconcile_once
+  Then aucune ligne n'est écrite et `unlinked_owners` contient `seb`
+
+Scenario: sujet inconnu ou utilisateur déjà lié
+  Given un Owner annoté d'un sujet sans compte, puis un Owner annoté du sujet d'un utilisateur déjà lié à un autre Owner
+  When @reconcile_once
+  Then aucun lien n'est écrit, les deux cas sont signalés
+
+Scenario: sandbox sans projet
+  Given une sandbox dont `spec.project` n'existe pas
+  When @reconcile_once
+  Then elle n'est pas adoptée et est signalée
+
+Scenario: absence puis délai de grâce
+  Given une ligne projet sans CR
+  When @reconcile_once à t, puis à t + 100 s, puis à t + 200 s avec un GET `NotFound`
+  Then `missing_since` est posé à t, la ligne existe encore à t + 100 s, elle est supprimée à t + 200 s
+
+Scenario: la CR réapparaît
+  Given une ligne projet avec `missing_since` posé et sa CR de retour
+  When @reconcile_once
+  Then `missing_since` repasse à NULL et la ligne est intacte avec ses enfants
+
+Scenario: listage en erreur
+  Given un cluster simulé dont le listage des projets échoue
+  When @reconcile_once
+  Then `VNL-APP-IDN-001`, aucune ligne n'est écrite, marquée ni supprimée
+
+Scenario: GET en erreur avant suppression
+  Given une ligne absente du listing depuis plus de 180 s et un GET qui échoue autrement que par `NotFound`
+  When @reconcile_once
+  Then la ligne reste
+
+Scenario: deux passages concurrents
+  Given deux appels simultanés sur le même état
+  When ils s'exécutent
+  Then les mêmes lignes existent, sans doublon ni erreur d'unicité
+
+Scenario: le réconciliateur n'écrit jamais dans le cluster
+  Given un cluster simulé qui enregistre ses écritures
+  When un passage complet s'exécute
+  Then aucune création, modification ni suppression n'a été émise
+
+Tasks:
+  [ ] Tests d'abord (un par Scenario, cluster simulé, base réelle `real_db()`), puis `identity.rs` et son lancement dans
+    `main.rs` (une tâche de fond, arrêtée avec l'app).
+  [ ] `@ensure_owner` (`./api/owners.sdd`) pose @OWNER_USER_ANNOTATION à la création de l'Owner ; la CLI `owner apply` la
+    pose aussi (`cli/src/owner_cmd.sdd`) ; documenter `kubectl annotate` pour un Owner existant (runbook).
+  [ ] Écriture immédiate à la création (`dsd/workspaces/identity.md#FR-5`, `OI-5`) : `POST /api/projects` et `POST
+    /api/sandboxes` insèrent la ligne AVANT la CR et la retirent si la CR échoue (`./api/projects.sdd`,
+    `./api/sandboxes.sdd`) ; le réconciliateur reste le filet.
+  [ ] Déclenchement par le watch des Project et Sandbox (`./ws/sandbox_state.sdd`) : hors v1, le resync de 60 s suffit
+    (`DEC-3`).
