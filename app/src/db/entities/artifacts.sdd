@@ -58,4 +58,4 @@ Scenario: invisible d'autrui
 
 Tasks:
   [x] Tests d'abord, puis `artifacts.rs` ; montage REST dans `../../main.sdd` — FAIT 2026-12-17 (montée 0.6.0 faite, validateur Sonnet PASS).
-  [?] `FR-6` (garder les dix dernières versions) est un SHOULD non repris en v1 : à confirmer.
+  [x] Décidé 2026-12-18 (Sébastien) : `FR-6` (dix dernières versions) est reporté après la v1 ; une mise à jour écrase le contenu précédent.

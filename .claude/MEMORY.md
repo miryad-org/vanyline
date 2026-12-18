@@ -434,8 +434,12 @@ d'hôte montés par le séam `deps_assemblage_des_sessions` verrouillé par test
 absent » n'existe pas, aucune logique `skipped` dans health. REGROUPEMENT : cinq toolsets publiés,
 neuf migrations, quatorze ressources REST/OpenAPI, treize entités du MCP de configuration.
 **Reste : vague UI** (consommation de l'événement `navigate`, `ReviewView`, iframe artefacts, preuves
-navigateur widgets) ; **champ secrets de la CR `Application`** (prérequis déploiement, non commencé) ;
-deux `[?]` artefacts à arbitrer (périmètre inter-projets du module, FR-6 dix versions).
+navigateur widgets) ; ~~champ secrets de la CR `Application`~~ **abandonné le 2026-12-18** : les MCP sont déployés
+comme pods qui portent leurs propres secrets (Sébastien), joints par le réseau interne sans
+authentification derrière des netpol serrées fournies par leur package ; les providers LLM sont
+auto-hébergés. Aucun besoin ; `AppSecretResolver` (`VNL_SECRET_*`, correctif #118) reste en place,
+inerte. À rouvrir seulement sur un besoin réel. Artefacts arbitrés le 2026-12-18 : périmètre
+inter-projets gardé en v1, FR-6 (dix versions) reporté après la v1.
 
 Chantier lymaille au 2026-11-17 (soir) : blocs A à C (app), G4b, H1, H2, E1 à E11 (CLI sur lymaille : hôte, TUI, chat, run, sessions, apply/edit, secret, config check, toolset, sync) et F (lib réduite à `error`/`k8s`/`sandbox_fs`, crates `cfgstore` et `llm-config` retirés) sont faits et commités. EN ATTENTE du développeur : `script` (A : API de constantes dans lymaille, ou B : fonction Rhai `param()` — `cli/src/script.sdd`), joignabilité des sandboxes depuis un poste (`*.svc`, TLS du client fichier — `cli/src/sync/command.sdd`), compaction du contexte (refus explicite aujourd'hui — `cli/src/session_open.sdd`), `AGENTS.md` (mentions `cfgstore` et serveur RPC), `RestartPending` jamais posé par le controller. Specs web RÉDIGÉES (relecture en attente, aucun code) : chat (D1b), configuration (K1, Nuxt UI), tableaux de bord (G3b) + `app/src/api/probes.sdd` ; code à faire : D2/D3, G6/G7 et probes. Reste ensuite : prose historique de `cfgstore` dans quelques specs. Rouge TDD non observé séparément sur `tui/state|view|mod`, `chat`, `sessions_cmd` (lot 2a).
 
