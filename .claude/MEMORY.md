@@ -471,3 +471,4 @@ de test à recréer) ; `app` mono-réplique pour les sessions ; contextes `H_` (
 - Limites connues portées par le DSD : événements `Host` non rejoués, horodatage d'historique approximatif, tableaux non
   partagés entre utilisateurs (`dashboards#DEC-4`).
 - [Identité alpha.15](memory/identite-alpha15-2026-12-18.md) — réconciliateur, annotation Owner, flaky vscode, reste à faire
+- [Retours test alpha.15](memory/retours-test-alpha15-2026-12-18.md) — c++, PATH vscode, chat, reprise de session, skills ; tout dans alpha.16
