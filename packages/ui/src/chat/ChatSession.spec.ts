@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { mount } from '@vue/test-utils';
 import { useChat } from '@ai-sdk/vue';
-import type { UIMessage } from '../ports';
+import type { UIMessage, ChatBackend, ChatMessageRecord } from '../ports';
 import ChatSession from './ChatSession.vue';
 
 // La stack AI SDK est mockée au point `useChat` : on pilote `messages`
@@ -22,7 +22,7 @@ vi.mock('@ai-sdk/vue', async () => {
   };
 });
 
-function mountSession() {
+function mountSession(loadMessages?: ChatBackend['loadMessages']) {
   const notifyFsChange = vi.fn();
   const wrapper = mount(ChatSession, {
     props: { conversationId: 'conv-1' },
@@ -30,7 +30,7 @@ function mountSession() {
       provide: {
         'vanyline.chatBackend': {
           listConversations: vi.fn(async () => []),
-          loadMessages: vi.fn(async () => []),
+          loadMessages: loadMessages ?? vi.fn(async () => []),
           createConversation: vi.fn(async () => 'conv-1'),
         },
         'vanyline.chatTransport': {
@@ -151,6 +151,57 @@ describe('ChatSession — rendu des parties lymaille', () => {
     ] as unknown as UIMessage[];
     await flush();
     expect(notifyFsChange).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+});
+
+describe('ChatSession — reprise d\'une session', () => {
+  // Scenario: reprise_identique_au_direct
+  it('reprise_identique_au_direct', async () => {
+    const loadMessages = vi.fn(async (): Promise<ChatMessageRecord[]> => [
+      {
+        id: 'msg-1',
+        role: 'assistant',
+        content: '',
+        parts: [
+          {
+            type: 'data-script',
+            id: 'script-1',
+            data: {
+              agent: 'G_vanyline_project',
+              duration_ms: 1234,
+              result: '',
+              truncated: false,
+              error: 'shell a rendu 127',
+              calls: [
+                { role: 'config', function: 'read_file', status: 'ok', duration_ms: 10 },
+                { role: 'config', function: 'write_file', status: 'ok', duration_ms: 20 },
+              ],
+            },
+          },
+          { type: 'text', text: "Voici ce que j'ai trouvé." },
+        ] as unknown as UIMessage['parts'],
+      },
+    ]);
+    const { wrapper } = mountSession(loadMessages);
+    await flush();
+    // Le composant `Markdown` (@comark/vue) a un setup async sous Suspense : le
+    // texte de la partie `text` ne rend qu'après des macrotâches.
+    for (let i = 0; i < 5; i += 1) {
+      await new Promise((r) => setTimeout(r, 20));
+      await nextTick();
+    }
+
+    // La ligne du script reprend le rendu du direct : fonctions, durée, échec.
+    const script = wrapper.find('details.chat-script');
+    expect(script.exists()).toBe(true);
+    const summary = script.find('summary').text();
+    expect(summary).toContain('read_file');
+    expect(summary).toContain('write_file');
+    expect(summary).toContain('1234 ms');
+    expect(summary).toContain('⚠️ échec');
+    // Le texte de la partie reprend le rendu du direct.
+    expect(wrapper.text()).toContain("Voici ce que j'ai trouvé.");
     wrapper.unmount();
   });
 });

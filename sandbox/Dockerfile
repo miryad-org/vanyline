@@ -34,6 +34,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         unzip openssh-client python3 \
     && rm -rf /var/lib/apt/lists/*
 RUN ln -s /usr/bin/fdfind /usr/local/bin/fd
+# FR-20 / AC-19 (dsd/sandbox/runtime.md) : répose PATH depuis VNL_TOOLCHAIN_PATH
+# dans les shells de connexion (/etc/profile de Debian écrase PATH sans ça).
+COPY --chmod=0644 sandbox/profile.d/vanyline.sh /etc/profile.d/vanyline.sh
 COPY --from=builder /app/target/release/vanyline-sandbox /usr/local/bin/vanyline-sandbox
 COPY --from=builder /app/target/release/vanyline-maint /usr/local/bin/vanyline-maint
 

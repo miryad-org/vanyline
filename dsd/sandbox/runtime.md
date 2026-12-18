@@ -125,6 +125,9 @@ n'est lu ici qu'au démarrage) ; isolation noyau et quotas (`sandbox#OI-2`, `wor
     - **Source:** `.github/workflows/release.yml` (matrice `toolchains-*`) ; commentaires des `toolchains/*/Dockerfile`
     - **Verified by:** `AC-18`
 
+- **FR-20 - MUST:** Les shells de connexion voient le même `PATH` que le processus serveur : l'image installe `/etc/profile.d/vanyline.sh` (`sandbox/profile.d/vanyline.sh`) qui, si `VNL_TOOLCHAIN_PATH` est définie et non vide, pose `PATH="$VNL_TOOLCHAIN_PATH"` ; sans la variable, `PATH` reste intact. Le controller émet cette variable (valeur de `PATH`) pour tout pod sandbox. Motif : `/etc/profile` de Debian écrase `PATH`, ce qui retirait les toolchains dans le terminal VS Code (constaté 2026-12-18).
+    - **Source:** SpecDD /controller/src/sandbox.sdd (@aggregate_toolchain_env) ; `sandbox/Dockerfile` ; retour du test alpha.15
+    - **Verified by:** `AC-19`
 ## Sécurité
 
 - `execute_command` est un shell : métacaractères et injection de commande sont possibles par conception (SpecDD /tools/src/command.sdd, Accepts). Les bornes sont celles du pod (`sandbox#BR-9`, DEC-5) ; la liste de ce que l'agent ne doit jamais faire relève de `sandbox#OI-1`, non traitée ici.
@@ -217,6 +220,7 @@ execute_command ─────────────────► cwd confi
 - **AC-16:** Scenarios `owner_subject_requis`, `issuer_requis`, `sources_de_cles_exclusives`, `source_vide_refusee`, `aucun_drapeau_de_contournement` (`config.sdd`).
 - **AC-17:** `tls_cert_sans_cle_exit_1` est listé parmi les tests à écrire (`main.sdd`, Tasks) : TBD.
 - **AC-18:** La matrice `release.yml` construit les quatre images toolchain ; aucun test de publication dans les sources.
+- **AC-19:** `VNL_TOOLCHAIN_PATH` égale `PATH` dans l'env du pod (Scenario `agregat_emet_vnl_toolchain_path`) ; un shell de connexion (`bash -lc 'echo $PATH'`) d'une sandbox avec toolchains voit les segments `/toolchains/…` (test `sandbox/tests/profile_d.rs`, script `sandbox/profile.d/vanyline.sh`).
 
 Vérification actuelle : tests de `venv.rs`, des presets (`controller/src/sandbox.rs`, ex. `toolchain_preset_python_env`) et de
 `command.rs` ; `sandbox/tests/http.rs` cité par les specs. Aucun test du démarrage binaire ni de l'image de base n'est référencé.

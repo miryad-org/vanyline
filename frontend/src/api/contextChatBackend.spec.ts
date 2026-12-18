@@ -176,16 +176,83 @@ describe('contextChatBackend (lymaille)', () => {
     const backend = contextChatBackend('home', {}, client);
     const messages = await backend.loadMessages('s1');
 
-    expect(messages).toEqual([
-      { id: 'user-1-0', role: 'user', content: 'salut' },
-      { id: 'assistant-1-0', role: 'assistant', content: 'réponse' },
-    ]);
+    // Deux messages, `user` puis `assistant`. Le `tool_call_summary` qui
+    // précède le `turn_ended` devient une partie de CE message d'assistant
+    // (spec approuvée : le message porte `parts`, son `content` reste la
+    // réponse) — la partie `data-*` porte un identifiant aléatoire, d'où la
+    // vérification par type plutôt qu'un `toEqual` strict.
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toEqual({ id: 'user-1-0', role: 'user', content: 'salut' });
+    expect(messages[1]).toMatchObject({ id: 'assistant-1-0', role: 'assistant', content: 'réponse' });
+    expect(messages[1]?.parts?.map((part) => part.type)).toEqual(['data-tool_call_summary', 'text']);
+  });
+
+  // Scenario: historique avec script
+  it('historique avec script', async () => {
+    const events: lymaille.SessionEvent[] = [
+      { session: 's1', at: '2026-12-01T00:00:00Z', kind: { type: 'user_message', turn: 1, text: 'salut' } },
+      {
+        session: 's1',
+        at: '2026-12-01T00:00:01Z',
+        kind: { type: 'mcp_call', role: 'sandbox', function: 'G_vanyline_sandbox::read', status: 'ok', duration_ms: 120 },
+      },
+      {
+        session: 's1',
+        at: '2026-12-01T00:00:02Z',
+        kind: {
+          type: 'script',
+          agent: 'G_vanyline_sandbox',
+          script: 'lire()',
+          script_truncated: false,
+          duration_ms: 1200,
+          result: 'sortie du script',
+          truncated: false,
+          error: null,
+        },
+      },
+      {
+        session: 's1',
+        at: '2026-12-01T00:00:03Z',
+        kind: { type: 'tool_call_summary', turn: 1, tool: 'read', call_id: 'c1', has_result: true },
+      },
+      {
+        session: 's1',
+        at: '2026-12-01T00:00:04Z',
+        kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'voilà' },
+      },
+    ];
+    const client = fakeClient({ history: vi.fn(async () => ({ events })) });
+
+    const backend = contextChatBackend('home', {}, client);
+    const messages = await backend.loadMessages('s1');
+
+    // Le message user est inchangé ; l'assistant porte ses parties.
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toEqual({ id: 'user-1-0', role: 'user', content: 'salut' });
+    const assistant = messages[1];
+    expect(assistant?.id).toBe('assistant-1-0');
+    expect(assistant?.content).toBe('voilà');
+
+    const parts = assistant?.parts ?? [];
+    expect(parts.map((part) => part.type)).toEqual(['data-script', 'data-tool_call_summary', 'text']);
+    // Vue lâche : les parties `data-*` portent `{type, id, data}`, la partie texte un `text`.
+    const script = parts[0] as unknown as { data?: Record<string, unknown> };
+    expect(script.data).toMatchObject({
+      agent: 'G_vanyline_sandbox',
+      duration_ms: 1200,
+      calls: [{ role: 'sandbox', function: 'G_vanyline_sandbox::read', status: 'ok', duration_ms: 120 }],
+    });
+    const summary = parts[1] as unknown as { data?: Record<string, unknown> };
+    expect(summary.data).toMatchObject({ tool: 'read', call_id: 'c1', has_result: true });
+    const text = parts[2] as unknown as { text?: string };
+    expect(text.text).toBe('voilà');
   });
 
   // Scenario: deux réponses dans un même tour
   it('deux réponses dans un même tour', async () => {
     // Le serveur rend un `turn_ended` par message d'assistant : plusieurs par
-    // tour possible (sebt3/miryad-core#122) — identifiants distincts.
+    // tour possible (sebt3/miryad-core#122) — identifiants distincts. Chaque
+    // message porte ses parties (spec approuvée) : ici la seule partie texte.
     const events: lymaille.SessionEvent[] = [
       { session: 's1', at: '2026-12-01T00:00:00Z', kind: { type: 'user_message', turn: 1, text: 'salut' } },
       {
@@ -206,9 +273,49 @@ describe('contextChatBackend (lymaille)', () => {
 
     expect(messages).toEqual([
       { id: 'user-1-0', role: 'user', content: 'salut' },
-      { id: 'assistant-1-0', role: 'assistant', content: 'première réponse' },
-      { id: 'assistant-1-1', role: 'assistant', content: 'seconde réponse' },
+      {
+        id: 'assistant-1-0',
+        role: 'assistant',
+        content: 'première réponse',
+        parts: [{ type: 'text', text: 'première réponse' }],
+      },
+      {
+        id: 'assistant-1-1',
+        role: 'assistant',
+        content: 'seconde réponse',
+        parts: [{ type: 'text', text: 'seconde réponse' }],
+      },
     ]);
+  });
+
+  // Couverture Handles : un tour sans réponse mais avec un script garde son
+  // message, pour que le script s'affiche aussi à la reprise.
+  it('Handles : turn_ended vide avec script — message conservé avec ses parties', async () => {
+    const events: lymaille.SessionEvent[] = [
+      {
+        session: 's1',
+        at: '2026-12-01T00:00:01Z',
+        kind: {
+          type: 'script',
+          agent: 'a',
+          script: 'f()',
+          script_truncated: false,
+          duration_ms: 5,
+          result: 'r',
+          truncated: false,
+          error: null,
+        },
+      },
+      { session: 's1', at: '2026-12-01T00:00:02Z', kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: '' } },
+    ];
+    const client = fakeClient({ history: vi.fn(async () => ({ events })) });
+
+    const backend = contextChatBackend('home', {}, client);
+    const messages = await backend.loadMessages('s1');
+
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({ id: 'assistant-1-0', role: 'assistant', content: '' });
+    expect(messages[0]?.parts?.map((part) => part.type)).toEqual(['data-script']);
   });
 
   // Scenario: longue liste

@@ -1,3 +1,5 @@
+import type { UIMessage } from 'ai';
+
 /** Ports de chat de `@vanyline/ui` (contrat : `chat.sdd`). Les ports de configuration
  *  (`ConfigRepo` et le domaine `config-domain`) ont été retirés au lot C : la
  *  configuration passe par `resourceRepo.ts` (`ResourceRepo`). */
@@ -12,6 +14,11 @@ export interface ChatMessageRecord {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  /** Parties d'un message d'assistant rejoué depuis l'historique
+   *  (`data-script`, `data-notice`, `data-tool_call_summary`, texte) : la
+   *  reprise s'affiche par ces parties, au même rendu que le direct
+   *  (`chat.sdd`, Reprise). Les messages `user` n'en portent pas. */
+  parts?: UIMessage['parts'];
 }
 
 export interface ChatBackend {

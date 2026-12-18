@@ -28,6 +28,8 @@ Must:
   Rendre les parties du flux lymaille (`./lymailleTransport.sdd`) : `data-script` en ligne repliée (fonctions appelées,
     durée, échec signalé ; résultat ou erreur au dépli), `data-notice` en ligne d'avertissement visible,
     `data-tool_call_summary` en ligne discrète. Les autres parties de données ne s'affichent pas.
+  Reprise d'une session : un message de l'historique qui porte `parts` s'affiche par ces parties (même rendu que le direct) ;
+    sans `parts`, le texte de `content` seul. Le rendu d'une même partie est identique avant et après la reprise.
   Signaler un changement de fichiers (`notifyFsChange`) une fois pour chaque nouvelle partie `data-script` : un script
     peut avoir écrit dans la sandbox, et l'explorateur de l'IDE doit se rafraîchir.
 
@@ -51,12 +53,18 @@ Scenario: script_et_notice_visibles
   When `ChatSession` le rend
   Then la ligne du script nomme ses fonctions et signale l'échec, et la notice est lisible
 
+Scenario: reprise_identique_au_direct
+  Given un `ChatBackend` dont `loadMessages` rend un message d'assistant portant `parts` (`data-script` en échec, texte)
+  When `ChatSession` est monté
+  Then la ligne du script (fonctions, durée, échec) et le texte sont affichés comme pour un message reçu en direct
+
 Scenario: un_script_rafraichit_les_fichiers
   Given `notifyFsChange` observé
   When une partie `data-script` apparaît dans un message, puis le message change encore
   Then il est appelé exactement une fois
 
 Tasks:
+  [x] Reprise : `ChatSession` affiche `parts` des enregistrements d'historique (`ChatMessageRecord.parts?` du port `../ports.ts`, tests d'abord).
   [x] Échec de création affiché par `ChatWindow` (seconde validation du 2026-12-11, tests d'abord).
   [x] Rendu des parties lymaille et rafraîchissement des fichiers (validation du 2026-12-11, tests d'abord).
   [x] Compacter le champ de saisie et le bouton d'envoi ; test des props/`ui` passées (vert). La

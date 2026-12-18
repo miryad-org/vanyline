@@ -43,7 +43,9 @@ Handles:
     navigateur, l'écran ouvre une session neuve.
   Historique → messages, dans l'ordre des événements : `user_message` → message `user` ; `turn_ended` → message
     `assistant` portant `response` (omis s'il est vide) ; identifiant `<rôle>-<turn>-<rang>` (le serveur rend un `turn_ended` par message d'assistant, donc plusieurs
-    par tour : sebt3/miryad-core#122) ; les autres variantes sont ignorées.
+    par tour : sebt3/miryad-core#122) ; les événements qui précèdent un `turn_ended` (script et ses `mcp_call`, notices,
+    `tool_call_summary`) deviennent les parties de CE message d'assistant, par `historyToAssistantParts` (`packages/ui`,
+    `lymailleTransport.sdd`) : le message porte `parts`, et son `content` reste la réponse ; les autres variantes sont ignorées.
   Envoi sur une session fermée (`404` alors qu'elle figure dans la liste) : `resume`, puis un seul nouvel essai.
   Aucun plafond de sessions côté web : `app` n'en pose pas (`../../../app/src/sessions/mod.sdd`). Une création refusée
     (`403` compris) se propage telle quelle ; le chat ne ferme jamais une session de lui-même.
@@ -86,6 +88,11 @@ Scenario: historique en messages
   Given `user_message`, `tool_call_summary`, `turn_ended` avec une réponse
   When `loadMessages`
   Then deux messages, `user` puis `assistant`
+
+Scenario: historique avec script
+  Given `user_message`, un `mcp_call`, un `script`, un `tool_call_summary`, puis un `turn_ended` avec une réponse
+  When `loadMessages`
+  Then le message `assistant` porte `parts` : une partie `data-script` (avec son appel), une `data-tool_call_summary`, puis le texte de la réponse
 
 Scenario: aucun profil
   Given `GET /api/v1/lymaille_profiles` qui rend une page vide, toute autre route répondant la page HTML de l'application

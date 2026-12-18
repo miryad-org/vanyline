@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { UIMessageChunk } from 'ai';
+import type { UIMessage, UIMessageChunk } from 'ai';
 import type { lymaille } from '@vanyline/protocol';
 import {
+  historyToAssistantParts,
   sessionEventsToUIStream,
   type SessionStreamItem,
 } from './sessionEventsToUIStream';
@@ -11,6 +12,10 @@ import {
 function ev(kind: lymaille.SessionEventKind): SessionStreamItem {
   const event: lymaille.SessionEvent = { session: 's1', at: '2026-12-11T00:00:00Z', kind };
   return { event };
+}
+
+function ses(kind: lymaille.SessionEventKind): lymaille.SessionEvent {
+  return { session: 's1', at: '2026-12-11T00:00:00Z', kind };
 }
 
 function iterable(items: SessionStreamItem[]): AsyncIterable<SessionStreamItem> {
@@ -255,5 +260,179 @@ describe('sessionEventsToUIStream', () => {
     const data = (scripts[0] as { data: Record<string, unknown> }).data;
     expect(data.calls).toEqual([{ role: 'sandbox', function: 'f', status: 'ok', duration_ms: 1 }]);
     expect(data.result).toBe('');
+  });
+});
+
+// `historyToAssistantParts` (lymailleTransport.sdd) : la reprise d'une session
+// s'affiche comme le direct — MÊMES formes et MÊMES libellés.
+
+/** Vue lâche d'une partie : les parties `data-*` portent `{type, id, data}`,
+ *  la partie texte un `text`. */
+interface LoosePart {
+  type: string;
+  id?: string;
+  data?: Record<string, unknown>;
+  text?: string;
+}
+
+function loose(part: UIMessage['parts'][number]): LoosePart {
+  return part as unknown as LoosePart;
+}
+
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+describe('historyToAssistantParts', () => {
+  it('historique avec mcp_call + script + tool_call_summary + turn_ended', () => {
+    const parts = historyToAssistantParts([
+      ses({ type: 'turn_started', turn: 1 }),
+      // user_message : ignoré (le message de l'utilisateur est déjà affiché).
+      ses({ type: 'user_message', turn: 1, text: 'salut' }),
+      ses({ type: 'mcp_call', role: 'sandbox', function: 'G_vanyline_sandbox::read', status: 'ok', duration_ms: 120 }),
+      ses({
+        type: 'script',
+        agent: 'G_vanyline_sandbox',
+        script: 'ecrire()',
+        script_truncated: false,
+        duration_ms: 1200,
+        result: 'sortie du script',
+        truncated: false,
+        error: null,
+      }),
+      ses({ type: 'tool_call_summary', turn: 1, tool: 'read', call_id: 'c1', has_result: true }),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'fini' }),
+    ]);
+
+    // Ordre des événements ; les mcp_call sont joints au script qui les précède.
+    expect(parts.map((p) => p.type)).toEqual(['data-script', 'data-tool_call_summary', 'text']);
+
+    const script = loose(parts[0]);
+    expect(script.id).toMatch(UUID_V4);
+    expect(script.data).toEqual({
+      agent: 'G_vanyline_sandbox',
+      duration_ms: 1200,
+      result: 'sortie du script',
+      truncated: false,
+      error: null,
+      calls: [{ role: 'sandbox', function: 'G_vanyline_sandbox::read', status: 'ok', duration_ms: 120 }],
+    });
+
+    expect(loose(parts[1]).data).toEqual({ tool: 'read', call_id: 'c1', has_result: true });
+    expect(loose(parts[2]).text).toBe('fini');
+  });
+
+  it('notices aux mêmes libellés que le direct', async () => {
+    const kinds: lymaille.SessionEventKind[] = [
+      { type: 'inference_retry', attempt: 2, delay_ms: 10, error_class: 'overloaded' },
+      { type: 'mcp_reconnect', role: 'sandbox', attempt: 1, delay_ms: 5 },
+      { type: 'overrun', elapsed_ms: 30000 },
+      { type: 'empty_response', will_retry: true },
+      { type: 'empty_response', will_retry: false },
+      { type: 'response_truncated', has_text: true, has_tool_calls: false },
+      { type: 'turn_lease_lost', turn: 1 },
+      { type: 'run_interrupted', run: 'r1', session: 's-sub' },
+    ];
+    const events = [
+      ses({ type: 'turn_started', turn: 1 }),
+      ...kinds.map(ses),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'valid', response: '' }),
+    ];
+
+    const parts = historyToAssistantParts(events);
+    const notices = parts.filter((p) => p.type === 'data-notice').map((p) => loose(p).data?.text);
+    expect(notices).toEqual([
+      "Rejeu de l'inférence (tentative 2).",
+      'Reconnexion au serveur MCP sandbox (tentative 1).',
+      'Le tour dépasse sa durée (30000 ms écoulées).',
+      'Réponse vide du modèle — relance.',
+      'Réponse vide du modèle.',
+      'Réponse tronquée.',
+      'Tour abandonné.',
+      'Un sous-agent a été interrompu.',
+    ]);
+
+    // Mêmes libellés que le direct : aucun libellé dupliqué.
+    const direct = await drain(sessionEventsToUIStream(iterable(events.map((event) => ({ event })))));
+    expect(notices).toEqual(dataParts(direct, 'notice').map((d) => d.text));
+  });
+
+  it('tour en échec : notice lisible, pas de partie texte', async () => {
+    // Échec d'assemblage (sebt3/miryad-core#124) : même message lisible que le
+    // direct, et le `response` n'est jamais affiché comme réponse.
+    const events = [
+      ses({ type: 'turn_started', turn: 1 }),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'failed', response: 'session assembly failed' }),
+    ];
+    const parts = historyToAssistantParts(events);
+    expect(parts.map((p) => p.type)).toEqual(['data-notice']);
+    const text = loose(parts[0]).data?.text;
+    expect(text).toMatch(/session/i);
+    expect(text).toMatch(/préparée/);
+    expect(text).toMatch(/profil de modèle par défaut/);
+    expect(parts.some((p) => p.type === 'text')).toBe(false);
+
+    // Le message est celui du morceau `error` du direct.
+    const direct = await drain(sessionEventsToUIStream(iterable(events.map((event) => ({ event })))));
+    const errors = direct.filter((c): c is Extract<UIMessageChunk, { type: 'error' }> => c.type === 'error');
+    expect(errors).toHaveLength(1);
+    expect(text).toBe(errors[0].errorText);
+
+    // Échec générique : message générique, texte déjà reçu ignoré, pas de texte.
+    const generic = historyToAssistantParts([
+      ses({ type: 'text_delta', turn: 1, text: 'partiel' }),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'failed', response: 'ne jamais afficher' }),
+    ]);
+    expect(generic.map((p) => p.type)).toEqual(['data-notice']);
+    expect(loose(generic[0]).data?.text).toBe('Le tour a échoué.');
+  });
+
+  it('séquence vide : parties vides, jamais d\'exception', () => {
+    expect(historyToAssistantParts([])).toEqual([]);
+  });
+
+  it('séquence sans turn_ended : parties valides, pas de texte', () => {
+    const parts = historyToAssistantParts([
+      ses({ type: 'user_message', turn: 1, text: 'salut' }),
+      ses({ type: 'mcp_call', role: 'sandbox', function: 'f', status: 'ok', duration_ms: 1 }),
+      ses({
+        type: 'script',
+        agent: 'a',
+        script: 'f()',
+        script_truncated: false,
+        duration_ms: 5,
+        result: 'r',
+        truncated: false,
+        error: null,
+      }),
+      // text_delta ignoré : le texte complet est dans `turn_ended.response`.
+      ses({ type: 'text_delta', turn: 1, text: 'partiel' }),
+    ]);
+
+    expect(parts.map((p) => p.type)).toEqual(['data-script']);
+    expect(loose(parts[0]).data).toEqual({
+      agent: 'a',
+      duration_ms: 5,
+      result: 'r',
+      truncated: false,
+      error: null,
+      calls: [{ role: 'sandbox', function: 'f', status: 'ok', duration_ms: 1 }],
+    });
+  });
+
+  it('appels MCP restants : partie script sans résultat, avant le texte', () => {
+    const parts = historyToAssistantParts([
+      ses({ type: 'mcp_call', role: 'sandbox', function: 'f', status: 'ok', duration_ms: 1 }),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'réponse' }),
+    ]);
+
+    expect(parts.map((p) => p.type)).toEqual(['data-script', 'text']);
+    expect(loose(parts[0]).data).toEqual({
+      agent: '',
+      duration_ms: 0,
+      result: '',
+      truncated: false,
+      error: null,
+      calls: [{ role: 'sandbox', function: 'f', status: 'ok', duration_ms: 1 }],
+    });
+    expect(loose(parts[1]).text).toBe('réponse');
   });
 });

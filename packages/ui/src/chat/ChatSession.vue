@@ -116,7 +116,17 @@ onUnmounted(() => {
 onMounted(async () => {
   try {
     const records = await chatBackend!.loadMessages(props.conversationId);
-    messages.value = records.map((r) => ({ id: r.id, role: r.role, parts: [{ type: 'text', text: r.content }] })) as UIMessage[];
+    // Reprise d'une session (`chat.sdd`) : un enregistrement qui porte des
+    // parties s'affiche par ces parties (même rendu que le direct) ; sinon le
+    // texte de `content` seul.
+    messages.value = records.map((r) => ({
+      id: r.id,
+      role: r.role,
+      parts:
+        Array.isArray(r.parts) && r.parts.length > 0
+          ? r.parts
+          : [{ type: 'text' as const, text: r.content }],
+    })) as UIMessage[];
   } catch {
     // Historique optionnel — une conversation neuve n'a simplement aucun message.
   }

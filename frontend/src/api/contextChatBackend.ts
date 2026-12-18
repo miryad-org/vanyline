@@ -1,4 +1,5 @@
-import type { ChatBackend, ChatConversation, ChatMessageRecord } from '@vanyline/ui';
+import { historyToAssistantParts, type ChatBackend, type ChatConversation, type ChatMessageRecord } from '@vanyline/ui';
+import type { lymaille } from '@vanyline/protocol';
 import { createApiClient } from './client';
 import { LymailleError, createLymailleClient, type LymailleClient } from './lymailleClient';
 import type { PagedResult } from '../composables/useCrudResource';
@@ -228,22 +229,42 @@ export function contextChatBackend(
         rangs.set(key, rang + 1);
         return rang;
       };
+      /** Événements depuis le `user_message` ou le `turn_ended` précédent :
+       *  ils forment, avec le prochain `turn_ended`, les parties du message
+       *  d'assistant (script et ses `mcp_call`, notices,
+       *  `tool_call_summary` — `historyToAssistantParts`, mêmes formes et
+       *  mêmes libellés que le direct). */
+      let sinceLastMessage: lymaille.SessionEvent[] = [];
       for (const event of history.events) {
         const eventKind = event.kind;
         if (eventKind.type === 'user_message') {
+          // Nouvelle frontière : les événements accumulés sans `turn_ended`
+          // n'appartiennent à aucun message d'assistant.
+          sinceLastMessage = [];
           messages.push({
             id: `user-${eventKind.turn}-${nextRang('user', eventKind.turn)}`,
             role: 'user',
             content: eventKind.text,
           });
-        } else if (eventKind.type === 'turn_ended' && eventKind.response !== '') {
+        } else if (eventKind.type === 'turn_ended') {
+          const parts = historyToAssistantParts([...sinceLastMessage, event]);
+          sinceLastMessage = [];
+          // Le message d'assistant n'est omis que si la réponse est vide ET
+          // qu'aucune partie autre que le texte n'existe ; sinon on le garde
+          // avec ses parties — un tour sans réponse peut avoir écrit dans la
+          // sandbox (script), et la reprise doit l'afficher comme le direct.
+          if (eventKind.response === '' && !parts.some((part) => part.type !== 'text')) {
+            continue;
+          }
           messages.push({
             id: `assistant-${eventKind.turn}-${nextRang('assistant', eventKind.turn)}`,
             role: 'assistant',
             content: eventKind.response,
+            parts,
           });
+        } else {
+          sinceLastMessage.push(event);
         }
-        // Les autres variantes (tool_call_summary, script, host, …) sont ignorées.
       }
       return messages;
     },

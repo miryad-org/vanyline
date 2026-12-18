@@ -1,4 +1,4 @@
-import type { UIMessageChunk } from 'ai';
+import type { UIMessage, UIMessageChunk } from 'ai';
 import type { lymaille } from '@vanyline/protocol';
 
 /** Un élément du flux d'événements de session : un événement de session, une
@@ -38,12 +38,80 @@ interface ScriptCall {
   duration_ms: number;
 }
 
-function notice(text: string, extra?: Record<string, unknown>): UIMessageChunk {
+/** Les données d'une partie « script » : fonctions MCP appelées, durée,
+ *  résultat ou erreur, troncature. Alias (et non interface) : assignable aux
+ *  `Record<string, unknown>` des parties `data-*`. */
+type ScriptData = {
+  agent: string;
+  duration_ms: number;
+  result: string;
+  truncated: boolean;
+  error: string | null;
+  calls: ScriptCall[];
+};
+
+/** Une partie visible `data-*` : la forme `{type, id, data}` que l'AI SDK
+ *  produit à partir des morceaux du direct (`id` = `crypto.randomUUID()`),
+ *  réutilisée à l'identique par la rejoue d'historique
+ *  (`historyToAssistantParts`) — un seul constructeur, aucun libellé dupliqué. */
+interface DataPart {
+  type: `data-${string}`;
+  id: string;
+  data: Record<string, unknown>;
+}
+
+function notice(text: string, extra?: Record<string, unknown>): DataPart {
   return {
     type: 'data-notice',
     id: crypto.randomUUID(),
     data: extra === undefined ? { text } : { text, ...extra },
   };
+}
+
+/** La partie « script » : une seule, joignant le script et les appels MCP
+ *  mémorisés depuis le dernier script. */
+function scriptPart(data: ScriptData): DataPart {
+  return { type: 'data-script', id: crypto.randomUUID(), data };
+}
+
+/** Les appels MCP restants (jamais joints à un script) forment une partie
+ *  « script » sans résultat. */
+function resultlessScriptPart(calls: ScriptCall[]): DataPart {
+  return scriptPart({ agent: '', duration_ms: 0, result: '', truncated: false, error: null, calls });
+}
+
+/** La ligne de résumé d'un appel d'outil, repliée. */
+function toolCallSummaryPart(
+  kind: Extract<lymaille.SessionEventKind, { type: 'tool_call_summary' }>,
+): DataPart {
+  return {
+    type: 'data-tool_call_summary',
+    id: crypto.randomUUID(),
+    data: { tool: kind.tool, call_id: kind.call_id, has_result: kind.has_result },
+  };
+}
+
+/** La notice visible d'un kind d'événement, s'il y en a une — libellés
+ *  partagés par le direct et la rejoue d'historique (aucun dupliqué). */
+function noticeForKind(kind: lymaille.SessionEventKind): DataPart | null {
+  switch (kind.type) {
+    case 'inference_retry':
+      return notice(`Rejeu de l'inférence (tentative ${kind.attempt}).`);
+    case 'mcp_reconnect':
+      return notice(`Reconnexion au serveur MCP ${kind.role} (tentative ${kind.attempt}).`);
+    case 'overrun':
+      return notice(`Le tour dépasse sa durée (${kind.elapsed_ms} ms écoulées).`);
+    case 'empty_response':
+      return notice(kind.will_retry ? 'Réponse vide du modèle — relance.' : 'Réponse vide du modèle.');
+    case 'response_truncated':
+      return notice('Réponse tronquée.');
+    case 'turn_lease_lost':
+      return notice('Tour abandonné.');
+    case 'run_interrupted':
+      return notice('Un sous-agent a été interrompu.');
+    default:
+      return null;
+  }
 }
 
 /** Texte fixe du `TurnEnded` d'échec d'assemblage de miryad-core (sans code :
@@ -105,12 +173,7 @@ export function sessionEventsToUIStream(
        *  « script » sans résultat. */
       const flushPendingCalls = () => {
         if (pendingCalls.length === 0) return;
-        const calls = pendingCalls.splice(0, pendingCalls.length);
-        enqueue(ctrl, {
-          type: 'data-script',
-          id: crypto.randomUUID(),
-          data: { agent: '', duration_ms: 0, result: '', truncated: false, error: null, calls },
-        });
+        enqueue(ctrl, resultlessScriptPart(pendingCalls.splice(0, pendingCalls.length)));
       };
 
       const close = () => {
@@ -179,19 +242,17 @@ export function sessionEventsToUIStream(
             // Une seule partie « script » : le script texte et tous les appels
             // MCP mémorisés depuis le dernier script (les `mcp_call` arrivent
             // avant le script qui les a provoqués).
-            const calls = pendingCalls.splice(0, pendingCalls.length);
-            enqueue(ctrl, {
-              type: 'data-script',
-              id: crypto.randomUUID(),
-              data: {
+            enqueue(
+              ctrl,
+              scriptPart({
                 agent: kind.agent,
                 duration_ms: kind.duration_ms,
                 result: kind.result,
                 truncated: kind.truncated,
                 error: kind.error,
-                calls,
-              },
-            });
+                calls: pendingCalls.splice(0, pendingCalls.length),
+              }),
+            );
             break;
           }
           case 'mcp_call':
@@ -205,29 +266,17 @@ export function sessionEventsToUIStream(
             });
             break;
           case 'inference_retry':
-            enqueue(ctrl, notice(`Rejeu de l'inférence (tentative ${kind.attempt}).`));
-            break;
           case 'mcp_reconnect':
-            enqueue(ctrl, notice(`Reconnexion au serveur MCP ${kind.role} (tentative ${kind.attempt}).`));
-            break;
           case 'overrun':
-            enqueue(ctrl, notice(`Le tour dépasse sa durée (${kind.elapsed_ms} ms écoulées).`));
-            break;
           case 'empty_response':
-            enqueue(
-              ctrl,
-              notice(kind.will_retry ? 'Réponse vide du modèle — relance.' : 'Réponse vide du modèle.'),
-            );
-            break;
           case 'response_truncated':
-            enqueue(ctrl, notice('Réponse tronquée.'));
-            break;
           case 'turn_lease_lost':
-            enqueue(ctrl, notice('Tour abandonné.'));
+          case 'run_interrupted': {
+            // Libellés partagés avec la rejoue d'historique (aucun dupliqué).
+            const shared = noticeForKind(kind);
+            if (shared !== null) enqueue(ctrl, shared);
             break;
-          case 'run_interrupted':
-            enqueue(ctrl, notice('Un sous-agent a été interrompu.'));
-            break;
+          }
           case 'token_usage':
             enqueue(ctrl, {
               type: 'data-token_usage',
@@ -249,11 +298,7 @@ export function sessionEventsToUIStream(
             options.onHostEvent?.({ kind: kind.kind, payload: kind.payload });
             break;
           case 'tool_call_summary':
-            enqueue(ctrl, {
-              type: 'data-tool_call_summary',
-              id: crypto.randomUUID(),
-              data: { tool: kind.tool, call_id: kind.call_id, has_result: kind.has_result },
-            });
+            enqueue(ctrl, toolCallSummaryPart(kind));
             break;
           default:
             // `user_message` (déjà affiché), `other`, `auto_turn_started`,
@@ -303,4 +348,85 @@ export function sessionEventsToUIStream(
       void release();
     },
   });
+}
+
+/** Rejoue les événements d'UN message d'assistant — les événements d'un tour
+ *  jusqu'à son `turn_ended` — en parties aux MÊMES formes et MÊMES libellés
+ *  que le direct (`lymailleTransport.sdd`) : `data-script` joint aux
+ *  `mcp_call` qui le précèdent, `data-notice`, `data-tool_call_summary`, les
+ *  appels MCP restants vidés en partie « script » sans résultat, puis le texte
+ *  de `turn_ended.response` ; un tour en échec devient une notice lisible
+ *  (jamais de partie texte). `user_message` et les autres événements sont
+ *  ignorés. Total : toute séquence, même inattendue, rend un tableau valide
+ *  et ne lève jamais d'exception. */
+export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMessage['parts'] {
+  const parts: UIMessage['parts'] = [];
+  /** Appels MCP reçus depuis le dernier `script` : ils précèdent le script qui
+   *  les a provoqués, ils sont joints à la prochaine partie `data-script`. */
+  const pendingCalls: ScriptCall[] = [];
+  let ended = false;
+
+  for (const { kind } of events) {
+    // Un message d'assistant s'arrête à son premier `turn_ended`.
+    if (ended) break;
+    switch (kind.type) {
+      case 'mcp_call':
+        // Retenu : joint à la partie « script » du prochain `script`, ou vidé
+        // en fin de tour sans résultat.
+        pendingCalls.push({
+          role: kind.role,
+          function: kind.function,
+          status: kind.status,
+          duration_ms: kind.duration_ms,
+        });
+        break;
+      case 'script':
+        parts.push(
+          scriptPart({
+            agent: kind.agent,
+            duration_ms: kind.duration_ms,
+            result: kind.result,
+            truncated: kind.truncated,
+            error: kind.error,
+            calls: pendingCalls.splice(0, pendingCalls.length),
+          }),
+        );
+        break;
+      case 'tool_call_summary':
+        parts.push(toolCallSummaryPart(kind));
+        break;
+      case 'turn_ended': {
+        ended = true;
+        // Les appels MCP restants (jamais joints à un script) forment une
+        // partie « script » sans résultat, avant le texte.
+        if (pendingCalls.length > 0) {
+          parts.push(resultlessScriptPart(pendingCalls.splice(0, pendingCalls.length)));
+        }
+        if (kind.outcome === 'failed') {
+          // Le même message lisible que le direct ; le `response` du serveur
+          // n'est jamais affiché comme réponse d'un tour en échec.
+          parts.push(notice(failedTurnMessage(kind.response)));
+        } else if (kind.response) {
+          parts.push({ type: 'text', text: kind.response });
+        }
+        break;
+      }
+      default: {
+        // Notices aux mêmes libellés que le direct ; tout le reste
+        // (`user_message` déjà affiché, `text_delta` — le texte complet est
+        // dans `response` —, `token_usage`, `host`, …) ignoré sans erreur.
+        const shared = noticeForKind(kind);
+        if (shared !== null) parts.push(shared);
+        break;
+      }
+    }
+  }
+
+  // Total : sans `turn_ended`, les appels restants forment quand même une
+  // partie « script » sans résultat.
+  if (pendingCalls.length > 0) {
+    parts.push(resultlessScriptPart(pendingCalls.splice(0, pendingCalls.length)));
+  }
+
+  return parts;
 }

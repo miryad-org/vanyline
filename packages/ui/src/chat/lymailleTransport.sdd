@@ -29,6 +29,10 @@ Exposes:
     DERNIER message utilisateur, et rend `sessionEventsToUIStream(...)` ; `reconnectToStream` rend `null` (rien à
     reprendre : l'appelant relit l'historique).
   `sessionEventsToUIStream(items, options?)` -> `ReadableStream<UIMessageChunk>`, clos après le premier `turn_ended`.
+  `historyToAssistantParts(events)` -> parties (`UIMessage['parts']`) d'un message d'assistant rejoué depuis l'historique : MÊMES
+    formes et MÊMES libellés que le direct (`data-script` joint à ses `mcp_call`, `data-notice`, `data-tool_call_summary`, texte de
+    `turn_ended.response` en dernière partie), dans l'ordre des événements ; construite à partir des constructeurs de parties de
+    `sessionEventsToUIStream` (aucun libellé dupliqué) ; total, jamais d'exception ; `user_message` ignoré.
 
 Handles:
   Correspondance des événements (`kind.type` du `SessionEvent` exporté, en `snake_case`) : `turn_started` → `start` ; `text_delta` → `text-start` (une fois) puis `text-delta` ;
@@ -121,6 +125,8 @@ Scenario: séquence inattendue
   Then aucun plantage, le texte vient de `response`, l'appel apparaît dans une partie « script » sans résultat
 
 Tasks:
+  [x] `historyToAssistantParts` (tests d'abord) : la reprise d'une session s'affiche comme le direct
+    (retour du test alpha.15 : l'historique ne rejouait que le texte).
   [x] Corrections de la validation du 2026-12-11 : ouverture attendue avant l'envoi, fermeture de la connexion, tour en
     échec, ordre `mcp_call` / `script` (Scenario ci-dessus, tests d'abord).
   [x] `lymailleTransport.ts`, `sessionEventsToUIStream.ts` et leurs tests (D2).

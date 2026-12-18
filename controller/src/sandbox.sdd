@@ -84,6 +84,9 @@ Must:
   Agréger (@aggregate_toolchain_env) dans l'ordre de la liste : segments `PATH`
     concaténés puis `BASE_PATH` (`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`)
     en suffixe FINAL TOUJOURS — `PATH` est donc toujours émise, même sans toolchain ;
+    `VNL_TOOLCHAIN_PATH` émise TOUJOURS, juste après `PATH`, de valeur identique à `PATH` : les shells de
+    connexion (VS Code, ssh) ré-initialisent `PATH` par `/etc/profile` et perdent les toolchains ; le script
+    `/etc/profile.d/vanyline.sh` de l'image (`dsd/sandbox/runtime.md#FR-20`) la relit depuis cette variable ;
     `LD_LIBRARY_PATH` émise seulement si au moins un segment, sans suffixe ; toute autre
     clé posée telle quelle, en collision la DERNIÈRE toolchain de la liste gagne ; clés
     non-`PATH`/`LD_LIBRARY_PATH` émis dans l'ordre alphabétique (itération @BTreeMap —
@@ -441,7 +444,7 @@ Returns:
     @Ingress) toujours affublés du namespace de la CR et d'une unique ownerReference vers
     la Sandbox (GC en cascade — Pod inclus), champs non posés laissés `None` pour que
     l'apiserver applique ses défauts.
-  @aggregate_toolchain_env ⇒ @Vec<@EnvVar> ordonnée (PATH, [LD_LIBRARY_PATH], autres
+  @aggregate_toolchain_env ⇒ @Vec<@EnvVar> ordonnée (PATH, VNL_TOOLCHAIN_PATH, [LD_LIBRARY_PATH], autres
     triées) ; @effective_toolchains ⇒ @Vec<@Toolchain> (explicites clonées ou dérivées,
     env vides = preset à résoudre en aval) ; @build_sandbox_egress_netpol ⇒
     @Option<@NetworkPolicy> ; @compute_status ⇒ @SandboxStatus.
@@ -698,6 +701,12 @@ Scenario: agregat_path_concatene_dans_ordre_des_toolchains
   When @aggregate_toolchain_env les agrège
   Then les segments rust précèdent node dans `PATH` (et dans `LD_LIBRARY_PATH`), la
     valeur finit par @BASE_PATH (test existant `multiple_toolchains_order_preserved`)
+
+Scenario: agregat_emet_vnl_toolchain_path
+  Given les toolchains `[rust, node]`, puis une liste vide
+  When @aggregate_toolchain_env les agrège
+  Then `VNL_TOOLCHAIN_PATH` est émise juste après `PATH` avec exactement la même valeur, y compris pour la liste vide
+    (alors égale à @BASE_PATH)
 
 Scenario: agregat_env_explicite_remplace_le_preset_entierement
   Given une @Toolchain `custom` dont `env` = `{PATH: "{root}/bin"}`

@@ -286,8 +286,12 @@ fn python_lsp_composite(ctx: &SandboxPodContext) -> (LspSpec, Vec<serde_json::Va
 
 /// Agrège l'environnement de toutes les toolchains d'une Sandbox, dans l'ordre
 /// de `spec.toolchains` : les segments `PATH` de chaque toolchain sont
-/// concaténés (`:`) puis suivis de `BASE_PATH` ; les segments
-/// `LD_LIBRARY_PATH` sont concaténés (sans suffixe) ; toute autre clé
+/// concaténés (`:`) puis suivis de `BASE_PATH` ; `VNL_TOOLCHAIN_PATH` est
+/// émise TOUJOURS juste après `PATH` avec exactement la même valeur (les
+/// shells de connexion ré-initialisent `PATH` par `/etc/profile` ;
+/// `/etc/profile.d/vanyline.sh` de l'image la relit depuis cette variable —
+/// sandbox.sdd « Agréger ») ; les segments `LD_LIBRARY_PATH` sont concaténés
+/// (sans suffixe) ; toute autre clé
 /// (`RUSTUP_HOME`, etc.) est posée telle quelle — en cas de collision entre
 /// deux toolchains sur une même clé non `PATH`/`LD_LIBRARY_PATH`, la dernière
 /// toolchain de la liste gagne.
@@ -310,9 +314,18 @@ pub fn aggregate_toolchain_env(toolchains: &[Toolchain]) -> Vec<EnvVar> {
 
     let mut env = Vec::new();
     path_segments.push(BASE_PATH.to_string());
+    let path_value = path_segments.join(":");
     env.push(EnvVar {
         name: "PATH".to_string(),
-        value: Some(path_segments.join(":")),
+        value: Some(path_value.clone()),
+        ..Default::default()
+    });
+    // Relais des toolchains pour les shells de connexion (sandbox.sdd
+    // « Agréger ») : même valeur que PATH, TOUJOURS émise — même liste vide
+    // (alors = BASE_PATH).
+    env.push(EnvVar {
+        name: "VNL_TOOLCHAIN_PATH".to_string(),
+        value: Some(path_value),
         ..Default::default()
     });
     if !ld_segments.is_empty() {
@@ -2067,6 +2080,54 @@ mod tests {
             .expect("must have LD_LIBRARY_PATH");
         let ld_val = ld.value.as_ref().expect("LD_LIBRARY_PATH must have value");
         assert!(ld_val.find("/toolchains/rust") < ld_val.find("/toolchains/node"));
+    }
+
+    // Scenario: agregat_emet_vnl_toolchain_path
+    #[test]
+    fn agregat_emet_vnl_toolchain_path() {
+        // rust + node : VNL_TOOLCHAIN_PATH émise juste après PATH, valeur
+        // identique (les shells de connexion la relisent via
+        // /etc/profile.d/vanyline.sh quand /etc/profile ré-initialise PATH).
+        let rust = make_rust_tc(BTreeMap::default());
+        let node = make_node_tc(BTreeMap::default());
+        let env = aggregate_toolchain_env(&[rust, node]);
+        let path_idx = env
+            .iter()
+            .position(|e| e.name == "PATH")
+            .expect("PATH émise");
+        assert_eq!(
+            env.get(path_idx + 1).map(|e| e.name.as_str()),
+            Some("VNL_TOOLCHAIN_PATH"),
+            "VNL_TOOLCHAIN_PATH émise juste après PATH"
+        );
+        assert_eq!(
+            env.get(path_idx + 1).and_then(|e| e.value.as_deref()),
+            env.get(path_idx).and_then(|e| e.value.as_deref()),
+            "valeur de VNL_TOOLCHAIN_PATH identique à celle de PATH"
+        );
+
+        // Liste vide : PATH = BASE_PATH seul, VNL_TOOLCHAIN_PATH égale aussi.
+        let env = aggregate_toolchain_env(&[]);
+        assert_eq!(
+            env.first().map(|e| e.name.as_str()),
+            Some("PATH"),
+            "PATH en tête même sans toolchain"
+        );
+        assert_eq!(
+            env.first().and_then(|e| e.value.as_deref()),
+            Some(BASE_PATH),
+            "PATH = BASE_PATH quand aucune toolchain"
+        );
+        assert_eq!(
+            env.get(1).map(|e| e.name.as_str()),
+            Some("VNL_TOOLCHAIN_PATH"),
+            "VNL_TOOLCHAIN_PATH émise aussi pour la liste vide"
+        );
+        assert_eq!(
+            env.get(1).and_then(|e| e.value.as_deref()),
+            Some(BASE_PATH),
+            "VNL_TOOLCHAIN_PATH = BASE_PATH quand aucune toolchain"
+        );
     }
 
     #[test]
