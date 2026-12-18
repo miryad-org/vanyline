@@ -129,6 +129,10 @@ struct Ready {
     /// Clé du groupe de sérialisation.
     group: String,
     after: Option<String>,
+    /// Chemin (relatif à `root`+`cwd`) dont l'existence au lancement écarte la
+    /// vérification (`skipped`), et dont l'échec vaut `errored` (vérification
+    /// d'installation).
+    skip_if_exists: Option<String>,
 }
 
 /// Créneau du rapport : soit prêt à exécuter, soit déjà rendu (skipped/errored d'expansion).
@@ -143,6 +147,9 @@ struct Outcome {
     issues: Vec<Issue>,
     /// Texte lcov produit (chemins `SF` déjà rendus absolus), pour la fusion.
     lcov_text: Option<String>,
+    /// Vérification d'installation (`skip_if_exists`) sortie en échec : ses dépendants
+    /// cascades en `errored` avec la raison « dépendances absentes ».
+    install_failed: bool,
 }
 
 /// Travail remis à une tâche d'exécution.
@@ -283,6 +290,21 @@ async fn expand_one(ctx: &Arc<Ctx>, check: &Check, slots: &mut Vec<Slot>) {
         )));
         return;
     }
+    // `skip_if_exists` : chemin relatif à `root`+`cwd` ; s'il existe au lancement, la
+    // vérification est `skipped` sans exécution (déjà satisfaite) — un préalable `skipped`
+    // est satisfait pour ses dépendants.
+    if let Some(path) = &check.skip_if_exists
+        && ctx.root.join(&check.cwd).join(path).exists()
+    {
+        slots.push(Slot::Done(plain_result(
+            &check.id,
+            &check.kind,
+            CheckStatus::Skipped,
+            &format!("« {path} » déjà présent : vérification déjà satisfaite"),
+            ctx.tail_bytes,
+        )));
+        return;
+    }
     match &check.expand {
         None => slots.push(Slot::Ready(ready_single(
             check,
@@ -411,6 +433,7 @@ fn ready_single(
             .clone()
             .unwrap_or_else(|| default_group(check)),
         after: check.after.clone(),
+        skip_if_exists: check.skip_if_exists.clone(),
     }
 }
 
@@ -607,7 +630,12 @@ async fn execute_all(ctx: &Arc<Ctx>, slots: &[Slot], max_parallel: usize) -> Vec
         };
         by_id.insert(id, index);
     }
-    let handles = spawn_jobs(ctx, slots, &by_id, &statuses, max_parallel);
+    // Drapeaux « installation en échec » par créneau : un préalable d'installation qui sort
+    // en erreur vaut `errored` (runner.sdd), ses dépendants cascades avec « dépendances
+    // absentes » ; les autres préalables `failed` ne bloquent pas leurs dépendants.
+    let install_failed: Arc<Vec<AtomicBool>> =
+        Arc::new((0..slots.len()).map(|_| AtomicBool::new(false)).collect());
+    let handles = spawn_jobs(ctx, slots, &by_id, &statuses, &install_failed, max_parallel);
     collect_outcomes(ctx, slots, handles).await
 }
 
@@ -617,6 +645,7 @@ fn spawn_jobs(
     slots: &[Slot],
     by_id: &BTreeMap<String, usize>,
     statuses: &Arc<Vec<AtomicU8>>,
+    install_failed: &Arc<Vec<AtomicBool>>,
     max_parallel: usize,
 ) -> Vec<Option<tokio::task::JoinHandle<Outcome>>> {
     let mut flags: BTreeMap<String, Arc<AtomicBool>> = BTreeMap::new();
@@ -645,6 +674,7 @@ fn spawn_jobs(
                 output: ready.output.clone(),
                 group: ready.group.clone(),
                 after: ready.after.clone(),
+                skip_if_exists: ready.skip_if_exists.clone(),
             },
             dep,
             after_id: ready.after.clone(),
@@ -654,6 +684,7 @@ fn spawn_jobs(
             Arc::clone(ctx),
             job,
             Arc::clone(statuses),
+            Arc::clone(install_failed),
             Arc::clone(&inflight),
             max_parallel,
         )));
@@ -742,6 +773,7 @@ async fn run_job(
     ctx: Arc<Ctx>,
     job: Job,
     statuses: Arc<Vec<AtomicU8>>,
+    install_failed: Arc<Vec<AtomicBool>>,
     inflight: Arc<AtomicUsize>,
     max_parallel: usize,
 ) -> Outcome {
@@ -755,14 +787,22 @@ async fn run_job(
             tokio::time::sleep(POLL).await;
         };
         if dep_status == ST_ERRORED {
+            let reason = if install_failed[dep].load(Ordering::Acquire) {
+                format!(
+                    "dépendances absentes : préalable '{}' en échec — vérification non lancée",
+                    job.after_id.unwrap_or_default()
+                )
+            } else {
+                format!(
+                    "préalable '{}' en erreur : vérification non lancée",
+                    job.after_id.unwrap_or_default()
+                )
+            };
             let outcome = Outcome::solo(plain_result(
                 &job.ready.id,
                 &job.ready.kind,
                 CheckStatus::Errored,
-                &format!(
-                    "préalable '{}' en erreur : vérification non lancée",
-                    job.after_id.unwrap_or_default()
-                ),
+                &reason,
                 ctx.tail_bytes,
             ));
             statuses[slot].store(ST_ERRORED, Ordering::Release);
@@ -773,6 +813,9 @@ async fn run_job(
     let outcome = execute(&ctx, &job.ready).await;
     job.flag.store(false, Ordering::Release);
     inflight.fetch_sub(1, Ordering::Release);
+    if outcome.install_failed {
+        install_failed[slot].store(true, Ordering::Release);
+    }
     statuses[slot].store(status_code(&outcome.result.status), Ordering::Release);
     outcome
 }
@@ -847,6 +890,7 @@ impl Outcome {
             result,
             issues: Vec::new(),
             lcov_text: None,
+            install_failed: false,
         }
     }
 }
@@ -875,6 +919,11 @@ async fn execute(ctx: &Arc<Ctx>, ready: &Ready) -> Outcome {
     let mut tail = read_tail(&stderr_path, ctx.tail_bytes)
         .await
         .unwrap_or_default();
+    // Vérification d'installation (`skip_if_exists`) : une sortie en échec ne prouve rien
+    // sur le code du projet, `failed` vaut `errored` (runner.sdd). Les autres préalables
+    // `failed` ne bloquent pas leurs dépendants : ce drapeau est propre aux dépendances.
+    let install_failed =
+        ready.skip_if_exists.is_some() && matches!(exec.status, CheckStatus::Failed);
     let mut status = exec.status;
     if let Some(reason) = &exec.reason {
         tail = if tail.is_empty() {
@@ -899,6 +948,9 @@ async fn execute(ctx: &Arc<Ctx>, ready: &Ready) -> Outcome {
             tail = reason;
         }
     }
+    if install_failed {
+        status = CheckStatus::Errored;
+    }
     Outcome {
         result: CheckResult {
             id: ready.id.clone(),
@@ -910,6 +962,7 @@ async fn execute(ctx: &Arc<Ctx>, ready: &Ready) -> Outcome {
         },
         issues,
         lcov_text,
+        install_failed,
     }
 }
 
@@ -1510,6 +1563,7 @@ mod tests {
             expand: None,
             serial_group: Some(id.to_string()),
             after: None,
+            skip_if_exists: None,
         }
     }
 
@@ -2349,6 +2403,120 @@ mod tests {
             CheckStatus::Passed,
             "un check indépendant passe quand même"
         );
+        fx.cleanup();
+    }
+
+    /// Verrou de non-régression (règle §Handles existante de ./runner.sdd) : un préalable
+    /// `failed` (sortie ≠ 0) d'une vérification SANS `skip_if_exists` ne bloque PAS ses
+    /// dépendants — seule la cascade `errored`, et l'installation échouée (`skip_if_exists`),
+    /// empêchent le lancement (cf. `installation_echouee_non_mesuree`).
+    #[tokio::test]
+    async fn prealable_failed_ne_bloque_pas_le_dependant() {
+        let fx = Fixture::new("prealablefailed");
+        let marker = fx.out.join("dep_ran");
+        let opts = options(&fx);
+        let a = probe("a", &["false"]);
+        let mut b = probe("b", &["cp", "/etc/hostname", &marker.display().to_string()]);
+        b.after = Some("a".to_string());
+        let report = run_checks(&opts, &[a, b]).await.expect("rapport rendu");
+        assert_eq!(
+            result(&report, "a").status,
+            CheckStatus::Failed,
+            "sortie ≠ 0 ⇒ failed (obtenu {:?}, tail {:?})",
+            result(&report, "a").status,
+            result(&report, "a").output_tail
+        );
+        let rb = result(&report, "b");
+        assert_eq!(
+            rb.status,
+            CheckStatus::Passed,
+            "un préalable failed sans skip_if_exists ne bloque pas le dépendant : \
+             il est lancé (pas errored) (tail {:?})",
+            rb.output_tail
+        );
+        assert!(marker.exists(), "le dépendant a bien été lancé");
+        fx.cleanup();
+    }
+
+    /// Scenario `dependances_deja_installees` — `skip_if_exists` existant au lancement :
+    /// la vérification est `skipped` sans commande lancée, et un préalable `skipped` est
+    /// SATISFAIT (la dépendante s'exécute).
+    #[tokio::test]
+    async fn dependances_deja_installees() {
+        let fx = Fixture::new("skipdeps");
+        std::fs::create_dir_all(fx.root.join("node_modules")).expect("node_modules");
+        let marker = fx.out.join("dep_ran");
+        let opts = options(&fx);
+        let mut install = probe("ts-install", &["false"]);
+        install.skip_if_exists = Some("node_modules".to_string());
+        let mut dep = probe(
+            "dep",
+            &["cp", "/etc/hostname", &marker.display().to_string()],
+        );
+        dep.after = Some("ts-install".to_string());
+        let report = run_checks(&opts, &[install, dep])
+            .await
+            .expect("rapport rendu");
+        let ri = result(&report, "ts-install");
+        assert_eq!(
+            ri.status,
+            CheckStatus::Skipped,
+            "chemin existant ⇒ skipped sans exécution (obtenu {:?}, tail {:?})",
+            ri.status,
+            ri.output_tail
+        );
+        let rd = result(&report, "dep");
+        assert_eq!(
+            rd.status,
+            CheckStatus::Passed,
+            "un préalable skipped est satisfait : la dépendante s'exécute (tail {:?})",
+            rd.output_tail
+        );
+        assert!(marker.exists(), "la dépendante a bien été lancée");
+        fx.cleanup();
+    }
+
+    /// Scenario `installation_echouee_non_mesuree` — une vérification d'installation
+    /// (`skip_if_exists`) qui sort en erreur vaut `errored` ; ses dépendants sont `errored`
+    /// en cascade avec la raison « dépendances absentes » dans `output_tail`, sans être
+    /// lancés.
+    #[tokio::test]
+    async fn installation_echouee_non_mesuree() {
+        let fx = Fixture::new("installfail");
+        let marker = fx.out.join("dep_ran");
+        let opts = options(&fx);
+        let mut install = probe("ts-install", &["false"]);
+        install.skip_if_exists = Some("node_modules".to_string());
+        let mut dep = probe(
+            "dep",
+            &["cp", "/etc/hostname", &marker.display().to_string()],
+        );
+        dep.after = Some("ts-install".to_string());
+        let report = run_checks(&opts, &[install, dep])
+            .await
+            .expect("rapport rendu");
+        let ri = result(&report, "ts-install");
+        assert_eq!(
+            ri.status,
+            CheckStatus::Errored,
+            "une installation en échec vaut errored (obtenu {:?}, tail {:?})",
+            ri.status,
+            ri.output_tail
+        );
+        let rd = result(&report, "dep");
+        assert_eq!(
+            rd.status,
+            CheckStatus::Errored,
+            "dépendants cascade en errored (obtenu {:?}, tail {:?})",
+            rd.status,
+            rd.output_tail
+        );
+        assert!(
+            rd.output_tail.contains("dépendances absentes"),
+            "raison « dépendances absentes » consignée : {:?}",
+            rd.output_tail
+        );
+        assert!(!marker.exists(), "la dépendante n'a pas été lancée");
         fx.cleanup();
     }
 

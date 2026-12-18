@@ -139,6 +139,7 @@ fn probe(id: &str, argv: &[&str]) -> Check {
         expand: None,
         serial_group: Some(id.to_string()),
         after: None,
+        skip_if_exists: None,
     }
 }
 
@@ -1615,6 +1616,7 @@ fn tsc_probe(id: &str, script: &Path) -> Check {
         expand: None,
         serial_group: Some(id.to_string()),
         after: None,
+        skip_if_exists: None,
     }
 }
 

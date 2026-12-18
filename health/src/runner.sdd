@@ -86,6 +86,11 @@ Handles:
   raison consignée dans `output_tail` — `skipped` est réservé à « rien à vérifier »
   (./report.sdd), un préalable mort n'est pas « rien à vérifier » (arbitrage Sébastien
   2026-10-05) ; elle non plus n'interrompt pas les suivantes.
+  Une vérification portant `skip_if_exists` (`./checks.sdd`) est `skipped` sans exécution quand ce chemin (relatif à `root`+`cwd`) existe
+  au lancement ; un préalable `skipped` est SATISFAIT (ses dépendants se lancent). Pour une vérification d'installation (celle qui porte
+  `skip_if_exists`), `failed` vaut `errored` : une installation qui sort en erreur ne prouve rien sur le code du projet, ses dépendants
+  sont `errored` en cascade (raison « dépendances absentes » consignée). Les autres préalables gardent la règle ci-dessus (un préalable
+  `failed` ne bloque pas ses dépendants).
   `output_tail` : fin du stderr (UTF-8 lossy) bornée à `tail_bytes` ; pour une vérification
   sans sortie structurée et stderr vide, la fin du stdout.
   Sorties structurées : `CargoMessages`/`TscText`/`RuffJson`/`HadolintJson` → le parseur du
@@ -173,6 +178,16 @@ Scenario: prealable_errore_erore_le_dependant
     And B est `errored` en cascade, jamais lancé (aucune sortie produite), raison consignée
       dans `output_tail` — jamais `skipped` (« rien à vérifier », ./report.sdd)
     And C est exécuté normalement (la cascade n'interrompt pas les suivantes)
+
+Scenario: dependances_deja_installees
+  Given une vérification `ts-install` dont `skip_if_exists` (`node_modules`) existe, et une dépendante
+  When @run_checks
+  Then `ts-install` est `skipped` sans commande lancée et la dépendante s'exécute
+
+Scenario: installation_echouee_non_mesuree
+  Given une vérification `ts-install` sans `node_modules` dont la commande sort en 1, et une dépendante
+  When @run_checks
+  Then la dépendante n'est pas lancée, elle est `errored` avec la raison « dépendances absentes » dans `output_tail`
 
 Scenario: timeout_tue_le_groupe
   Given une commande qui lance un descendant d'arrière-plan et dépasse `check_timeout`

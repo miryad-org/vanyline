@@ -35,10 +35,13 @@ Exposes:
     la liste des fichiers SUIVIS par git qui correspondent aux globs ; aucun fichier ⇒ la
     vérification est `skipped`).
   @Check { id: String, kind: CheckKind, argv: Vec<String>, cwd: String, output: OutputKind,
-    expand: Option<Expand>, serial_group: Option<String>, after: Option<String> } —
+    expand: Option<Expand>, serial_group: Option<String>, after: Option<String>,
+    skip_if_exists: Option<String> } —
     `serial_group` : deux vérifications du même groupe ne s'exécutent jamais ensemble (absent ⇒
     groupe implicite `argv[0]`+`cwd`) ; `after` : id d'une vérification à terminer d'abord — `cwd` relatif à la racine du dépôt (`""` = racine). `argv[0]`
-    est le programme. Après expansion NpmWorkspaces, l'`id` devient `<id>:<workspace>`.
+    est le programme. Après expansion NpmWorkspaces, l'`id` devient `<id>:<workspace>`. `skip_if_exists` (2026-12-18) : chemin relatif à
+    `cwd` ; s'il existe au lancement, la vérification est `skipped` sans exécution (déjà satisfaite) et sert de préalable satisfait
+    à ses dépendants (`./runner.sdd`).
   @preset_checks(language: &str) -> Vec<Check> — preset d'UN langage, `[]` si inconnu.
   @checks_for_languages(languages: &[String]) -> Vec<Check> — concaténation dans l'ordre fixe
     `rust`, `js-ts`/`vue`, `python`, `dockerfile`, `specdd`, sans doublon d'id (`js-ts` et `vue`
@@ -67,10 +70,15 @@ Returns:
   `ts-coverage-provider` ; `py-coverage` a pour `after` `py-tests`.
   Preset `js-ts` et `vue` (même preset, un seul jeu de vérifications si les deux sont détectés ;
     expand `NpmWorkspaces`, cwd racine ; workspaces indépendants, sans ordre requis) :
+    3b. `ts-install` (kind `tests`, output `None`, sans expand, cwd racine, `skip_if_exists` = `node_modules`, groupe `npm-install`) :
+        `npm ci --no-audit --no-fund` — installe les dépendances du dépôt (lockfile) avec le Node de la sandbox quand
+        `node_modules` manque (2026-12-18 : le checkout ne peut pas le faire, le Job n'a pas Node). Préalable (`after`) de
+        `ts-check` et de `ts-coverage-provider` ; en échec (registre injoignable, lockfile absent), ses dépendants sont
+        `errored` en cascade avec la raison « dépendances absentes » (jamais un vert, jamais un échec du code du projet).
     4. `ts-check` (kind `lint`, output `TscText`) :
         `npm run check --workspace={workspace} --if-present` — le script `check` du projet
         (`vue-tsc`/`tsc`) ; ce sont les règles du projet, pas celles du crate
-    4b. `ts-coverage-provider` (kind `tests`, préalable de `ts-coverage`, un par workspace) :
+    4b. `ts-coverage-provider` (kind `tests`, `after` `ts-install`, préalable de `ts-coverage`, un par workspace) :
         `npm install --no-save --no-audit --no-fund @vitest/coverage-v8@{vitest_version}` — le
         runner substitue `{vitest_version}` par la version lue dans `node_modules` du workspace
         (absente ⇒ la vérification est `errored`, `ts-coverage` n'est pas lancée).
@@ -117,6 +125,9 @@ Must not:
   Déclarer une règle de qualité (liste de lints, seuil).
 
 Tasks:
+  [x] `ts-install` (2026-12-18, retours du test alpha.15 : santé TS en échec faute de `node_modules`) : champ `skip_if_exists`,
+    vérification `ts-install` et `after` de `ts-check`/`ts-coverage-provider` ; tests d'abord. Prérequis d'exécution : egress vers le
+    registre npm côté sandbox (déjà requis par `ts-coverage-provider`).
   [x] Planification (`dsd/app/planning.md#P-3`) : preset du « langage » `specdd` — vérification
     `specdd-lint` (kind `lint`, output `None`, argv `specdd lint`, racine du dépôt), rangée après
     `dockerfile` — FAIT 2026-12-17 (validateur Sonnet PASS).
@@ -180,7 +191,8 @@ Scenario: ordre_et_unicite
 Scenario: preset_ts_par_workspace
   Given les langages `js-ts` et `vue`
   When @checks_for_languages
-  Then un seul jeu de trois vérifications `ts-check`, `ts-coverage-provider` et `ts-coverage`, chacune avec `expand: NpmWorkspaces`
+  Then un seul jeu : `ts-install` (sans expand, `skip_if_exists` `node_modules`) puis `ts-check`, `ts-coverage-provider` et `ts-coverage`,
+    chacune avec `expand: NpmWorkspaces` ; `ts-check` et `ts-coverage-provider` ont `after` `ts-install`
 
 Scenario: preset_python_et_dockerfile
   Given les langages `python` et `dockerfile`

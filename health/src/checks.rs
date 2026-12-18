@@ -63,6 +63,10 @@ pub struct Check {
     pub serial_group: Option<String>,
     /// Id d'une vérification à terminer d'abord.
     pub after: Option<String>,
+    /// Chemin relatif à `cwd` ; s'il existe au lancement, la vérification est `skipped`
+    /// sans exécution (déjà satisfaite) et sert de préalable satisfait à ses dépendants
+    /// (`./runner.sdd`, 2026-12-18).
+    pub skip_if_exists: Option<String>,
 }
 
 /// Sous-chaîne d'un élément d'argv (ou d'un chemin `Lcov`) remplacée par le runner par le
@@ -71,6 +75,8 @@ pub const OUT_DIR_TOKEN: &str = "{out_dir}";
 
 /// Déclaration d'une vérification : une commande (argv, jamais de shell) et son sort.
 /// Construit une déclaration de vérification (cwd racine, jamais de shell).
+// Un paramètre par champ de `@Check` (checks.sdd) : pas d'option, un seul site de construction.
+#[allow(clippy::too_many_arguments)]
 fn check(
     id: &str,
     kind: CheckKind,
@@ -79,6 +85,7 @@ fn check(
     expand: Option<Expand>,
     serial_group: Option<&str>,
     after: Option<&str>,
+    skip_if_exists: Option<&str>,
 ) -> Check {
     Check {
         id: id.to_string(),
@@ -89,6 +96,7 @@ fn check(
         expand,
         serial_group: serial_group.map(str::to_string),
         after: after.map(str::to_string),
+        skip_if_exists: skip_if_exists.map(str::to_string),
     }
 }
 
@@ -123,6 +131,7 @@ fn rust_preset() -> Vec<Check> {
             None,
             Some("fmt"),
             None,
+            None,
         ),
         check(
             "rust-clippy",
@@ -140,6 +149,7 @@ fn rust_preset() -> Vec<Check> {
             OutputKind::CargoMessages,
             None,
             Some("cargo-debug"),
+            None,
             None,
         ),
         check(
@@ -159,15 +169,26 @@ fn rust_preset() -> Vec<Check> {
             None,
             Some("cargo-llvm-cov"),
             None,
+            None,
         ),
     ]
 }
 
-/// Preset JS/TS (aussi `vue`) : une vérification par workspace npm ; le fournisseur de
-/// couverture s'installe `--no-save` avant la mesure.
+/// Preset JS/TS (aussi `vue`) : `ts-install` (skip si `node_modules` existe) préalable de
+/// `ts-check` et du fournisseur de couverture ; une vérification par workspace npm.
 fn ts_preset() -> Vec<Check> {
     let npm = Some(Expand::NpmWorkspaces);
     vec![
+        check(
+            "ts-install",
+            CheckKind::Tests,
+            &["npm", "ci", "--no-audit", "--no-fund"],
+            OutputKind::None,
+            None,
+            Some("npm-install"),
+            None,
+            Some("node_modules"),
+        ),
         check(
             "ts-check",
             CheckKind::Lint,
@@ -181,6 +202,7 @@ fn ts_preset() -> Vec<Check> {
             OutputKind::TscText,
             npm.clone(),
             None,
+            Some("ts-install"),
             None,
         ),
         check(
@@ -197,6 +219,7 @@ fn ts_preset() -> Vec<Check> {
             OutputKind::None,
             npm.clone(),
             None,
+            Some("ts-install"),
             None,
         ),
         check(
@@ -219,6 +242,7 @@ fn ts_preset() -> Vec<Check> {
             npm,
             None,
             Some("ts-coverage-provider"),
+            None,
         ),
     ]
 }
@@ -235,12 +259,14 @@ fn python_preset() -> Vec<Check> {
             None,
             None,
             None,
+            None,
         ),
         check(
             "py-tests",
             CheckKind::Tests,
             &["coverage", "run", "-m", "pytest"],
             OutputKind::None,
+            None,
             None,
             None,
             None,
@@ -255,6 +281,7 @@ fn python_preset() -> Vec<Check> {
             None,
             None,
             Some("py-tests"),
+            None,
         ),
     ]
 }
@@ -280,6 +307,7 @@ fn dockerfile_preset() -> Vec<Check> {
         }),
         None,
         None,
+        None,
     )]
 }
 
@@ -293,6 +321,7 @@ fn specdd_preset() -> Vec<Check> {
         CheckKind::Lint,
         &["specdd", "lint"],
         OutputKind::None,
+        None,
         None,
         None,
         None,
@@ -527,16 +556,25 @@ mod tests {
         let checks = checks_for_languages(&langs(&["js-ts", "vue"]));
         assert_eq!(
             ids(&checks),
-            vec!["ts-check", "ts-coverage-provider", "ts-coverage"]
+            vec![
+                "ts-install",
+                "ts-check",
+                "ts-coverage-provider",
+                "ts-coverage"
+            ]
         );
-        for check in &checks {
+        for check in &checks[1..] {
             assert_eq!(check.expand, Some(Expand::NpmWorkspaces));
             assert_eq!(check.cwd, "", "cwd racine");
         }
-        assert_eq!(checks[0].output, OutputKind::TscText);
-        assert_eq!(checks[1].kind, CheckKind::Tests);
+        assert_eq!(checks[0].expand, None, "ts-install n'est pas expansé");
+        assert_eq!(checks[0].cwd, "", "cwd racine");
+        assert_eq!(checks[1].output, OutputKind::TscText);
+        assert_eq!(checks[1].after.as_deref(), Some("ts-install"));
+        assert_eq!(checks[2].kind, CheckKind::Tests);
+        assert_eq!(checks[2].after.as_deref(), Some("ts-install"));
         assert_eq!(
-            checks[1].argv,
+            checks[2].argv,
             [
                 "npm",
                 "install",
@@ -546,16 +584,16 @@ mod tests {
                 "@vitest/coverage-v8@{vitest_version}"
             ]
         );
-        assert_eq!(checks[2].kind, CheckKind::Coverage);
+        assert_eq!(checks[3].kind, CheckKind::Coverage);
         assert_eq!(
-            checks[2].output,
+            checks[3].output,
             OutputKind::Lcov {
                 path: "ts-cov/{workspace_slug}/lcov.info".to_string()
             }
         );
-        assert_eq!(checks[2].after.as_deref(), Some("ts-coverage-provider"));
+        assert_eq!(checks[3].after.as_deref(), Some("ts-coverage-provider"));
         assert_eq!(
-            checks[2].argv,
+            checks[3].argv,
             [
                 "npm",
                 "run",
@@ -568,6 +606,118 @@ mod tests {
                 "--coverage.reportsDirectory={out_dir}/ts-cov/{workspace_slug}"
             ]
         );
+    }
+
+    /// Task `ts-install` (checks.sdd, 2026-12-18 — retour du test alpha.15) : la vérification
+    /// `ts-install` du preset `js-ts`/`vue` porte exactement les valeurs contractualisées —
+    /// kind `tests`, output `None`, argv `npm ci --no-audit --no-fund`, cwd racine, sans
+    /// expand, groupe `npm-install`, sans préalable, `skip_if_exists` = `node_modules` — et
+    /// est placée AVANT `ts-check`.
+    #[test]
+    fn preset_ts_ts_install() {
+        for language in ["js-ts", "vue"] {
+            let checks = preset_checks(language);
+            assert_eq!(
+                ids(&checks),
+                vec![
+                    "ts-install",
+                    "ts-check",
+                    "ts-coverage-provider",
+                    "ts-coverage"
+                ],
+                "preset {language} : ts-install en tête"
+            );
+            let install = &checks[0];
+            assert_eq!(install.id, "ts-install");
+            assert_eq!(install.kind, CheckKind::Tests);
+            assert_eq!(install.argv, ["npm", "ci", "--no-audit", "--no-fund"]);
+            assert_eq!(install.cwd, "", "cwd racine");
+            assert_eq!(install.output, OutputKind::None);
+            assert_eq!(install.expand, None, "ts-install n'est pas expansé");
+            assert_eq!(install.serial_group.as_deref(), Some("npm-install"));
+            assert_eq!(install.after, None);
+            assert_eq!(
+                install.skip_if_exists.as_deref(),
+                Some("node_modules"),
+                "preset {language}"
+            );
+            // Préalable (after) de ts-check et ts-coverage-provider.
+            assert_eq!(checks[1].after.as_deref(), Some("ts-install"));
+            assert_eq!(checks[2].after.as_deref(), Some("ts-install"));
+            // ts-coverage reste préalable de ts-coverage-provider (inchangé).
+            assert_eq!(checks[3].after.as_deref(), Some("ts-coverage-provider"));
+        }
+    }
+
+    /// Task `ts-install` — `js-ts` et `vue` ensemble ne dupliquent pas `ts-install`
+    /// (un seul jeu de vérifications, `checks_for_languages` déduplique par id).
+    #[test]
+    fn ts_install_non_duplique() {
+        let checks = checks_for_languages(&langs(&["js-ts", "vue"]));
+        let installs = ids(&checks)
+            .iter()
+            .filter(|id| **id == "ts-install")
+            .count();
+        assert_eq!(installs, 1, "ts-install dupliqué : {:?}", ids(&checks));
+        assert_eq!(
+            ids(&checks).iter().filter(|id| **id == "ts-check").count(),
+            1
+        );
+    }
+
+    /// L'ordre fixe des langages de `checks_for_languages` est inchangé par l'ajout de
+    /// `ts-install` : `rust`, `js-ts`/`vue`, `python`, `dockerfile`, `specdd`.
+    #[test]
+    fn ordre_langages_inchange() {
+        let checks = checks_for_languages(&langs(&[
+            "rust",
+            "js-ts",
+            "vue",
+            "python",
+            "dockerfile",
+            "specdd",
+        ]));
+        assert_eq!(
+            ids(&checks),
+            vec![
+                "rust-fmt",
+                "rust-clippy",
+                "rust-coverage",
+                "ts-install",
+                "ts-check",
+                "ts-coverage-provider",
+                "ts-coverage",
+                "py-ruff",
+                "py-tests",
+                "py-coverage",
+                "docker-hadolint",
+                "specdd-lint",
+            ]
+        );
+    }
+
+    /// `skip_if_exists` reste `None` partout ailleurs : aucun autre preset ne le porte, et
+    /// dans le preset ts seule `ts-install` le porte (`node_modules`).
+    #[test]
+    fn skip_if_exists_reste_exceptionnel() {
+        for language in ["rust", "python", "dockerfile", "specdd"] {
+            for check in preset_checks(language) {
+                assert_eq!(
+                    check.skip_if_exists, None,
+                    "{} (preset {language}) doit rester sans skip_if_exists",
+                    check.id
+                );
+            }
+        }
+        for check in preset_checks("js-ts") {
+            if check.id != "ts-install" {
+                assert_eq!(
+                    check.skip_if_exists, None,
+                    "{} doit rester sans skip_if_exists",
+                    check.id
+                );
+            }
+        }
     }
 
     /// Scenario `preset_python_et_dockerfile`.
@@ -695,6 +845,7 @@ mod tests {
                 expand: None,
                 serial_group: None,
                 after: None,
+                skip_if_exists: None,
             };
             assert!(
                 matches!(validate(&check), Err(HealthError::InvalidCheck { .. })),
@@ -715,6 +866,7 @@ mod tests {
             expand: None,
             serial_group: None,
             after: None,
+            skip_if_exists: None,
         };
         assert!(validate(&base).is_ok(), "un check minimal est valide");
         let mut no_argv = base.clone();

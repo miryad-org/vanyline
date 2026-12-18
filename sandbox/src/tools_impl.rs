@@ -6837,6 +6837,7 @@ mod tests {
                 expand: None,
                 serial_group: Some("echo".to_string()),
                 after: None,
+                skip_if_exists: None,
             }]
         });
         let health = crate::health::CodeHealth::with_timing(
@@ -6927,6 +6928,7 @@ mod tests {
                 expand: None,
                 serial_group: Some("echo".to_string()),
                 after: None,
+                skip_if_exists: None,
             }]
         });
         let health = crate::health::CodeHealth::with_timing(
