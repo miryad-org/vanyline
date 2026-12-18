@@ -472,3 +472,4 @@ de test à recréer) ; `app` mono-réplique pour les sessions ; contextes `H_` (
   partagés entre utilisateurs (`dashboards#DEC-4`).
 - [Identité alpha.15](memory/identite-alpha15-2026-12-18.md) — réconciliateur, annotation Owner, flaky vscode, reste à faire
 - [Retours test alpha.15](memory/retours-test-alpha15-2026-12-18.md) — c++, PATH vscode, chat, reprise de session, skills ; tout dans alpha.16
+- [alpha.16 à alpha.18](memory/alpha16-18-2026-12-18.md) — PATH, reprise, agent qui agit, santé ts-install, rail/panneau ; reste : chat, en-tête, hadolint
