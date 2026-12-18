@@ -28,6 +28,8 @@ Can read:
   ./mod.rs
   ./owners.rs
   ./owners.sdd
+  ./projects.rs
+  ./projects.sdd
   ../error.rs
   ../error.sdd
   ../k8s.rs
@@ -338,6 +340,13 @@ Must:
   - Conserver @axum::debug_handler sur @git_proxy (les diagnostics de trait des
     handlers axum en dépendent en revue).
 
+  Identité (2026-12-18, `vanyline.sdd` « Modèle de données », `dsd/workspaces/identity.md#FR-5`, `FR-6`, `OI-5`) :
+    @create_sandbox insère la ligne `vanyline_sandboxes (owner_id, project_id, name = nom demandé, cr_name = nom de la CR)`
+    AVANT de créer la CR, de façon idempotente, après avoir garanti la ligne du projet (`vanyline_projects`, insérée si
+    absente) ; il la retire si cette création a réellement inséré la ligne ET que la création de la CR échoue ;
+    @delete_sandbox supprime la CR puis la ligne (idempotent). Le nommage `<projet>-<nom>` (`identity.md#FR-7`) n'est pas
+    traité ici (tâche distincte) : `cr_name` vaut le nom demandé. Le réconciliateur reste le filet.
+
 Must not:
   - Rendre le jeton de l'Owner ou l'`id_token` de l'utilisateur visible au navigateur : ni
     dans un corps, ni dans une erreur, ni dans @WsTicketOut, ni dans un log (règle racine
@@ -620,7 +629,23 @@ Depends on:
   `../../../vanyline.sdd` (Must not : JWT brut jamais au navigateur) et
     `../../../tooling.sdd` (harnais clippy/fmt).
 
+Scenario: creation_de_sandbox_ecrit_la_ligne_d_identite
+  Given un projet de l'utilisateur sans ligne d'identité et un cluster où la création réussit
+  When `POST /api/sandboxes` crée `s1` sur ce projet
+  Then la ligne du projet et la ligne `(owner_id, project_id, "s1", "s1")` existent
+
+Scenario: echec_de_la_cr_de_sandbox_retire_la_ligne
+  Given un cluster où la création de la CR échoue
+  When `POST /api/sandboxes` crée `s2`
+  Then aucune ligne `s2` ne subsiste
+
+Scenario: suppression_de_sandbox_retire_la_ligne
+  Given une sandbox `s3` avec sa ligne et sa CR
+  When `DELETE /api/sandboxes/s3`
+  Then la CR puis la ligne sont supprimées
+
 Tasks:
+  [x] Écriture immédiate de l'identité des sandboxes (même patron que `./projects.sdd`).
   [x] VS Code : test du Scenario `creation_avec_vscode` (aucun changement de code attendu : le
     champ passe par le `flatten` de @SandboxSpec).
   [ ] Erreurs du relais (revue 2026-10-14) : `error_for_status()?` / `RequestError` sur

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use vanyline_crds::{Application, Owner, OwnerSpec, Project, ProjectSpec, Sandbox, SandboxSpec};
@@ -230,13 +230,38 @@ impl VnlK8sClient {
     pub async fn get_owner(&self, name: &str) -> Result<Owner, VnyError> {
         get(&self.client, &self.app_namespace, name).await
     }
-    /// Crée un Owner `name` (spec `spec`) dans le namespace d'application.
+    /// Crée un Owner `name` (spec `spec`) dans le namespace d'application,
+    /// sans annotation (cas sans annotation de
+    /// [`Self::create_owner_with_annotations`](Self::create_owner_with_annotations) —
+    /// comportement inchangé depuis l'ajout des annotations).
     ///
     /// # Errors
     ///
     /// `VnyError::K8sApiError` (`VNL-K8S-002`) si l'appel API échoue.
     pub async fn create_owner(&self, name: &str, spec: OwnerSpec) -> Result<Owner, VnyError> {
-        create(&self.client, &self.app_namespace, Owner::new(name, spec)).await
+        self.create_owner_with_annotations(name, spec, BTreeMap::new())
+            .await
+    }
+    /// Crée un Owner `name` (spec `spec`) dans le namespace d'application en
+    /// posant `metadata.annotations` (2026-12-18, `dsd/workspaces/identity.md#DEC-7`,
+    /// `k8s.sdd` `owner_cree_avec_annotations`) ; `annotations` vide ⇒ aucune
+    /// annotation posée (même comportement que [`Self::create_owner`](Self::create_owner)).
+    ///
+    /// # Errors
+    ///
+    /// `VnyError::K8sApiError` (`VNL-K8S-002`) si l'appel API échoue.
+    pub async fn create_owner_with_annotations(
+        &self,
+        name: &str,
+        spec: OwnerSpec,
+        annotations: BTreeMap<String, String>,
+    ) -> Result<Owner, VnyError> {
+        create(
+            &self.client,
+            &self.app_namespace,
+            owner_object(name, spec, &annotations),
+        )
+        .await
     }
     /// Supprime un Owner du namespace d'application.
     ///
@@ -758,6 +783,19 @@ where
         .map_err(|e| kube_error(&e))
 }
 
+/// Constructeur pur de l'objet `Owner` envoyé à l'API : `name`/`spec` via
+/// `Owner::new`, et `metadata.annotations` posées UNIQUEMENT si `annotations`
+/// est non vide (`k8s.sdd` `owner_cree_avec_annotations`, 2026-12-18). Pure et
+/// testable seule ; l'appel API relève de l'intégration cluster.
+#[must_use]
+fn owner_object(name: &str, spec: OwnerSpec, annotations: &BTreeMap<String, String>) -> Owner {
+    let mut owner = Owner::new(name, spec);
+    if !annotations.is_empty() {
+        owner.metadata.annotations = Some(annotations.clone());
+    }
+    owner
+}
+
 async fn create<K>(client: &kube::Client, ns: &str, obj: K) -> Result<K, VnyError>
 where
     K: kube::Resource<DynamicType = (), Scope = k8s_openapi::NamespaceResourceScope>
@@ -876,6 +914,44 @@ mod tests {
         assert!(matches!(err, VnyError::K8sApiError(_)));
         assert!(err.to_string().contains("VNL-K8S-002"));
         assert!(owner_namespace_in(&"a".repeat(40), &"b".repeat(40)).is_err());
+    }
+
+    // ── création d'Owner avec annotations (2026-12-18, k8s.sdd `owner_cree_avec_annotations`) ──
+
+    /// Scenario `owner_cree_avec_annotations` (portion pure sans cluster : la
+    /// construction de l'objet — l'appel API et la relecture sont le Scenario
+    /// d'intégration cluster). L'Owner porte exactement les annotations passées.
+    #[test]
+    fn owner_cree_avec_annotations() {
+        let spec = OwnerSpec {
+            home_size: None,
+            home_storage_class: None,
+            home_access_mode: None,
+            project_defaults: None,
+            application_ref: None,
+            egress: Vec::new(),
+        };
+        let annotations: BTreeMap<String, String> =
+            BTreeMap::from([("vanyline.solidite.fr/user".to_string(), "sub-1".to_string())]);
+        let owner = owner_object("o2", spec, &annotations);
+        assert_eq!(owner.metadata.name.as_deref(), Some("o2"));
+        assert_eq!(owner.metadata.annotations.as_ref(), Some(&annotations));
+    }
+
+    /// Scenario `owner_cree_avec_annotations` (portion pure) : un Owner créé
+    /// sans annotation n'en porte aucune (`metadata.annotations` reste `None`).
+    #[test]
+    fn owner_cree_sans_annotation_nen_porte_aucune() {
+        let spec = OwnerSpec {
+            home_size: None,
+            home_storage_class: None,
+            home_access_mode: None,
+            project_defaults: None,
+            application_ref: None,
+            egress: Vec::new(),
+        };
+        let owner = owner_object("o1", spec, &BTreeMap::new());
+        assert_eq!(owner.metadata.annotations.as_ref(), None);
     }
 
     // ── owner_token ──

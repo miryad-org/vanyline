@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use miryad_core::auth::AuthPrincipal;
 use sea_orm::{ActiveValue::NotSet, ColumnTrait, EntityTrait, QueryFilter, Set};
 use vanyline_crds::{OwnerSpec, ProjectDefaults};
@@ -83,6 +85,20 @@ pub fn plan_owner(link: Option<String>, computed: String, exists: bool) -> Owner
     }
 }
 
+/// Annotation d'identité (`owners.sdd` « Annotation d'identité », 2026-12-18,
+/// `dsd/workspaces/identity.md#DEC-7`) : une seule entrée —
+/// [`OWNER_USER_ANNOTATION`](crate::identity::OWNER_USER_ANNOTATION)
+/// (`vanyline.solidite.fr/user`) portant le sujet (`sub` OIDC) de l'utilisateur.
+/// Posée sur l'Owner créé par `ensure_owner` via
+/// `VnlK8sClient::create_owner_with_annotations`.
+#[must_use]
+pub(crate) fn owner_annotations(subject: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([(
+        crate::identity::OWNER_USER_ANNOTATION.to_string(),
+        subject.to_string(),
+    )])
+}
+
 /// Crée l'Owner si absent et persiste `vanyline_owner_links.k8s_owner_name` pour
 /// `user_id`. Réservé au `POST /api/projects` (décision développeur : lazy
 /// provisioning restreint). Retourne le nom d'Owner.
@@ -118,7 +134,7 @@ pub async fn ensure_owner(
         } else {
             None
         };
-        k8s.create_owner(
+        k8s.create_owner_with_annotations(
             &name,
             OwnerSpec {
                 home_size: None,
@@ -128,6 +144,7 @@ pub async fn ensure_owner(
                 application_ref: state.config.application_name.clone(),
                 egress: Vec::new(),
             },
+            owner_annotations(&principal.subject),
         )
         .await?;
     }
@@ -157,7 +174,8 @@ pub async fn ensure_owner(
 
 #[cfg(test)]
 mod tests {
-    use super::{OwnerPlan, owner_raw_source, plan_owner, sanitize_owner_name};
+    use super::{OwnerPlan, owner_annotations, owner_raw_source, plan_owner, sanitize_owner_name};
+    use crate::identity::OWNER_USER_ANNOTATION;
     use miryad_core::auth::{AuthPrincipal, PrincipalSource};
 
     fn principal(email: Option<&str>, preferred: Option<&str>, subject: &str) -> AuthPrincipal {
@@ -289,6 +307,18 @@ mod tests {
     fn chaine_vide_et_tout_tirets_aux_cas_limites() {
         assert_eq!(sanitize_owner_name(""), "owner");
         assert_eq!(sanitize_owner_name("----"), "a");
+    }
+
+    // Scenario: owner_annotations porte le sujet
+    // (annotation d'identité owners.sdd, 2026-12-18, `dsd/workspaces/identity.md#DEC-7`).
+    #[test]
+    fn owner_annotations_porte_le_sujet() {
+        let annotations = owner_annotations("sub-1");
+        assert_eq!(annotations.len(), 1, "exactement une entrée");
+        assert_eq!(
+            annotations.get(OWNER_USER_ANNOTATION).map(String::as_str),
+            Some("sub-1")
+        );
     }
 
     // Scenario: plan_owner_reutilise_un_lien_dont_l_owner_existe

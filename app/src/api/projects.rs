@@ -3,6 +3,8 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
+use sea_orm::sea_query::OnConflict;
+use sea_orm::{ActiveValue::NotSet, ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -12,6 +14,7 @@ use vanyline_lib::k8s::VnlK8sClient;
 use miryad_core::auth::{AuthPrincipal, AuthUser};
 use miryad_core::users::resolve_user;
 
+use crate::db::entities::projects;
 use crate::{AppState, api::owners, error::AppError, k8s};
 
 /// Body de `POST /api/projects`. Reprend les champs de `ProjectSpec` SAUF `owner`,
@@ -38,6 +41,96 @@ pub struct CreateProjectBody {
     pub fetch_interval: Option<String>,
     #[serde(default)]
     pub egress: Vec<EgressRule>,
+}
+
+/// Résultat de l'écriture immédiate de l'identité d'un projet (bloc « Identité » de
+/// `./projects.sdd`, 2026-12-18) : l'`id` de la ligne `vanyline_projects` et le fait que
+/// CET appel l'ait réellement insérée (sinon la ligne préexistait et doit être réutilisée,
+/// jamais retirée si la CR échoue).
+pub(crate) struct ProjectIdentity {
+    /// `vanyline_projects.id` de la ligne d'identité.
+    pub id: i32,
+    /// `true` si cet appel a réellement inséré la ligne (`false` : elle préexistait).
+    pub inserted: bool,
+}
+
+/// Écriture immédiate de l'identité d'un projet (`./projects.sdd` bloc « Identité ») :
+/// insertion idempotente de la ligne `vanyline_projects (owner_id, name)` (`ON CONFLICT DO
+/// NOTHING` sur l'unicité `(owner_id, name)`) — la ligne existante est réutilisée, jamais
+/// réécrite.
+///
+/// # Errors
+/// Panne de base (`VNL-DB-006`) ; ligne introuvable après une insertion concurrente
+/// (`VNL-DB-006`).
+pub(crate) async fn ensure_project_identity(
+    db: &sea_orm::DatabaseConnection,
+    owner_id: i32,
+    name: &str,
+) -> Result<ProjectIdentity, AppError> {
+    if let Some(row) = projects::Entity::find()
+        .filter(projects::Column::OwnerId.eq(owner_id))
+        .filter(projects::Column::Name.eq(name))
+        .one(db)
+        .await?
+    {
+        return Ok(ProjectIdentity {
+            id: row.id,
+            inserted: false,
+        });
+    }
+    // Conflit absorbé : sous concurrence, une réplique concurrente a posé la ligne —
+    // `ON CONFLICT DO NOTHING` rend 0 ligne (`DbErr::RecordNotInserted`), idempotence
+    // maintenue (même patron que `crate::identity::ensure_link`).
+    if let Err(e) = projects::Entity::insert(projects::ActiveModel {
+        id: NotSet,
+        owner_id: Set(owner_id),
+        name: Set(name.to_owned()),
+        missing_since: NotSet,
+        created_at: NotSet,
+    })
+    .on_conflict(
+        OnConflict::columns([projects::Column::OwnerId, projects::Column::Name])
+            .do_nothing()
+            .to_owned(),
+    )
+    .exec(db)
+    .await
+        && !matches!(e, sea_orm::DbErr::RecordNotInserted)
+    {
+        return Err(AppError::from(e));
+    }
+    // Relecture : sous concurrence, l'`ON CONFLICT DO NOTHING` peut avoir laissé la ligne
+    // d'un autre — `last_insert_id` n'est pas fiable dans ce cas.
+    let row = projects::Entity::find()
+        .filter(projects::Column::OwnerId.eq(owner_id))
+        .filter(projects::Column::Name.eq(name))
+        .one(db)
+        .await?
+        .ok_or_else(|| {
+            AppError::InternalError("VNL-DB-006: ligne projet introuvable après insertion".into())
+        })?;
+    Ok(ProjectIdentity {
+        id: row.id,
+        inserted: true,
+    })
+}
+
+/// Retrait de la ligne d'identité d'un projet (`./projects.sdd` bloc « Identité ») :
+/// suppression par `(owner_id, name)`, idempotente (une ligne absente n'est pas une erreur).
+///
+/// # Errors
+/// Panne de base (`VNL-DB-006`).
+pub(crate) async fn remove_project_identity(
+    db: &sea_orm::DatabaseConnection,
+    owner_id: i32,
+    name: &str,
+) -> Result<(), AppError> {
+    projects::Entity::delete_many()
+        .filter(projects::Column::OwnerId.eq(owner_id))
+        .filter(projects::Column::Name.eq(name))
+        .exec(db)
+        .await?;
+    Ok(())
 }
 
 pub async fn list_projects(
@@ -100,10 +193,21 @@ pub async fn create_project(
         fetch_interval: body.fetch_interval,
         egress: body.egress,
     };
+    // Écriture immédiate de l'identité (bloc « Identité », 2026-12-18) : la ligne est
+    // posée AVANT la CR, de façon idempotente ; elle ne sera retirée si la création de
+    // la CR échoue QUE si cet appel l'a réellement insérée.
+    let identity = ensure_project_identity(&state.auth.db, principal_user.id, &body.name).await?;
     let client = k8s::client(&state).await?;
     wait_owner_ready(&client, &owner).await;
-    let project = client.create_project(&owner, &body.name, spec).await?;
-    Ok((StatusCode::CREATED, Json(project)))
+    match client.create_project(&owner, &body.name, spec).await {
+        Ok(project) => Ok((StatusCode::CREATED, Json(project))),
+        Err(e) => {
+            if identity.inserted {
+                remove_project_identity(&state.auth.db, principal_user.id, &body.name).await?;
+            }
+            Err(e.into())
+        }
+    }
 }
 
 pub async fn delete_project(
@@ -123,6 +227,9 @@ pub async fn delete_project(
         return Err(AppError::Forbidden);
     }
     client.delete_project(&owner, &name).await?;
+    // Écriture immédiate de l'identité (bloc « Identité », 2026-12-18) : la CR est
+    // supprimée, PUIS la ligne (idempotente : une ligne absente n'est pas une erreur).
+    remove_project_identity(&state.auth.db, principal_user.id, &name).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -443,5 +550,133 @@ mod owner_ready_tests {
             "la borne doit être atteinte avant de rendre la main"
         );
         assert!(calls.get() > 1, "scrutation répétée : {}", calls.get());
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    use crate::db::entities::projects;
+    use crate::db::test_support::real_db;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+    async fn user_id(db: &sea_orm::DatabaseConnection, subject: &str) -> i32 {
+        miryad_core::users::resolve_user(db, subject, None)
+            .await
+            .expect("user resolves")
+            .id
+    }
+
+    async fn project_rows(db: &sea_orm::DatabaseConnection, owner: i32, name: &str) -> usize {
+        projects::Entity::find()
+            .filter(projects::Column::OwnerId.eq(owner))
+            .filter(projects::Column::Name.eq(name))
+            .all(db)
+            .await
+            .expect("query succeeds")
+            .len()
+    }
+
+    // Scenario: creation_ecrit_la_ligne_d_identite (projects.sdd, bloc « Identité »).
+    // La création pose la ligne (owner_id, name) AVANT la CR ; un second appel identique
+    // la réutilise sans la dupliquer. Le câblage cluster (CR réussie → 201) est un
+    // Scenario d'intégration (Tasks : « le câblage cluster des routes est couvert par la
+    // validation et le déploiement »).
+    #[tokio::test]
+    async fn creation_ecrit_la_ligne_d_identite() {
+        let db = real_db().await;
+        let uid = user_id(&db, "sub-p1").await;
+
+        let first = ensure_project_identity(&db, uid, "p1")
+            .await
+            .expect("identity write succeeds");
+        assert!(first.inserted, "la première création insère la ligne");
+
+        let second = ensure_project_identity(&db, uid, "p1")
+            .await
+            .expect("second identical write succeeds");
+        assert!(
+            !second.inserted,
+            "un second appel identique réutilise la ligne sans la dupliquer"
+        );
+        assert_eq!(second.id, first.id, "la même ligne est réutilisée");
+        assert_eq!(
+            project_rows(&db, uid, "p1").await,
+            1,
+            "exactement une ligne (owner_id, p1)"
+        );
+
+        let row = projects::Entity::find_by_id(first.id)
+            .one(&db)
+            .await
+            .expect("query succeeds")
+            .expect("row exists");
+        assert_eq!(row.owner_id, uid);
+        assert_eq!(row.name, "p1");
+    }
+
+    // Scenario: echec_de_la_cr_retire_la_ligne (projects.sdd, bloc « Identité »).
+    // Retrait CONDITIONNEL : la ligne n'est retirée après un échec de CR que si la
+    // création a réellement inséré (`inserted`) ; une ligne préexistante survit.
+    #[tokio::test]
+    async fn echec_de_la_cr_retire_la_ligne() {
+        let db = real_db().await;
+        let uid = user_id(&db, "sub-p2").await;
+
+        // Aucune ligne préexistante : la création insère → l'échec de la CR retire.
+        let first = ensure_project_identity(&db, uid, "p2")
+            .await
+            .expect("insertion succeeds");
+        assert!(first.inserted);
+        remove_project_identity(&db, uid, "p2")
+            .await
+            .expect("retrait après échec de la CR");
+        assert_eq!(
+            project_rows(&db, uid, "p2").await,
+            0,
+            "aucune ligne p2 ne subsiste"
+        );
+
+        // Ligne déjà posée (création précédente) : le second appel ne l'insère pas →
+        // l'échec de la CR ne retire PAS la ligne.
+        ensure_project_identity(&db, uid, "p2")
+            .await
+            .expect("re-seed succeeds");
+        let reused = ensure_project_identity(&db, uid, "p2")
+            .await
+            .expect("reuse succeeds");
+        assert!(!reused.inserted, "la ligne préexistante est réutilisée");
+        // (câblage du handler : `if identity.inserted { remove }` — ici `inserted` est
+        // faux, donc aucun retrait.)
+        assert_eq!(
+            project_rows(&db, uid, "p2").await,
+            1,
+            "la ligne préexistante survit à l'échec de la CR"
+        );
+    }
+
+    // Scenario: suppression_retire_la_ligne (projects.sdd, bloc « Identité »).
+    // Suppression de la CR PUIS de la ligne ; le retrait de la ligne est idempotent.
+    #[tokio::test]
+    async fn suppression_retire_la_ligne() {
+        let db = real_db().await;
+        let uid = user_id(&db, "sub-p3").await;
+        ensure_project_identity(&db, uid, "p3")
+            .await
+            .expect("seed via la création");
+
+        remove_project_identity(&db, uid, "p3")
+            .await
+            .expect("retrait après suppression de la CR");
+        assert_eq!(
+            project_rows(&db, uid, "p3").await,
+            0,
+            "la ligne est supprimée après la CR"
+        );
+
+        // Un second retrait (ligne déjà absente) ne plante pas : idempotent.
+        remove_project_identity(&db, uid, "p3")
+            .await
+            .expect("second retrait idempotent");
     }
 }

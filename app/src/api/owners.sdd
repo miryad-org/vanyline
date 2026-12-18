@@ -120,6 +120,12 @@ Structure:
   seulement si get_owner est en `Err` (TOUTE erreur, y compris non-404, traitée comme
   « absent » — cf. Tasks `[!]`) ; (5) upsert INSERT…ON CONFLICT (user_id) DO UPDATE SET
   k8s_owner_name ; (6) retour du nom. L'écriture DB vient APRÈS le CR (pas l'inverse).
+  Annotation d'identité (2026-12-18, `dsd/workspaces/identity.md#DEC-7`, `FR-11`) : l'Owner créé par @ensure_owner — première
+  création comme recréation d'un lien périmé — porte l'annotation `vanyline.solidite.fr/user` = `principal.subject`, posée par
+  @VnlK8sClient::create_owner_with_annotations ; fonction pure @owner_annotations(subject: &str) ->
+  `BTreeMap<String, String>` (une seule entrée). Un Owner réutilisé (`Reuse`) n'est jamais modifié : l'annotation d'un Owner
+  existant se pose par `kubectl annotate` (runbook). Le réconciliateur (`../identity.sdd`) relit cette annotation pour recréer
+  le lien après une base recréée.
   @OwnerSpec produit (aucun autre champ d'@ProjectDefaults rempli) :
   - `home_size: None`, `egress: Vec::new()` — toujours (`existing_pvc` n'existe plus).
   - `home_storage_class` / `home_access_mode` ← `config.default_home_storage_class` /
@@ -305,6 +311,9 @@ Depends on:
   Hérite de `../../../vanyline.sdd` et du harnais `../../../tooling.sdd`.
 
 Tasks:
+  [x] Annotation d'identité : @owner_annotations (pure, testée) et l'appel de @VnlK8sClient::create_owner_with_annotations dans
+    la branche de création de @ensure_owner (le câblage cluster n'a pas de test unitaire : couvert par la validation et le
+    déploiement).
   [ ] ALIGNEMENT « UN OWNER = UN NAMESPACE » (2026-10-04, voir `Must`) : namespace d'Owner calculé par `vanyline_crds::owner_namespace_name`, les Scenario où Owner, Project et Sandbox partagent un namespace sont à rejouer avec deux namespaces.
   [x] RESOLU 2026-10-07 (décision Sébastien) — Collision de noms d'Owner : l'origine
     était l'email, non injectif une fois tronqué à son local-part (`alice@x.com` et
@@ -370,6 +379,11 @@ Done when:
   swallowed et course CR ont une décision écrite de Sébastien répercutée ici ou en Tasks
   d'implémentation ; la batterie workspace (check, test, build, clippy `--all-targets
   -D warnings`, fmt) est verte.
+
+Scenario: owner_annotations porte le sujet
+  Given le sujet `"sub-1"`
+  When @owner_annotations
+  Then exactement une entrée : `vanyline.solidite.fr/user` -> `"sub-1"`
 
 Scenario: local-part d'email est assaini en étiquette minuscule
   Given la fonction pure @sanitize_owner_name

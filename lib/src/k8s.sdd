@@ -166,7 +166,10 @@ Exposes:
     (`OwnerToken { token: "<redacted>", expires_at: … }`), aucun @Display, jamais sérialisé.
   @VnlK8sClient::discover — `pub` : construit le client (namespace résolu, override optionnel).
   @VnlK8sClient::list_owners / @VnlK8sClient::get_owner / @VnlK8sClient::create_owner /
-    @VnlK8sClient::delete_owner — `pub` CRUD Owner.
+    @VnlK8sClient::delete_owner — `pub` CRUD Owner. @VnlK8sClient::create_owner_with_annotations(name, spec,
+    annotations: `BTreeMap<String, String>`) — `pub` (2026-12-18, `dsd/workspaces/identity.md#DEC-7`) : comme
+    @VnlK8sClient::create_owner mais pose `metadata.annotations` ; @VnlK8sClient::create_owner en est le cas sans
+    annotation (même comportement qu'avant).
   @VnlK8sClient::get_application — `pub` : lecture seule d'une @Application.
   @VnlK8sClient::list_projects / @VnlK8sClient::get_project / @VnlK8sClient::create_project /
     @VnlK8sClient::delete_project — `pub` CRUD Project, TOUJOURS préfixés par le paramètre
@@ -374,6 +377,12 @@ Scenario: discover_sans_config_vnl_k8s_001
     environnement : `KUBECONFIG` vers un fichier inexistant, `HOME` sans `.kube/config`)
   When @VnlK8sClient::discover est appelé avec `None`
   Then le message d'erreur contient `"VNL-K8S-001"`
+
+Scenario: owner_cree_avec_annotations
+  Given un client sur un namespace d'essai vide, un @OwnerSpec valide et `{"vanyline.solidite.fr/user": "sub-1"}`
+    (test d'intégration cluster)
+  When @VnlK8sClient::create_owner_with_annotations `"o2"`, puis @VnlK8sClient::get_owner `"o2"`
+  Then l'Owner relu porte exactement cette annotation ; un Owner créé par @VnlK8sClient::create_owner n'en porte aucune
 
 Scenario: owner_cycle_complet
   Given un client sur un namespace d'essai vide et un @OwnerSpec valide (test d'intégration cluster)

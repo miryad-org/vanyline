@@ -17,6 +17,7 @@ mod config;
 mod dashboards;
 mod db;
 mod error;
+mod identity;
 mod k8s;
 mod mcp_domain;
 mod migration;
@@ -234,6 +235,13 @@ async fn main() {
         tracing::error!("VNL-APP-DSH-013: backend de tableaux de bord non configuré: {e}");
         std::process::exit(1);
     });
+
+    // Réconciliateur d'identité (`identity.sdd`, étape 10quater) — tâche de fond :
+    // passage immédiat puis toutes les 60 s. Aucune fatalité : un passage en erreur est
+    // journalisé et réessayé au tour suivant, l'app sert sans attendre le premier passage.
+    // Lancé APRÈS les migrations (les tables d'identité doivent exister) et avant
+    // l'assemblage du router racine.
+    let _identity_reconciler = identity::spawn_identity_reconciler(&state);
 
     let app = build_router(state, &static_dir).unwrap_or_else(|e| {
         tracing::error!("VNL-APP-SES-109: assemblage du routeur refusé: {e}");

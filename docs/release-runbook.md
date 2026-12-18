@@ -152,6 +152,16 @@ Project, Sandbox, Application) sans toucher à son spec — utile chaque fois
 qu'un changement de *configuration du controller* (image, env) doit se
 répercuter sur des objets existants sans attendre le prochain cycle naturel.
 
+**Identité d'un Owner (depuis alpha.15).** L'app rattache projets et sandboxes à un
+utilisateur grâce à l'annotation `vanyline.solidite.fr/user` de la CR `Owner` (sujet OIDC
+de l'utilisateur), posée automatiquement à la création par l'app. Un Owner créé avant
+alpha.15, par la CLI ou par GitOps, n'en porte pas : le poser une fois à la main, le
+réconciliateur (passage toutes les 60 s) crée alors le lien et adopte les CR :
+
+```bash
+kubectl -n media-test annotate owner.vanyline.solidite.fr <owner> vanyline.solidite.fr/user=<sujet OIDC>
+```
+
 ## 6. Limite structurelle à connaître : la création lazy ne se met jamais à jour
 
 `ensure_owner` (côté `app`, `app/src/api/owners.rs`) ne crée un Owner

@@ -256,6 +256,12 @@ Must:
   - Rester silencieux : aucun `tracing` dans le fichier aujourd'hui, a fortiori aucun
       `println!`/`eprintln!`/`dbg!` (harnais `../../../tooling.sdd`).
 
+  Identité (2026-12-18, `vanyline.sdd` « Modèle de données », `dsd/workspaces/identity.md#FR-5`, `OI-5`) : @create_project insère la
+    ligne `vanyline_projects (owner_id = utilisateur, name)` AVANT de créer la CR, de façon idempotente (`ON CONFLICT DO
+    NOTHING`), et la retire si cette création a réellement inséré la ligne ET que la création de la CR échoue ; @delete_project
+    supprime la CR puis la ligne (idempotent). Un échec de ces écritures de base est une erreur 500 `VNL-DB-006`. Le
+    réconciliateur (`../identity.sdd`) reste le filet pour tout ce qui naît hors de cette route.
+
 Must not:
   - Valider, normaliser ou sanitizer `name`, `repoUrl` ou un autre champ du corps avant
     kube (aucune validation n'existe aujourd'hui ; en ajouter une serait un changement de
@@ -304,7 +310,25 @@ Depends on:
     champ sans ces appelants est un contrat frontend brisé.
   Héritage : `../../../vanyline.sdd` (racine), `../../../tooling.sdd` (harnais lints).
 
+Scenario: creation_ecrit_la_ligne_d_identite
+  Given un utilisateur avec Owner et un cluster où la création de la CR réussit
+  When `POST /api/projects` crée `p1`
+  Then la ligne `(owner_id, "p1")` existe en base et un second appel identique ne la duplique pas
+
+Scenario: echec_de_la_cr_retire_la_ligne
+  Given un cluster où la création de la CR échoue et aucune ligne préexistante
+  When `POST /api/projects` crée `p2`
+  Then la réponse est l'erreur de la CR et aucune ligne `p2` ne subsiste
+
+Scenario: suppression_retire_la_ligne
+  Given un projet `p3` avec sa ligne et sa CR
+  When `DELETE /api/projects/p3`
+  Then la CR puis la ligne sont supprimées ; un second appel idempotent ne plante pas
+
 Tasks:
+  [x] Écriture immédiate de l'identité (création avant la CR, retrait si la CR échoue, suppression CR puis ligne) : helpers
+    testables sans cluster (insertion idempotente, retrait conditionnel) ; le câblage cluster des routes est couvert par la
+    validation et le déploiement.
   [ ] ALIGNEMENT « UN OWNER = UN NAMESPACE » (2026-10-04, voir `Must`) : namespace d'Owner calculé par `vanyline_crds::owner_namespace_name`, les Scenario où Owner, Project et Sandbox partagent un namespace sont à rejouer avec deux namespaces.
   [!] Mappage des erreurs kube non-NotFound en @500 : nom de projet invalide (RFC1123),
     projet déjà existant (@409 côté kube, message `already exists`), RBAC refusé — tous

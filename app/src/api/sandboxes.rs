@@ -6,6 +6,8 @@ use axum::{
     response::IntoResponse,
 };
 use bytes::Bytes;
+use sea_orm::sea_query::OnConflict;
+use sea_orm::{ActiveValue::NotSet, ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde::{Deserialize, Serialize};
 use vanyline_crds::{Sandbox, SandboxSpec};
 use vanyline_lib::k8s::VnlK8sClient;
@@ -13,6 +15,8 @@ use vanyline_lib::k8s::VnlK8sClient;
 use miryad_core::auth::AuthUser;
 use miryad_core::users::resolve_user;
 
+use crate::api::projects::ensure_project_identity;
+use crate::db::entities::sandboxes;
 use crate::{AppState, api::owners, error::AppError, k8s};
 
 /// Body de `POST /api/sandboxes`. `name` porte le nom du CRD Sandbox ;
@@ -29,6 +33,88 @@ pub struct CreateSandboxBody {
 #[derive(Deserialize)]
 pub struct SuspendBody {
     pub suspended: bool,
+}
+
+/// Écriture immédiate de l'identité d'une sandbox (`./sandboxes.sdd` bloc « Identité ») :
+/// insertion idempotente de la ligne `vanyline_sandboxes (owner_id, project_id, name,
+/// cr_name)` (`ON CONFLICT DO NOTHING` sur l'unicité `(owner_id, cr_name)`) — la ligne
+/// existante est réutilisée, jamais réécrite. Rend `true` si CET appel a réellement
+/// inséré la ligne (`false` : elle préexistait et doit être réutilisée, jamais retirée si
+/// la CR échoue). La ligne du projet doit être garantie AVANT (clé étrangère `project_id`)
+/// — responsabilité de l'appelant.
+///
+/// # Errors
+/// Panne de base (`VNL-DB-006`) ; ligne introuvable après une insertion concurrente
+/// (`VNL-DB-006`).
+pub(crate) async fn ensure_sandbox_identity(
+    db: &sea_orm::DatabaseConnection,
+    owner_id: i32,
+    project_id: i32,
+    name: &str,
+    cr_name: &str,
+) -> Result<bool, AppError> {
+    if sandboxes::Entity::find()
+        .filter(sandboxes::Column::OwnerId.eq(owner_id))
+        .filter(sandboxes::Column::CrName.eq(cr_name))
+        .one(db)
+        .await?
+        .is_some()
+    {
+        return Ok(false);
+    }
+    // Conflit absorbé : sous concurrence, une réplique concurrente a posé la ligne —
+    // `ON CONFLICT DO NOTHING` rend 0 ligne (`DbErr::RecordNotInserted`), idempotence
+    // maintenue (même patron que `crate::identity::ensure_link`).
+    if let Err(e) = sandboxes::Entity::insert(sandboxes::ActiveModel {
+        id: NotSet,
+        owner_id: Set(owner_id),
+        project_id: Set(project_id),
+        name: Set(name.to_owned()),
+        cr_name: Set(cr_name.to_owned()),
+        missing_since: NotSet,
+        created_at: NotSet,
+    })
+    .on_conflict(
+        OnConflict::columns([sandboxes::Column::OwnerId, sandboxes::Column::CrName])
+            .do_nothing()
+            .to_owned(),
+    )
+    .exec(db)
+    .await
+        && !matches!(e, sea_orm::DbErr::RecordNotInserted)
+    {
+        return Err(AppError::from(e));
+    }
+    // Relecture : sous concurrence, l'`ON CONFLICT DO NOTHING` peut avoir laissé la ligne
+    // d'un autre — `last_insert_id` n'est pas fiable dans ce cas.
+    sandboxes::Entity::find()
+        .filter(sandboxes::Column::OwnerId.eq(owner_id))
+        .filter(sandboxes::Column::CrName.eq(cr_name))
+        .one(db)
+        .await?
+        .ok_or_else(|| {
+            AppError::InternalError("VNL-DB-006: ligne sandbox introuvable après insertion".into())
+        })?;
+    Ok(true)
+}
+
+/// Retrait de la ligne d'identité d'une sandbox (`./sandboxes.sdd` bloc « Identité ») :
+/// suppression par `(owner_id, cr_name)`, idempotente (une ligne absente n'est pas une
+/// erreur).
+///
+/// # Errors
+/// Panne de base (`VNL-DB-006`).
+pub(crate) async fn remove_sandbox_identity(
+    db: &sea_orm::DatabaseConnection,
+    owner_id: i32,
+    cr_name: &str,
+) -> Result<(), AppError> {
+    sandboxes::Entity::delete_many()
+        .filter(sandboxes::Column::OwnerId.eq(owner_id))
+        .filter(sandboxes::Column::CrName.eq(cr_name))
+        .exec(db)
+        .await?;
+    Ok(())
 }
 
 pub async fn list_sandboxes(
@@ -96,8 +182,30 @@ pub async fn create_sandbox(
     if project.spec.owner != owner {
         return Err(AppError::Forbidden);
     }
-    let sandbox = client.create_sandbox(&owner, &body.name, body.spec).await?;
-    Ok((StatusCode::CREATED, Json(sandbox)))
+    // Écriture immédiate de l'identité (bloc « Identité », 2026-12-18) : la ligne du
+    // projet est garantie AVANT celle de la sandbox ; la ligne sandbox est posée AVANT la
+    // CR, de façon idempotente, et ne sera retirée si la création de la CR échoue QUE si
+    // cet appel l'a réellement insérée. `cr_name` = nom demandé (le nommage
+    // `<projet>-<nom>` est une tâche distincte).
+    let project_identity =
+        ensure_project_identity(&state.auth.db, principal_user.id, &body.spec.project).await?;
+    let inserted = ensure_sandbox_identity(
+        &state.auth.db,
+        principal_user.id,
+        project_identity.id,
+        &body.name,
+        &body.name,
+    )
+    .await?;
+    match client.create_sandbox(&owner, &body.name, body.spec).await {
+        Ok(sandbox) => Ok((StatusCode::CREATED, Json(sandbox))),
+        Err(e) => {
+            if inserted {
+                remove_sandbox_identity(&state.auth.db, principal_user.id, &body.name).await?;
+            }
+            Err(e.into())
+        }
+    }
 }
 
 pub async fn delete_sandbox(
@@ -118,6 +226,9 @@ pub async fn delete_sandbox(
         return Err(AppError::Forbidden);
     }
     client.delete_sandbox(&owner, &name).await?;
+    // Écriture immédiate de l'identité (bloc « Identité », 2026-12-18) : la CR est
+    // supprimée, PUIS la ligne (idempotente : une ligne absente n'est pas une erreur).
+    remove_sandbox_identity(&state.auth.db, principal_user.id, &name).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1353,5 +1464,144 @@ mod tests {
             seen.path_and_query, "/git/branches/feature%2Fx",
             "le %2F d'un nom de branche ne doit jamais redevenir un séparateur"
         );
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    use crate::api::projects::ensure_project_identity;
+    use crate::db::entities::sandboxes;
+    use crate::db::test_support::real_db;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+    async fn user_id(db: &sea_orm::DatabaseConnection, subject: &str) -> i32 {
+        miryad_core::users::resolve_user(db, subject, None)
+            .await
+            .expect("user resolves")
+            .id
+    }
+
+    async fn sandbox_rows(db: &sea_orm::DatabaseConnection, owner: i32, cr_name: &str) -> usize {
+        sandboxes::Entity::find()
+            .filter(sandboxes::Column::OwnerId.eq(owner))
+            .filter(sandboxes::Column::CrName.eq(cr_name))
+            .all(db)
+            .await
+            .expect("query succeeds")
+            .len()
+    }
+
+    // Scenario: creation_de_sandbox_ecrit_la_ligne_d_identite (sandboxes.sdd, bloc
+    // « Identité »). La ligne du projet est garantie AVANT la ligne de la sandbox ; la
+    // ligne `(owner_id, project_id, "s1", "s1")` existe (cr_name = nom demandé, le
+    // nommage `<projet>-<nom>` étant une tâche distincte). Le câblage cluster est un
+    // Scenario d'intégration (Tasks : « le câblage cluster des routes est couvert par la
+    // validation et le déploiement »).
+    #[tokio::test]
+    async fn creation_de_sandbox_ecrit_la_ligne_d_identite() {
+        let db = real_db().await;
+        let uid = user_id(&db, "sub-s1").await;
+
+        // Projet de l'utilisateur SANS ligne d'identité : garantie d'abord.
+        let project = ensure_project_identity(&db, uid, "p")
+            .await
+            .expect("project identity write succeeds");
+        assert!(project.inserted, "la ligne du projet est insérée d'abord");
+
+        let sandbox_inserted = ensure_sandbox_identity(&db, uid, project.id, "s1", "s1")
+            .await
+            .expect("sandbox identity write succeeds");
+        assert!(sandbox_inserted, "la ligne de la sandbox est insérée");
+
+        assert_eq!(
+            sandbox_rows(&db, uid, "s1").await,
+            1,
+            "exactement une ligne (owner_id, s1)"
+        );
+        let row = sandboxes::Entity::find()
+            .filter(sandboxes::Column::OwnerId.eq(uid))
+            .filter(sandboxes::Column::CrName.eq("s1"))
+            .one(&db)
+            .await
+            .expect("query succeeds")
+            .expect("row exists");
+        assert_eq!(row.owner_id, uid);
+        assert_eq!(row.project_id, project.id, "rattachée à la ligne du projet");
+        assert_eq!(row.name, "s1", "nom affiché = nom demandé");
+        assert_eq!(row.cr_name, "s1", "cr_name = nom demandé");
+    }
+
+    // Scenario: echec_de_la_cr_de_sandbox_retire_la_ligne (sandboxes.sdd, bloc
+    // « Identité »). Retrait CONDITIONNEL : la ligne sandbox n'est retirée après un
+    // échec de CR que si la création l'a réellement insérée ; une ligne préexistante
+    // survit.
+    #[tokio::test]
+    async fn echec_de_la_cr_de_sandbox_retire_la_ligne() {
+        let db = real_db().await;
+        let uid = user_id(&db, "sub-s2").await;
+        let project = ensure_project_identity(&db, uid, "p")
+            .await
+            .expect("project identity write succeeds");
+
+        // Aucune ligne sandbox préexistante : la création l'insère → l'échec de la CR
+        // la retire.
+        let first = ensure_sandbox_identity(&db, uid, project.id, "s2", "s2")
+            .await
+            .expect("insertion succeeds");
+        assert!(first);
+        remove_sandbox_identity(&db, uid, "s2")
+            .await
+            .expect("retrait après échec de la CR");
+        assert_eq!(
+            sandbox_rows(&db, uid, "s2").await,
+            0,
+            "aucune ligne s2 ne subsiste"
+        );
+
+        // Ligne déjà posée (création précédente) : le second appel ne l'insère pas →
+        // l'échec de la CR ne retire PAS la ligne.
+        ensure_sandbox_identity(&db, uid, project.id, "s2", "s2")
+            .await
+            .expect("re-seed succeeds");
+        let reused = ensure_sandbox_identity(&db, uid, project.id, "s2", "s2")
+            .await
+            .expect("reuse succeeds");
+        assert!(!reused, "la ligne préexistante est réutilisée");
+        // (câblage du handler : `if identity.inserted { remove }` — ici `inserted` est
+        // faux, donc aucun retrait.)
+        assert_eq!(
+            sandbox_rows(&db, uid, "s2").await,
+            1,
+            "la ligne préexistante survit à l'échec de la CR"
+        );
+    }
+
+    // Scenario: suppression_de_sandbox_retire_la_ligne (sandboxes.sdd, bloc
+    // « Identité »). Suppression de la CR PUIS de la ligne ; le retrait est idempotent.
+    #[tokio::test]
+    async fn suppression_de_sandbox_retire_la_ligne() {
+        let db = real_db().await;
+        let uid = user_id(&db, "sub-s3").await;
+        let project = ensure_project_identity(&db, uid, "p")
+            .await
+            .expect("seed projet");
+        ensure_sandbox_identity(&db, uid, project.id, "s3", "s3")
+            .await
+            .expect("seed sandbox via la création");
+
+        remove_sandbox_identity(&db, uid, "s3")
+            .await
+            .expect("retrait après suppression de la CR");
+        assert_eq!(
+            sandbox_rows(&db, uid, "s3").await,
+            0,
+            "la ligne est supprimée après la CR"
+        );
+
+        // Un second retrait (ligne déjà absente) ne plante pas : idempotent.
+        remove_sandbox_identity(&db, uid, "s3")
+            .await
+            .expect("second retrait idempotent");
     }
 }

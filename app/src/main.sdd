@@ -220,6 +220,10 @@ Returns:
     doivent exister) et AVANT l'assemblage.
   10ter. @widgets::@WidgetRuntime::new(db, hôte lymaille, config) — sans I/O ; aucune
     fatalité propre (le `ScriptRunner` ne se connecte à rien à sa construction).
+  10quater. @identity::@spawn_identity_reconciler(&state) (`./identity.sdd`, 2026-12-18) — lance la tâche de fond
+    (passage immédiat puis toutes les 60 s) ; aucune fatalité : un passage en erreur est journalisé et réessayé au tour
+    suivant, l'app sert sans attendre le premier passage. Insérée APRÈS les migrations (les tables d'identité doivent
+    exister) et avant l'assemblage.
   11. Assemblage du router racine (table ci-dessous, sans I/O).
   12. @tokio::net::TcpListener::bind(listen_addr) — échec : log
     `"VNL-NET-001: failed to bind {addr}: {e}"` + exit(1).
