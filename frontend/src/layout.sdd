@@ -62,6 +62,9 @@ Must:
     barre d'état) est inchangée. ./style.css importe `./theme.css` ; le fond de `body` et de la
     coquille hors IDE est `var(--bg)`, plus aucune valeur `#10192c` hors de la coquille de l'IDE.
 
+  Rail (2026-12-18, `./components/shell/shell.sdd`) : hors IDE, `./App.vue` charge la liste des projets et celle des sandboxes de l'utilisateur
+    (clients REST existants de `./api/`) et les passe à `AppNav` ; un échec de chargement laisse des listes vides, jamais une erreur affichée.
+
 Must not:
   Écrire `min-height: 44px` / `height: 44px` hors de ./style.css (qui porte la valeur tactile).
   Utiliser `height: 100%` pour un enfant d'un conteneur flex qui porte une autre barre.

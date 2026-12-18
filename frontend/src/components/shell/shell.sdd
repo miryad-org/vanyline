@@ -19,6 +19,7 @@ Owns:
   ./AppNav.vue
   ./AssistantPanel.vue
   ../../theme.css
+  ../../composables/favorites.ts
 
 Can read:
   ../../frontend.sdd
@@ -35,15 +36,29 @@ Exposes:
     `--font-sans` (Inter puis `system-ui`), `--font-mono` (JetBrains Mono puis `monospace`).
     L'accent est la SEULE couleur de marque ; `--ok`/`--warn`/`--err` ne servent qu'aux ÉTATS
     (sandbox, run, santé du code) et jamais à la décoration.
-  AppNav — `<nav aria-label="Navigation principale">` avec deux entrées : « Projets » (`/`) et
-    « Paramètres » (`/settings`). L'entrée dont la route est active porte `aria-current="page"`
-    (« Projets » est active sur `/` et toute route `/p/…`). Chaque entrée est un `RouterLink` avec
+  favorites.ts (2026-12-18, retour du test alpha.15) — `useFavorites()` -> `{ favorites, isFavorite(f), toggle(f) }` : liste réactive de
+    `Favorite = { kind: 'project' | 'sandbox', project: string, name: string }` (pour un projet `name` = `project`), mémorisée dans
+    `localStorage` clé `vanyline.nav.favorites`, au plus 8 entrées (la plus ancienne sort), sans doublon ; un stockage absent, refusé ou
+    illisible vaut une liste vide, jamais une erreur ; le navigateur ne retient que des noms, jamais de contenu.
+  AppNav — `<nav aria-label="Navigation principale">` avec les entrées, de haut en bas : « Accueil » (`/`), « Projets » et « Sandboxes »
+    (chacune ouvre un menu `role="menu"` qui liste les projets, resp. les sandboxes de l'utilisateur : un lien par élément vers `/p/<projet>`
+    resp. `/p/<projet>/s/<sandbox>/overview`, et une étoile qui bascule le favori ; `Échap`, un clic dehors ou un clic sur l'un de ses liens le ferme), puis les favoris
+    (un lien par favori, icône à initiales, `aria-label` = nom, `title` = « projet / sandbox »), puis « Paramètres » (`/settings`) en bas.
+    Présentationnel : la liste des projets et des sandboxes est fournie par `App.vue` (props `projects: string[]`, `sandboxes:
+    { project, name }[]`) et les favoris par `useFavorites` ; un échec de chargement de ces listes laisse les menus vides, jamais d'erreur. L'entrée dont la route est active porte `aria-current="page"`
+    (« Accueil » sur `/`, « Projets » sur toute route `/p/…` SAUF `/p/…/s/…`, « Sandboxes » sur toute route `/p/…/s/…`, un favori sur sa propre route ; une seule entrée à la fois porte `aria-current`, un favori ne l'emportant que sur sa route exacte). Chaque entrée est un `RouterLink` avec
     une icône SVG décorative (`aria-hidden`) et un libellé accessible. À partir de `md` (768 px) :
     rail vertical de 60 px, « Paramètres » en bas ; en dessous de `md` : barre d'onglets en bas de
     l'écran, hauteur min `var(--ctl-h)` pour chaque entrée, libellé visible sous l'icône. Pas
     d'entrée « Exécutions » tant qu'aucune route d'exécutions globale n'existe.
   AssistantPanel — props `open: boolean` et `title: string`, slot par défaut (le `ContextChat`),
-    émet `close`. Fermé : ne rend rien. Ouvert : `<aside role="complementary"
+    émet `close`. À partir de `md` (2026-12-18, retour du test alpha.15) la colonne est REDIMENSIONNABLE et peut occuper toute la région de
+    contenu : une poignée (`role="separator"`, `aria-orientation="vertical"`, `aria-valuenow` = largeur en px, focusable) sur son bord
+    gauche se tire à la souris et se règle aux flèches gauche/droite (pas de 16 px) ; la largeur reste entre 280 px et 60 % de la fenêtre
+    (défaut 340 px) ; un bouton « Plein largeur » (`aria-pressed`) fait occuper TOUTE la région de contenu au panneau (le contenu de l'écran
+    reste monté, caché) et bascule en « Largeur réduite » ; largeur et état plein sont mémorisés dans `localStorage` (clés
+    `vanyline.assistant.width` et `vanyline.assistant.full`, valeurs illisibles ignorées). En dessous de `md` : feuille plein écran inchangée,
+    ni poignée ni bouton. Fermé : ne rend rien. Ouvert : `<aside role="complementary"
     aria-label="{title}">` avec un en-tête (titre, bouton de fermeture) puis le slot qui occupe le
     reste de la colonne (`flex: 1; min-height: 0`). À partir de `md` : colonne de 340 px à droite,
     bordure gauche `--border`, fond `--surface` ; en dessous : feuille `position: fixed; inset: 0`
@@ -65,17 +80,33 @@ Must not:
   Introduire un second thème ou un sélecteur de thème (hors périmètre v1).
   Couvrir l'IDE.
 
-Scenario: nav_deux_entrees
-  Given AppNav monté sur la route `/`
+Scenario: nav_entrees
+  Given AppNav monté sur la route `/` avec un projet `vynil` et une sandbox `base` du projet `vanyline`
   When il s'affiche
-  Then deux liens, « Projets » (`/`) et « Paramètres » (`/settings`), dans une `nav` nommée
-    « Navigation principale »
+  Then, dans une `nav` nommée « Navigation principale », « Accueil » (`/`) puis « Projets » et « Sandboxes » (boutons de menu) puis « Paramètres »
+    (`/settings`) ; ouvrir « Projets » liste `vynil` (lien `/p/vynil`) et ouvrir « Sandboxes » liste `base` (lien `/p/vanyline/s/base/overview`)
+
+Scenario: menu_ferme_par_un_lien
+  Given le menu « Projets » ouvert avec un projet `vynil`
+  When le lien `vynil` est cliqué
+  Then la navigation a lieu et le menu est fermé
+
+Scenario: favoris_memorises
+  Given `useFavorites` sur un stockage vide, puis `toggle` d'un projet, d'une sandbox, du même projet, puis neuf autres entrées
+  When la liste est relue
+  Then le projet puis la sandbox sont présents, un second `toggle` retire le projet, jamais plus de 8 entrées (la plus ancienne sort), et un stockage
+    illisible rend une liste vide sans erreur
+
+Scenario: favori_dans_le_rail
+  Given un favori sandbox `vanyline/base`
+  When AppNav s'affiche
+  Then un lien d'`aria-label` `base` vers `/p/vanyline/s/base/overview` apparaît sous « Sandboxes », et l'étoile du menu le montre actif
 
 Scenario: nav_entree_active
-  Given la route `/p/demo`, puis `/settings`
+  Given la route `/p/demo`, puis `/p/demo/s/base/overview`, puis `/settings`
   When AppNav s'affiche
-  Then « Projets » porte `aria-current="page"` sur `/p/demo` et « Paramètres » seul le porte sur
-    `/settings`
+  Then « Projets » porte `aria-current="page"` sur `/p/demo` (et « Sandboxes » non), « Sandboxes » seule le porte sur `/p/demo/s/base/overview`
+    (et « Projets » non) et « Paramètres » seul le porte sur `/settings`
 
 Scenario: nav_barre_sous_md
   Given le source de AppNav.vue
@@ -93,6 +124,17 @@ Scenario: panneau_ouvert_et_fermeture
   When il est monté, puis le bouton de fermeture est cliqué
   Then un `complementary` nommé « Assistant » contient le slot, puis l'événement `close` est émis
 
+Scenario: panneau_redimensionnable
+  Given AssistantPanel ouvert à `md` ou plus, largeur mémorisée absente
+  When la poignée reçoit des flèches droite puis gauche, puis une largeur de 100 px et une de 90 % de la fenêtre sont demandées
+  Then la largeur part de 340 px, suit les flèches par pas de 16 px, ne descend jamais sous 280 px ni ne dépasse 60 % de la fenêtre, et
+    `aria-valuenow` la reflète ; rechargé, il reprend la largeur mémorisée
+
+Scenario: panneau_plein_largeur
+  Given AssistantPanel ouvert à `md` ou plus
+  When « Plein largeur » est cliqué, puis « Largeur réduite »
+  Then le panneau occupe toute la région de contenu (`aria-pressed` vrai, contenu de l'écran masqué mais monté) puis retrouve sa largeur ; l'état est mémorisé
+
 Scenario: panneau_feuille_sous_md
   Given le source de AssistantPanel.vue
   When le test de garde le lit
@@ -106,6 +148,10 @@ Scenario: jetons_du_theme
     indiquées, et ni AppNav.vue ni AssistantPanel.vue ne contiennent de couleur hexadécimale
 
 Tasks:
+  [x] Rail (2026-12-18) : `favorites.ts` (tests d'abord), puis `AppNav` (menus Projets/Sandboxes, favoris) alimenté par `App.vue`.
+  [x] Panneau d'assistant redimensionnable et plein largeur (tests d'abord), persistance `localStorage`.
+  [?] En-tête du haut « trop gros et redondant » (retour du test alpha.15) : à spécifier quand la barre fautive est identifiée (capture d'écran ou
+    description) ; ne pas deviner.
   [x] Écrire les tests de garde et de composant (Vitest) dérivés des Scenario, puis `theme.css`,
     `AppNav.vue`, `AssistantPanel.vue`. (Lot 1, 2026-10-21 : validé — protocol 28, ui 98, frontend
     547 tests, build, check, specdd lint verts.)

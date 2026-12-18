@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
+import { createApiClient } from './api/client';
+import type { ProjectInfo, SandboxInfo } from './components/dashboards/useDashboardData';
 import AppBreadcrumb from './components/AppBreadcrumb.vue';
 import AppNav from './components/shell/AppNav.vue';
 import MenuBar from './components/MenuBar.vue';
@@ -23,6 +25,36 @@ const ownsBottomBar = computed(() => route.name === 'sandbox-overview');
 const workspace = computed(() =>
   typeof route.params.sandboxName === 'string' ? route.params.sandboxName : '',
 );
+
+// --- Rail : listes de projets et de sandboxes (layout.sdd, « Rail ») -------------------
+
+/** Noms passés à `AppNav` : chargés au montage, jamais à chaque navigation. */
+const navProjects = ref<string[]>([]);
+const navSandboxes = ref<{ project: string; name: string }[]>([]);
+
+/** Charge les deux listes via le client REST existant. Un échec de chargement laisse
+ *  la liste vide — jamais d'affichée d'erreur (contrat : layout.sdd, « Rail »). */
+async function loadNavLists(): Promise<void> {
+  const client = createApiClient();
+  try {
+    const res = await client.get<ProjectInfo[] | { items: ProjectInfo[] }>('/api/projects');
+    const list = Array.isArray(res) ? res : (res?.items ?? []);
+    navProjects.value = list.map((p) => p.metadata.name);
+  } catch {
+    navProjects.value = [];
+  }
+  try {
+    const res = await client.get<SandboxInfo[] | { items: SandboxInfo[] }>('/api/sandboxes');
+    const list = Array.isArray(res) ? res : (res?.items ?? []);
+    navSandboxes.value = list.map((s) => ({ project: s.spec.project, name: s.metadata.name }));
+  } catch {
+    navSandboxes.value = [];
+  }
+}
+
+onMounted(() => {
+  void loadNavLists();
+});
 </script>
 
 <template>
@@ -40,7 +72,7 @@ const workspace = computed(() =>
     <!-- Hors IDE : shell commun (cf. components/shell/shell.sdd). La page ne défile jamais ;
          seule la région de contenu défile. -->
     <div v-else class="shell shell-app" :class="{ 'shell-app--own-bar': ownsBottomBar }">
-      <AppNav />
+      <AppNav :projects="navProjects" :sandboxes="navSandboxes" />
       <div class="app-main">
         <div class="ctx-bar">
           <AppBreadcrumb />

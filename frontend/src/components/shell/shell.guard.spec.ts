@@ -107,4 +107,17 @@ describe('shell — panneau_feuille_sous_md', () => {
     const wide = /@media\s*\(\s*min-width\s*:\s*768px\s*\)\s*\{([\s\S]*?)\n\}/.exec(source);
     expect(wide?.[1] ?? '').toMatch(/width\s*:\s*340px/);
   });
+
+  it('plein largeur : le panneau prend flex: 1 et masque ses frères montés (:has), sans que l\'appelant gère quoi que ce soit', () => {
+    expect(source).toMatch(/\.assistant-panel--full[^{]*\{[^}]*flex\s*:\s*1/);
+    expect(source).toMatch(/:has\(\s*>\s*\.assistant-panel--full\s*\)\s*>\s*:not\(\.assistant-panel\)\s*\{[^}]*display\s*:\s*none/);
+  });
+
+  it('sous md : ni poignée ni bouton (masqués par CSS, en plus du v-if)', () => {
+    const small = /@media\s*\(\s*max-width\s*:\s*767px\s*\)\s*\{([\s\S]*?)\n\}/.exec(source);
+    const body = small?.[1] ?? '';
+    expect(body).toMatch(/\.assistant-panel-handle/);
+    expect(body).toMatch(/\.assistant-panel-full/);
+    expect(body).toMatch(/display\s*:\s*none/);
+  });
 });

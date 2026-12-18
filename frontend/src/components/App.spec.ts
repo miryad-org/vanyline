@@ -81,13 +81,14 @@ describe('App', () => {
     expect(wrapper.find('.shell-app').classes()).not.toContain('shell-app--own-bar');
   });
 
-  // Scénario « navigation entre écrans » de router.sdd (et DashboardScreen.sdd) : les
-  // quatre routes de tableau montent le MÊME composant ; App.vue les clé par
-  // route.fullPath, donc chaque changement de requête remonte l'écran — tableau résolu,
-  // titre et données sont ceux de la nouvelle route. Les autres routes (IDE compris) ne
-  // sont jamais remontées par un changement de requête.
+  // Rail (layout.sdd, « Rail ») : App.vue charge les listes de projets et de sandboxes au
+  // montage et les passe à AppNav ; un échec laisse des listes vides, jamais une erreur.
   const json = (body: unknown): Response =>
     new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  };
 
   function dashboardView(title: string): DashboardView {
     return {
@@ -100,10 +101,83 @@ describe('App', () => {
     };
   }
 
-  /** Laisse passer les promesses en attente (résolution du tableau, fetch mocké). */
-  const settle = async (): Promise<void> => {
-    for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
-  };
+  it('Rail : au montage, charge GET /api/projects et GET /api/sandboxes et passe les noms à AppNav', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : String(input);
+      if (url === '/api/projects') {
+        return json([{ metadata: { name: 'vynil' } }, { metadata: { name: 'kuberest' } }]);
+      }
+      if (url === '/api/sandboxes') {
+        return json([
+          { metadata: { name: 'base' }, spec: { project: 'vanyline' } },
+          { metadata: { name: 'dev' }, spec: { project: 'vynil' } },
+        ]);
+      }
+      return json({});
+    });
+
+    const wrapper = mountApp();
+    await settle();
+
+    const nav = wrapper.findComponent(AppNav);
+    expect(nav.props('projects')).toEqual(['vynil', 'kuberest']);
+    expect(nav.props('sandboxes')).toEqual([
+      { project: 'vanyline', name: 'base' },
+      { project: 'vynil', name: 'dev' },
+    ]);
+    spy.mockRestore();
+  });
+
+  it('Rail : un échec de chargement laisse des listes vides, sans erreur affichée', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : String(input);
+      if (url === '/api/projects' || url === '/api/sandboxes') {
+        return new Response(JSON.stringify({ error: 'boom' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return json({});
+    });
+
+    const wrapper = mountApp();
+    await settle();
+
+    const nav = wrapper.findComponent(AppNav);
+    expect(nav.props('projects')).toEqual([]);
+    expect(nav.props('sandboxes')).toEqual([]);
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    spy.mockRestore();
+  });
+
+  it('Rail : ne recharge pas les listes à chaque navigation (une seule fois au montage)', async () => {
+    let projectsCalls = 0;
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : String(input);
+      if (url === '/api/projects') {
+        projectsCalls += 1;
+        return json([{ metadata: { name: 'vynil' } }]);
+      }
+      if (url === '/api/sandboxes') return json([]);
+      return json({});
+    });
+
+    const wrapper = mountApp();
+    await settle();
+    await wrapper.vm.$router.push('/settings');
+    await settle();
+    await wrapper.vm.$router.push('/p/foo');
+    await settle();
+
+    expect(projectsCalls).toBe(1);
+    spy.mockRestore();
+  });
+
+  // Scénario « navigation entre écrans » de router.sdd (et DashboardScreen.sdd) : les
+  // quatre routes de tableau montent le MÊME composant ; App.vue les clé par
+  // route.fullPath, donc chaque changement de requête remonte l'écran — tableau résolu,
+  // titre et données sont ceux de la nouvelle route. Les autres routes (IDE compris) ne
+  // sont jamais remontées par un changement de requête.
 
   it('Scenario: navigation entre écrans de tableau — de / vers /p/a puis /p/a/s/x/overview, l\'écran change à chaque étape (vrai routeur)', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown, init?: RequestInit) => {
