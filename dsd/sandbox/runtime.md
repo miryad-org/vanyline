@@ -67,7 +67,7 @@ n'est lu ici qu'au démarrage) ; isolation noyau et quotas (`sandbox#OI-2`, `wor
 
 ## Exigences fonctionnelles
 
-- **FR-1 - MUST:** L'image de base contient le substrat C commun (`cc`, `ld`, binutils, `libc-dev`, `make`, `pkg-config`), `git`, `curl`, `vim`, et s'exécute sous `vanyline` (UID 1000, home `/home/vanyline`, sans création de home).
+- **FR-1 - MUST:** L'image de base contient le substrat C/C++ commun (`cc`, `c++` — paquet `g++` —, `ld`, binutils, `libc-dev`, `make`, `pkg-config`), `git`, `curl`, `vim`, et s'exécute sous `vanyline` (UID 1000, home `/home/vanyline`, sans création de home).
     - **Source:** `sandbox/Dockerfile` ; `AGENTS.md`, section `sandbox/` ; `sandbox#CON-2`
     - **Verified by:** `AC-1`
 - **FR-2 - MUST:** Chaque toolchain est une image OCI montée en lecture seule sous `/toolchains/<nom>` ; `{root}` dans ses valeurs d'environnement vaut ce chemin.
@@ -199,7 +199,7 @@ execute_command ─────────────────► cwd confi
 
 ## Acceptation et vérification
 
-- **AC-1:** Une image issue de `sandbox/Dockerfile` démarre sous l'UID 1000 `vanyline`, home `/home/vanyline`, avec `cc`, `make`, `pkg-config`, `git`, `vim`.
+- **AC-1:** Une image issue de `sandbox/Dockerfile` démarre sous l'UID 1000 `vanyline`, home `/home/vanyline`, avec `cc`, `c++`, `make`, `pkg-config`, `git`, `vim`.
 - **AC-2:** Toolchain `rust` montée en lecture seule : `cargo llvm-cov --version` réussit, `llvm-tools` est installé, l'alias `stable-<host>` existe (`toolchains/rust/test-toolchain.sh`, `test-toolchain-health.sh` ; Scenarios `cargo_llvm_cov_utilisable_en_lecture_seule`, `llvm_tools_presents`).
 - **AC-3:** Un pod `rust` + `node` reçoit un `PATH` dont les segments précèdent le `BASE_PATH` (Scenario `agregat_path_concatene_dans_ordre_des_toolchains`) ; le serveur ne pose pas ces variables lui-même.
 - **AC-4:** Un nom inconnu ne produit aucune variable ; un `env` explicite remplace le preset (Scenarios `agregat_toolchain_inconnue_path_egal_base_path`, `agregat_env_explicite_remplace_le_preset_entierement`).

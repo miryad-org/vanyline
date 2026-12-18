@@ -67,8 +67,8 @@ Hors périmètre, par décision :
   distribution (trixie).
     - **Source:** `AGENTS.md`, composant sandbox
 
-- **CON-2:** Le substrat natif commun de l'image de base inclut un éditeur de liens C (`cc`, `ld`, binutils, `libc-dev`,
-  `make`, `pkg-config`), faute de quoi aucune compilation native ne lie.
+- **CON-2:** Le substrat natif commun de l'image de base inclut un éditeur de liens C et un compilateur C++ (`cc`, `c++`, `ld`, binutils, `libc-dev`,
+  `make`, `pkg-config`), faute de quoi aucune compilation native ne lie (et tout crate dont un `build.rs` compile du C++ via cc-rs échoue sur `c++` introuvable — vu 2026-12-18 sur `cargo clippy`).
     - **Source:** `AGENTS.md`, composant sandbox
 
 - **CON-3:** Les outils de vérification de la santé du code (`cargo-llvm-cov`, `ruff`, `hadolint`, …) sont présents dans

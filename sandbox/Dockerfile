@@ -28,7 +28,7 @@ RUN cargo build --release --locked -p vanyline-sandbox
 # ── Stage 4 : runtime ──────────────────────────────────────────────────────
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        gcc libc6-dev binutils make pkg-config \
+        gcc g++ libc6-dev binutils make pkg-config \
         git curl vim ca-certificates \
         ripgrep fd-find jq procps less file tree patch diffutils \
         unzip openssh-client python3 \
