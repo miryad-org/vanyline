@@ -19,9 +19,16 @@ Source : test du développeur sur `vanyline-test.media.rennes.home` (DevStation,
   installés, seuls les proxies existent). Corrigé dans `toolchains/rust/Dockerfile` + `test-toolchain-health.sh` +
   `toolchains/toolchains.sdd` ; **à rebuilder au prochain tag**.
 - `ts-check:*` / `ts-coverage*` en Échec/Erreur : **le workspace n'a pas de `node_modules`** (rien n'installe les
-  dépendances) ; la couverture TS demande aussi l'egress npm. Décision à prendre : qui installe (health, `vanyline-maint`
-  au checkout) et comment afficher « dépendances absentes » sans le confondre avec un Échec.
+  dépendances) ; la couverture TS demande aussi l'egress npm. **Décidé le 2026-12-18 (développeur)** : `vanyline-maint` lance `npm ci` au checkout
+  (quand un `package-lock.json` existe, dans le cache du Project, egress npm pour ce Job) ET la santé affiche « dépendances
+  absentes » (non mesurée, ni rouge ni vert) tant que `node_modules` manque. À spécifier (`dsd/sandbox/maintenance.md`,
+  `sandbox/src/maint.sdd`, `health/src/checks.sdd`).
 - `rust-coverage` en Échec : `cargo llvm-cov` est bien présent ; cause à vérifier après le rebuild de l'image.
 - `docker-hadolint` : 15 avertissements réels (`Dockerfile` du dépôt). `specdd-lint` : propre.
 - Les trois **lignes d'identité** (lien Owner, projets, sandbox `base`) ont été posées à la main en base : voir
   `release-alpha-13-2026-12-18.md` et `app/src/identity.sdd` (réconciliateur en cours d'implémentation).
+
+## Ordre de livraison prévu
+alpha.15 : réconciliateur d'identité (`app/src/identity.sdd`) · alpha.16 : agent d'accueil (module `domain`) + registre de
+configuration · ensuite : `npm ci` au checkout + état « dépendances absentes » ; backlog UI ; rebuild de l'image rust (inclus
+dès alpha.15).
