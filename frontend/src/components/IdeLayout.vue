@@ -2,7 +2,7 @@
 // Contrat : ./ide.sdd, section « Coquille (IdeLayout) », « Fidélité à VS Code »,
 // « Raccourcis », « Must not » et Scenarios `trois_zones_au_chargement`,
 // `repli_de_la_barre_laterale`, `panneau_inferieur_replie`,
-// `panneau_defaillant_isole`, `ancien_format_ignore`.
+// `raccourcis_apres_repli`, `panneau_defaillant_isole`, `ancien_format_ignore`.
 //
 // Composant de MISE EN PAGE : il ne connaît ni Editor ni Terminal — chaque
 // panneau est un slot. TOUS les panneaux sont rendus en permanence, les
@@ -98,6 +98,11 @@ let resizeObserver: ResizeObserver | undefined;
 
 onMounted(() => {
   window.addEventListener('resize', onWindowResize);
+  // Raccourcis écoutés sur le `document` tant que l'IDE est monté (ide.sdd
+  // « Raccourcis ») : jamais sur la seule racine — un focus tombé sur `body`
+  // (repli de la barre latérale dont l'élément focalisé disparaissait) ne
+  // doit pas les désactiver (Scenario `raccourcis_apres_repli`).
+  document.addEventListener('keydown', onKeydown);
   if (typeof ResizeObserver === 'undefined') return;
   const el = centerEl.value;
   if (!el) return;
@@ -111,6 +116,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onWindowResize);
+  document.removeEventListener('keydown', onKeydown);
   resizeObserver?.disconnect();
   resizeObserver = undefined;
 });
@@ -205,7 +211,7 @@ function showBottom(tab: 'terminal' | 'workflows'): void {
   state.value.bottom.collapsed = false;
 }
 
-// --- Raccourcis (écouteur sur la racine, `document` pas nécessaire) -------------
+// --- Raccourcis (écouteur sur le `document` — ide.sdd « Raccourcis ») ---------------
 
 /** Vrai si le focus est dans une saisie HORS de l'éditeur CodeMirror : les
  *  raccourcis de la coquille ne s'y appliquent pas (l'éditeur gère ses
@@ -216,8 +222,16 @@ function blockedByEditable(target: EventTarget | null): boolean {
   return field !== null && field.closest('.cm-editor') === null;
 }
 
+/** Vrai si une boîte de dialogue modale est ouverte : les raccourcis
+ *  s'ignorent (ide.sdd « Raccourcis »). */
+function modalOpen(): boolean {
+  return document.querySelector('[role="dialog"][aria-modal="true"]') !== null;
+}
+
 function onKeydown(event: KeyboardEvent): void {
-  if (!event.ctrlKey || blockedByEditable(event.target)) return;
+  if (!event.ctrlKey) return;
+  // Événement déjà traité par un autre écouteur, ou modale ouverte : ignoré.
+  if (event.defaultPrevented || modalOpen() || blockedByEditable(event.target)) return;
   const key = event.key.toLowerCase();
   if (key === 'b') {
     if (event.altKey) {
@@ -259,7 +273,7 @@ defineExpose({ toggleSidebar, toggleBottom, showBottom, showSidebar });
 </script>
 
 <template>
-  <div class="ide-layout" @keydown="onKeydown">
+  <div class="ide-layout">
     <!-- (1) Barre d'activité : 48 px, entrées Fichiers / Git. -->
     <div
       class="ide-layout__activity"

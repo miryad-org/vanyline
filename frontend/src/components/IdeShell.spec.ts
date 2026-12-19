@@ -27,7 +27,7 @@ import Editor from './panels/Editor.vue';
 import DiffView from './panels/DiffView.vue';
 import Terminal from './panels/Terminal.vue';
 import AssistantPanel from './shell/AssistantPanel.vue';
-import { registerIdeActions, useIdeSession } from '../composables/useIdeSession';
+import { clearIdeActions, registerIdeActions, useIdeSession } from '../composables/useIdeSession';
 import ideShellSource from './IdeShell.vue?raw';
 
 // --- Mocks des dépendances d'infra et des modules lourds ----------------------
@@ -209,6 +209,15 @@ vi.mock('./panels/Chat.vue', async () => {
 async function flush(): Promise<void> {
   await nextTick();
   await new Promise((r) => setTimeout(r, 0));
+}
+
+/** Dispatche un `keydown` sur `document.body` : l'écouteur des raccourcis de
+ *  la coquille vit sur le `document` (ide.sdd « Raccourcis » amendé, Scenario
+ *  `raccourcis_apres_repli`), jamais sur la seule racine de l'IDE. */
+function pressOnDocument(key: string, init: KeyboardEventInit = {}): void {
+  document.body.dispatchEvent(
+    new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }),
+  );
 }
 
 // Routeur mémoire : le lien « Vue d'ensemble » de la zone d'actions est un
@@ -513,7 +522,7 @@ describe('IdeShell — assistant et raccourcis (tâche D8)', () => {
     const wrapper = await mountShell();
 
     // Masquée : l'aside reste dans le DOM (v-show), l'état est mémorisé.
-    await wrapper.get('.ide-layout').trigger('keydown', { key: 'b', ctrlKey: true, altKey: true });
+    pressOnDocument('b', { ctrlKey: true, altKey: true });
     await flush();
     const aside = assistantAside(wrapper);
     expect(aside.exists()).toBe(true);
@@ -521,7 +530,7 @@ describe('IdeShell — assistant et raccourcis (tâche D8)', () => {
     expect(localStorage.getItem('vanyline.assistant.open')).toBe('false');
 
     // Rouverte : de nouveau visible, état mémorisé.
-    await wrapper.get('.ide-layout').trigger('keydown', { key: 'b', ctrlKey: true, altKey: true });
+    pressOnDocument('b', { ctrlKey: true, altKey: true });
     await flush();
     expect(assistantAside(wrapper).attributes('style') ?? '').not.toContain('display: none');
     expect(localStorage.getItem('vanyline.assistant.open')).toBe('true');
@@ -561,17 +570,17 @@ describe('IdeShell — assistant et raccourcis (tâche D8)', () => {
     expect(wrapper.findComponent(IdeTabs).findAll('.tab')).toHaveLength(1);
   });
 
-  it('Ctrl+S appelle ideActions.saveActiveFile', async () => {
-    const wrapper = await mountShell();
+  it('Ctrl+S dispatché sur le document appelle ideActions.saveActiveFile', async () => {
+    await mountShell();
     const save = vi.fn();
     registerIdeActions({ saveActiveFile: save });
 
-    await wrapper.get('.ide-layout').trigger('keydown', { key: 's', ctrlKey: true });
+    pressOnDocument('s', { ctrlKey: true });
     await flush();
     expect(save).toHaveBeenCalledTimes(1);
   });
 
-  it('Ctrl+W ferme l\'onglet actif et preventDefault', async () => {
+  it('Ctrl+W dispatché sur le document ferme l\'onglet actif et preventDefault', async () => {
     const wrapper = await mountShell();
     captured.openFile!('src/main.rs');
     captured.openFile!('Cargo.toml');
@@ -583,7 +592,7 @@ describe('IdeShell — assistant et raccourcis (tâche D8)', () => {
       bubbles: true,
       cancelable: true,
     });
-    wrapper.get('.ide-layout').element.dispatchEvent(event);
+    document.body.dispatchEvent(event);
     await flush();
 
     expect(event.defaultPrevented).toBe(true);
@@ -601,16 +610,21 @@ describe('IdeShell — assistant et raccourcis (tâche D8)', () => {
     const save = vi.fn();
     registerIdeActions({ saveActiveFile: save });
 
-    // Une saisie hors .cm-editor : les raccourcis ne s'y appliquent pas.
+    // Une saisie hors .cm-editor, dans le document : les raccourcis ne s'y
+    // appliquent pas (l'écouteur vit sur le document, la garde lit la cible).
     const input = document.createElement('input');
-    (wrapper.element as HTMLElement).appendChild(input);
-    input.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }),
-    );
-    input.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }),
-    );
-    await flush();
+    document.body.appendChild(input);
+    try {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+      await flush();
+    } finally {
+      input.remove();
+    }
 
     expect(save).not.toHaveBeenCalled();
     expect(wrapper.findComponent(IdeTabs).findAll('.tab')).toHaveLength(1);
@@ -639,6 +653,104 @@ describe('IdeShell — assistant et raccourcis (tâche D8)', () => {
     const link = current.findAll('a').find((a) => a.text() === "Vue d'ensemble");
     expect(link).toBeTruthy();
     expect(link!.attributes('href')).toBe('/p/demo/s/base/overview');
+  });
+});
+
+// --- Tâche G1 : raccourcis écoutés sur le `document` (ide.sdd « Raccourcis »
+//     amendé + Scenario `raccourcis_apres_repli`) : jamais sur la seule racine
+//     — un focus tombé sur `body` (repli de la barre latérale dont l'élément
+//     focalisé disparaissait) ne doit pas désactiver les raccourcis ; l'écouteur
+//     est retiré au démontage ; il s'ignore si l'événement est déjà traité
+//     (`defaultPrevented`) ou qu'une boîte de dialogue modale est ouverte.
+
+describe('IdeShell — raccourcis écoutés sur le document (tâche G1, Scenario raccourcis_apres_repli)', () => {
+  it('Ctrl+S dispatché sur document.body appelle saveActiveFile ; Ctrl+W ferme l\'onglet actif', async () => {
+    const wrapper = await mountShell();
+    captured.openFile!('src/main.rs');
+    captured.openFile!('Cargo.toml');
+    await flush();
+
+    const save = vi.fn();
+    registerIdeActions({ saveActiveFile: save });
+
+    // Le focus peut être tombé sur `body` : les raccourcis fonctionnent quand
+    // même (l'écouteur vit sur le document, pas sur la racine de l'IDE).
+    pressOnDocument('s', { ctrlKey: true });
+    await flush();
+    expect(save).toHaveBeenCalledTimes(1);
+
+    pressOnDocument('w', { ctrlKey: true });
+    await flush();
+    // L'onglet actif (Cargo.toml) est fermé ; l'autre reste.
+    expect(wrapper.findComponent(IdeTabs).findAll('.tab-title').map((t) => t.text())).toEqual([
+      'main.rs',
+    ]);
+  });
+
+  it('le démontage retire l\'écouteur du document : un keydown ultérieur ne fait plus rien', async () => {
+    const removeSpy = vi.spyOn(document, 'removeEventListener');
+    const wrapper = await mountShell();
+    captured.openFile!('src/main.rs');
+    await flush();
+
+    wrapper.unmount();
+    expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function));
+
+    // Handlers réenregistrés APRÈS le démontage : s'ils étaient invoqués, la
+    // preuve serait que l'écouteur du document a survécu au démontage.
+    const save = vi.fn();
+    registerIdeActions({ saveActiveFile: save });
+    pressOnDocument('s', { ctrlKey: true });
+    pressOnDocument('w', { ctrlKey: true });
+    await flush();
+    expect(save).not.toHaveBeenCalled();
+    clearIdeActions();
+  });
+
+  it('une boîte de dialogue modale ouverte : Ctrl+S et Ctrl+W sont ignorés', async () => {
+    const wrapper = await mountShell();
+    captured.openFile!('src/main.rs');
+    await flush();
+
+    const save = vi.fn();
+    registerIdeActions({ saveActiveFile: save });
+
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.appendChild(dialog);
+    try {
+      pressOnDocument('s', { ctrlKey: true });
+      pressOnDocument('w', { ctrlKey: true });
+      await flush();
+    } finally {
+      dialog.remove();
+    }
+
+    expect(save).not.toHaveBeenCalled();
+    expect(wrapper.findComponent(IdeTabs).findAll('.tab')).toHaveLength(1);
+  });
+
+  it('un keydown déjà traité (defaultPrevented) est ignoré', async () => {
+    const wrapper = await mountShell();
+    captured.openFile!('src/main.rs');
+    await flush();
+
+    const save = vi.fn();
+    registerIdeActions({ saveActiveFile: save });
+
+    const event = new KeyboardEvent('keydown', {
+      key: 's',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    event.preventDefault();
+    document.body.dispatchEvent(event);
+    await flush();
+
+    expect(save).not.toHaveBeenCalled();
+    expect(wrapper.findComponent(IdeTabs).findAll('.tab')).toHaveLength(1);
   });
 });
 

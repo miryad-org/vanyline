@@ -8,9 +8,11 @@
  * `IdeShell`, PAS par ce composant).
  *
  * jsdom : `ResizeObserver` absent (le composant le garde par `typeof`),
- * `localStorage` disponible. Les raccourcis sont testés avec de vrais
- * `KeyboardEvent` dispatchés sur la racine (l'écouteur vit sur la racine,
- * `document` n'est pas nécessaire).
+ * `localStorage` disponible. Les raccourcis sont écoutés sur le `document`
+ * tant que l'IDE est monté (ide.sdd « Raccourcis » : jamais sur la seule
+ * racine — un focus tombé sur `body` ne doit pas les désactiver) ; les tests
+ * les dispatchent donc sur la racine ET sur `document.body` (Scenario
+ * `raccourcis_apres_repli`).
  */
 import { mount } from '@vue/test-utils';
 import type { DOMWrapper, VueWrapper } from '@vue/test-utils';
@@ -82,9 +84,19 @@ function mountLayout(
   return wrapper;
 }
 
-/** Dispatche un `keydown` sur la racine du composant (l'écouteur vit là). */
+/** Dispatche un `keydown` sur la racine du composant (bubbling jusqu'au
+ *  `document`, où vit l'écouteur des raccourcis). */
 function pressKey(wrapper: LayoutWrapper, key: string, init: KeyboardEventInit = {}): void {
   wrapper.element.dispatchEvent(
+    new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }),
+  );
+}
+
+/** Dispatche un `keydown` sur `document.body` — le focus peut y être tombé
+ *  (Scenario `raccourcis_apres_repli` : après le repli de la barre latérale) :
+ *  l'écouteur des raccourcis vit sur le `document`, il doit les recevoir. */
+function pressOnDocument(key: string, init: KeyboardEventInit = {}): void {
+  document.body.dispatchEvent(
     new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }),
   );
 }
@@ -459,6 +471,98 @@ describe('raccourcis ignorés dans les saisies', () => {
     );
     await nextTick();
     expect(isHidden(wrapper.get('.ide-layout__sidebar'))).toBe(true);
+  });
+});
+
+// --- Tâche G1 : raccourcis écoutés sur le `document` (ide.sdd « Raccourcis »
+//     amendé + Scenario `raccourcis_apres_repli`) : jamais sur la seule racine
+//     — un focus tombé sur `body` (repli de la barre latérale dont l'élément
+//     focalisé disparaissait) ne doit pas désactiver les raccourcis ; l'écouteur
+//     est retiré au démontage ; il s'ignore si l'événement est déjà traité
+//     (`defaultPrevented`) ou qu'une boîte de dialogue modale est ouverte.
+
+describe('raccourcis écoutés sur le document (Scenario raccourcis_apres_repli, tâche G1)', () => {
+  it('Ctrl+B dispatché sur document.body (focus hors de l\'IDE) replie puis rouvre la barre latérale', async () => {
+    const counter: MountCounter = { mounts: 0 };
+    const wrapper = mountLayout(defaultSlots(counter));
+
+    pressOnDocument('b', { ctrlKey: true });
+    await nextTick();
+    expect(isHidden(wrapper.get('.ide-layout__sidebar'))).toBe(true);
+
+    pressOnDocument('b', { ctrlKey: true });
+    await nextTick();
+    expect(isHidden(wrapper.get('.ide-layout__sidebar'))).toBe(false);
+  });
+
+  it('Ctrl+` dispatché sur document.body replie puis rouvre le panneau inférieur', async () => {
+    const counter: MountCounter = { mounts: 0 };
+    const wrapper = mountLayout(defaultSlots(counter));
+
+    pressOnDocument('`', { ctrlKey: true });
+    await nextTick();
+    expect(isHidden(bottomBody(wrapper))).toBe(true);
+
+    pressOnDocument('`', { ctrlKey: true });
+    await nextTick();
+    expect(isHidden(bottomBody(wrapper))).toBe(false);
+  });
+
+  it('Ctrl+Alt+B dispatché sur document.body émet toggle-assistant', () => {
+    const counter: MountCounter = { mounts: 0 };
+    const wrapper = mountLayout(defaultSlots(counter));
+    pressOnDocument('b', { ctrlKey: true, altKey: true });
+    expect(wrapper.emitted('toggle-assistant')).toHaveLength(1);
+  });
+
+  it('le démontage retire l\'écouteur du document et un keydown ultérieur ne fait plus rien', async () => {
+    const removeSpy = vi.spyOn(document, 'removeEventListener');
+    const counter: MountCounter = { mounts: 0 };
+    const wrapper = mountLayout(defaultSlots(counter));
+
+    wrapper.unmount();
+    // L'écouteur des raccourcis est retiré du document au démontage.
+    expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function));
+
+    // Plus d'écouteur : le même keydown sur le document ne modifie plus la
+    // barre latérale (le DOM rendu fige — plus de composant pour le piloter).
+    const sidebarStyle = wrapper.get('.ide-layout__sidebar').attributes('style');
+    pressOnDocument('b', { ctrlKey: true });
+    await nextTick();
+    expect(wrapper.get('.ide-layout__sidebar').attributes('style')).toBe(sidebarStyle);
+  });
+
+  it('une boîte de dialogue modale ouverte : Ctrl+B est ignoré', async () => {
+    const counter: MountCounter = { mounts: 0 };
+    const wrapper = mountLayout(defaultSlots(counter));
+
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.appendChild(dialog);
+    try {
+      pressOnDocument('b', { ctrlKey: true });
+      await nextTick();
+      expect(isHidden(wrapper.get('.ide-layout__sidebar'))).toBe(false);
+    } finally {
+      dialog.remove();
+    }
+  });
+
+  it('un keydown déjà traité (defaultPrevented) est ignoré', async () => {
+    const counter: MountCounter = { mounts: 0 };
+    const wrapper = mountLayout(defaultSlots(counter));
+
+    const event = new KeyboardEvent('keydown', {
+      key: 'b',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    event.preventDefault();
+    document.body.dispatchEvent(event);
+    await nextTick();
+    expect(isHidden(wrapper.get('.ide-layout__sidebar'))).toBe(false);
   });
 });
 

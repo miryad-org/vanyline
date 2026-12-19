@@ -13,8 +13,9 @@ export function termPanelId(id: string): string {
 <script setup lang="ts">
 // Contrat : ./ide.sdd — sections « Coquille (IdeLayout) », « CENTRE »,
 // « Documents (ideDocuments.ts) », « Contrats des provide », « Accessibilité
-// des onglets », Scenarios `ouvrir_un_fichier`, `fermeture_d_un_document_modifie`
-// et `sandbox_non_demarree` (+ le garde-fou de la spec sur les références à
+// des onglets », « Raccourcis », Scenarios `ouvrir_un_fichier`,
+// `fermeture_d_un_document_modifie`, `raccourcis_apres_repli` et
+// `sandbox_non_demarree` (+ le garde-fou de la spec sur les références à
 // l'ancienne bibliothèque de docking).
 //
 // Coquille à zones fixes (refonte du 2026-12-19) : la mise en page vit dans
@@ -323,7 +324,7 @@ watch(activeConversationId, (id) => {
   if (id !== null) setAssistantOpen(true);
 });
 
-// --- Raccourcis de la racine (ide.sdd « Raccourcis ») --------------------------
+// --- Raccourcis (écouteur sur le `document` — ide.sdd « Raccourcis ») --------------
 
 /** Vrai si le focus est dans une saisie HORS de l'éditeur CodeMirror : les
  *  raccourcis ne s'y appliquent pas (même garde que dans `IdeLayout`). */
@@ -333,8 +334,16 @@ function blockedByEditable(target: EventTarget | null): boolean {
   return field !== null && field.closest('.cm-editor') === null;
 }
 
+/** Vrai si une boîte de dialogue modale est ouverte : les raccourcis
+ *  s'ignorent (ide.sdd « Raccourcis »). */
+function modalOpen(): boolean {
+  return document.querySelector('[role="dialog"][aria-modal="true"]') !== null;
+}
+
 function onShellKeydown(event: KeyboardEvent): void {
-  if (!event.ctrlKey || blockedByEditable(event.target)) return;
+  if (!event.ctrlKey) return;
+  // Événement déjà traité par un autre écouteur, ou modale ouverte : ignoré.
+  if (event.defaultPrevented || modalOpen() || blockedByEditable(event.target)) return;
   const key = event.key.toLowerCase();
   if (key === 's') {
     // Ctrl+S : enregistre le document actif (handler enregistré par Editor).
@@ -357,6 +366,13 @@ const layoutRef = useTemplateRef<{
 } | null>('layoutRef');
 
 onMounted(() => {
+  // Raccourcis écoutés sur le `document` tant que l'IDE est monté (ide.sdd
+  // « Raccourcis ») : jamais sur la seule racine — un focus tombé sur `body`
+  // (repli de la barre latérale dont l'élément focalisé disparaissait) ne
+  // doit pas les désactiver (Scenario `raccourcis_apres_repli`). Retiré au
+  // démontage (onBeforeUnmount ci-dessous).
+  document.addEventListener('keydown', onShellKeydown);
+
   registerIdeActions({
     closeActiveTab: () => {
       const id = activeId.value;
@@ -412,6 +428,7 @@ onMounted(() => {
 // Démonté = route sandbox quittée : plus de handlers valides côté menu,
 // plus de session active à afficher.
 onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onShellKeydown);
   clearIdeActions();
   disposeLspClients(props.sandboxName);
   assistantObserver?.disconnect();
@@ -424,7 +441,7 @@ defineExpose({ closeFile: closeByPath, openDiff });
 </script>
 
 <template>
-  <div ref="shellEl" class="ide-shell" @keydown="onShellKeydown">
+  <div ref="shellEl" class="ide-shell">
     <div v-if="sessionError" class="ide-shell__session-error" role="alert">
       {{ sessionError }}
     </div>

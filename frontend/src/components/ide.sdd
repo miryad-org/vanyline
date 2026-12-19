@@ -81,7 +81,7 @@ Exposes:
     inconnue (dont l'ancien format dockview) ou hors bornes vaut la disposition par défaut, jamais une erreur ; les écritures sont
     temporisées (anti-rebond). Les documents ouverts ne sont pas persistés (v1).
   Raccourcis : `Ctrl+B` replie/rouvre la barre latérale, ``Ctrl+` `` le panneau inférieur (ouvre l'onglet Terminal), `Ctrl+Alt+B` la colonne
-    d'assistant (celle de VS Code pour la barre latérale secondaire), `Ctrl+S` enregistre le document actif, `Ctrl+W` ferme l'onglet ; les entrées du menu « Affichage » font de même. Ils ne s'appliquent pas quand le focus est dans une saisie hors de l'éditeur.
+    d'assistant (celle de VS Code pour la barre latérale secondaire), `Ctrl+S` enregistre le document actif, `Ctrl+W` ferme l'onglet ; les entrées du menu « Affichage » font de même. Les raccourcis sont écoutés sur le `document` tant que l'IDE est monté (jamais sur la seule racine de l'IDE : un focus tombé sur `body`, par exemple après le repli de la barre latérale qui contenait l'élément focalisé, ne doit pas les désactiver) et l'écouteur est retiré au démontage ; ils s'ignorent quand un champ de saisie hors éditeur a le focus, ou quand une boîte de dialogue modale est ouverte. Ils ne s'appliquent pas quand le focus est dans une saisie hors de l'éditeur.
   Panneau « Workflows » (`panels/Workflow.vue`) : (1) workflows de portée sandbox du projet, lancement sur la sandbox courante (`LaunchDialog`,
     sandbox imposée) ; (2) runs de cette sandbox (`RunList`, 14 jours, 50 au plus) avec accès au détail (`RunDetail`).
   Barre d'état : indicateur de santé du code de la sandbox — statut (`passed`/`failed`/`errored`), couverture, et fraîcheur
@@ -140,6 +140,11 @@ Scenario: repli_de_la_barre_laterale
   Given l'entrée « Fichiers » active
   When elle est cliquée, puis cliquée de nouveau
   Then la barre latérale se replie (l'explorateur reste monté, masqué), puis se rouvre à la largeur précédente
+
+Scenario: raccourcis_apres_repli
+  Given la barre latérale repliée par `Ctrl+B` alors que le focus était dans l'explorateur (le focus retombe sur `body`)
+  When `Ctrl+B` est pressé de nouveau, sans cliquer
+  Then la barre latérale se rouvre ; les raccourcis ne fonctionnent plus après le démontage de l'IDE
 
 Scenario: panneau_inferieur_replie
   Given un terminal ouvert dans le panneau inférieur
