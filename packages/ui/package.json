@@ -18,7 +18,7 @@
     "@codemirror/language": "^6.12.4",
     "@codemirror/state": "^6.7.1",
     "@comark/vue": "^0.6.2",
-    "@nuxt/ui": "^4.10.0",
+    "@nuxt/ui": "^4.13.3",
     "@vanyline/protocol": "0.1.0",
     "ai": "^7.0.93",
     "codemirror": "^6.0.2",
