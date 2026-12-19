@@ -10,6 +10,10 @@ Purpose:
   arithmétique silencieuse, items publics non documentés).
 
 Can modify:
+  ./.hadolint.yaml: la configuration du contrôle des Dockerfiles (voir « Dockerfiles : hadolint » ci-dessous)
+  ./{app,controller,sandbox}/Dockerfile, ./toolchains/*/Dockerfile: SEULES les corrections demandées par hadolint
+    (`SHELL ["/bin/bash", "-o", "pipefail", "-c"]` avant un `RUN` à tube, version explicite d'un paquet npm installé) ; aucun
+    changement de contenu d'image (mêmes versions résolues, mêmes paquets)
   ./Cargo.toml: seules les tables `[workspace.lints.*]` et les lignes `[lints]` des membres
   ./{lib,app,cli,sandbox,tools,controller,crds,health}/Cargo.toml: seule la table
     `[package]` (champs de metadata `cargo_common_metadata` : description, repository, readme,
@@ -34,6 +38,14 @@ Can modify:
     quatre lints, ratification 2026-10-14)
 
 Must:
+  Dockerfiles : hadolint (décidé le 2026-12-19, au constat de la santé du code de vanyline lui-même : 17 avertissements, aucun
+    contrôle dans le harnais). hadolint est PARTIE du harnais : un fichier `./.hadolint.yaml` à la racine (lu par hadolint comme par
+    `vanyline-health` — les règles sont celles du projet analysé) ignore UNIQUEMENT `DL3008` (épingler la version de chaque paquet apt
+    d'une image `debian` casse le build à chaque mise à jour de l'index de la distribution : la reproductibilité vient des
+    images de base épinglées) et `DL3059` (information : instructions `RUN` consécutives, séparées volontairement pour le cache de
+    couches), chaque ignorance portant son commentaire de justification. Toute autre règle reste active, `failure-threshold: warning`.
+    Le contrôle s'applique à tous les `Dockerfile` suivis par git (`app`, `controller`, `sandbox`, `toolchains/*`) et passe dans le job
+    CI `hadolint` (`.github/workflows/workflows.sdd`) ; zéro avertissement hors des règles ignorées.
   Porter dans `[workspace.lints.clippy]` du `Cargo.toml` racine : les groupes `pedantic` et
   `cargo` (`priority = -1`) et la famille stricte `unwrap_used`, `expect_used`, `panic`,
   `unreachable`, `dbg_macro`, `todo`, `unimplemented`, `print_stdout`, `print_stderr`,
@@ -116,12 +128,24 @@ Scenario: lint hors cible de tâche
   When le validateur évalue la tâche
   Then ce warning est compté comme dette inchangée et ne bloque pas la tâche
 
+Scenario: dockerfile conforme à hadolint
+  Given les Dockerfiles suivis par git et `./.hadolint.yaml`
+  When `hadolint` est lancé sur chacun
+  Then la sortie est vide (code 0) ; un `RUN` à tube sans `pipefail`, ou un `npm install <paquet>` sans version, fait échouer le contrôle
+
+Scenario: ignorance justifiée
+  Given `./.hadolint.yaml`
+  When on lit ses règles ignorées
+  Then il n'y en a que deux (`DL3008`, `DL3059`), chacune précédée d'un commentaire de justification
+
 Scenario: dette qui grossit
   Given une tâche dont le nouveau code introduit un warning du harnais dans une crate déjà endettée
   When le validateur compare le compteur de dette avant/après
   Then la tâche est rejetée : la dette ne doit jamais grossir
 
 Tasks:
+  [x] Dockerfiles : créer `./.hadolint.yaml` (ignorances justifiées), corriger les défauts réels (DL4006 ×4 : `toolchains/{docker,python,rust,vscode}/Dockerfile` ; DL3016 ×3 : `toolchains/{docker,node,python}/Dockerfile`),
+    ajouter le job CI `hadolint` ; `hadolint` sans avertissement sur les 8 Dockerfiles.
   [ ] Purger la dette crate par crate, en commençant par les feuilles de l'ordre de build.
     Snapshot du 2026-09-21 (stable 1.97.1, `cargo clippy --workspace --all-targets`,
     stoppé par les dépendances en échec) :

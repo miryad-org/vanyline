@@ -17,14 +17,17 @@
 # .github/workflows/release.yml).
 FROM docker.io/library/node:trixie-slim
 
-RUN npm install -g typescript-language-server typescript
+# Version épinglée au patch (DL3016 hadolint, tooling.sdd « Dockerfiles :
+# hadolint » — bump = modifier cette ligne).
+RUN npm install -g typescript-language-server@6.1.0 typescript@7.1.2
 
 # Volar v3 (mode hybride, feature vue-lsp) : @vue/typescript-plugin = plugin
 # chargé par typescript-language-server (aux tsserver-forward du composite
 # node+vue) ; @vue/language-server = serveur .vue (primaire du composite).
 # Épinglés au patch (décision 2026-09-06 — churn Volar) ; les faire avancer =
-# modifier ces lignes. typescript/typescript-language-server restent flottants
-# (hors périmètre vue-lsp).
+# modifier ces lignes. typescript/typescript-language-server sont épinglés au
+# patch aussi (DL3016 hadolint, cf. le RUN npm ci-dessus — hors périmètre
+# vue-lsp).
 #
 # --install-links est OBLIGATOIRE sur @vue/language-server : sans lui npm
 # hoiste @vue/typescript-plugin au top-level global (version de dépendance

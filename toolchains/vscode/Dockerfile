@@ -39,6 +39,10 @@ RUN apt-get update \
 # désaccord fait échouer le build — jamais `|| true`), extraction TELLE QUELLE sous
 # /usr/local/lib/code-server. `--strip-components=1` : l'archive porte un répertoire
 # de premier niveau code-server-<version>-linux-amd64/.
+# Le RUN ci-dessous contient un tube (echo | sha256sum) : pipefail via bash
+# (présent dans la base debian:trixie-slim — usr/bin/bash vérifié). Aucun
+# changement de comportement d'image (DL4006, tooling.sdd).
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN set -eux; \
     curl -fsSL -o /tmp/code-server.tar.gz \
         "https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/code-server-${CODE_SERVER_VERSION}-linux-amd64.tar.gz"; \

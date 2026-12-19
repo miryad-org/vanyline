@@ -45,6 +45,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
+  hadolint:
+    name: Hadolint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Binaire épinglé + somme SHA256 vérifiée au téléchargement — même
+      # contrainte que toolchains/docker/Dockerfile (tooling.sdd « Dockerfiles :
+      # hadolint », workflows.sdd job `hadolint`).
+      - name: Install hadolint v2.15.1
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/hadolint" \
+            https://github.com/hadolint/hadolint/releases/download/v2.15.1/hadolint-linux-x86_64
+          echo "c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507  $RUNNER_TEMP/hadolint" | sha256sum --check
+          sudo install -m 0755 "$RUNNER_TEMP/hadolint" /usr/local/bin/hadolint
+      # La configuration est ./.hadolint.yaml (racine du repo, tooling.sdd).
+      - name: Lint all Dockerfiles tracked by git
+        run: git ls-files | grep -E '(^|/)Dockerfile$' | xargs hadolint
+
   frontend:
     name: Frontend + packages
     runs-on: ubuntu-latest

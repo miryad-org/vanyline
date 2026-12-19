@@ -16,13 +16,13 @@
 # Vérification post-build : ./test-toolchain-python.sh
 
 # ── Stage 1 : pyright (fetch npm) ────────────────────────────────────────────
-# pyright = le paquet npm flottant dont le binaire LSP s'appelle
-# `pyright-langserver` (posé dans /usr/local/bin par npm -g, préfixe npm par
-# défaut de la base node, paquet dans /usr/local/lib/node_modules/pyright —
-# même convention flottante que typescript-language-server/docker-langserver ;
-# bump = modifier cette ligne).
+# pyright = le paquet npm épinglé au patch (DL3016 hadolint, tooling.sdd «
+# Dockerfiles : hadolint ») dont le binaire LSP s'appelle `pyright-langserver`
+# (posé dans /usr/local/bin par npm -g, préfixe npm par défaut de la base node,
+# paquet dans /usr/local/lib/node_modules/pyright ; bump = modifier cette
+# ligne).
 FROM docker.io/library/node:trixie-slim AS pyright
-RUN npm install -g pyright
+RUN npm install -g pyright@1.1.414
 
 # ── Stage 2 : ruff (fetch binaire épinglé) ───────────────────────────────────
 # Épinglage URL + checksum SHA256 DU TARBALL vérifié au build = la contrainte
@@ -41,6 +41,10 @@ RUN npm install -g pyright
 FROM docker.io/library/debian:trixie-slim AS ruff
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+# Le RUN ci-dessous contient un tube (echo | sha256sum) : pipefail via bash
+# (présent dans la base debian:trixie-slim — usr/bin/bash vérifié). Aucun
+# changement de comportement d'image (DL4006, tooling.sdd).
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN curl -fsSL -o /ruff.tar.gz \
       https://github.com/astral-sh/ruff/releases/download/0.16.6/ruff-x86_64-unknown-linux-gnu.tar.gz \
     && echo "0696335ef16615d8c7445ad438750eb0f55b3da6f153df21265a7c6d5750254f  /ruff.tar.gz" | sha256sum --check \

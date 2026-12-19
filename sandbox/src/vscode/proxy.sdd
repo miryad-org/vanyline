@@ -12,7 +12,6 @@ Owns:
 Can read:
   ./mod.sdd
   ./session.sdd
-  /spikes/vscode/README.md
 
 Exposes:
   @relay(socket: &Path, request: Request) -> Result<Response, RelayError>.

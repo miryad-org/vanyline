@@ -1,0 +1,13 @@
+# Configuration hadolint — harnais vanyline (tooling.sdd « Dockerfiles : hadolint »).
+# Lue par hadolint (job CI `hadolint`, .github/workflows/test.yml) et par
+# `vanyline-health` : les règles sont celles du projet analysé.
+failure-threshold: warning
+
+ignored:
+  # DL3008 (épingler la version de chaque paquet apt) : épingler chaque paquet apt
+  # d'une image debian casse le build à chaque mise à jour de l'index de la
+  # distribution ; la reproductibilité vient des images de base épinglées.
+  - DL3008
+  # DL3059 (RUN consécutifs) : instructions RUN consécutives séparées
+  # volontairement pour le cache de couches.
+  - DL3059

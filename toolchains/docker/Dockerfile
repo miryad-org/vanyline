@@ -26,6 +26,10 @@
 FROM docker.io/library/debian:trixie-slim AS hadolint
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+# Le RUN ci-dessous contient un tube (echo | sha256sum) : pipefail via bash
+# (présent dans la base debian:trixie-slim — usr/bin/bash vérifié). Aucun
+# changement de comportement d'image (DL4006, tooling.sdd).
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN curl -fsSL -o /hadolint \
       https://github.com/hadolint/hadolint/releases/download/v2.15.1/hadolint-linux-x86_64 \
     && echo "c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507  /hadolint" | sha256sum --check \
@@ -45,11 +49,11 @@ COPY . .
 RUN cargo build --release --locked -p vanyline-sandbox --bin vnl-hadolint-lsp
 
 # ── Stage 3 : final ──────────────────────────────────────────────────────────
-# dockerfile-language-server-nodejs = le paquet npm flottant dont le binaire
+# dockerfile-language-server-nodejs = le paquet npm dont le binaire
 # s'appelle `docker-langserver` (posé dans /usr/local/bin par npm -g, préfixe
-# npm par défaut de la base node — même convention flottante que
-# typescript-language-server dans toolchains/node ; nom vérifié par le test 1
-# de test-toolchain-docker.sh).
+# npm par défaut de la base node ; version épinglée au patch — DL3016 hadolint,
+# tooling.sdd « Dockerfiles : hadolint », bump = modifier cette ligne ; nom
+# vérifié par le test 1 de test-toolchain-docker.sh).
 #
 # Côté pod : l'image est montée en volumes read-only séparés /toolchains/docker
 # et /toolchains/docker-lsp ⟹ /usr/local/bin de CETTE image se retrouve sous
@@ -60,6 +64,6 @@ RUN cargo build --release --locked -p vanyline-sandbox --bin vnl-hadolint-lsp
 # et le contenu du volume est read-only de toute façon.
 FROM docker.io/library/node:trixie-slim
 
-RUN npm install -g dockerfile-language-server-nodejs
+RUN npm install -g dockerfile-language-server-nodejs@0.15.0
 COPY --from=hadolint /hadolint /usr/local/bin/hadolint
 COPY --from=wrapper /app/target/release/vnl-hadolint-lsp /usr/local/bin/vnl-hadolint-lsp

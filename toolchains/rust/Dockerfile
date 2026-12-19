@@ -53,6 +53,11 @@ RUN rustup component add llvm-tools-preview \
 # versionné de `rustup which rustc`. `ln -sr` RELATIF, comme le lien
 # rust-analyzer ci-dessus : un lien absolu devient mort une fois l'image montée
 # en volume hors de /. Vérification post-build : ./test-toolchain.sh.
+# Le RUN ci-dessous contient des tubes (rustc -Vv | awk …) : pipefail via bash
+# (présent dans la base rust:slim-trixie — couche de base identique à
+# debian:trixie-slim, usr/bin/bash vérifié). Aucun changement de comportement
+# d'image (DL4006, tooling.sdd).
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN host="$(rustc -Vv | awk -F': ' '/^host:/{print $2}')" \
     && tc="$(basename "$(dirname "$(dirname "$(rustup which rustc)")")")" \
     && ln -sr "/usr/local/rustup/toolchains/$tc" "/usr/local/rustup/toolchains/stable-$host"
