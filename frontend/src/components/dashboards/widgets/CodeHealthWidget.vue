@@ -7,14 +7,22 @@
 // Un rapport `stale` ou `computing` n'est jamais présenté comme à jour ; langages non
 // vérifiés et vérifications `errored` sont des avertissements (jamais un vert qui masque
 // une mesure manquante).
+// Détail d'une vérification : chaque ligne est un bouton (`aria-expanded`, clavier natif
+// Entrée/Espace) qui déplie, sous la ligne, le détail de CETTE vérification
+// (`CodeHealthCheckDetail` : faits, issues, sortie). Plusieurs détails peuvent être ouverts
+// ensemble ; l'état d'ouverture (par identifiant) survit à un recalcul tant que
+// l'identifiant existe. Un avertissement qui vise une vérification `errored` est un lien
+// qui la déplie et fait défiler jusqu'à elle.
 
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import type { CheckStatus, HealthReport, HealthState } from '@vanyline/protocol';
+import type { CheckResult, Issue } from '@vanyline/protocol/generated/health-report';
 import { ApiError, createApiClient } from '../../../api/client';
 import { createWorkflowsClient } from '../../../api/workflowsClient';
 import { useDashboardData } from '../useDashboardData';
 import ErrorCard from '../../common/ErrorCard.vue';
 import LoadingSkeleton from '../../common/LoadingSkeleton.vue';
+import CodeHealthCheckDetail from './CodeHealthCheckDetail.vue';
 
 const props = defineProps<{
   config?: unknown;
@@ -137,33 +145,113 @@ interface Tile {
   value: string;
 }
 
-const checkTiles = computed<Tile[]>(() => {
+/** Vignette : une par vérification, valeur issue des compteurs d'issues du rapport. */
+function tileFor(check: CheckResult, own: Issue[]): Tile {
+  const errors = own.filter((i) => i.severity === 'error').length;
+  const warnings = own.length - errors;
+  const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`;
+  let value: string;
+  if (errors > 0) value = plural(errors, 'erreur');
+  else if (warnings > 0) value = plural(warnings, 'avertissement');
+  else if (check.status === 'passed' && check.kind !== 'tests') value = 'propre';
+  else value = checkLabels[check.status];
+  const tone: Tile['tone'] =
+    check.status === 'passed' ? 'ok' : check.status === 'skipped' ? 'muted' : check.status === 'failed' ? 'fail' : 'warn';
+  return {
+    id: check.id,
+    name: `${check.id} (${KIND_LABELS[check.kind]})`,
+    state: checkLabels[check.status],
+    tone,
+    value,
+  };
+}
+
+/** Ligne de vérification rendue : son résultat brut (`report.checks`, tel quel — la tuile
+ *  en est dérivée, il est donc toujours là), la tuile affichée et ses issues
+ *  (`report.issues` dont `check_id` est le sien). */
+interface CheckRow {
+  tile: Tile;
+  check: CheckResult;
+  issues: Issue[];
+}
+
+const checkRows = computed<CheckRow[]>(() => {
   const issues = report.value?.issues ?? [];
-  return (report.value?.checks ?? []).map((c): Tile => {
-    const own = issues.filter((i) => i.check_id === c.id);
-    const errors = own.filter((i) => i.severity === 'error').length;
-    const warnings = own.length - errors;
-    const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`;
-    let value: string;
-    if (errors > 0) value = plural(errors, 'erreur');
-    else if (warnings > 0) value = plural(warnings, 'avertissement');
-    else if (c.status === 'passed' && c.kind !== 'tests') value = 'propre';
-    else value = checkLabels[c.status];
-    const tone: Tile['tone'] =
-      c.status === 'passed' ? 'ok' : c.status === 'skipped' ? 'muted' : c.status === 'failed' ? 'fail' : 'warn';
-    return { id: c.id, name: `${c.id} (${KIND_LABELS[c.kind]})`, state: checkLabels[c.status], tone, value };
+  return (report.value?.checks ?? []).map((check): CheckRow => {
+    const own = issues.filter((i) => i.check_id === check.id);
+    return { tile: tileFor(check, own), check, issues: own };
   });
 });
 
-/** Avertissements : vérifications `errored` et langages non vérifiés — jamais un vert
- *  qui masque une mesure manquante. */
-const warnings = computed<string[]>(() => {
-  const list: string[] = [];
+/** Identifiants des vérifications dépliées : plusieurs peuvent l'être ensemble ; l'état
+ *  survit à un recalcul tant que l'identifiant existe — un id disparu est simplement
+ *  ignoré (aucune tuile ne le porte plus). */
+const openChecks = ref<Set<string>>(new Set());
+
+function isOpen(id: string): boolean {
+  return openChecks.value.has(id);
+}
+
+function toggleCheck(id: string): void {
+  const next = new Set(openChecks.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  openChecks.value = next;
+}
+
+/** Éléments des lignes de vérification, pour le défilement depuis un avertissement ; les
+ *  fonctions de référence sont stables par identifiant (une seule pose par élément). */
+const checkEls = new Map<string, HTMLElement>();
+const checkElFns = new Map<string, (el: unknown) => void>();
+
+function checkElRef(id: string): (el: unknown) => void {
+  let fn = checkElFns.get(id);
+  if (fn === undefined) {
+    fn = (el: unknown): void => {
+      if (el instanceof HTMLElement) checkEls.set(id, el);
+      else checkEls.delete(id);
+    };
+    checkElFns.set(id, fn);
+  }
+  return fn;
+}
+
+/** Ouvre une vérification (depuis son avertissement de synthèse), puis fait défiler
+ *  jusqu'à elle une fois le détail rendu. */
+function openCheck(id: string): void {
+  if (openChecks.value.has(id)) return;
+  const next = new Set(openChecks.value);
+  next.add(id);
+  openChecks.value = next;
+  void nextTick(() => {
+    checkEls.get(id)?.scrollIntoView?.({ block: 'nearest' });
+  });
+}
+
+/** Avertissement de synthèse : un texte, et l'identifiant de la vérification visée le cas
+ *  échéant. Un avertissement qui vise une vérification devient un lien qui la déplie et
+ *  fait défiler jusqu'à elle ; un langage non vérifié n'a rien à déplier (`checkId` nul).
+ *  Jamais un vert qui masque une mesure manquante. */
+interface HealthWarning {
+  text: string;
+  checkId: string | null;
+}
+
+const warnings = computed<HealthWarning[]>(() => {
+  const list: HealthWarning[] = [];
   for (const c of report.value?.checks ?? []) {
-    if (c.status === 'errored') list.push(`La vérification « ${c.id} » est en erreur : la mesure est manquante.`);
+    if (c.status === 'errored') {
+      list.push({
+        text: `La vérification « ${c.id} » est en erreur : la mesure est manquante.`,
+        checkId: c.id,
+      });
+    }
   }
   for (const lang of report.value?.unchecked_languages ?? []) {
-    list.push(`Langage « ${lang} » non vérifié : aucun preset de vérification.`);
+    list.push({
+      text: `Langage « ${lang} » non vérifié : aucun preset de vérification.`,
+      checkId: null,
+    });
   }
   return list;
 });
@@ -289,16 +377,52 @@ async function refresh(): Promise<void> {
         </ul>
 
         <ul class="hw-checks">
-          <li v-for="tile in checkTiles" :key="tile.id" data-test="health-check" class="hw-check" :class="`hw-check--${tile.tone}`">
-            <span class="hw-check__name">{{ tile.name }}</span>
-            <span class="hw-check__state">{{ tile.state }}</span>
-            <span class="hw-check__value">{{ tile.value }}</span>
+          <li
+            v-for="row in checkRows"
+            :key="row.tile.id"
+            :ref="checkElRef(row.tile.id)"
+            data-test="health-check"
+            :data-check-id="row.tile.id"
+            class="hw-check"
+            :class="`hw-check--${row.tile.tone}`"
+          >
+            <!-- La ligne : un bouton pleine largeur (clavier natif Entrée/Espace) qui déplie
+                 le détail de CETTE vérification dessous. -->
+            <button
+              type="button"
+              data-test="health-check-row"
+              class="hw-check__row"
+              :aria-expanded="isOpen(row.tile.id) ? 'true' : 'false'"
+              @click="toggleCheck(row.tile.id)"
+            >
+              <span class="hw-check__chevron" aria-hidden="true">{{ isOpen(row.tile.id) ? '▾' : '▸' }}</span>
+              <span class="hw-check__name">{{ row.tile.name }}</span>
+              <span class="hw-check__state">{{ row.tile.state }}</span>
+              <span class="hw-check__value">{{ row.tile.value }}</span>
+            </button>
+            <CodeHealthCheckDetail
+              v-if="isOpen(row.tile.id)"
+              class="hw-check__detail"
+              :check="row.check"
+              :issues="row.issues"
+            />
           </li>
         </ul>
 
         <ul v-if="warnings.length > 0" class="hw-warnings">
-          <li v-for="warning in warnings" :key="warning" data-test="health-warning" class="hw-warning">
-            {{ warning }}
+          <li v-for="warning in warnings" :key="warning.text" data-test="health-warning" class="hw-warning">
+            <!-- Un avertissement qui vise une vérification est un lien qui la déplie et fait
+                 défiler jusqu'à elle ; un langage non vérifié reste un texte simple. -->
+            <button
+              v-if="warning.checkId !== null"
+              type="button"
+              data-test="health-warning-link"
+              class="hw-warning__link"
+              @click="openCheck(warning.checkId)"
+            >
+              {{ warning.text }}
+            </button>
+            <template v-else>{{ warning.text }}</template>
           </li>
         </ul>
 
@@ -414,32 +538,56 @@ async function refresh(): Promise<void> {
   gap: 6px;
 }
 
+/* Une vérification : un conteneur — la ligne (le bouton) et, déplié dessous, le détail de
+   cette vérification. */
 .hw-check {
+  min-width: 0;
+}
+
+/* La ligne : un bouton pleine largeur, visuellement identique à l'ancienne ligne
+   (bordure, gabarit, typographie). */
+.hw-check__row {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
+  width: 100%;
   min-width: 0;
   padding: 6px 10px;
   border: 1px solid var(--border, #d1d9e0);
   border-left-width: 4px;
   border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-size: 13px;
+  text-align: left;
+  cursor: pointer;
 }
 
-.hw-check--ok {
+.hw-check__row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.hw-check__chevron {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.hw-check--ok .hw-check__row {
   border-left-color: var(--ok, #1a7f37);
 }
 
-.hw-check--warn {
+.hw-check--warn .hw-check__row {
   border-left-color: var(--warn, #9a6700);
 }
 
-.hw-check--fail {
+.hw-check--fail .hw-check__row {
   border-left-color: var(--err, #cf222e);
 }
 
-.hw-check--muted {
+.hw-check--muted .hw-check__row {
   border-left-color: var(--muted, #59636e);
 }
 
@@ -451,6 +599,10 @@ async function refresh(): Promise<void> {
 .hw-check__state,
 .hw-check__value {
   color: var(--muted, #59636e);
+}
+
+.hw-check__detail {
+  padding: 8px 10px 2px;
 }
 
 .hw-warnings {
@@ -468,6 +620,26 @@ async function refresh(): Promise<void> {
   color: var(--warn, #9a6700);
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+
+/* Un avertissement qui vise une vérification : le texte est un lien qui la déplie. */
+.hw-warning__link {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.hw-warning__link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .hw-issues {

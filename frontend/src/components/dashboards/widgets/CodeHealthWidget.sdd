@@ -8,6 +8,7 @@ Purpose:
 
 Owns:
   ./CodeHealthWidget.vue
+  ./CodeHealthCheckDetail.vue — le détail déplié d'une vérification (faits, issues, sortie) ; le widget gère l'ouverture
 
 Can read:
   ../useDashboardData.sdd
@@ -22,6 +23,14 @@ Handles:
   masque une mesure manquante). Phrase de synthèse (« N vérification(s) à corriger » ou « Tout est vert »), vignettes par vérification, issues repliables, chemins tronqués
   au milieu. Couverture par fichier (`summary.files` : liste, pourcentage par fichier, « non couvert : lignes ») et section « Code neuf (base …) » (`report.new_code`), comme l'ancienne carte Santé du code
   (`git show HEAD:frontend/src/components/sandbox/SandboxOverview.vue`). Clés de liste des issues uniques même si deux issues partagent chemin et ligne. « Recalculer » : `POST …/code-health/refresh`.
+
+  Détail d'une vérification (retour du développeur principal, 2026-12-19 : « aucun moyen de creuser les échecs ») : chaque ligne de vérification est un bouton (`aria-expanded`, clavier : Entrée/Espace)
+    qui déplie, sous la ligne, le détail de CETTE vérification : (1) une ligne de faits — statut, code de sortie (`exit_code`, « — » s'il est absent), durée (`duration_ms` : « 134,9 s », « 747 ms ») ;
+    (2) ses issues (`report.issues` dont `check_id` est la sienne) : `chemin:ligne:colonne`, code, message, sévérité par la couleur et un libellé (jamais la couleur seule), 50 au plus puis
+    « … N autres » ; (3) la SORTIE de la commande (`output_tail`, déjà bornée par l'API) dans un bloc monospace de 240 px au plus, défilant, texte brut (jamais interprété), avec un bouton
+    « Copier la sortie » (retour « Copié ») ; une sortie vide dit « Aucune sortie. » ; (4) pour une vérification `errored` (non lancée, mesure manquante), une ligne d'avertissement fixe (« La vérification n'a pas pu s'exécuter ») est mise en tête, SANS répéter la sortie (elle n'apparaît qu'une fois, dans le bloc de (3)).
+    Une vérification `errored` se déplie d'un clic sur son avertissement de synthèse (« La vérification « x » est en erreur… » est un lien qui déplie et fait défiler jusqu'à elle).
+    Plusieurs détails peuvent être ouverts ensemble ; l'état d'ouverture survit à un recalcul tant que l'identifiant de la vérification existe. Une vérification `passed` se déplie aussi (faits + sortie).
 
 Must:
   Ne jamais interpréter le rapport : statut et pourcentages viennent de l'API.
@@ -45,6 +54,21 @@ Scenario: vérification en erreur
   Given une vérification `errored` et un langage non vérifié
   When le widget s'affiche
   Then deux avertissements, aucun vert trompeur
+
+Scenario: detail_d_une_verification
+  Given un rapport où `ts-check:frontend` a échoué (code 127, 747 ms, sortie « vue-tsc: not found ») avec deux issues
+  When l'utilisateur déplie sa ligne
+  Then les faits (« échec », « 127 », « 747 ms »), les deux issues (`chemin:ligne:colonne`, code, message) et la sortie sont visibles, le bouton « Copier la sortie » copie la sortie, `aria-expanded` vaut vrai ; replier les masque
+
+Scenario: sortie_vide_et_inerte
+  Given une vérification dont la sortie est vide, une autre dont la sortie contient `<script>`
+  When on les déplie
+  Then « Aucune sortie. » pour la première ; pour la seconde le texte est affiché tel quel (aucun élément `script`)
+
+Scenario: avertissement_qui_deplie
+  Given une vérification `errored` et son avertissement de synthèse
+  When l'utilisateur clique l'avertissement
+  Then la vérification est dépliée
 
 Scenario: premier calcul
   Given aucun rapport encore (`report` nul)

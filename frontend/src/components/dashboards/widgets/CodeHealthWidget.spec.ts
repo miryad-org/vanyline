@@ -429,4 +429,171 @@ describe('CodeHealthWidget', () => {
     expect(lectures).toBe(2);
     wrapper.unmount();
   });
+
+  // --- Détail d'une vérification (CodeHealthWidget.sdd, « Détail d'une vérification ») --
+
+  it('Scenario: detail_d_une_verification — déplier montre faits, issues et sortie (aria-expanded vrai) ; replier masque', async () => {
+    const etat = healthState('fresh', 'failed', [
+      {
+        id: 'ts-check:frontend',
+        kind: 'lint',
+        status: 'failed',
+        exit_code: 127,
+        duration_ms: 747,
+        output_tail: 'vue-tsc: not found',
+      },
+      check('clippy', 'passed'),
+    ]);
+    const issue = (over: Partial<HealthReport['issues'][number]>): HealthReport['issues'][number] => ({
+      check_id: 'ts-check:frontend',
+      path: 'src/a.ts',
+      line: 1,
+      column: 1,
+      severity: 'error',
+      code: null,
+      message: 'x',
+      ...over,
+    });
+    etat.report.issues = [
+      issue({
+        path: 'src/a.ts',
+        line: 12,
+        column: 5,
+        code: 'TS2322',
+        message: "Type 'string' is not assignable to type 'number'.",
+      }),
+      issue({ path: 'src/b.ts', line: 3, column: 1, severity: 'warning', message: 'Unused variable.' }),
+      issue({ check_id: 'clippy', path: 'src/lib.rs', line: 1, message: "issue d'un autre check" }),
+    ];
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes/sb1/code-health' ? json(etat) : undefined,
+    );
+
+    const wrapper = mountWidget({ sandbox: 'sb1' });
+    await settle();
+
+    const ligne = wrapper.get('[data-check-id="ts-check:frontend"]');
+    const bouton = ligne.get('[data-test="health-check-row"]');
+    expect(bouton.attributes('type')).toBe('button');
+    expect(bouton.attributes('aria-expanded')).toBe('false');
+    expect(ligne.find('[data-test="check-detail"]').exists()).toBe(false);
+
+    await bouton.trigger('click');
+
+    expect(bouton.attributes('aria-expanded')).toBe('true');
+    const detail = ligne.get('[data-test="check-detail"]');
+    // (1) Les faits : statut, code de sortie, durée.
+    expect(detail.text()).toContain('Statut : échec');
+    expect(detail.text()).toContain('127');
+    expect(detail.text()).toContain('747 ms');
+    // (2) Les deux issues de CETTE vérification — pas celles d'un autre check.
+    expect(detail.text()).toContain('src/a.ts:12:5');
+    expect(detail.text()).toContain('TS2322');
+    expect(detail.text()).toContain("Type 'string' is not assignable to type 'number'.");
+    expect(detail.text()).toContain('src/b.ts:3:1');
+    expect(detail.text()).toContain('Unused variable.');
+    expect(detail.text()).toContain('avertissement');
+    expect(detail.text()).not.toContain("issue d'un autre check");
+    // (3) La sortie de la commande.
+    expect(detail.text()).toContain('vue-tsc: not found');
+
+    // Replier : le détail est masqué.
+    await bouton.trigger('click');
+    expect(bouton.attributes('aria-expanded')).toBe('false');
+    expect(ligne.find('[data-test="check-detail"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('plusieurs détails peuvent être ouverts ensemble', async () => {
+    const etat = healthState('fresh', 'failed', [
+      { id: 'clippy', kind: 'lint', status: 'failed', exit_code: 1, duration_ms: 1200, output_tail: 'clippy : erreur' },
+      { id: 'test', kind: 'tests', status: 'failed', exit_code: 2, duration_ms: 300, output_tail: 'test : échec' },
+    ]);
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes/sb1/code-health' ? json(etat) : undefined,
+    );
+
+    const wrapper = mountWidget({ sandbox: 'sb1' });
+    await settle();
+
+    const lignes = wrapper.findAll('[data-test="health-check"]');
+    await lignes[0]!.get('[data-test="health-check-row"]').trigger('click');
+    await lignes[1]!.get('[data-test="health-check-row"]').trigger('click');
+
+    expect(lignes[0]!.get('[data-test="health-check-row"]').attributes('aria-expanded')).toBe('true');
+    expect(lignes[1]!.get('[data-test="health-check-row"]').attributes('aria-expanded')).toBe('true');
+    expect(wrapper.findAll('[data-test="check-detail"]')).toHaveLength(2);
+    wrapper.unmount();
+  });
+
+  it("Scenario: avertissement_qui_deplie — cliquer l'avertissement déplie la vérification et fait défiler jusqu'à elle", async () => {
+    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const etat = healthState(
+      'fresh',
+      'errored',
+      [{ id: 'ruff', kind: 'lint', status: 'errored', exit_code: null, duration_ms: 0, output_tail: '' }],
+      ['python'],
+    );
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes/sb1/code-health' ? json(etat) : undefined,
+    );
+
+    const wrapper = mountWidget({ sandbox: 'sb1' });
+    await settle();
+
+    // L'avertissement qui vise une vérification est un lien ; celui du langage non vérifié, un texte.
+    const lien = wrapper.get('[data-test="health-warning-link"]');
+    expect(lien.text()).toContain('La vérification « ruff » est en erreur');
+    await lien.trigger('click');
+    await settle();
+
+    const ligne = wrapper.get('[data-check-id="ruff"]');
+    expect(ligne.get('[data-test="health-check-row"]').attributes('aria-expanded')).toBe('true');
+    expect(ligne.get('[data-test="check-detail"]').text()).toContain('Statut : erreur');
+    // Défilement jusqu'à la vérification.
+    expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' });
+
+    // Le langage non vérifié : toujours un avertissement, jamais un lien (rien à déplier).
+    const avertissements = wrapper.findAll('[data-test="health-warning"]');
+    expect(avertissements).toHaveLength(2);
+    expect(avertissements[1]!.find('button').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("un recalcul avec le même identifiant de vérification garde l'ouverture", async () => {
+    const premier = healthState('fresh', 'failed', [
+      { id: 'clippy', kind: 'lint', status: 'failed', exit_code: 1, duration_ms: 100, output_tail: 'ancienne sortie' },
+    ]);
+    const second = healthState('fresh', 'failed', [
+      { id: 'clippy', kind: 'lint', status: 'failed', exit_code: 1, duration_ms: 900, output_tail: 'nouvelle sortie' },
+    ]);
+    let lectures = 0;
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/sandboxes/sb1/code-health') {
+        lectures += 1;
+        return json(lectures === 1 ? premier : second);
+      }
+      if (method === 'POST' && url === '/api/sandboxes/sb1/code-health/refresh') {
+        return new Response(null, { status: 204 });
+      }
+      return undefined;
+    });
+
+    const wrapper = mountWidget({ sandbox: 'sb1' });
+    await settle();
+
+    await wrapper.get('[data-test="health-check-row"]').trigger('click');
+    expect(wrapper.get('[data-test="health-check-row"]').attributes('aria-expanded')).toBe('true');
+
+    // « Recalculer » : POST refresh puis relecture — le rapport change, l'identifiant reste.
+    await wrapper.get('[data-test="health-refresh"]').trigger('click');
+    await settle();
+
+    // L'ouverture survit au recalcul (même identifiant).
+    expect(wrapper.get('[data-test="health-check-row"]').attributes('aria-expanded')).toBe('true');
+    // Le détail montre les données nouvelles : le rapport brut est relu, jamais figé.
+    expect(wrapper.get('[data-test="check-detail"]').text()).toContain('nouvelle sortie');
+    expect(wrapper.get('[data-test="check-detail"]').text()).not.toContain('ancienne sortie');
+    wrapper.unmount();
+  });
 });
