@@ -71,10 +71,11 @@ Champs : `screen`, `kind`, `title`, `body`. (`id`, `owner_id`, `created_at`,
   unique dans le tableau, `x`/`w` en colonnes (0 à 11, `x + w` ≤ 12), `y`/`h` en
   lignes, `config` est un objet (vide si le type n'en demande pas).
 
-Types de widget (liste exhaustive, noms EXACTS — un tiret compte) : `bar`,
-`chat`, `code-health`, `dashboards`, `markdown`, `mermaid`, `pie`, `projects`,
-`runs`, `sandboxes`, `scripted`, `timeseries`, `workflows`. Restrictions d'écran :
-`code-health` seulement sur `sandbox/<id>` ; `dashboards` et `workflows` seulement
+Types de widget (liste exhaustive, noms EXACTS — un tiret compte) : `artifacts`,
+`bar`, `chat`, `code-health`, `dashboards`, `markdown`, `mermaid`, `pie`,
+`projects`, `runs`, `sandboxes`, `scripted`, `timeseries`, `workflows`.
+Restrictions d'écran : `artifacts` seulement sur `project/<id>` ; `code-health`
+seulement sur `sandbox/<id>` ; `dashboards` et `workflows` seulement
 sur `project/<id>` ou `sandbox/<id>` (pas sur `home`) ; les autres sur tout écran.
 Un `markdown` porte son texte dans `config` ; vérifie la forme des autres avec
 `describe()` avant de les écrire.
@@ -110,5 +111,4 @@ Pour VOIR un tableau sans l'enregistrer, utilise plutôt le toolset
 
 Tu ne configures pas les réglages globaux de l'application, ni les secrets
 eux-mêmes (leur valeur n'est jamais lisible ni écrivable par toi), ni les
-artefacts. Pour les workflows : aucun outil n'est disponible dans cette session —
-dis-le plutôt que d'en chercher.
+artefacts.

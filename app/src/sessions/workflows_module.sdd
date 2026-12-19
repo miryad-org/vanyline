@@ -1,0 +1,100 @@
+Spec: Sessions Workflows Module — le module d'hôte `workflows`
+
+Platform: Rust/vanyline-app — miryad-core 0.6 (feature `lymaille`), rhai
+
+Purpose:
+  La façon dont un agent lit, écrit, lance et annule les workflows d'un projet de l'utilisateur et lit leurs runs
+  (décision du développeur principal, 2026-12-19 : constaté au test, l'assistant de sandbox répondait n'avoir « aucun outil lié aux
+  workflows »). Module d'hôte accessible par le seul toolset `G_vanyline_workflows` (./toolsets.sdd), expliqué par le skill
+  `vanyline-workflows`, nommé par les contextes de session projet et sandbox (./host.sdd). Il agit par les MÊMES fonctions de service que les routes REST
+  (../api/workflows.sdd : @list_workflows, @create_workflow_db, @get_workflow, @update_workflow, @launch_workflow, @list_runs, @get_run,
+  @cancel_run_inner) : aucune seconde logique d'autorisation, de validation de portée ou de kinds.
+
+Owns:
+  ./workflows_module.rs
+
+References:
+  ../api/workflows.sdd — routes et fonctions de service réutilisées
+  ../workflow/run_context.sdd ../workflow/status.sdd — kinds par portée, statut des runs
+  ./domain_module.sdd ./artifacts_module.sdd — même forme de module
+  /dsd/app/workflows.md
+
+Exposes:
+  @WORKFLOWS_MODULE: `&str` = `"workflows"`.
+  @WorkflowsModule — `HostModule`, accès `Authenticated`, fonctions à un argument map (aucun argument : `#{}`) :
+    `list_workflows(#{ project })` -> `[#{ id, name, scope, description, kinds, steps_count }]` ;
+    `get_workflow(#{ project, id })` -> `#{ id, name, scope, description, steps }` ;
+    `create_workflow(#{ project, name, scope, steps, description? })` -> `#{ id, name, scope }` ;
+    `update_workflow(#{ project, id, steps?, description? })` -> `#{ id, name, scope }` (la portée ne se change pas) ;
+    `launch_workflow(#{ project, id, sandbox? })` -> `#{ run_id }` ;
+    `list_runs(#{ project?, sandbox?, limit? })` -> `[#{ run_id, workflow, scope, sandbox, triggered_by, started_at, state }]` ;
+    `get_run(#{ run_id })` -> `#{ run_id, workflow, scope, sandbox, triggered_by, started_at, state, steps }` ;
+    `cancel_run(#{ run_id })` -> `#{ run_id, cancelled }`.
+
+Raises:
+  Erreur rendue au script : `VNL-APP-WFM-001` argument manquant, inconnu ou mal typé (cite le champ, jamais sa valeur) ; `VNL-APP-WFM-002` projet,
+    workflow, sandbox ou run introuvable ou d'un autre utilisateur, sans distinction ; `VNL-APP-WFM-003` définition refusée (`steps` invalide,
+    portée inconnue, kind non autorisé pour la portée, nom déjà pris), avec la cause de l'erreur d'origine ; `VNL-APP-WFM-004` lancement refusé
+    (sandbox absente pour une portée sandbox, hors du projet, non démarrée, ou fournie pour une portée projet) ; `VNL-APP-WFM-005` moteur de
+    workflows non configuré ou indisponible.
+
+Must:
+  Agir sous l'identité de l'appelant (même contrôle d'Owner et de propriété que les routes) ; un objet d'un autre utilisateur est introuvable (`VNL-APP-WFM-002`).
+  Lancer par @launch_workflow avec `triggered_by = "agent"` : le run est indexé comme les autres et visible dans l'historique des runs.
+  Rendre des erreurs lisibles par un modèle : la cause et ce qu'il peut corriger, jamais de trace interne ni de texte serde brut.
+  Borner les sorties : `list_runs` au plus 50 lignes (comme la route, `limit` clampé) ; `steps` d'un workflow et d'un run tronqués à 8 KiB avec un marqueur.
+  Ne rien exposer d'autre que les champs listés (aucun jeton, aucun secret, aucune sortie de job complète).
+
+Must not:
+  Supprimer un workflow (geste de l'utilisateur, comme `domain` et `artifacts`) ; changer la portée d'un workflow existant ; accepter un champ
+    d'un autre Owner ; lancer quoi que ce soit si le moteur n'est pas configuré.
+
+Depends on:
+  miryad-core (`lymaille::host_module`), ../api/workflows.rs, ../workflow/status.rs.
+
+Scenario: aucune suppression
+  Given la liste des fonctions du module
+  When elle est lue
+  Then elle ne contient aucune fonction de suppression ni de changement de portée
+
+Scenario: argument inconnu
+  Given un appel `launch_workflow(#{project: "p", id: 1, couleur: "rouge"})`
+  When le script s'exécute
+  Then `VNL-APP-WFM-001` nomme le champ `couleur`
+
+Scenario: lancement tracé comme agent
+  Given un workflow de portée projet de l'utilisateur et un moteur de test
+  When `launch_workflow(#{project, id})`
+  Then un run est lancé, sa ligne d'index porte `triggered_by = "agent"` et `list_runs` le rend
+
+Scenario: workflow d'autrui
+  Given un workflow d'un autre utilisateur
+  When `get_workflow`, `update_workflow` ou `launch_workflow` le visent
+  Then `VNL-APP-WFM-002`, rien n'est modifié ni lancé
+
+Scenario: kind interdit pour la portée
+  Given un `create_workflow` de portée `project` dont un step est `shell`
+  When le module le crée
+  Then `VNL-APP-WFM-003` nomme le kind et la portée, rien n'est créé
+
+Scenario: sandbox non démarrée
+  Given un workflow de portée sandbox et une sandbox qui n'est pas `Running`
+  When `launch_workflow(#{project, id, sandbox})`
+  Then `VNL-APP-WFM-004` dit que la sandbox doit être démarrée, aucun run n'est indexé
+
+Scenario: moteur non configuré
+  Given une application sans moteur de workflows
+  When une fonction quelconque du module est appelée
+  Then `VNL-APP-WFM-005`, rien n'est exécuté
+
+Scenario: liste bornée
+  Given 80 runs
+  When `list_runs(#{limit: 500})`
+  Then 50 lignes au plus, du plus récent au plus ancien
+
+Tasks:
+  [x] Tests d'abord (un par Scenario ; les cas qui exigent le moteur Restate ou le cluster utilisent le séam de test de `launch_inner`, comme ../api/workflows.sdd), puis ./workflows_module.rs,
+    `workflows_toolset.rhai`, le skill `./skills/vanyline-workflows.md` et la publication de `G_vanyline_workflows` (./toolsets.sdd).
+  [x] Montage : le module est enregistré avec l'état d'application dans @deps_assemblage_des_sessions (./mod.sdd), comme `domain`.
+  [x] Skill `vanyline-workflows` : portées `project` et `sandbox` ; kinds par portée (`shell` et `gate` en sandbox seulement) ; format des `steps` (celui de `../workflow/run_context.sdd`) ;
+    la sandbox doit être `Running` ; éditer un workflow n'affecte pas ses runs en cours ; annoncer à l'utilisateur ce qu'on lance avant de le lancer ; aucune suppression possible.

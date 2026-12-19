@@ -12,6 +12,8 @@ Owns:
   ./ui_toolset.rhai
   ./artifacts_toolset.rhai
   ./domain_toolset.rhai
+  ./workflows_toolset.rhai
+  ./skills/vanyline-workflows.md
   ./skills/vanyline-domain.md
   ./skills/vanyline-config.md
   ./specdd_toolset.rhai
@@ -23,6 +25,7 @@ References:
   ../../../lib/src/sandbox_toolset.sdd — source du toolset de la sandbox
   ./catalog.sdd — appelle la publication au démarrage
   ./ui_module.sdd — le module que `G_vanyline_ui` enrobe
+  ./workflows_module.sdd — le module que `G_vanyline_workflows` enrobe
   ./host.sdd — nomme les toolsets sur les contextes `H_`
 
 Exposes:
@@ -31,6 +34,7 @@ Exposes:
   @G_VANYLINE_UI: `&str` = `"G_vanyline_ui"`.
   @G_VANYLINE_ARTIFACTS: `&str` = `"G_vanyline_artifacts"`.
   @G_VANYLINE_DOMAIN: `&str` = `"G_vanyline_domain"`.
+  @G_VANYLINE_WORKFLOWS: `&str` = `"G_vanyline_workflows"`.
   @G_VANYLINE_SPECDD: `&str` = `"G_vanyline_specdd"`.
   @publier_toolsets(db, provenance) -> `Result<(), AppError>` (async) — idempotent.
 
@@ -66,7 +70,9 @@ Must:
     `VNL_SECRET_<NOM>`, jamais la valeur) ; lire avant de modifier, ne supprimer que sur demande nommée ; le format EXACT d'un tableau de
     bord (`screen` = `home` | `project/<id>` | `sandbox/<id>`, `kind` = `custom` | `complementary`, `body` = `{ layout: { columns: 12 }, widgets: [ { id, type,
     config, x, y, w, h } ] }`, les types de widget) ; les erreurs courantes (`invalid body` = forme, `hook refused: missing field`, refus de droits) ; ce qui n'est
-    pas possible (réglages globaux, valeur des secrets, artefacts) et qu'aucun outil de workflows n'existe dans la session.
+    pas possible (réglages globaux, valeur des secrets, artefacts) et que les workflows se pilotent par `G_vanyline_workflows` (skill `vanyline-workflows`).
+  `G_vanyline_workflows` : dépendance @WORKFLOWS_MODULE (`./workflows_module.sdd`) ; son source (./workflows_toolset.rhai) déclare
+    une fonction par fonction du module, mêmes noms et mêmes arités, chacune documentée par `///` ; le skill `vanyline-workflows` lui est rattaché.
   `G_vanyline_domain` : dépendance @DOMAIN_MODULE (`./domain_module.sdd`) ; son source (./domain_toolset.rhai) déclare
     une fonction par fonction du module, mêmes noms et mêmes arités, argument transmis sans transformation, chacune
     documentée par un commentaire `///` (`dsd/app/sessions.md#DEC-15`).
@@ -83,7 +89,7 @@ Scenario: les toolsets sont publiés
   Given une base vide
   When @publier_toolsets s'exécute deux fois
   Then le catalogue des toolsets compte exactement `G_vanyline_artifacts`, `G_vanyline_domain`, `G_vanyline_resources`,
-    `G_vanyline_sandbox`, `G_vanyline_specdd` et `G_vanyline_ui`, gérés par `vanyline`
+    `G_vanyline_sandbox`, `G_vanyline_specdd`, `G_vanyline_ui` et `G_vanyline_workflows`, gérés par `vanyline`
 
 Scenario: le toolset d'un administrateur reste intact
   Given un administrateur a redéfini `G_vanyline_sandbox`
@@ -91,11 +97,11 @@ Scenario: le toolset d'un administrateur reste intact
   Then sa ligne est inchangée
 
 Scenario: les sources s'assemblent
-  Given un registre de capacités portant `resources` et des modules factices `sandbox`, `ui`, `artifacts` et `domain`
-  When les six toolsets sont assemblés
-  Then aucun n'est omis, la présentation porte les cinq modules hôtes — nommés d'après leur
-    toolset `G_vanyline_*`, le sixième (`G_vanyline_specdd`) n'en consommant aucun — et les
-    skills `specdd` et `dsd` rattachés à `G_vanyline_specdd`, et `vanyline-domain` à `G_vanyline_domain`, et `vanyline-config` à `G_vanyline_resources`
+  Given un registre de capacités portant `resources` et des modules factices `sandbox`, `ui`, `artifacts`, `domain` et `workflows`
+  When les sept toolsets sont assemblés
+  Then aucun n'est omis, la présentation porte les six modules hôtes — nommés d'après leur
+    toolset `G_vanyline_*`, le septième (`G_vanyline_specdd`) n'en consommant aucun — et les
+    skills `specdd` et `dsd` rattachés à `G_vanyline_specdd`, et `vanyline-domain` à `G_vanyline_domain`, et `vanyline-config` à `G_vanyline_resources`, et `vanyline-workflows` à `G_vanyline_workflows`
 
 Scenario: les types de widget du skill sont ceux du registre
   Given le skill `vanyline-config` et le registre des widgets de l'application (`crate::dashboards::registry::registre()`)
@@ -117,14 +123,15 @@ Scenario: un toolset dépendant du module brut `host` est réservé aux administ
 
 Tasks:
   [x] Skill `vanyline-config` (2026-12-19) : fichier écrit, `.with_skill` posé sur `G_vanyline_resources`, tests d'assemblage et de cohérence des types de widget avec le registre verts.
-  [?] Workflows : aucun toolset ni module d'hôte ne donne à un agent la main sur les workflows (créer, lancer, lister les runs) — constaté au test du 2026-12-19, l'assistant de sandbox
-    répond n'avoir « aucun outil lié aux workflows ». Un skill seul ne suffit pas : il faut d'abord un module d'hôte `workflows` (spec propre, comme `domain_module.sdd`).
+  [x] Workflows (décidé 2026-12-19) : `G_vanyline_workflows` — dépendance @WORKFLOWS_MODULE (`./workflows_module.sdd`), une fonction par fonction du module, mêmes noms et arités, chacune documentée par `///`
+    (source `./workflows_toolset.rhai`) ; skill `vanyline-workflows` rattaché. Constat d'origine : l'assistant de sandbox répondait n'avoir « aucun outil lié aux workflows ».
+    Adapter les tests de comptage des toolsets (`les_toolsets_sont_publies`) et le texte du skill `vanyline-config` qui dit qu'aucun outil de workflows n'existe.
   [?] Amont (ticket miryad-org/miryad-core#143) : `invalid body` est la réponse unique de `resource_module` de miryad-core à un champ inconnu ET à un échec serde, sans nommer le champ (texte serde « jamais au script ») ;
     un modèle qui s'essaie à l'aveugle ne s'en sort pas. Ticket ouvert : nommer le champ fautif (sans valeur) dans le message.
   [x] Tests d'abord, puis `toolsets.rs` et `resources_toolset.rhai`.
   [x] Domaine (`dsd/app/sessions.md#DEC-15`) : `domain_toolset.rhai`, le skill `./skills/vanyline-domain.md` (comment créer un
     projet, puis une sandbox, avec les fonctions du module ; les erreurs `VNL-APP-DOM-00N` et leur remède) et la publication
-    `G_vanyline_domain` ; adapter les tests de comptage (`les_toolsets_sont_publies`, six) et d'assemblage.
+    `G_vanyline_domain` ; adapter les tests de comptage (`les_toolsets_sont_publies`, sept) et d'assemblage.
   [x] Actions d'interface (après la montée) : `ui_toolset.rhai` et sa publication — FAIT 2026-12-17 (validateur Sonnet PASS ; cinquième toolset : la passe Planification).
   [x] Artefacts : `artifacts_toolset.rhai` et sa publication — FAIT 2026-12-17 (validateur Sonnet PASS ; trois toolsets publiés sur cinq, Scenario complet à la passe ui/specdd).
   [x] Planification (`dsd/app/planning.md#P-2`) : `specdd_toolset.rhai` (commentaire seul, aucune

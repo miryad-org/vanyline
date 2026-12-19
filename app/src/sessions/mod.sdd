@@ -47,7 +47,7 @@ Must:
     ./../workflow/runtime.rs) ; `109` est toujours une fatalité de démarrage, jamais une réponse
     à une requête.
   Assembler toute session avec les modules d'hôte des écrans dans les `host_modules` des
-    dépendances (@modules_hote_des_ecrans : `ui` puis `artifacts`, plus `domain` quand l'`AppState` est fourni — jamais pour `workflow/runtime.rs` ni `widgets/runtime.rs` —, seuls accès agents de
+    dépendances (@modules_hote_des_ecrans : `ui` puis `artifacts`, plus `domain` et `workflows` quand l'`AppState` est fourni — jamais pour `workflow/runtime.rs` ni `widgets/runtime.rs` —, seuls accès agents de
     ./ui_module.sdd et ./artifacts_module.sdd) ; sans eux les toolsets `G_vanyline_ui` et
     `G_vanyline_artifacts` nommés par les contextes `H_` (./host.sdd) seraient omis à
     l'assemblage. Les dépendances d'assemblage sont construites par @deps_assemblage_des_sessions

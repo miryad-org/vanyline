@@ -105,7 +105,10 @@ pub struct WorkflowListItem {
 /// quoi que ce soit si le moteur n'est pas configuré » — y compris le CRUD qui ne parle pas
 /// à Restate). Premier appel de chaque handler, AVANT toute lecture de base. Le lot W4b
 /// (`runs`) réutilise ce garde et consomme le handle retourné.
-fn engine(state: &AppState) -> Result<&WorkflowRuntime, AppError> {
+/// Lot W1 2026-12-19 (`./sessions/workflows_module.sdd`) : visibility élargie à `pub(crate)`
+/// SANS changement de logique — le module d'hôte `workflows` réutilise la garde moteur et la
+/// résolution d'identité (mêmes contrôles que les routes, aucune seconde logique).
+pub(crate) fn engine(state: &AppState) -> Result<&WorkflowRuntime, AppError> {
     state
         .workflow
         .as_ref()
@@ -119,7 +122,10 @@ fn engine(state: &AppState) -> Result<&WorkflowRuntime, AppError> {
 /// Même scoping que `./sandboxes.rs` : résolution miryad-core de l'utilisateur puis
 /// `vanyline_owner_links`. `resolve_user` CRÉE la ligne utilisateur à la volée (contrat
 /// miryad-core), identique aux autres routes de l'app.
-async fn owner_context(
+/// Lot W1 2026-12-19 (`./sessions/workflows_module.sdd`) : visibility élargie à `pub(crate)`
+/// SANS changement de logique — le module d'hôte `workflows` réutilise la résolution
+/// d'identité (mêmes contrôles que les routes, aucune seconde logique).
+pub(crate) async fn owner_context(
     state: &AppState,
     user: &AuthUser,
 ) -> Result<Option<(i32, String)>, AppError> {
