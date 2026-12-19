@@ -26,8 +26,12 @@ Exposes:
 Handles:
   Chargement : `resolve(screen)` (défaut ou personnalisation) ; un tableau complémentaire se lit par son identifiant (`dashboardClient.get(id)`) ; états chargement (squelette), erreur (message et Réessayer), écran impossible
     (`VNL-APP-DSH-010` : message explicite, retour à l'accueil).
-  En-tête : titre du tableau, origine (« par défaut » ou « personnalisé »), actions « Personnaliser » (ouvre `DashboardEditor`) et « Rendre les défauts » (visible seulement quand l'origine est `custom` ; confirme puis
-    `resetToDefault`). Un tableau complémentaire ne porte pas « Rendre les défauts » mais « Renommer » et « Supprimer ».
+  Actions (2026-12-19, refonte de l'en-tête, `../shell/shell.sdd` « Barre de contexte ») : l'écran ne rend PLUS d'en-tête propre (ni `h1`, ni pastille d'origine) : le titre est le dernier segment du fil d'Ariane de
+    l'unique barre du haut. Ses actions sont posées dans cette barre par `ContextActions` : « Personnaliser » (ouvre `DashboardEditor`), une pastille « personnalisé » (seulement quand l'origine est `custom` ; rien
+    pour un tableau par défaut) et « Rendre les défauts » (visible seulement quand l'origine est `custom` ; confirme puis `resetToDefault`), puis le bouton « Assistant » du panneau. Un tableau
+    complémentaire ne porte pas « Rendre les défauts » mais « Renommer » et « Supprimer ». Son titre, éditable par « Renommer », est transmis à la barre pour le dernier segment du fil d'Ariane.
+  Colonne d'assistant (2026-12-19) : le widget `chat` de l'écran est monté dans un `AssistantPanel` (`../shell/shell.sdd`), frère de la grille dans `main` : redimensionnable, plein largeur, fermable, état mémorisé ; la largeur
+    figée `clamp(280px, 30%, 420px)` disparaît. Sous 768 px le panneau est la feuille plein écran du shell (fermée par défaut) ; il n'y a plus de chat empilé sous la grille.
   Contexte fourni aux widgets : `{ project?, sandbox? }` (le projet d'une vue de sandbox est celui de la sandbox, `app/dashboards#resolve`). `provideDashboardData(context)` à la racine.
   Tableau éphémère : celui de la prop `ephemeral` (sa source, `useEphemeralDashboard()` de `../../uiActions.sdd`, viendra avec le chantier
     des actions d'interface), rendu par le
@@ -35,10 +39,12 @@ Handles:
     rechargement. Le widget `chat` de l'écran, s'il y en a un, reste monté (sans être recréé : la conversation en cours
     continue) à côté du tableau éphémère, empilé sous 768 px.
   Navigation : un changement de route entre écrans de tableau (accueil → projet → sandbox, projet `a` → projet `b`) remonte l'écran (clé de route, `router.sdd`) : tableau résolu, données et chat sont ceux de la nouvelle route.
-  Bandeau de contexte : sur les écrans `project` et `sandbox`, `ScreenContextBar` (`./ScreenContextBar.sdd`) au-dessus de l'en-tête du tableau.
+  Bandeau de contexte : sur les écrans `project` et `sandbox`, `ScreenContextBar` (`./ScreenContextBar.sdd`) place ses pastilles et ses boutons dans la même barre du haut (plus de bandeau séparé).
   Gestes d'en-tête (renommer, supprimer, rendre les défauts) : une erreur du serveur est affichée dans l'écran (message tel que rendu par l'API), jamais une promesse rejetée silencieuse.
   Fin de tour du chat : le `ChatWidget` monté par l'écran relaie `turn-finished` ; l'écran appelle `refreshAfterTurn()` de `useDashboardData` (relecture des workflows et des runs, sans squelette).
   Responsive : la page ne défile jamais, le défilement est dans les widgets (`layout.sdd`) ; sous 768 px les widgets s'empilent.
+  Hauteur du chat : le conteneur du widget `chat` est une colonne flex bornée (`display: flex; flex-direction: column; min-height: 0`) — jamais un bloc (défaut vu au test du 2026-12-19 : `.chat-widget` en
+    `display: block` laissait le chat grandir à 1099 px dans une colonne de 816 px, la saisie sortait de l'écran et la liste ne défilait pas).
 
 Must:
   Ne jamais construire ni corriger une définition côté client : elle vient de l'API ou de l'éditeur, validée par le serveur.
@@ -50,7 +56,18 @@ Must not:
 Scenario: accueil par défaut
   Given aucun tableau personnalisé
   When l'écran d'accueil s'affiche
-  Then le tableau par défaut (projets, chat) avec l'origine « par défaut »
+  Then le tableau par défaut (projets, chat), aucun `h1` d'écran et aucune pastille d'origine ; « Personnaliser » est dans la barre
+
+Scenario: pastille_personnalise
+  Given une personnalisation de l'écran d'accueil
+  When l'écran s'affiche
+  Then la pastille « personnalisé » et « Rendre les défauts » sont dans la barre
+
+Scenario: le_chat_est_borne_en_hauteur
+  Given l'écran d'accueil dans une région de contenu de hauteur imposée et une conversation longue
+  When il est rendu
+  Then le conteneur du widget `chat` est une colonne flex bornée (garde sur `ChatWidget.vue`), et la saisie du chat reste visible sous le viewport
+    (vérifié au navigateur)
 
 Scenario: personnalisation puis retour aux défauts
   Given une personnalisation de l'écran projet
@@ -99,5 +116,6 @@ Scenario: mobile
 
 Tasks:
   [x] `DashboardScreen.vue` et ses tests (G7) ; routes dans `../../router.sdd`.
-  [?] `OI-1` de `dsd/app/dashboards.md` (place du chat) : décidé comme WIDGET dans la grille (`ChatWidget`, présent dans les trois défauts livrés) ; l'ancien panneau d'assistant du shell
-    (`AssistantPanel`) n'est plus ouvert depuis ces écrans. À confirmer avec le shell.
+  [x] `OI-1` de `dsd/app/dashboards.md` (place du chat) : le chat reste un WIDGET du tableau (donnée), mais l'écran le MONTE dans `AssistantPanel` (présentation), décision du développeur
+    principal du 2026-12-19 (colonne redimensionnable et plein largeur partout). Le widget reste dans la définition du tableau ; seul son emplacement visuel change.
+  [x] Retirer l'en-tête et l'`aside` à largeur figée, monter `ContextActions` et `AssistantPanel`, corriger `ChatWidget.vue` (colonne flex bornée) : tests d'abord.

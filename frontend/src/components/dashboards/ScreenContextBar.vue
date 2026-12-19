@@ -1,19 +1,22 @@
 <script setup lang="ts">
-// ScreenContextBar.sdd — bandeau de contexte des écrans `project` et `sandbox` : il rend
-// l'en-tête qu'avaient ProjectDashboard.vue et SandboxOverview.vue (retirés en G7) et que
-// les tableaux par défaut ne portent pas : qui est le projet ou la sandbox, dans quel état,
-// et comment en sortir ou l'ouvrir. Les données passent par `useDashboardData()` (projet)
-// et le client d'API (sandbox, forme complète) ; la phase vient du flux d'états, jamais
-// d'un calcul client ; la sandbox n'est jamais appelée directement. Les noms sont encodés
-// dans les URL (routes nommées : vue-router encode les paramètres). Erreurs de suspension
-// et d'ouverture VS Code affichées dans le bandeau. Utilisable à 360 px, sans défilement
-// horizontal (en-têtes qui s'enroulent).
+// ScreenContextBar.sdd — contexte des écrans `project` et `sandbox` dans la barre unique
+// du haut (2026-12-19, `../shell/shell.sdd` « Barre de contexte ») : plus de bandeau ni
+// de `h1` — le nom est le dernier segment du fil d'Ariane. Les pastilles d'état, les
+// méta (dépôt/branche, texte muted tronqué avec la valeur complète en `title`) et les
+// boutons sont posés dans l'emplacement `#ctx-actions` par `ContextActions`, sur une
+// seule ligne sur ordinateur ; les messages d'erreur restent sous la barre, dans
+// l'écran. Les données passent par `useDashboardData()` (projet) et le client d'API
+// (sandbox, forme complète) ; la phase vient du flux d'états, jamais d'un calcul
+// client ; la sandbox n'est jamais appelée directement. Les noms sont encodés dans les
+// URL (routes nommées : vue-router encode les paramètres). Utilisable à 360 px, sans
+// défilement horizontal (la ligne s'enroule sous 768 px).
 
 import { computed, ref } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
 import { createApiClient } from '../../api/client';
 import { openInVsCode } from '../../api/vscode';
 import { useSandboxState } from '../../composables/useSandboxState';
+import ContextActions from '../shell/ContextActions.vue';
 import { useDashboardData } from './useDashboardData';
 import { LG_MIN_WIDTH, useViewportWidth } from './viewport';
 import ErrorCard from '../common/ErrorCard.vue';
@@ -66,6 +69,15 @@ const cloneLabel = computed<string>(() => {
   return '—';
 });
 
+/** Valeur complète du texte dépôt/branche : affichage tronqué, `title` complet. */
+const projectMetaTitle = computed<string | undefined>(() => {
+  const spec = project.value?.spec;
+  if (spec?.repoUrl === undefined) return undefined;
+  return spec.defaultBranch === undefined || spec.defaultBranch === ''
+    ? spec.repoUrl
+    : `${spec.repoUrl} · ${spec.defaultBranch}`;
+});
+
 function goHome(): void {
   void router.push({ name: 'home' });
 }
@@ -84,6 +96,11 @@ const phase = computed<string | null>(() => {
   return phases.value.get(props.sandboxName) ?? sandbox.value?.status?.phase ?? null;
 });
 const isRunning = computed(() => phase.value === 'Running');
+
+/** Valeur complète du texte projet/branche de la sandbox (affichage tronqué, `title` complet). */
+const sandboxMetaTitle = computed(
+  () => `Projet ${props.projectName} · branche ${sandbox.value?.spec.branch ?? '—'}`,
+);
 
 const width = useViewportWidth();
 const wideEnough = computed(() => width.value >= LG_MIN_WIDTH);
@@ -137,64 +154,60 @@ async function openVsCode(): Promise<void> {
 </script>
 
 <template>
-  <header data-test="context-bar" class="context-bar">
-    <div class="context-bar__row">
+  <!-- Une seule barre (shell.sdd « Barre de contexte ») : ni bandeau ni h1 — pastilles,
+       méta et boutons sont posés dans l'emplacement `#ctx-actions` par `ContextActions`,
+       sur une seule ligne sur ordinateur. Les messages d'erreur restent sous la barre,
+       dans la région de contenu de l'écran. -->
+  <ContextActions>
+    <div class="scb-row">
       <RouterLink
         v-if="scope === 'sandbox'"
         data-test="back-to-project"
-        class="context-bar__back"
+        class="scb-back"
         :to="{ name: 'project', params: { projectName } }"
         :aria-label="`Retour au projet ${projectName}`"
       >
         ← Retour au projet {{ projectName }}
       </RouterLink>
-      <div class="context-bar__main">
-        <h1 v-if="scope === 'sandbox'" data-test="sandbox-name" class="context-bar__title">
-          {{ sandboxName }}
-        </h1>
-        <h1 v-else data-test="project-name" class="context-bar__title">{{ projectName }}</h1>
 
-        <!-- Écran projet : dépôt, branche par défaut, état de clonage. -->
-        <template v-if="scope === 'project'">
-          <p v-if="project?.spec?.repoUrl" class="context-bar__meta">
-            <span data-test="project-repo" class="context-bar__mono">{{ project.spec.repoUrl }}</span>
-            <span
-              v-if="project.spec.defaultBranch"
-              data-test="project-default-branch"
-              class="context-bar__mono"
-            >
-              · {{ project.spec.defaultBranch }}
-            </span>
-          </p>
-          <p data-test="project-state" class="context-bar__meta">
-            <span
-              class="context-bar__dot"
-              :class="project?.status?.cloned === true ? 'context-bar__dot--ok' : 'context-bar__dot--warn'"
-              aria-hidden="true"
-            ></span>
-            {{ cloneLabel }}
-          </p>
-        </template>
+      <!-- Écran projet : état de clonage, dépôt et branche par défaut. -->
+      <template v-if="scope === 'project'">
+        <span data-test="project-state" class="scb-state">
+          <span
+            class="scb-dot"
+            :class="project?.status?.cloned === true ? 'scb-dot--ok' : 'scb-dot--warn'"
+            aria-hidden="true"
+          ></span>
+          {{ cloneLabel }}
+        </span>
+        <span
+          v-if="project?.spec?.repoUrl"
+          data-test="project-meta"
+          class="scb-meta"
+          :title="projectMetaTitle"
+        >
+          <span data-test="project-repo">{{ project.spec.repoUrl }}</span>
+          <span v-if="project.spec.defaultBranch" data-test="project-default-branch">
+            · {{ project.spec.defaultBranch }}
+          </span>
+        </span>
+      </template>
 
-        <!-- Écran sandbox : projet, branche, phase. -->
-        <template v-else>
-          <p class="context-bar__meta">
-            Projet <span data-test="project">{{ projectName }}</span>
-            · branche <span data-test="branch">{{ sandbox?.spec.branch ?? '—' }}</span>
-          </p>
-        </template>
-      </div>
-      <span
-        v-if="scope === 'sandbox'"
-        data-test="phase"
-        class="context-bar__phase"
-        :class="`context-bar__phase--${phase === 'Running' ? 'ok' : 'muted'}`"
-      >
-        {{ phase ?? '—' }}
-      </span>
-    </div>
+      <!-- Écran sandbox : phase, projet, branche. -->
+      <template v-else>
+        <span
+          data-test="phase"
+          class="scb-phase"
+          :class="`scb-phase--${phase === 'Running' ? 'ok' : 'muted'}`"
+        >
+          {{ phase ?? '—' }}
+        </span>
+        <span data-test="sandbox-meta" class="scb-meta" :title="sandboxMetaTitle">
+          Projet <span data-test="project">{{ projectName }}</span>
+          · branche <span data-test="branch">{{ sandbox?.spec.branch ?? '—' }}</span>
+        </span>
+      </template>
 
-    <div class="context-bar__actions">
       <button v-if="scope === 'project'" type="button" data-test="context-back" class="scb-btn" @click="goHome">
         Retour
       </button>
@@ -227,133 +240,121 @@ async function openVsCode(): Promise<void> {
         >
           Ouvrir l'IDE
         </RouterLink>
-        <div v-else data-test="ide-disabled" class="context-bar__ide-unavailable">
+        <div v-else data-test="ide-disabled" class="scb-ide-unavailable">
           <button type="button" class="scb-btn" disabled>Ouvrir l'IDE</button>
           <p>L'IDE nécessite une fenêtre d'au moins 1024 px de large.</p>
         </div>
       </template>
     </div>
+  </ContextActions>
 
-    <ErrorCard v-if="projectError" :message="projectError" />
-    <ErrorCard v-if="sandboxError" :message="sandboxError" />
-    <ErrorCard v-if="suspendError" :message="suspendError" />
-    <ErrorCard v-if="vscodeError" :message="vscodeError" />
-  </header>
+  <ErrorCard v-if="projectError" :message="projectError" />
+  <ErrorCard v-if="sandboxError" :message="sandboxError" />
+  <ErrorCard v-if="suspendError" :message="suspendError" />
+  <ErrorCard v-if="vscodeError" :message="vscodeError" />
 </template>
 
 <style scoped>
-.context-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border, #d1d9e0);
-  background: var(--surface, #ffffff);
-}
-
-.context-bar__row {
+/* Une seule ligne dans la barre du haut : pas d'enroulement à partir de 768 px ;
+   en dessous, la ligne s'enroule pour rester utilisable à 360 px sans défilement
+   horizontal (Must de ScreenContextBar.sdd). */
+.scb-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
-.context-bar__back {
+@media (min-width: 768px) {
+  .scb-row {
+    flex-wrap: nowrap;
+  }
+}
+
+.scb-back {
+  flex: none;
   font-size: 13px;
-  color: var(--accent-text, #0969da);
-  overflow-wrap: anywhere;
+  color: var(--accent-text);
+  white-space: nowrap;
 }
 
-.context-bar__main {
-  flex: 1 1 200px;
-  min-width: 0;
-}
-
-.context-bar__title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.context-bar__meta {
-  display: flex;
-  flex-wrap: wrap;
+/* Pastille d'état : la pastille SEULE ne dit rien — le texte l'accompagne toujours. */
+.scb-state {
+  display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 6px;
-  margin: 0;
   font-size: 12px;
-  color: var(--muted, #59636e);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
-.context-bar__mono {
-  font-family: var(--font-mono, monospace);
+/* Dépôt / branche : texte muted tronqué, la valeur complète vit dans `title`. */
+.scb-meta {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.context-bar__dot {
+.scb-dot {
   display: inline-block;
   flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--muted, #59636e);
+  background: var(--muted);
 }
 
-.context-bar__dot--ok {
-  background: var(--ok, #1a7f37);
+.scb-dot--ok {
+  background: var(--ok);
 }
 
-.context-bar__dot--warn {
-  background: var(--warn, #9a6700);
+.scb-dot--warn {
+  background: var(--warn);
 }
 
-.context-bar__phase {
+.scb-phase {
+  flex: none;
   padding: 2px 10px;
   border-radius: 999px;
-  border: 1px solid var(--border, #d1d9e0);
+  border: 1px solid var(--border);
   font-size: 12px;
   white-space: nowrap;
 }
 
-.context-bar__phase--ok {
-  border-color: var(--ok, #1a7f37);
-  color: var(--ok, #1a7f37);
+.scb-phase--ok {
+  border-color: var(--ok);
+  color: var(--ok);
 }
 
-.context-bar__phase--muted {
-  color: var(--muted, #59636e);
+.scb-phase--muted {
+  color: var(--muted);
 }
 
-.context-bar__actions {
+.scb-ide-unavailable {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
-.context-bar__ide-unavailable {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.context-bar__ide-unavailable p {
+.scb-ide-unavailable p {
   margin: 0;
   font-size: 12px;
-  color: var(--muted, #59636e);
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 
 .scb-btn {
+  flex: none;
   min-height: var(--ctl-h, 32px);
   padding: 0 12px;
-  border: 1px solid var(--border, #d1d9e0);
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--surface-2, #f6f8fa);
+  background: var(--surface-2);
   color: var(--text, inherit);
   font: inherit;
   font-size: 13px;
@@ -361,12 +362,12 @@ async function openVsCode(): Promise<void> {
 }
 
 .scb-btn:disabled {
-  color: var(--muted, #59636e);
+  color: var(--muted);
   cursor: not-allowed;
 }
 
 .scb-btn:focus-visible {
-  outline: 2px solid var(--accent, #4c6ef5);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 </style>

@@ -1,3 +1,7 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ChatWidget from './ChatWidget.vue';
@@ -124,5 +128,23 @@ describe('ChatWidget', () => {
     const instance = chat.instances.at(-1)!;
     expect(instance.props.kind).toBe('home');
     expect(instance.props.data).toEqual({});
+  });
+});
+
+describe('ChatWidget — le_chat_est_borne_en_hauteur (DashboardScreen.sdd)', () => {
+  // Garde sur le source : le conteneur du widget est une colonne flex bornée, jamais
+  // un bloc (défaut vu au test du 2026-12-19 : `.chat-widget` en `display: block`
+  // laissait le chat grandir hors de la colonne, la saisie sortait de l'écran).
+  const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'ChatWidget.vue'), 'utf8');
+
+  it('`.chat-widget` est une colonne flex bornée (display flex, column, min-height 0), pas un bloc avec overflow auto', () => {
+    const rule = /\.chat-widget\s*\{([^}]*)\}/.exec(source)?.[1] ?? '';
+    expect(rule, 'règle .chat-widget présente').not.toBe('');
+    expect(rule).toMatch(/display\s*:\s*flex/);
+    expect(rule).toMatch(/flex-direction\s*:\s*column/);
+    expect(rule).toMatch(/min-height\s*:\s*0/);
+    expect(rule, 'pas de défilement du conteneur (le défilement est interne au chat)').not.toMatch(
+      /overflow[^:]*:\s*(auto|scroll)/,
+    );
   });
 });

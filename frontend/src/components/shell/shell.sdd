@@ -18,6 +18,9 @@ Purpose:
 Owns:
   ./AppNav.vue
   ./AssistantPanel.vue
+  ./ContextActions.vue
+  ../AppBreadcrumb.vue
+  ../../composables/screenTitle.ts
   ../../theme.css
   ../../composables/favorites.ts
 
@@ -26,6 +29,8 @@ Can read:
   ../../layout.sdd
   ../ContextChat.sdd
   ../../router.ts
+  ../dashboards/DashboardScreen.sdd
+  ../dashboards/ScreenContextBar.sdd
 
 Exposes:
   theme.css — jetons CSS sur `:root` (thème sombre graphite, un seul thème en v1) :
@@ -51,6 +56,28 @@ Exposes:
     rail vertical de 60 px, « Paramètres » en bas ; en dessous de `md` : barre d'onglets en bas de
     l'écran, hauteur min `var(--ctl-h)` pour chaque entrée, libellé visible sous l'icône. Pas
     d'entrée « Exécutions » tant qu'aucune route d'exécutions globale n'existe.
+    Alignement (2026-12-19, vu au test : les boutons « Projets » et « Sandboxes » faisaient 20 px de large contre 47 px pour les liens, leurs
+    icônes tombaient à gauche du rail) : toutes les entrées — liens, boutons de menu, favoris, « Paramètres » — ont la MÊME boîte (même bord
+    gauche, même largeur : celle du rail moins ses marges) et leur icône est centrée sur le même axe vertical ; un bouton de menu ne se
+    rétrécit pas à son contenu.
+  ContextActions — slot sans habillage : rend son contenu dans l'emplacement `#ctx-actions` de la barre de contexte de l'application
+    (par `Teleport`) quand cet emplacement existe, SINON en place (écran monté seul, tests, mobile sans barre). L'emplacement est
+    résolu APRÈS le montage (`onMounted`), jamais au `setup` : un écran monté dans le même rendu que la barre (retour de l'IDE vers un écran
+    hors IDE, premier chargement) ne doit pas se retrouver en place dans le contenu faute d'avoir vu la cible ; avant le montage rien n'est rendu.
+  screenTitle.ts — `useScreenTitle()` -> `{ title, setTitle(t), clear() }` : un titre partagé (un seul état d'application) que l'écran dont le titre
+    n'est pas dans la route (tableau complémentaire, titre éditable par « Renommer ») pose à son montage et à chaque renommage, et retire à son
+    démontage ; `AppBreadcrumb` le lit pour le dernier segment de la route `dashboard` (« Accueil » seul tant qu'il est vide). C'est ainsi que les écrans
+    placent leurs actions et leurs pastilles d'état dans l'unique barre du haut, sans qu'`App.vue` connaisse leur contenu.
+  Barre de contexte (2026-12-19, retour du test alpha.15 « en-tête trop gros et redondant », identifié à la capture du 2026-12-19 : le
+    fil d'Ariane de 28 px répétait « Accueil » juste au-dessus du titre « Accueil » de l'écran, avec sa pastille « par défaut », puis, sur
+    les écrans projet et sandbox, un troisième bandeau répétait le nom) — UNE SEULE barre en haut de la région de contenu : fil d'Ariane à
+    gauche (le dernier segment EST le titre de l'écran : aucun `h1` ne le répète), puis, à droite, l'emplacement `#ctx-actions` (pastilles
+    d'état, boutons). Hauteur `var(--ctl-h)` + 4 px au plus (36 px sur ordinateur), sur une ligne, jamais d'enroulement sur ordinateur ;
+    sous `md` le fil d'Ariane se réduit au dernier segment précédé d'un lien « retour » vers le parent, les actions passant à la ligne. Le
+    fil d'Ariane couvre TOUTES les routes : `/` (Accueil), `/p/<projet>` (Accueil / projet), `/p/<projet>/s/<sandbox>/overview` et la
+    route IDE (Accueil / projet / sandbox), `/settings` (Accueil / Paramètres / groupe / écran), tableau complémentaire (Accueil / titre du
+    tableau) ; chaque segment sauf le dernier est un lien ; les noms sont lus de la route, encodés dans les URL. Les couleurs viennent des
+    jetons ; sous `md` le dernier segment est précédé d'un lien « retour » (`aria-label`) vers son parent et les autres segments sont masqués (le fil d'Ariane n'utilise plus de `rgba(255,255,255,…)` : fond `--bg`, texte `--muted`, segment courant `--text`).
   AssistantPanel — props `open: boolean` et `title: string`, slot par défaut (le `ContextChat`),
     émet `close`. À partir de `md` (2026-12-18, retour du test alpha.15) la colonne est REDIMENSIONNABLE et peut occuper toute la région de
     contenu : une poignée (`role="separator"`, `aria-orientation="vertical"`, `aria-valuenow` = largeur en px, focusable) sur son bord
@@ -63,8 +90,16 @@ Exposes:
     reste de la colonne (`flex: 1; min-height: 0`). À partir de `md` : colonne de 340 px à droite,
     bordure gauche `--border`, fond `--surface` ; en dessous : feuille `position: fixed; inset: 0`
     au-dessus du contenu (la barre d'onglets reste accessible, `bottom` = hauteur de la barre).
+    Montage dans les écrans (2026-12-19) : le panneau est la SEULE colonne d'assistant de l'application — Accueil, Projet, Vue de sandbox,
+    Réglages, et l'IDE (`../ide.sdd`) — et plus aucun écran ne fige la largeur de son chat (`clamp(280px, 30%, 420px)` retiré de
+    `DashboardScreen`). L'écran qui le monte porte un bouton « Assistant » (`aria-pressed`, dans `ContextActions`) qui l'ouvre et le ferme ;
+    l'état ouvert/fermé est mémorisé par `localStorage` (clé `vanyline.assistant.open`), ouvert par défaut à partir de `md`, FERMÉ par
+    défaut en dessous (la feuille plein écran couvrirait l'écran). Le panneau fermé libère toute sa largeur au contenu. La session de chat
+    n'est pas recréée quand le panneau se ferme puis se rouvre : le contenu du slot reste monté, seulement masqué.
 
 Must:
+  Une seule barre de contexte au-dessus du contenu : aucun écran ne rend de second titre, ni de bandeau, qui répète le dernier segment du
+    fil d'Ariane (nom du projet, de la sandbox, « Accueil »).
   Les composants du shell et `theme.css` utilisent EXCLUSIVEMENT les jetons de `theme.css` pour
     leurs couleurs (aucune valeur hexadécimale en dur dans les deux composants).
   La page ne défile jamais (règles de ../../layout.sdd) : le rail et le panneau ont leur hauteur
@@ -108,6 +143,49 @@ Scenario: nav_entree_active
   Then « Projets » porte `aria-current="page"` sur `/p/demo` (et « Sandboxes » non), « Sandboxes » seule le porte sur `/p/demo/s/base/overview`
     (et « Projets » non) et « Paramètres » seul le porte sur `/settings`
 
+Scenario: rail_aligne
+  Given AppNav monté avec un projet, une sandbox et un favori
+  When le test de garde lit ses règles CSS
+  Then les entrées (`.app-nav-link`, `.app-nav-button`) partagent une même largeur imposée (le rail moins ses marges, jamais « largeur du contenu »)
+    et les icônes sont centrées dans cette boîte ; la vérification des positions réelles est faite au navigateur (Tasks)
+
+Scenario: barre_de_contexte_unique
+  Given `App.vue` hors IDE sur `/` puis sur `/p/demo/s/base/overview`
+  When la coquille s'affiche
+  Then un seul élément `.ctx-bar` existe, il contient le fil d'Ariane et l'emplacement `#ctx-actions` ; son dernier segment est « Accueil » puis « base » ;
+    aucun `h1` de l'écran ne répète ce segment
+
+Scenario: actions_dans_la_barre
+  Given `ContextActions` rendu sous `App.vue` avec un bouton dans son slot
+  When la coquille s'affiche
+  Then le bouton est dans `#ctx-actions` ; monté sans `App.vue` (aucun emplacement), le bouton est rendu en place
+
+Scenario: actions_dans_la_coquille_reelle
+  Given `App.vue` monté dans le document (`attachTo`) sur une route dont l'écran contient un `ContextActions` avec un bouton
+  When la coquille s'affiche, y compris juste après un passage de la route IDE à une route hors IDE
+  Then le bouton est dans `#ctx-actions`, pas dans la région de contenu
+
+Scenario: titre_du_tableau_complementaire
+  Given la route `dashboard` d'un tableau complémentaire titré « Qualité » puis renommé « Qualité 2 »
+  When `DashboardScreen` s'affiche puis le renommage est validé
+  Then le dernier segment du fil d'Ariane vaut « Qualité » puis « Qualité 2 », et « Accueil » seul une fois l'écran quitté
+
+Scenario: fil_d_ariane_sous_md
+  Given le source de AppBreadcrumb.vue et un rendu sur `/p/demo/s/base/overview`
+  When le test de garde le lit
+  Then un lien « retour » vers `/p/demo` existe, une règle `@media (max-width: 767px)` masque les segments non courants et affiche ce lien
+
+Scenario: fil_d_ariane_de_la_vue_de_sandbox
+  Given la route `sandbox-overview` du projet `demo` et de la sandbox `base`
+  When `AppBreadcrumb` s'affiche
+  Then « Accueil » (lien `/`), « demo » (lien `/p/demo`) puis « base » (texte courant)
+
+Scenario: panneau_monte_dans_les_ecrans
+  Given `DashboardScreen` de portée `home`, avec un widget `chat`
+  When il s'affiche à 1280 px
+  Then le chat est dans un `complementary` `AssistantPanel` redimensionnable (poignée présente) ; « Plein largeur » et le bouton « Assistant » de la barre fonctionnent ;
+    la largeur choisie est la même sur l'écran projet
+
 Scenario: nav_barre_sous_md
   Given le source de AppNav.vue
   When le test de garde le lit
@@ -150,11 +228,14 @@ Scenario: jetons_du_theme
 Tasks:
   [x] Rail (2026-12-18) : `favorites.ts` (tests d'abord), puis `AppNav` (menus Projets/Sandboxes, favoris) alimenté par `App.vue`.
   [x] Panneau d'assistant redimensionnable et plein largeur (tests d'abord), persistance `localStorage`.
-  [?] En-tête du haut « trop gros et redondant » (retour du test alpha.15) : à spécifier quand la barre fautive est identifiée (capture d'écran ou
-    description) ; ne pas deviner.
+  [ ] Rail aligné (boîte commune des entrées) : correctif CSS de `AppNav.vue`, test de garde d'abord, puis mesure au navigateur (même `x`/largeur pour toutes les entrées).
+  [x] Barre de contexte unique (`ContextActions.vue`, `AppBreadcrumb.vue`, `.ctx-bar` de `App.vue`, retrait des en-têtes de `DashboardScreen` et de `ScreenContextBar`) :
+    tests d'abord. Remplace la tâche `[?]` du retour alpha.15, l'en-tête fautif étant identifié (capture du 2026-12-19).
   [x] Écrire les tests de garde et de composant (Vitest) dérivés des Scenario, puis `theme.css`,
     `AppNav.vue`, `AssistantPanel.vue`. (Lot 1, 2026-10-21 : validé — protocol 28, ui 98, frontend
     547 tests, build, check, specdd lint verts.)
-  [ ] Monter `AssistantPanel` dans les écrans (lots 2 à 4) : aucun écran ne l'utilise encore.
+  [x] Monter `AssistantPanel` dans les écrans Accueil, Projet, Vue de sandbox (`DashboardScreen`) ; bouton « Assistant » et mémorisation de l'état ouvert
+    (validé 2026-12-19). Réglages : déjà monté.
+  [ ] Monter `AssistantPanel` dans l'IDE (lot D, `../ide.sdd`).
   [ ] Vérification navigateur (mobile 390 px / bureau 1280 px) au smoke test : règles `@media`
     d'AppNav et d'AssistantPanel non vérifiées visuellement.

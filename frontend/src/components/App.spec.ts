@@ -1,4 +1,5 @@
 import { createMemoryHistory, createRouter } from 'vue-router';
+import { defineComponent } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DashboardView } from '@vanyline/protocol';
@@ -7,6 +8,7 @@ import MenuBar from './MenuBar.vue';
 import StatusBar from './StatusBar.vue';
 import AppNav from './shell/AppNav.vue';
 import AppBreadcrumb from './AppBreadcrumb.vue';
+import ContextActions from './shell/ContextActions.vue';
 import DashboardScreen from './dashboards/DashboardScreen.vue';
 import { routes } from '../router';
 
@@ -71,6 +73,78 @@ describe('App', () => {
     expect(wrapper.findComponent(MenuBar).exists()).toBe(false);
     expect(wrapper.findComponent(StatusBar).exists()).toBe(false);
     expect(wrapper.findComponent(AppBreadcrumb).exists()).toBe(true);
+  });
+
+  // Scenario « barre_de_contexte_unique » de shell.sdd (partie 1 : emplacement dans
+  // App.vue) : hors route IDE, UNE SEULE barre de contexte, qui porte le fil d'Ariane
+  // et l'emplacement des actions `#ctx-actions`.
+  it('Scenario: barre_de_contexte_unique — hors IDE, un seul .ctx-bar contenant nav.breadcrumb et #ctx-actions', async () => {
+    const wrapper = mountApp();
+    for (const path of ['/', '/p/demo/s/base/overview']) {
+      await wrapper.vm.$router.push(path);
+      await wrapper.vm.$nextTick();
+      const bars = wrapper.findAll('.ctx-bar');
+      expect(bars, `un seul .ctx-bar sur ${path}`).toHaveLength(1);
+      expect(bars[0]!.find('nav.breadcrumb').exists()).toBe(true);
+      expect(bars[0]!.find('#ctx-actions').exists()).toBe(true);
+    }
+  });
+
+  // Scenario « actions_dans_la_coquille_reelle » de shell.sdd : dans la VRAIE coquille
+  // (App.vue montée dans le document), un écran monté dans le même rendu que la barre
+  // (retour de l'IDE vers un écran hors IDE) voit l'emplacement `#ctx-actions` : la
+  // cible est résolue au montage (`onMounted`), jamais au `setup`.
+  it('Scenario: actions_dans_la_coquille_reelle — le bouton de ContextActions est dans #ctx-actions, y compris après un passage IDE → hors IDE', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => json({}));
+
+    const Ecran = defineComponent({
+      components: { ContextActions },
+      template: '<div><ContextActions><button data-test="x">x</button></ContextActions></div>',
+    });
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        {
+          path: '/p/:projectName/s/:sandboxName',
+          name: 'ide',
+          component: { template: '<div>Ide</div>' },
+          props: true,
+        },
+        { path: '/ctx', name: 'ctx', component: Ecran },
+        { path: '/:pathMatch(.*)*', component: { template: '<div/>' } },
+      ],
+    });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const wrapper = mount(App, { global: { plugins: [router] }, attachTo: host });
+    try {
+      await router.push('/ctx');
+      await router.isReady();
+      await settle();
+      expect(
+        document.querySelector('#ctx-actions [data-test="x"]'),
+        'le bouton est dans l\'emplacement de la barre',
+      ).not.toBeNull();
+      expect(
+        wrapper.find('.app-content [data-test="x"]').exists(),
+        'pas dans la région de contenu',
+      ).toBe(false);
+
+      // Passage de la route IDE à une route hors IDE : écran et barre montés dans le
+      // même rendu — la cible est quand même trouvée.
+      await router.push('/p/foo/s/bar');
+      await settle();
+      await router.push('/ctx');
+      await settle();
+      expect(
+        document.querySelector('#ctx-actions [data-test="x"]'),
+        'le bouton est toujours dans l\'emplacement de la barre',
+      ).not.toBeNull();
+    } finally {
+      wrapper.unmount();
+      host.remove();
+    }
   });
 
   it('vue de sandbox : la barre inférieure du shell est retirée sous md (barre à onglets propre)', async () => {
@@ -205,18 +279,23 @@ describe('App', () => {
     await router.push('/');
     await router.isReady();
     await settle();
-    expect(wrapper.get('[data-test="screen-title"]').text()).toBe('Accueil');
+    // Le titre est porté par le fil d'Ariane de la barre de contexte (Scenario
+    // `barre_de_contexte_unique` de shell.sdd : aucun h1 de l'écran ne répète le
+    // dernier segment). Le dernier segment est lu depuis la route.
+    const breadcrumbTitle = (): string => wrapper.get('nav.breadcrumb .current').text();
+    expect(breadcrumbTitle(), 'titre au fil d\'Ariane sur /').toBe('Accueil');
+    expect(wrapper.find('[data-test="screen-title"]').exists(), 'aucun h1 d\'écran').toBe(false);
     const home = wrapper.findComponent(DashboardScreen).vm;
 
     await router.push('/p/a');
     await settle();
-    expect(wrapper.get('[data-test="screen-title"]').text()).toBe('Projet a');
+    expect(breadcrumbTitle(), 'le dernier segment suit la route').toBe('a');
     const project = wrapper.findComponent(DashboardScreen).vm;
     expect(project, 'l\'écran projet est un NOUVEL montage (clé de route)').not.toBe(home);
 
     await router.push('/p/a/s/x/overview');
     await settle();
-    expect(wrapper.get('[data-test="screen-title"]').text()).toBe('Vue de la sandbox x');
+    expect(breadcrumbTitle(), 'le dernier segment suit la route').toBe('x');
     const sandbox = wrapper.findComponent(DashboardScreen).vm;
     expect(sandbox, 'l\'écran sandbox est un NOUVEAU montage (clé de route)').not.toBe(project);
 

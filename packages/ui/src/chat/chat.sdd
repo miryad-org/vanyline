@@ -1,71 +1,155 @@
-Spec: Fenêtre de chat — barre de session et champ de saisie compacts
+Spec: Fenêtre de chat — session, liste de messages et saisie
 
-Platform: TypeScript/Vue 3/@nuxt/ui
+Platform: TypeScript/Vue 3/CSS
 
 Purpose:
-  Composants de chat de `@vanyline/ui` (`ChatWindow`, `ChatSession`). Cette spec ne couvre, à ce
-  jour, que la densité (2026-10-19, vu au premier test en cluster : depuis le passage aux composants
-  gratuits de Nuxt UI, le champ de saisie `UChatPrompt` et son bouton d'envoi étaient démesurés) ; le
-  reste du comportement est celui du code et des tests existants (spec à compléter au fil de l'eau).
+  Composants de chat de `@vanyline/ui` : la barre de session (`ChatWindow`), la session (`ChatSession`), la liste de messages
+  (`ChatMessageList`) et la zone de saisie (`ChatComposer`). Refonte du 2026-12-19, décidée avec le développeur principal après
+  l'essai du chat sur le cluster de test : le chat reposait sur `UChatMessages`/`UChatPrompt` de Nuxt UI, dont le rendu ne se
+  laissait pas tenir (saisie poussée hors de l'écran, messages non défilants, trois systèmes de style mêlés). La LOGIQUE reste celle
+  d'avant (`useChat` de `@ai-sdk/vue`, le transport lymaille, les ports) ; la PRÉSENTATION devient celle de composants à nous, sur les
+  jetons de `frontend/src/theme.css`, sans aucun composant `U*` de Nuxt UI ni variable `--dv-*` (dockview). Le rendu des parties d'un
+  message (texte markdown, code, activité de l'agent, notices) est dans `./chatRender.sdd`.
 
 Owns:
   ./ChatWindow.vue
   ./ChatSession.vue
+  ./ChatMessageList.vue
+  ./ChatComposer.vue
 
 Can read:
-  ../../../../frontend/src/layout.sdd
+  ./chatRender.sdd
+  ./lymailleTransport.sdd
+  ../ports.ts
+  /frontend/src/layout.sdd
+  /frontend/src/components/shell/shell.sdd
+
+Exposes:
+  `ChatWindow` — props `activeConversationId: string | null` (v-model), `startingSession?: boolean` ; barre de session (sélecteur de
+    session, « + », « × ») puis `ChatSession` de la session active. Inchangé dans son contrat (ports `ChatBackend` injectés).
+  `ChatSession` — prop `conversationId` ; porte `useChat`, l'historique repris, le signal de changement de fichiers ; compose
+    `ChatMessageList` et `ChatComposer`.
+  `ChatMessageList` — props `messages` (parties d'AI SDK), `status` ; émet rien ; rend les messages par `chatRender.sdd` et possède le
+    défilement.
+  `ChatComposer` — props `status`, `disabled?` ; émet `submit(text)` et `stop` ; possède le texte en cours de saisie.
+
+Handles:
+  Mise en page : la session est une colonne `display: flex; flex-direction: column; min-height: 0`, hauteur imposée par le parent (jamais
+    la hauteur de son contenu) ; la liste de messages est seule à défiler (`flex: 1; min-height: 0; overflow-y: auto`) ; le champ de
+    saisie reste ancré en bas, `flex: none`. Un parent qui ne borne pas la hauteur du chat est un défaut du parent (`layout.sdd`), pas
+    une raison de laisser le chat déborder.
+  Suivi du bas : tant que le lecteur est à moins de 48 px du bas de la liste, chaque nouveau contenu (message, delta de texte, partie)
+    la maintient au bas ; dès qu'il remonte, le suivi s'arrête et un bouton « Aller en bas » (`aria-label`) apparaît ; le cliquer, ou
+    envoyer un message, ramène au bas et reprend le suivi. À l'ouverture d'une session reprise, la liste est au bas. Le suivi repose
+    sur l'état de défilement de la liste elle-même, jamais sur `document.querySelector`.
+  Session vide : un texte d'invite discret (« Posez une question ou demandez une action. ») au centre de la liste, jamais une zone vide.
+  Attente : de l'envoi à la première partie de l'assistant, une ligne « L'assistant réfléchit… » (`role="status"`) ; elle disparaît dès
+    qu'une partie arrive.
+  Message de l'utilisateur : bulle alignée à droite (`--accent-bg`, texte `--accent-text`), largeur au plus 85 %, texte brut (retours à
+    la ligne conservés, jamais interprété comme markdown ni comme HTML). Message de l'assistant : sans bulle, pleine largeur de la
+    colonne, parties rendues par `chatRender.sdd`.
+  Saisie : zone de texte qui grandit de 1 à 6 lignes puis défile ; `Entrée` envoie, `Maj+Entrée` insère un retour à la ligne, `Entrée`
+    pendant une composition IME n'envoie pas ; un texte vide ou blanc n'envoie rien ; le texte est vidé et la saisie garde le focus
+    après l'envoi. Pendant un tour (`submitted` ou `streaming`) la saisie reste utilisable mais n'envoie pas, et le bouton d'envoi
+    devient « Arrêter » (appelle `stop`). Bouton carré de `var(--ctl-h)` au plus, icône SVG, `aria-label` ; hauteur au repos de la zone
+    de saisie au plus 44 px hors contenu multiligne.
+  Erreur du tour : message lisible dans une bande `role="alert"` au-dessus de la saisie, avec un bouton « Réessayer » qui relance le
+    dernier tour (`regenerate`) ; la bande s'efface au tour suivant.
+  Reprise d'une session : un message de l'historique qui porte `parts` s'affiche par ces parties (même rendu que le direct) ; sans
+    `parts`, le texte de `content` seul. Le rendu d'une même partie est identique avant et après la reprise.
+  Signaler un changement de fichiers (`notifyFsChange`) une fois pour chaque nouvelle partie `data-script` : un script peut avoir écrit
+    dans la sandbox, et l'explorateur de l'IDE doit se rafraîchir.
+  Barre de session : sélecteur, « + » et « × » aux jetons du shell (aucune couleur en dur, aucun `--dv-*`), contrôles de 28 px ; le libellé
+    d'une session est son titre, sinon « Session du <date locale> ». Bouton « + » : un échec de création s'affiche sous la barre (texte
+    de l'erreur, `role="alert"`), la session active reste ; le message s'efface à la création ou au changement de session suivant ; le
+    bouton est inactif tant qu'une création est en cours.
 
 Must:
-  Champ de saisie compact : `UChatPrompt` d'une seule ligne au repos (hauteur totale de la zone de
-    saisie au plus 44 px au repos, hors contenu multiligne qui grandit jusqu'à 6 lignes puis défile),
-    paddings réduits par les emplacements `ui` du composant et non par du CSS global ; le bouton
-    d'envoi (`UChatPromptSubmit`) est un petit bouton carré (taille `xs` ou `sm`, pas de `lg`).
-  La zone de saisie reste `flex: none` en bas de la session et la liste de messages seule défile
-    (`flex: 1; min-height: 0; overflow-y: auto`, déjà en place).
-  La barre de session (sélecteur, « + », « × ») garde sa hauteur de 34 px et ses contrôles de
-    22 px : elle est déjà aux normes bureau.
-  Ne dépend d'aucune fonctionnalité payante de Nuxt UI (Pro).
-  Rendre les parties du flux lymaille (`./lymailleTransport.sdd`) : `data-script` en ligne repliée (fonctions appelées,
-    durée, échec signalé ; résultat ou erreur au dépli), `data-notice` en ligne d'avertissement visible,
-    `data-tool_call_summary` en ligne discrète. Les autres parties de données ne s'affichent pas.
-  Reprise d'une session : un message de l'historique qui porte `parts` s'affiche par ces parties (même rendu que le direct) ;
-    sans `parts`, le texte de `content` seul. Le rendu d'une même partie est identique avant et après la reprise.
-  Signaler un changement de fichiers (`notifyFsChange`) une fois pour chaque nouvelle partie `data-script` : un script
-    peut avoir écrit dans la sandbox, et l'explorateur de l'IDE doit se rafraîchir.
+  N'utiliser aucun composant `U*` de Nuxt UI ni la dépendance `--dv-*` ; toutes les couleurs viennent des jetons de `theme.css`
+    (`--bg`, `--surface`, `--surface-2`, `--border`, `--text`, `--muted`, `--accent`, `--accent-bg`, `--accent-text`, `--warn`, `--err`).
+  Rester agnostique du backend : tout passe par les ports injectés (`vanyline.chatBackend`, `vanyline.chatTransport`).
+  Ne jamais interpréter le texte d'un message utilisateur comme du HTML ou du markdown.
+  Rester utilisable à 280 px de large (la colonne d'assistant), sans défilement horizontal de la session.
+  Chaque contrôle porte un nom accessible ; le focus visible est celui des jetons (`outline: 2px solid var(--accent)`).
 
-  Bouton « + » : un échec de création s'affiche sous la barre de session (texte de l'erreur, `role="alert"`), la session
-    active reste ; le message s'efface à la création ou au changement de session suivant. Le bouton est inactif tant
-    qu'une création est en cours.
+Must not:
+  Contenir de politique de contexte (choix de l'agent, du profil) : elle reste dans le backend injecté.
+  Faire défiler la page : seul le conteneur de la liste défile.
 
-Scenario: echec_de_creation_visible
-  Given un `ChatBackend` dont la création échoue avec un message
-  When on clique « + »
-  Then le message est affiché et aucun `update:activeConversationId` n'est émis
+Scenario: la_saisie_reste_en_bas
+  Given `ChatSession` monté dans un parent de hauteur imposée et vingt messages
+  When il est rendu
+  Then la liste est le seul élément qui défile et la zone de saisie est entièrement visible en bas du parent
 
-Scenario: champ_de_saisie_compact
-  Given `ChatSession` monté
-  When le champ de saisie est rendu
-  Then `UChatPrompt` reçoit des paddings réduits (emplacement `ui`), `UChatPromptSubmit` une
-    taille `xs` ou `sm`, et aucun style global ne force une hauteur supérieure à 44 px
+Scenario: suivi_du_bas
+  Given une réponse en cours de flux et le lecteur au bas de la liste
+  When des deltas de texte arrivent
+  Then la liste reste au bas ; si le lecteur remonte de plus de 48 px elle ne bouge plus et « Aller en bas » apparaît ; le cliquer ramène au bas
 
-Scenario: script_et_notice_visibles
-  Given un message d'assistant portant une partie `data-script` en échec et une partie `data-notice`
-  When `ChatSession` le rend
-  Then la ligne du script nomme ses fonctions et signale l'échec, et la notice est lisible
+Scenario: envoi_ramene_au_bas
+  Given le lecteur remonté dans l'historique
+  When il envoie un message
+  Then la liste est ramenée au bas et le suivi reprend
+
+Scenario: session_vide
+  Given une session sans message
+  When elle est rendue
+  Then le texte d'invite est visible et la saisie utilisable
+
+Scenario: attente_de_la_reponse
+  Given un message envoyé et aucune partie d'assistant encore reçue
+  When la session est rendue
+  Then « L'assistant réfléchit… » est visible (`role="status"`), puis disparaît à la première partie
+
+Scenario: entree_envoie_maj_entree_saute_la_ligne
+  Given du texte dans la saisie
+  When `Maj+Entrée` puis `Entrée` sont pressés
+  Then le premier insère un retour à la ligne, le second émet `submit` avec le texte et vide la saisie ; un texte blanc n'émet rien
+
+Scenario: composition_ime
+  Given une composition IME en cours
+  When `Entrée` est pressé
+  Then rien n'est envoyé
+
+Scenario: arret_du_tour
+  Given un tour en cours (`streaming`)
+  When la saisie est rendue
+  Then le bouton est « Arrêter » ; le cliquer émet `stop` ; pendant le tour `Entrée` n'envoie pas
+
+Scenario: erreur_et_reessayer
+  Given un tour en échec avec un message
+  When la session est rendue puis « Réessayer » est cliqué
+  Then le message est dans un `role="alert"` et le dernier tour est relancé
+
+Scenario: message_utilisateur_en_texte_brut
+  Given un message utilisateur sur deux lignes, contenant du gras markdown (`**gras**`) et une balise HTML de mise en gras
+  When il est rendu
+  Then le texte est affiché tel quel, sur deux lignes, sans élément `strong` ni `b`
 
 Scenario: reprise_identique_au_direct
   Given un `ChatBackend` dont `loadMessages` rend un message d'assistant portant `parts` (`data-script` en échec, texte)
   When `ChatSession` est monté
-  Then la ligne du script (fonctions, durée, échec) et le texte sont affichés comme pour un message reçu en direct
+  Then la ligne d'activité (fonctions, durée, échec) et le texte sont affichés comme pour un message reçu en direct, et la liste est au bas
 
 Scenario: un_script_rafraichit_les_fichiers
   Given `notifyFsChange` observé
   When une partie `data-script` apparaît dans un message, puis le message change encore
   Then il est appelé exactement une fois
 
+Scenario: echec_de_creation_visible
+  Given un `ChatBackend` dont la création échoue avec un message
+  When on clique « + »
+  Then le message est affiché et aucun `update:activeConversationId` n'est émis
+
+Scenario: aucun_composant_tiers
+  Given les sources des quatre composants
+  When le test de garde les lit
+  Then aucun `<U…` de Nuxt UI, aucun `--dv-` et aucune couleur hexadécimale n'y figurent
+
 Tasks:
-  [x] Reprise : `ChatSession` affiche `parts` des enregistrements d'historique (`ChatMessageRecord.parts?` du port `../ports.ts`, tests d'abord).
-  [x] Échec de création affiché par `ChatWindow` (seconde validation du 2026-12-11, tests d'abord).
-  [x] Rendu des parties lymaille et rafraîchissement des fichiers (validation du 2026-12-11, tests d'abord).
-  [x] Compacter le champ de saisie et le bouton d'envoi ; test des props/`ui` passées (vert). La
-    hauteur réelle au repos (≤ 44 px) n'est pas mesurée par ce test : à confirmer au navigateur.
+  [ ] Tests d'abord, dérivés des Scenario (réécrire `ChatSession.spec.ts` et `ChatWindow.spec.ts`, créer `ChatMessageList.spec.ts`, `ChatComposer.spec.ts`, garde `chat.guard.spec.ts`).
+  [ ] `ChatComposer.vue`, `ChatMessageList.vue`, puis réécriture de `ChatSession.vue` et de la présentation de `ChatWindow.vue`.
+  [ ] Vérification navigateur (cluster de test, colonne de 280 px, 340 px et plein largeur) : saisie visible, défilement, suivi du bas.
+  [?] Libellé des sessions du sélecteur : le titre porté par le backend de contexte est aujourd'hui « G_vanyline_home · G_home · <date> » (noms internes
+    d'agent et de contexte). À reprendre dans `frontend/src/api/contextChatBackend` : titre lisible (date + début du premier message) ; hors de ce lot si
+    la spec de ce backend l'interdit.

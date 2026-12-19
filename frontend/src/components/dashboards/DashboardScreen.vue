@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, provide, ref } from 'vue';
+import { computed, onBeforeUnmount, provide, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import type { DashboardView, Origin, Widget } from '@vanyline/protocol';
 import { createApiClient } from '../../api/client';
@@ -13,9 +13,12 @@ import {
 import { provideDashboardData } from './useDashboardData';
 import { dashboardEventsKey, type DashboardEvents } from './WidgetFrame.vue';
 import { MD_MIN_WIDTH, useViewportWidth } from './viewport';
+import { useScreenTitle } from '../../composables/screenTitle';
 import DashboardRenderer from './DashboardRenderer.vue';
 import DashboardEditor from './DashboardEditor.vue';
 import ScreenContextBar from './ScreenContextBar.vue';
+import ContextActions from '../shell/ContextActions.vue';
+import AssistantPanel from '../shell/AssistantPanel.vue';
 import ChatWidget from './widgets/ChatWidget.vue';
 
 /** Écran d'un tableau de bord (`DashboardScreen.sdd`) : résout le tableau effectif de
@@ -43,6 +46,15 @@ const emit = defineEmits<{
   /** « Revenir au tableau » : l'appelant cesse de rendre le tableau éphémère. */
   'exit-ephemeral': [];
 }>();
+
+/** Titre partagé du tableau complémentaire (shell.sdd « screenTitle ») : posé au
+ *  chargement et après un renommage validé, retiré au démontage — `AppBreadcrumb`
+ *  le lit pour le dernier segment du fil d'Ariane. */
+const { setTitle: setScreenTitle, clear: clearScreenTitle } = useScreenTitle();
+
+onBeforeUnmount(() => {
+  if (props.scope === 'complementary') clearScreenTitle();
+});
 
 // --- Données et canal d'événements fournis aux widgets ---------------------------
 
@@ -79,7 +91,7 @@ events.onTurnFinished(() => {
 });
 
 /** Bandeau de contexte (`ScreenContextBar.sdd`) : écrans `project` et `sandbox`
- *  seulement, au-dessus de l'en-tête du tableau. */
+ *  seulement, au-dessus du contenu du tableau. */
 const contextBarScope = computed<'project' | 'sandbox' | null>(() =>
   props.scope === 'project' || props.scope === 'sandbox' ? props.scope : null,
 );
@@ -115,6 +127,9 @@ async function load(): Promise<void> {
       }
       // Un tableau complémentaire se lit par son identifiant (pas de résolution).
       const view = await client.get(props.dashboardId);
+      // Son titre n'est pas dans la route : il est posé dans le titre partagé
+      // (screenTitle.ts) que le fil d'Ariane lit pour son dernier segment.
+      setScreenTitle(view.title);
       state.value = { status: 'ready', view, origin: null };
       return;
     }
@@ -131,18 +146,10 @@ async function load(): Promise<void> {
 
 void load();
 
-// --- En-tête et actions -----------------------------------------------------------
+// --- Actions (posées dans la barre de contexte par `ContextActions`) ----------------
 
 const ready = computed(() => (state.value.status === 'ready' ? state.value : null));
 const view = computed<DashboardView | null>(() => ready.value?.view ?? null);
-
-/** Origine affichée : « par défaut » / « personnalisé » pour un écran résolu,
- *  « tableau complémentaire » pour une ligne complémentaire. */
-const originLabel = computed<string | null>(() => {
-  if (state.value.status !== 'ready') return null;
-  if (state.value.origin === null) return 'tableau complémentaire';
-  return state.value.origin === 'custom' ? 'personnalisé' : 'par défaut';
-});
 
 const editorOpen = ref(false);
 const resetArmed = ref(false);
@@ -181,6 +188,8 @@ async function confirmRename(): Promise<void> {
   actionError.value = null;
   try {
     const renamed = await client.rename(current.id, renameValue.value.trim());
+    // Le renommage validé met à jour le titre du fil d'Ariane (screenTitle.ts).
+    setScreenTitle(renamed.title);
     state.value = { status: 'ready', view: renamed, origin: null };
     renameOpen.value = false;
   } catch (err) {
@@ -232,6 +241,40 @@ const width = useViewportWidth();
 /** Sous 768 px : le chat s'empile sous la grille (`layout.sdd`). */
 const stacked = computed(() => width.value < MD_MIN_WIDTH);
 
+// --- Colonne d'assistant (shell.sdd « Montage dans les écrans », DashboardScreen.sdd
+// « Colonne d'assistant ») ------------------------------------------------------------
+
+/** Clé de mémorisation de l'état ouvert/fermé de l'assistant. */
+const STORAGE_ASSISTANT_OPEN = 'vanyline.assistant.open';
+
+/** Relit l'état mémorisé ; stockage absent, refusé, illisible ou valeur inattendue vaut
+ *  le défaut — ouvert à partir de `md`, FERMÉ en dessous (la feuille plein écran
+ *  couvrirait l'écran) — jamais une erreur. */
+function readStoredAssistantOpen(): boolean {
+  let raw: string | null;
+  try {
+    raw = localStorage.getItem(STORAGE_ASSISTANT_OPEN);
+  } catch {
+    raw = null;
+  }
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  return window.innerWidth >= MD_MIN_WIDTH;
+}
+
+const assistantOpen = ref(readStoredAssistantOpen());
+
+/** Ouvre ou ferme l'assistant et mémorise l'état (stockage refusé : l'état ne sera pas
+ *  relu au prochain chargement, jamais une erreur). */
+function setAssistantOpen(open: boolean): void {
+  assistantOpen.value = open;
+  try {
+    localStorage.setItem(STORAGE_ASSISTANT_OPEN, open ? 'true' : 'false');
+  } catch {
+    // Stockage refusé : l'état ne sera pas relu au prochain chargement.
+  }
+}
+
 const rootStyle = 'height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden';
 const bodyStyle = computed(() => ({
   flex: '1',
@@ -251,14 +294,11 @@ const bodyStyle = computed(() => ({
       :project-name="props.projectName ?? ''"
       :sandbox-name="props.sandboxName"
     />
-    <header v-if="ready !== null" class="dashboard-screen__head">
-      <div class="dashboard-screen__titles">
-        <h1 data-test="screen-title" class="dashboard-screen__title">{{ view?.title }}</h1>
-        <span v-if="originLabel !== null" data-test="origin-badge" class="dashboard-screen__origin">
-          {{ originLabel }}
-        </span>
-      </div>
+    <ContextActions v-if="ready !== null">
       <div class="dashboard-screen__actions">
+        <span v-if="ready.origin === 'custom'" data-test="origin-badge" class="dashboard-screen__origin">
+          personnalisé
+        </span>
         <button type="button" data-test="btn-customize" class="ds-btn" @click="editorOpen = true">
           Personnaliser
         </button>
@@ -326,8 +366,18 @@ const bodyStyle = computed(() => ({
             </button>
           </template>
         </template>
+        <button
+          v-if="screenChat !== null"
+          type="button"
+          data-test="btn-assistant"
+          class="ds-btn"
+          :aria-pressed="assistantOpen"
+          @click="setAssistantOpen(!assistantOpen)"
+        >
+          Assistant
+        </button>
       </div>
-    </header>
+    </ContextActions>
 
     <p
       v-if="actionError !== null"
@@ -370,11 +420,16 @@ const bodyStyle = computed(() => ({
       <section class="dashboard-screen__grid" style="flex: 1; min-width: 0; min-height: 0">
         <DashboardRenderer v-if="gridDashboard !== null" :dashboard="gridDashboard" :context="context" />
       </section>
-      <aside
+      <!-- Colonne d'assistant (shell.sdd « Montage dans les écrans ») : le panneau ne
+           reçoit JAMAIS `open=false` — il ne rend rien quand fermé et détruirait la
+           session ; on le masque plutôt par `v-show`, pour que le chat reste monté une
+           seule fois (fermé : il masque le contenu, il ne le détruit pas). -->
+      <AssistantPanel
         v-if="screenChat !== null && view !== null"
-        data-test="chat-slot"
-        class="dashboard-screen__chat"
-        style="min-width: 0; min-height: 0"
+        v-show="assistantOpen"
+        :open="true"
+        title="Assistant"
+        @close="setAssistantOpen(false)"
       >
         <ChatWidget
           :key="screenChat.id"
@@ -384,7 +439,7 @@ const bodyStyle = computed(() => ({
           :project="props.projectName"
           :sandbox="props.sandboxName"
         />
-      </aside>
+      </AssistantPanel>
     </main>
   </div>
 </template>
@@ -392,29 +447,6 @@ const bodyStyle = computed(() => ({
 <style scoped>
 .dashboard-screen {
   background: var(--bg);
-}
-
-.dashboard-screen__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 12px 16px;
-}
-
-.dashboard-screen__titles {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  min-width: 0;
-}
-
-.dashboard-screen__title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
 }
 
 .dashboard-screen__origin {
@@ -462,10 +494,6 @@ const bodyStyle = computed(() => ({
   color: var(--muted);
 }
 
-.dashboard-screen__chat {
-  flex: 0 0 clamp(280px, 30%, 420px);
-}
-
 .ds-btn {
   height: var(--ctl-h, 32px);
   padding: 0 12px;
@@ -489,12 +517,5 @@ const bodyStyle = computed(() => ({
   border-radius: 8px;
   background: var(--surface);
   color: var(--fg);
-}
-
-/* Sous 768 px : le chat de l'écran s'empile sous la grille. */
-@media (max-width: 767px) {
-  .dashboard-screen__chat {
-    flex: 1 1 auto;
-  }
 }
 </style>

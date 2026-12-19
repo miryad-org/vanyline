@@ -1,10 +1,15 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createMemoryHistory, createRouter } from 'vue-router';
-import { mount } from '@vue/test-utils';
+import { mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DashboardView, Resolved, Widget } from '@vanyline/protocol';
 import DashboardScreen from './DashboardScreen.vue';
 import ScreenContextBar from './ScreenContextBar.vue';
 import ContextChat from '../ContextChat.vue';
+import { useScreenTitle } from '../../composables/screenTitle';
 
 // Scenarios de DashboardScreen.sdd. `ContextChat` est remplacé par une souche qui
 // compte ses montages : le Scenario « le chat survit au tableau éphémère » vérifie
@@ -72,6 +77,34 @@ function setViewportWidth(px: number): void {
   Object.defineProperty(window, 'innerWidth', { value: px, configurable: true, writable: true });
 }
 
+/** Source de l'écran (gardes : plus d'`aside` à largeur figée ni de `clamp(280px`). */
+const SCREEN_SOURCE = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'DashboardScreen.vue'), 'utf8');
+
+/** Écran d'accueil résolu avec un widget `chat` (Scenario panneau_monte_dans_les_ecrans). */
+function respondHomeWithChat(): Responder {
+  return (method, url) => {
+    if (method === 'GET' && url === '/api/dashboards/resolve?scope=home') {
+      return json({
+        origin: 'default',
+        dashboard: view({
+          screen: 'home',
+          title: 'Accueil',
+          widgets: [widget('chat', 'chat')],
+        }),
+      } satisfies Resolved);
+    }
+    return undefined;
+  };
+}
+
+/** Style inline du panneau d'assistant. `v-show` pose `display: none` en inline ;
+ *  `isVisible()` de VTU lit `getComputedStyle`, dont jsdom met le résultat en cache
+ *  par élément et ne le recalcule pas après un changement de style inline — on lit
+ *  donc l'attribut `style`, déterministe. */
+function panelStyle(wrapper: VueWrapper): string {
+  return wrapper.get('[role="complementary"]').attributes('style') ?? '';
+}
+
 function makeRouter() {
   return createRouter({
     history: createMemoryHistory(),
@@ -99,6 +132,7 @@ async function mountScreen(props: Record<string, unknown>) {
 
 beforeEach(() => {
   chatStub.mounts = 0;
+  localStorage.clear();
   setViewportWidth(1024);
 });
 
@@ -108,7 +142,7 @@ afterEach(() => {
 });
 
 describe('DashboardScreen', () => {
-  it('Scenario: accueil par défaut — le tableau par défaut avec l\'origine « par défaut »', async () => {
+  it('Scenario: accueil par défaut — tableau par défaut, aucun h1 ni pastille d\'origine, « Personnaliser » dans la barre', async () => {
     const resolved: Resolved = {
       origin: 'default',
       dashboard: view({
@@ -129,10 +163,37 @@ describe('DashboardScreen', () => {
       spy.mock.calls.some(([url]) => String(url) === '/api/dashboards/resolve?scope=home'),
       'la résolution de l\'écran est demandée',
     ).toBe(true);
-    expect(wrapper.text()).toContain('Accueil');
-    expect(wrapper.get('[data-test="origin-badge"]').text()).toContain('par défaut');
+    // En-tête refondu (shell.sdd « Barre de contexte ») : l'écran ne rend plus de titre
+    // ni de pastille d'origine pour un tableau par défaut ; « Personnaliser » est posé
+    // dans la barre via ContextActions.
+    expect(wrapper.find('[data-test="screen-title"]').exists(), 'plus de h1 d\'écran').toBe(false);
+    expect(wrapper.find('[data-test="origin-badge"]').exists(), 'aucune pastille d\'origine').toBe(false);
+    expect(wrapper.find('[data-test="btn-customize"]').exists()).toBe(true);
     // Le widget chat du tableau par défaut est monté (emplacement du chat de l'écran).
     expect(wrapper.findComponent(ContextChat).exists()).toBe(true);
+  });
+
+  it('Scenario: pastille_personnalise — la pastille « personnalisé » et « Rendre les défauts » sont dans la barre', async () => {
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/dashboards/resolve?scope=project&project=foo') {
+        return json({
+          origin: 'custom',
+          dashboard: view({
+            id: 7,
+            kind: 'custom',
+            title: 'Mon tableau',
+            widgets: [widget('m', 'markdown', 'note')],
+          }),
+        } satisfies Resolved);
+      }
+      return undefined;
+    });
+    const { wrapper } = await mountScreen({ scope: 'project', projectName: 'foo' });
+
+    expect(wrapper.get('[data-test="origin-badge"]').text()).toContain('personnalisé');
+    expect(wrapper.find('[data-test="btn-reset"]').exists()).toBe(true);
+    // Le titre n'est pas répété dans l'écran (il va au fil d'Ariane de la barre du haut).
+    expect(wrapper.find('[data-test="screen-title"]').exists()).toBe(false);
   });
 
   it('Scenario: personnalisation puis retour aux défauts — la personnalisation est supprimée et le défaut rendu', async () => {
@@ -152,7 +213,7 @@ describe('DashboardScreen', () => {
               } satisfies Resolved)
             : ({
                 origin: 'default',
-                dashboard: view({ title: 'Défaut', widgets: [widget('m', 'markdown', 'note')] }),
+                dashboard: view({ title: 'Défaut', widgets: [widget('m', 'markdown', 'note défaut')] }),
               } satisfies Resolved),
         );
       }
@@ -161,7 +222,8 @@ describe('DashboardScreen', () => {
     });
     const { wrapper } = await mountScreen({ scope: 'project', projectName: 'foo' });
 
-    expect(wrapper.text()).toContain('Mon tableau');
+    // Origine `custom` : la pastille « personnalisé » est dans la barre (plus de titre
+    // répété dans l'écran — fil d'Ariane de la barre du haut).
     expect(wrapper.get('[data-test="origin-badge"]').text()).toContain('personnalisé');
 
     // « Rendre les défauts » : confirmation puis suppression de la personnalisation.
@@ -177,8 +239,11 @@ describe('DashboardScreen', () => {
       ),
       'resetToDefault supprime la ligne de personnalisation',
     ).toBe(true);
-    expect(wrapper.text()).toContain('Défaut');
-    expect(wrapper.get('[data-test="origin-badge"]').text()).toContain('par défaut');
+    expect(wrapper.text()).toContain('note défaut');
+    expect(
+      wrapper.find('[data-test="origin-badge"]').exists(),
+      'tableau par défaut : aucune pastille d\'origine',
+    ).toBe(false);
   });
 
   it('Scenario: tableau complémentaire — lu par identifiant, avec Renommer et Supprimer', async () => {
@@ -187,7 +252,7 @@ describe('DashboardScreen', () => {
       screen: 'project/foo',
       kind: 'complementary',
       title: 'Ops',
-      body: { layout: { columns: 12 }, widgets: [widget('m', 'markdown', 'ops')] },
+      body: { layout: { columns: 12 }, widgets: [widget('m', 'markdown', 'contenu complémentaire')] },
     };
     const spy = setupFetch((method, url) => {
       if (method === 'GET' && url === '/api/v1/dashboards/42') return json(row);
@@ -205,23 +270,69 @@ describe('DashboardScreen', () => {
       spy.mock.calls.some(([url]) => String(url) === '/api/v1/dashboards/42'),
       'le tableau complémentaire est lu par son identifiant',
     ).toBe(true);
-    expect(wrapper.text()).toContain('Ops');
+    expect(wrapper.text()).toContain('contenu complémentaire');
+    // Renommer et Supprimer sont toujours présents pour un tableau complémentaire.
     expect(wrapper.find('[data-test="btn-reset"]').exists(), 'pas de « Rendre les défauts »').toBe(false);
     expect(wrapper.find('[data-test="btn-rename"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="btn-delete"]').exists()).toBe(true);
 
-    // Renommer : PUT du titre, l'en-tête suit.
+    // Renommer : PUT du nouveau titre (le titre n'est plus rendu dans l'écran : il va
+    // au fil d'Ariane de la barre du haut — l'envoi au serveur est la preuve observable).
     await wrapper.get('[data-test="btn-rename"]').trigger('click');
     await wrapper.get('[data-test="rename-input"]').setValue('Renommé');
     await wrapper.get('[data-test="btn-rename-confirm"]').trigger('click');
     await settle();
-    expect(wrapper.get('[data-test="screen-title"]').text()).toContain('Renommé');
+    const put = spy.mock.calls.find(
+      ([url, init]) => String(url) === '/api/v1/dashboards/42' && (init?.method ?? 'GET') === 'PUT',
+    );
+    expect(put, 'le PUT du renommage est émis').toBeTruthy();
+    expect(JSON.parse(String(put?.[1]?.body)).title).toBe('Renommé');
 
     // Supprimer : DELETE puis retour à l'écran du projet.
     await wrapper.get('[data-test="btn-delete"]').trigger('click');
     await wrapper.get('[data-test="btn-delete-confirm"]').trigger('click');
     await settle();
     expect(router.currentRoute.value.path).toBe('/p/foo');
+  });
+
+  // Scenario « titre_du_tableau_complementaire » de shell.sdd : l'écran complémentaire
+  // pose son titre (screenTitle.ts, état partagé lu par AppBreadcrumb pour le dernier
+  // segment du fil d'Ariane) au chargement et après un renommage validé, et le retire
+  // à son démontage.
+  it('Scenario: titre_du_tableau_complementaire — titre posé au chargement, mis à jour au renommage, retiré au démontage', async () => {
+    const { title, clear } = useScreenTitle();
+    clear();
+    const row = {
+      id: 42,
+      screen: 'project/foo',
+      kind: 'complementary',
+      title: 'Qualité',
+      body: { layout: { columns: 12 }, widgets: [widget('m', 'markdown', 'contenu')] },
+    };
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/v1/dashboards/42') return json(row);
+      if (method === 'PUT' && url === '/api/v1/dashboards/42') {
+        return json({ ...row, title: 'Qualité 2' });
+      }
+      return undefined;
+    });
+    const { wrapper } = await mountScreen({
+      scope: 'complementary',
+      projectName: 'foo',
+      dashboardId: 42,
+    });
+
+    expect(title.value, 'titre posé au chargement du tableau').toBe('Qualité');
+
+    await wrapper.get('[data-test="btn-rename"]').trigger('click');
+    await wrapper.get('[data-test="rename-input"]').setValue('Qualité 2');
+    await wrapper.get('[data-test="btn-rename-confirm"]').trigger('click');
+    await settle();
+    expect(title.value, 'titre mis à jour après un renommage validé').toBe('Qualité 2');
+
+    wrapper.unmount();
+    expect(title.value, 'titre retiré au démontage de l\'écran').toBe('');
+    clear();
   });
 
   it('Scenario: écran impossible — un message explicite et un retour à l\'accueil', async () => {
@@ -304,12 +415,16 @@ describe('DashboardScreen', () => {
     await wrapper.setProps({ ephemeral });
     await settle();
 
-    // Le chat reste monté À CÔTÉ du tableau éphémère, sans être recréé.
+    // Le chat reste monté À CÔTÉ du tableau éphémère, sans être recréé — dans le
+    // panneau d'assistant (l'`aside` à largeur figée a disparu).
     const during = wrapper.findComponent(ContextChat);
     expect(during.exists()).toBe(true);
     expect(during.vm).toBe(instance);
     expect(chatStub.mounts).toBe(montages);
-    expect(wrapper.find('[data-test="chat-slot"]').exists()).toBe(true);
+    expect(
+      wrapper.get('[role="complementary"]').find('[data-test="context-chat-stub"]').exists(),
+      'le chat est dans le panneau d\'assistant',
+    ).toBe(true);
     expect(wrapper.text()).toContain('éphémère');
 
     await wrapper.get('[data-test="btn-back-dashboard"]').trigger('click');
@@ -349,7 +464,7 @@ describe('DashboardScreen', () => {
     expect(grid.attributes('style')).toContain('grid-template-columns: minmax(0, 1fr)');
   });
 
-  it('Bandeau de contexte — monté sur les écrans project et sandbox au-dessus de l\'en-tête du tableau, absent de l\'accueil', async () => {
+  it('Bandeau de contexte — éléments de ScreenContextBar montés sur project et sandbox, absents de l\'accueil ; aucun h1 d\'écran', async () => {
     setupFetch((method, url) => {
       if (method === 'GET' && url.startsWith('/api/dashboards/resolve')) {
         return json({
@@ -362,15 +477,28 @@ describe('DashboardScreen', () => {
 
     const { wrapper: projet } = await mountScreen({ scope: 'project', projectName: 'foo' });
     expect(projet.findComponent(ScreenContextBar).exists(), 'écran projet').toBe(true);
-    // Au-dessus de l'en-tête du tableau.
-    const headers = projet.findAll('header');
-    expect(headers[0]?.attributes('data-test'), 'le bandeau précède l\'en-tête').toBe('context-bar');
+    // Barre unique (shell.sdd « Barre de contexte », ScreenContextBar.sdd « Une seule
+    // barre ») : le composant ne rend plus de bandeau ni de `h1` ; ses pastilles et ses
+    // boutons sont posés dans la barre du haut par `ContextActions` — rendus ici en
+    // place (écran monté seul, sans emplacement `#ctx-actions`).
+    expect(projet.find('[data-test="project-state"]').exists(), 'pastille d\'état du projet').toBe(true);
+    expect(projet.find('[data-test="context-back"]').exists(), 'bouton « Retour »').toBe(true);
+    // Aucun en-tête ni titre d'écran : le nom du projet va au dernier segment du fil
+    // d'Ariane de la barre du haut.
+    expect(projet.findAll('header'), 'aucun en-tête dans l\'écran').toHaveLength(0);
+    expect(projet.find('[data-test="project-name"]').exists(), 'pas de titre projet dans l\'écran').toBe(false);
+    expect(projet.find('[data-test="screen-title"]').exists(), 'pas de h1 d\'écran').toBe(false);
 
     const { wrapper: sandbox } = await mountScreen({ scope: 'sandbox', projectName: 'foo', sandboxName: 'sb1' });
     expect(sandbox.findComponent(ScreenContextBar).exists(), 'écran sandbox').toBe(true);
+    expect(sandbox.find('[data-test="back-to-project"]').exists(), 'retour au projet dans la barre').toBe(true);
+    expect(sandbox.findAll('header'), 'aucun en-tête dans l\'écran').toHaveLength(0);
+    expect(sandbox.find('[data-test="screen-title"]').exists(), 'pas de h1 d\'écran').toBe(false);
 
     const { wrapper: accueil } = await mountScreen({ scope: 'home' });
     expect(accueil.findComponent(ScreenContextBar).exists(), 'accueil sans bandeau').toBe(false);
+    expect(accueil.find('[data-test="project-state"]').exists(), 'accueil sans élément de contexte').toBe(false);
+    expect(accueil.find('[data-test="screen-title"]').exists(), 'pas de h1 d\'écran').toBe(false);
   });
 
   it('Scenario: geste d\'en-tête en échec — le message du serveur est affiché dans l\'écran, aucune exception non gérée', async () => {
@@ -463,5 +591,141 @@ describe('DashboardScreen', () => {
     relancer?.(json([]));
     await settle();
     expect(nb('/api/sandboxes/sb1/runs?limit=50&since=14')).toBe(2);
+  });
+});
+
+describe('DashboardScreen — colonne d\'assistant (shell.sdd « Montage dans les écrans », DashboardScreen.sdd « Colonne d\'assistant »)', () => {
+  it('Scenario: panneau_monte_dans_les_ecrans — à 1280 px le chat est dans un complementary avec poignée separator, plus d\'aside à largeur figée', async () => {
+    setViewportWidth(1280);
+    setupFetch(respondHomeWithChat());
+    const { wrapper } = await mountScreen({ scope: 'home' });
+
+    const panel = wrapper.get('[role="complementary"]');
+    expect(panel.attributes('aria-label'), 'le panneau est nommé « Assistant »').toBe('Assistant');
+    expect(panel.find('[data-test="context-chat-stub"]').exists(), 'le chat est dans le panneau').toBe(true);
+    expect(panel.find('[role="separator"]').exists(), 'poignée de redimensionnement à md et plus').toBe(true);
+    // Le panneau est un frère de la grille dans `main`.
+    expect(wrapper.get('[data-test="screen-body"]').find('[role="complementary"]').exists()).toBe(true);
+
+    // Plus d'`aside` à largeur figée : ni dans le DOM, ni dans le source.
+    expect(wrapper.find('[data-test="chat-slot"]').exists()).toBe(false);
+    expect(SCREEN_SOURCE).not.toContain('clamp(280px');
+    expect(SCREEN_SOURCE).not.toContain('dashboard-screen__chat');
+  });
+
+  // Dernière phrase du Scenario panneau_monte_dans_les_ecrans : « la largeur choisie
+  // est la même sur l'écran projet » — la largeur mémorisée (clé
+  // `vanyline.assistant.width`) est relue par chaque écran qui monte le panneau.
+  it('Scenario: panneau_monte_dans_les_ecrans — la largeur choisie est la même sur l\'écran projet', async () => {
+    setViewportWidth(1280);
+    // Largeur réglée avant le montage des deux écrans (comme un réglage au navigateur).
+    localStorage.setItem('vanyline.assistant.width', '480');
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/dashboards/resolve?scope=home') {
+        return json({
+          origin: 'default',
+          dashboard: view({ screen: 'home', title: 'Accueil', widgets: [widget('chat', 'chat')] }),
+        } satisfies Resolved);
+      }
+      if (method === 'GET' && url === '/api/dashboards/resolve?scope=project&project=foo') {
+        return json({
+          origin: 'default',
+          dashboard: view({ title: 'Projet foo', widgets: [widget('chat', 'chat')] }),
+        } satisfies Resolved);
+      }
+      return undefined;
+    });
+
+    const { wrapper: accueil } = await mountScreen({ scope: 'home' });
+    const { wrapper: projet } = await mountScreen({ scope: 'project', projectName: 'foo' });
+
+    const largeurAccueil = panelStyle(accueil);
+    const largeurProjet = panelStyle(projet);
+    expect(largeurAccueil, 'panneau de l\'accueil à la largeur mémorisée').toContain('width: 480px');
+    expect(largeurProjet, 'panneau de l\'écran projet à la même largeur').toContain('width: 480px');
+  });
+
+  it('bouton « Assistant » — aria-pressed dans la barre, ouvre et ferme le panneau, état mémorisé dans vanyline.assistant.open', async () => {
+    setupFetch(respondHomeWithChat());
+    const { wrapper } = await mountScreen({ scope: 'home' });
+
+    const button = wrapper.get('[data-test="btn-assistant"]');
+    expect(button.text()).toBe('Assistant');
+    // Ouvert par défaut à partir de md.
+    expect(button.attributes('aria-pressed')).toBe('true');
+    expect(panelStyle(wrapper), 'panneau ouvert').not.toContain('display: none');
+
+    // Fermer puis rouvrir par le bouton : l'état est mémorisé.
+    await button.trigger('click');
+    expect(button.attributes('aria-pressed')).toBe('false');
+    expect(panelStyle(wrapper), 'le panneau fermé masque le contenu').toContain('display: none');
+    expect(localStorage.getItem('vanyline.assistant.open')).toBe('false');
+
+    await button.trigger('click');
+    expect(button.attributes('aria-pressed')).toBe('true');
+    expect(panelStyle(wrapper), 'rouvert').not.toContain('display: none');
+    expect(localStorage.getItem('vanyline.assistant.open')).toBe('true');
+
+    // Le bouton de fermeture du panneau ferme aussi le panneau.
+    await wrapper.get('[aria-label="Fermer"]').trigger('click');
+    expect(button.attributes('aria-pressed')).toBe('false');
+    expect(localStorage.getItem('vanyline.assistant.open')).toBe('false');
+  });
+
+  it('fermé par défaut sous 768 px ; l\'état mémorisé prime ; un stockage illisible vaut le défaut sans erreur', async () => {
+    // Sous md : fermé par défaut (la feuille plein écran couvrirait l'écran).
+    setViewportWidth(360);
+    setupFetch(respondHomeWithChat());
+    const { wrapper: mobile } = await mountScreen({ scope: 'home' });
+    expect(mobile.get('[data-test="btn-assistant"]').attributes('aria-pressed')).toBe('false');
+    expect(panelStyle(mobile), 'fermé sous md').toContain('display: none');
+    mobile.unmount();
+
+    // L'état mémorisé prime sur le défaut.
+    setViewportWidth(1280);
+    localStorage.setItem('vanyline.assistant.open', 'false');
+    const { wrapper: ferme } = await mountScreen({ scope: 'home' });
+    expect(ferme.get('[data-test="btn-assistant"]').attributes('aria-pressed')).toBe('false');
+    expect(panelStyle(ferme), 'fermé par l\'état mémorisé').toContain('display: none');
+    ferme.unmount();
+
+    setViewportWidth(360);
+    localStorage.setItem('vanyline.assistant.open', 'true');
+    const { wrapper: ouvert } = await mountScreen({ scope: 'home' });
+    expect(ouvert.get('[data-test="btn-assistant"]').attributes('aria-pressed')).toBe('true');
+    expect(panelStyle(ouvert), 'ouvert par l\'état mémorisé').not.toContain('display: none');
+    ouvert.unmount();
+
+    // Stockage illisible (refusé) : le défaut s'applique, jamais d'erreur.
+    localStorage.clear();
+    setViewportWidth(1280);
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation((key: string) => {
+      if (key === 'vanyline.assistant.open') throw new Error('stockage illisible');
+      return null;
+    });
+    const { wrapper: defense } = await mountScreen({ scope: 'home' });
+    expect(defense.get('[data-test="btn-assistant"]').attributes('aria-pressed')).toBe('true');
+  });
+
+  it("le chat n'est pas remonté quand on ferme puis rouvre le panneau — monté une seule fois", async () => {
+    setViewportWidth(1280);
+    setupFetch(respondHomeWithChat());
+    const { wrapper } = await mountScreen({ scope: 'home' });
+
+    expect(chatStub.mounts, 'le chat est monté une seule fois').toBe(1);
+    const instance = wrapper.findComponent(ContextChat).vm;
+
+    // Fermé par le panneau du chat, rouvert par le bouton de la barre : le panneau
+    // fermé masque le contenu, il ne le détruit pas.
+    await wrapper.get('[aria-label="Fermer"]').trigger('click');
+    await settle();
+    expect(panelStyle(wrapper), 'fermé').toContain('display: none');
+    expect(chatStub.mounts, 'fermer ne démonte pas le chat').toBe(1);
+
+    await wrapper.get('[data-test="btn-assistant"]').trigger('click');
+    await settle();
+    expect(panelStyle(wrapper), 'rouvert').not.toContain('display: none');
+    expect(wrapper.findComponent(ContextChat).vm, 'c est la même instance').toBe(instance);
+    expect(chatStub.mounts, 'rouvrir ne remonte pas le chat').toBe(1);
   });
 });

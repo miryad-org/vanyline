@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineComponent, h } from 'vue';
 import { mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
@@ -8,7 +11,9 @@ import { provideDashboardData, type DashboardContext } from './useDashboardData'
 // Scenarios de ScreenContextBar.sdd. Le bandeau lit le projet par `useDashboardData()`
 // (clé `project:<nom>`) et la sandbox par le client d'API (forme complète : branche,
 // suspension, VS Code) ; la phase vient du flux d'états. Le fetch est mocké comme dans
-// les autres specs du dossier.
+// les autres specs du dossier. Depuis « Une seule barre » (2026-12-19, shell.sdd) :
+// plus aucun `h1` — le nom est le dernier segment du fil d'Ariane — et pastilles,
+// méta et boutons sont posés dans la barre du haut par `ContextActions`.
 
 type Responder = (method: string, url: string, init?: RequestInit) => Response | undefined;
 
@@ -79,7 +84,7 @@ afterEach(() => {
 });
 
 describe('ScreenContextBar', () => {
-  it('Scenario: bandeau d\'un projet — nom, dépôt, état « cloné » et bouton « Retour » vers l\'accueil', async () => {
+  it('Scenario: bandeau d\'un projet — dépôt, état « cloné » et bouton « Retour », sans h1', async () => {
     setupFetch((method, url) => {
       if (method === 'GET' && url === '/api/projects/demo') {
         return json({
@@ -93,18 +98,24 @@ describe('ScreenContextBar', () => {
     const { wrapper, router } = mountBar({ scope: 'project', projectName: 'demo' }, { project: 'demo' });
     await settle();
 
-    expect(wrapper.get('[data-test="project-name"]').text()).toBe('demo');
+    // « Une seule barre » : aucun h1 ne répète le nom du projet (dernier segment du fil d'Ariane).
+    expect(wrapper.find('h1').exists(), 'aucun h1').toBe(false);
+    expect(wrapper.find('[data-test="project-name"]').exists(), 'plus de [data-test=project-name]').toBe(false);
+
+    // Dépôt et branche par défaut en texte muted tronqué, valeur complète en `title`.
     expect(wrapper.get('[data-test="project-repo"]').text()).toContain('git@x:y.git');
     expect(wrapper.get('[data-test="project-default-branch"]').text()).toContain('main');
+    expect(wrapper.get('[data-test="project-meta"]').attributes('title')).toBe('git@x:y.git · main');
+
+    // État « Cloné » (pastille + texte) et bouton « Retour » vers l'accueil.
     expect(wrapper.get('[data-test="project-state"]').text()).toContain('Cloné');
 
-    // « Retour » vers l'accueil.
     await wrapper.get('[data-test="context-back"]').trigger('click');
     await settle();
     expect(router.currentRoute.value.path).toBe('/');
   });
 
-  it('Scenario: bandeau d\'une sandbox — nom, projet, branche, phase, retour au projet, « Suspendre » et « Ouvrir l\'IDE »', async () => {
+  it('Scenario: bandeau d\'une sandbox — phase, retour au projet, « Suspendre » et « Ouvrir l\'IDE », sans h1', async () => {
     setupFetch((method, url) =>
       method === 'GET' && url === '/api/sandboxes/sb1' ? json(sandboxJson()) : undefined,
     );
@@ -114,9 +125,13 @@ describe('ScreenContextBar', () => {
     );
     await settle();
 
-    expect(wrapper.get('[data-test="sandbox-name"]').text()).toBe('sb1');
+    // « Une seule barre » : aucun h1 ne répète le nom de la sandbox.
+    expect(wrapper.find('h1').exists(), 'aucun h1').toBe(false);
+    expect(wrapper.find('[data-test="sandbox-name"]').exists(), 'plus de [data-test=sandbox-name]').toBe(false);
+
     expect(wrapper.get('[data-test="project"]').text()).toBe('demo');
     expect(wrapper.get('[data-test="branch"]').text()).toBe('feat');
+    expect(wrapper.get('[data-test="sandbox-meta"]').attributes('title')).toBe('Projet demo · branche feat');
     expect(wrapper.get('[data-test="phase"]').text()).toBe('Running');
 
     // Lien de retour au projet.
@@ -201,5 +216,15 @@ describe('ScreenContextBar', () => {
     // Liens de navigation encodés.
     expect(wrapper.get('[data-test="back-to-project"]').attributes('href')).toBe('/p/a%3Fb');
     expect(wrapper.get('[data-test="ide-link"]').attributes('href')).toBe('/p/a%3Fb/s/sb%20c');
+  });
+
+  // Garde source (couleurs : jetons du thème uniquement, aucune valeur de repli
+  // hexadécimale — shell.sdd « Barre de contexte », couleurs issues des jetons).
+  it('garde source — ScreenContextBar.vue ne contient aucune couleur hexadécimale', () => {
+    const source = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), 'ScreenContextBar.vue'),
+      'utf8',
+    );
+    expect(source, 'pas de couleur hexadécimale en dur').not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 });

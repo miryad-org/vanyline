@@ -76,6 +76,7 @@ onMounted(() => {
       <div class="app-main">
         <div class="ctx-bar">
           <AppBreadcrumb />
+          <div id="ctx-actions" class="ctx-actions"></div>
         </div>
         <div class="app-content">
           <router-view :key="screenKey" />
@@ -126,16 +127,28 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
 }
+/* Barre de contexte unique (shell.sdd, « Barre de contexte ») : fil d'Ariane à gauche,
+   emplacement des actions à droite. Hauteur var(--ctl-h) + 4 px au plus ; jamais
+   d'enroulement à partir de md, le fil d'Ariane et les actions passent à la ligne
+   sous md (règle @media plus bas). */
 .ctx-bar {
   flex: none;
   display: flex;
   align-items: center;
-  min-height: 28px;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: calc(var(--ctl-h) + 4px);
   padding: 0 12px;
   border-bottom: 1px solid var(--border);
   background: var(--bg);
   color: var(--muted);
   font-size: 12px;
+}
+.ctx-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 .app-content {
   flex: 1;
@@ -152,6 +165,11 @@ onMounted(() => {
   .shell-app {
     /* La nav est en premier dans le DOM : column-reverse la place en bas. */
     flex-direction: column-reverse;
+  }
+  /* Sous md, le fil d'Ariane se réduit et les actions passent à la ligne
+     (shell.sdd, « Barre de contexte ») — jamais d'enroulement à partir de md. */
+  .ctx-bar {
+    flex-wrap: wrap;
   }
 }
 </style>

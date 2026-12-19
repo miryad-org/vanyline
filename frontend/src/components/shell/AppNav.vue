@@ -250,6 +250,11 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 2px;
+  box-sizing: border-box;
+  /* Rail aligné (shell.sdd « Alignement ») : toutes les entrées — liens, boutons de menu,
+     favoris, « Paramètres » — partagent la MÊME boîte (rail de 60 px moins 2 × 6 px de
+     marges), y compris le bouton qui, sans largeur explicite, se rétrécirait à son contenu. */
+  width: calc(100% - 12px);
   min-height: var(--ctl-h);
   margin: 0 6px;
   padding: 6px 0;
@@ -411,6 +416,8 @@ onBeforeUnmount(() => {
     flex: 1;
     min-height: var(--ctl-h);
     margin: 0;
+    /* Barre d'onglets : la largeur imposée du rail cède le pas au partage équitable. */
+    width: auto;
     padding: 4px 0;
     font-size: 11px;
     border-radius: 0;

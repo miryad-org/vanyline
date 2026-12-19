@@ -97,6 +97,39 @@ describe('shell — nav_barre_sous_md', () => {
   });
 });
 
+describe('shell — rail_aligne', () => {
+  const source = readFileSync(APP_NAV, 'utf8');
+
+  it('les entrées partagent une largeur imposée (rail moins ses marges), jamais la largeur du contenu', () => {
+    const link = ruleBody(source, '.app-nav-link');
+    // Largeur explicite « 100% moins les marges » (rail 60 px, marges 6 px de chaque côté)
+    // ou équivalent stretch ; jamais l'absence de largeur (contenu).
+    const largeurExplicite =
+      /width\s*:\s*calc\(\s*100%\s*-\s*\d+(\.\d+)?px\s*\)/.test(link) ||
+      /align-self\s*:\s*stretch/.test(link);
+    expect(largeurExplicite, 'largeur explicite imposée par .app-nav-link').toBe(true);
+    expect(link, 'box-sizing compatible avec la largeur imposée').toMatch(
+      /box-sizing\s*:\s*border-box/,
+    );
+  });
+
+  it('le bouton de menu ne se rétrécit pas à son contenu', () => {
+    const button = ruleBody(source, '.app-nav-button');
+    expect(button).not.toMatch(/width\s*:\s*(auto|fit-content|max-content|min-content|-moz-fit-content|-webkit-fit-content)/);
+  });
+
+  it('les icônes sont centrées dans cette boîte commune', () => {
+    const link = ruleBody(source, '.app-nav-link');
+    expect(link).toMatch(/align-items\s*:\s*center/);
+  });
+
+  it("sous md la largeur imposée cède le pas à la barre d'onglets (flex: 1, margin: 0, width: auto)", () => {
+    const block = /@media\s*\(\s*max-width\s*:\s*767px\s*\)\s*\{([\s\S]*)/.exec(source);
+    const small = block?.[1] ?? '';
+    expect(small).toMatch(/\.app-nav-link\s*\{[^}]*flex\s*:\s*1[^}]*margin\s*:\s*0[^}]*width\s*:\s*auto/);
+  });
+});
+
 describe('shell — panneau_feuille_sous_md', () => {
   const source = readFileSync(ASSISTANT_PANEL, 'utf8');
 

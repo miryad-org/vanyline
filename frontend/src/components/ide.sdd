@@ -1,68 +1,164 @@
 Spec: IDE — écran de sandbox pour ordinateur
 
-Platform: TypeScript/Vue 3/dockview-vue
+Platform: TypeScript/Vue 3/CSS
 
 Purpose:
-  Contrat de l'IDE (`IdeShell`, route `/p/:projectName/s/:sandboxName`) dans son état final :
-  coquille dockable (explorateur, éditeur, terminal, git, chat) réservée aux ORDINATEURS —
-  l'unique écran non responsive de vanyline (./../frontend.sdd). Il gagne deux choses : la
-  possibilité de lancer les workflows de portée sandbox et d'accéder aux runs liés à CETTE
-  sandbox (panneau « Workflows », qui remplace la maquette statique actuelle), et un indicateur
-  de santé du code dans la barre d'état. Le reste de l'IDE est inchangé. Fichier neuf,
-  conception.
+  Contrat de l'IDE (`IdeShell`, route `/p/:projectName/s/:sandboxName`) : coquille à TROIS ZONES FIXES réservée aux ORDINATEURS — l'unique
+  écran non responsive de vanyline (./../frontend.sdd). Refonte du 2026-12-19, décidée avec le développeur principal après l'essai sur le
+  cluster de test : la coquille dockview ne s'initialisait plus (`Cannot read properties of undefined (reading 'title')` à chaque panneau :
+  barres d'onglets vides, éditeur et chat absents), et la liberté de docking était, de plus, la source des casses de mise en page déjà
+  constatées (phase 2 prévue le 2026-10-21). Dockview et ses variables `--dv-*` disparaissent de l'application. Les panneaux
+  eux-mêmes (explorateur, éditeur, terminal, git, diff, workflows) sont CONSERVÉS : ils lisent leur contexte par `provide/inject`
+  (`sandbox-name`, `sandbox-fs`, `open-file`…), pas par l'API de dockview, et sont remontés tels quels dans les nouvelles zones. L'IDE adopte le
+  thème et la colonne d'assistant du reste de l'application (`./shell/shell.sdd`) : plus de couleurs propres (`#10192c`, `#000c18`).
+  Référence d'ergonomie (décision du développeur principal, 2026-12-19) : l'IDE doit RESSEMBLER À VS CODE — mêmes régions aux mêmes places, mêmes gestes et mêmes raccourcis, même
+  densité — sans copier sa marque ni son jeu de couleurs (le thème reste celui de l'application).
+  Il garde aussi : le panneau « Workflows » (workflows de portée sandbox, runs de CETTE sandbox) et l'indicateur de santé du code de la barre
+  d'état.
 
 Owns:
   ./IdeShell.vue
+  ./IdeLayout.vue
+  ./IdeSplitter.vue
+  ./ideLayout.ts
   ./StatusBar.vue
   ./panels/Workflow.vue
 
+Can modify:
+  ./MenuBar.vue — actions de menu (affichage des zones), et ses tests
+  ./panels/Editor.vue — retrait de l'API dockview (titre d'onglet), remontage dans la zone centrale
+  ./panels/DiffView.vue — idem
+  ../api/lspWorkspace.ts — si elle dépend de dockview
+  ../main.ts — retrait de l'enregistrement de dockview
+  ../style.css — retrait de l'import `dockview.css`
+  ../../package.json — retrait de `dockview-vue`
+
 Can read:
   ../frontend.sdd
+  ./shell/shell.sdd
   ./workflows/workflows.sdd
   ./dashboards/widgets/CodeHealthWidget.sdd
   ../api/workflowsClient.sdd
+  ./panels/Chat.sdd
 
 Exposes:
-  Panneau « Workflows » (`panels/Workflow.vue`) : (1) workflows de portée sandbox du projet,
-    lancement sur la sandbox courante (`LaunchDialog`, sandbox imposée) ; (2) runs de cette
-    sandbox (`RunList`, 14 jours, 50 au plus) avec accès au détail (`RunDetail`) ; la maquette
-    statique actuelle (nœuds codés en dur) disparaît.
-  Barre d'état : indicateur de santé du code de la sandbox — statut (`passed`/`failed`/`errored`),
-    couverture, et fraîcheur (`fresh`/`stale`/`computing`) ; un clic ouvre le détail de santé (la
-    carte de ./dashboards/widgets/CodeHealthWidget.sdd en panneau). Données par l'API de l'app.
-  Garde : largeur minimale `lg` ; en dessous, la route redirige vers `/overview`. Un lien vers la
-    vue d'ensemble de la même sandbox est toujours disponible depuis l'IDE (les deux écrans
-    restent accessibles l'un depuis l'autre).
+  Coquille (`IdeLayout`) : sous la barre de menu (`MenuBar`) et au-dessus de la barre d'état (`StatusBar`), quatre régions sur ordinateur :
+    (1) BARRE LATÉRALE à gauche : une barre d'activité de 40 px (icônes `aria-label` : « Fichiers », « Git ») puis le panneau de l'entrée
+        active — `Explorer` ou `GitPanel` ; un clic sur l'entrée active replie la barre latérale ;
+    (2) CENTRE : barre d'onglets des documents ouverts (éditeurs `editor:<chemin>` et diffs `diff:<chemin>`, marque de modification, bouton de
+        fermeture, menu contextuel maison `ContextMenu` : Fermer, Fermer les autres, Fermer tout, Copier le chemin) puis le document actif ;
+        état vide (« Ouvrez un fichier depuis l'explorateur ») sans onglet ;
+    (3) PANNEAU INFÉRIEUR sous le centre, à onglets : « Terminal » (un ou plusieurs terminaux, sous-onglets et « + », comme aujourd'hui) et
+        « Workflows » (`panels/Workflow.vue`) ; repliable ;
+    (4) COLONNE D'ASSISTANT à droite : l'`AssistantPanel` du shell (redimensionnable, plein largeur, fermable) qui enveloppe `Chat.vue`
+        (le chat du contexte sandbox, `./panels/Chat.sdd`). Plein largeur : il couvre les trois autres régions, qui restent montées.
+    Les régions sont séparées par des séparateurs (`IdeSplitter`) : `role="separator"` avec `aria-orientation`, `aria-valuenow`, focusable ;
+    tirés à la souris ou réglés aux flèches (pas de 16 px) ; double-clic = taille par défaut. Bornes : barre latérale 160–480 px (défaut 260),
+    panneau inférieur 120 px à 70 % de la hauteur du centre (défaut 240), centre jamais sous 320 px de large ; la colonne d'assistant suit les
+    bornes d'`AssistantPanel`. Les redimensionnements ne remontent aucun panneau (terminal, éditeur gardent leur état) et le terminal et
+    l'éditeur sont redimensionnés (`fit`/layout) quand leur zone change.
+  Fidélité à VS Code (la liste fait foi pour la recette au navigateur) : barre d'activité de 48 px, icônes de 24 px, entrée active marquée par un liseré de 2 px `--accent` du côté du contenu ;
+    en-tête de la barre latérale en capitales de 11 px (« EXPLORATEUR », « CONTRÔLE DE CODE SOURCE ») avec ses actions à droite ; onglets de documents de 35 px, à fond `--surface-2` quand actifs,
+    bouton de fermeture visible sur l'onglet actif et au survol, point de modification à sa place ; fil d'Ariane du fichier (chemin segmenté) au-dessus de l'éditeur ; panneau inférieur dont les
+    onglets sont des capitales de 11 px (« TERMINAL », « WORKFLOWS ») avec « + », agrandir/réduire et fermer à droite ; séparateurs de 1 px à zone de préhension de 4–6 px qui se colorent en
+    `--accent` au survol et au glissement ; barre d'état de 22 px sur toute la largeur ; l'assistant occupe la barre latérale secondaire (à droite), comme le chat de VS Code. Les noms de
+    l'explorateur et de Git gardent leur vocabulaire actuel (« Fichiers », « Git ») dans les `aria-label`.
+  Persistance (`ideLayout.ts`) : clé `vanyline.ide.layout.<sandbox>`, JSON `{ version: 2, sidebar: { width, tab, collapsed }, bottom:
+    { height, tab, collapsed } }` ; les largeurs de l'assistant utilisent les clés du shell. Une valeur absente, illisible, de version
+    inconnue (dont l'ancien format dockview) ou hors bornes vaut la disposition par défaut, jamais une erreur ; les écritures sont
+    temporisées (anti-rebond). Les documents ouverts ne sont pas persistés (v1).
+  Raccourcis : `Ctrl+B` replie/rouvre la barre latérale, ``Ctrl+` `` le panneau inférieur (ouvre l'onglet Terminal), `Ctrl+Alt+B` la colonne
+    d'assistant (celle de VS Code pour la barre latérale secondaire), `Ctrl+S` enregistre le document actif, `Ctrl+W` ferme l'onglet ; les entrées du menu « Affichage » font de même. Ils ne s'appliquent pas quand le focus est dans une saisie hors de l'éditeur.
+  Panneau « Workflows » (`panels/Workflow.vue`) : (1) workflows de portée sandbox du projet, lancement sur la sandbox courante (`LaunchDialog`,
+    sandbox imposée) ; (2) runs de cette sandbox (`RunList`, 14 jours, 50 au plus) avec accès au détail (`RunDetail`).
+  Barre d'état : indicateur de santé du code de la sandbox — statut (`passed`/`failed`/`errored`), couverture, et fraîcheur
+    (`fresh`/`stale`/`computing`) ; un clic ouvre le détail de santé (la carte de ./dashboards/widgets/CodeHealthWidget.sdd en panneau). Données
+    par l'API de l'app.
+  Garde : largeur minimale `lg` ; en dessous, la route redirige vers `/overview`. Un lien vers la vue d'ensemble de la même sandbox est
+    toujours disponible depuis l'IDE (les deux écrans restent accessibles l'un depuis l'autre).
+
+Handles:
+  Une sandbox qui n'est pas `Running` : la zone centrale et les panneaux qui en dépendent affichent l'état (« Sandbox non démarrée (phase : …) »)
+    au lieu d'erreurs ; la coquille, elle, reste intacte et utilisable (séparateurs, assistant).
+  Un panneau qui échoue à se monter ne fait pas tomber la coquille : sa zone affiche un message d'erreur lisible (`ErrorCard`), les autres zones
+    restent utilisables.
+  Ouvrir un fichier depuis l'explorateur (`open-file`) ou une diff depuis Git (`open-diff`) crée ou active l'onglet du centre ; fermer le dernier
+    onglet ramène l'état vide. Un document modifié non enregistré demande confirmation avant sa fermeture.
+  Hauteur : la coquille occupe exactement la fenêtre (`height: 100%`, `overflow: hidden`) ; chaque zone défile en interne ; aucune zone ne dépasse
+    la fenêtre (défaut constaté le 2026-12-19 : l'explorateur et le panneau git débordaient du bas de l'écran).
 
 Must:
-  Menu contextuel des onglets sans fonctionnalité payante (2026-10-19) : dockview 8 refuse
-    `getTabContextMenuItems` sans son module « ContextMenu » de l'édition enterprise (avertissement
-    en console, menu absent) — le projet ne dépend d'AUCUNE fonctionnalité enterprise de dockview.
-    IdeShell n'utilise donc plus la prop `get-tab-context-menu-items` ; le menu des onglets est
-    rendu par le composant maison `ContextMenu.vue` (déjà utilisé par l'arbre, l'éditeur et le
-    terminal), ouvert par un clic droit sur un onglet (composant d'onglet personnalisé dockview
-    ou écouteur délégué), avec les mêmes entrées qu'avant : Fermer, Fermer les autres, Fermer
-    tout, séparateur, puis « Copier le chemin » pour les onglets `editor:<chemin>`.
-  Ne pas être adapté au mobile : disposition dockview, aucune règle responsive.
-  Montrer la fraîcheur de la santé du code dans l'indicateur (un rapport périmé n'est jamais
-    présenté comme à jour).
+  Ne dépendre d'AUCUNE bibliothèque de docking ni d'AUCUNE fonctionnalité payante ; aucune variable `--dv-*`.
+  Couleurs EXCLUSIVEMENT par les jetons de `theme.css` ; aucune couleur hexadécimale propre à l'IDE hors du thème de l'éditeur (qui dérive des jetons).
+  Ne pas être adapté au mobile : aucune règle responsive ; la garde `lg` redirige.
+  Montrer la fraîcheur de la santé du code dans l'indicateur (un rapport périmé n'est jamais présenté comme à jour).
   Passer par l'API de l'app pour la santé et les runs (aucun appel direct à la sandbox en HTTP).
-  Conserver la persistance de disposition existante (`ideLayoutPersistence`).
+  Accessibilité : barre d'activité et onglets en `role="tablist"`/`tab`/`tabpanel` avec `aria-selected` ; séparateurs au clavier ; focus visible.
 
 Must not:
   Calculer le statut de santé côté client.
+  Remonter (détruire puis recréer) l'éditeur, le terminal ou le chat à cause d'un redimensionnement, d'un repli ou d'un changement d'onglet latéral
+    (les panneaux inactifs restent montés, masqués).
 
-Tasks:
-  [ ] PHASE 2 de la refonte UI (2026-10-21, décision à confirmer par le développeur principal) :
-    remplacer le docking libre (dockview) par TROIS ZONES FIXES à séparateurs redimensionnables —
-    barre latérale à onglets (Fichiers / Git / Recherche), centre éditeur avec panneau inférieur à
-    onglets (Terminal / Problèmes / Workflows), colonne droite (Assistant / Exécutions). Cette
-    spec devra être réécrite et revue AVANT toute implémentation ; la phase 1 (./shell/shell.sdd)
-    ne touche pas à l'IDE. Motif : la liberté de docking est la source des casses de mise en page.
+Scenario: trois_zones_au_chargement
+  Given l'IDE d'une sandbox `Running` sans disposition mémorisée, à 1440 px
+  When il s'affiche
+  Then la barre d'activité (Fichiers actif), l'explorateur, l'état vide du centre, le panneau inférieur (onglet Terminal) et la colonne d'assistant sont présents, et aucun
+    élément ne dépasse la fenêtre
+
+Scenario: ancien_format_ignore
+  Given `localStorage` portant un layout dockview sous `vanyline.ide.layout.<sandbox>`
+  When l'IDE s'affiche
+  Then la disposition par défaut est utilisée, sans erreur ni avertissement en console
+
+Scenario: separateur_clavier_et_souris
+  Given la barre latérale à 260 px
+  When son séparateur reçoit deux flèches droite, puis une demande de 900 px, puis un double-clic
+  Then la largeur passe à 292 px, est bornée à 480 px, puis revient à 260 px ; `aria-valuenow` la reflète ; la largeur est mémorisée
+
+Scenario: repli_de_la_barre_laterale
+  Given l'entrée « Fichiers » active
+  When elle est cliquée, puis cliquée de nouveau
+  Then la barre latérale se replie (l'explorateur reste monté, masqué), puis se rouvre à la largeur précédente
+
+Scenario: panneau_inferieur_replie
+  Given un terminal ouvert dans le panneau inférieur
+  When ``Ctrl+` `` est pressé deux fois
+  Then le panneau se replie puis se rouvre, et le terminal n'est pas recréé (même instance, même historique)
+
+Scenario: ouvrir_un_fichier
+  Given l'explorateur affiché
+  When `open-file` est appelé avec `src/main.rs`, deux fois, puis avec `Cargo.toml`
+  Then deux onglets (`src/main.rs` une seule fois, `Cargo.toml`) dont le dernier actif ; fermer les deux ramène l'état vide
+
+Scenario: fermeture_d_un_document_modifie
+  Given un onglet modifié non enregistré
+  When sa fermeture est demandée
+  Then une confirmation est demandée ; refusée, l'onglet reste
+
+Scenario: clic_droit_sur_un_onglet_editeur
+  Given un onglet `editor:src/main.rs` ouvert
+  When l'utilisateur fait un clic droit sur cet onglet
+  Then le menu maison propose Fermer, Fermer les autres, Fermer tout et Copier le chemin ; « Copier le chemin » écrit `src/main.rs` dans le presse-papiers
+
+Scenario: assistant_commun_au_reste_de_l_application
+  Given l'IDE ouvert, l'assistant réglé à 480 px
+  When l'utilisateur ouvre ensuite l'écran d'accueil
+  Then la colonne d'assistant de l'accueil a la même largeur (mêmes clés `vanyline.assistant.*`) ; « Plein largeur » dans l'IDE couvre les autres zones sans les démonter
+
+Scenario: sandbox_non_demarree
+  Given une sandbox en phase `Pending`
+  When l'IDE s'affiche
+  Then le centre indique la phase, la coquille et les séparateurs fonctionnent, aucune erreur en console
+
+Scenario: panneau_defaillant_isole
+  Given un panneau dont le montage lève une exception
+  When l'IDE s'affiche
+  Then sa zone affiche un message d'erreur et les autres zones restent utilisables
 
 Scenario: panneau_workflows
   Given l'IDE d'une sandbox `Running` et deux workflows de portée sandbox
-  When le panneau « Workflows » s'ouvre
+  When l'onglet « Workflows » du panneau inférieur est choisi
   Then les deux workflows sont listés, le lancement cible la sandbox courante
 
 Scenario: runs_de_la_sandbox_courante
@@ -85,14 +181,23 @@ Scenario: pas_de_maquette
   When le panneau « Workflows » s'ouvre
   Then aucun nœud codé en dur (`fetch-metadata`, `transcode`…) n'est rendu
 
-Scenario: menu_des_onglets_sans_module_enterprise
-  Given IdeShell monté avec dockview
-  When le composant est rendu
-  Then aucune prop `get-tab-context-menu-items` n'est passée à dockview et aucun avertissement
-    « requires the "ContextMenu" module » n'est émis
+Scenario: plus_de_dockview
+  Given les sources de `frontend/` et son `package.json`
+  When le test de garde les lit
+  Then aucun import de `dockview`, aucune variable `--dv-` et aucune dépendance `dockview-vue` n'y figurent
 
-Scenario: clic_droit_sur_un_onglet_editeur
-  Given un onglet `editor:src/main.rs` ouvert
-  When l'utilisateur fait un clic droit sur cet onglet
-  Then le menu maison propose Fermer, Fermer les autres, Fermer tout et Copier le chemin ;
-    « Copier le chemin » écrit `src/main.rs` dans le presse-papiers
+Tasks:
+  [ ] Spec à RELIRE par le développeur principal avant toute implémentation (réécriture du 2026-12-19 ; les choix marqués `[?]` ci-dessous sont à trancher).
+  [ ] Tests d'abord, dérivés des Scenario : `ideLayout.spec.ts`, `IdeSplitter.spec.ts`, `IdeLayout.spec.ts`, `IdeShell.spec.ts` (réécrit), garde `ide.guard.spec.ts`.
+  [ ] `ideLayout.ts` (persistance, bornes), `IdeSplitter.vue`, `IdeLayout.vue`, remontage des panneaux dans `IdeShell.vue`, retrait de dockview
+    (`ideLayoutPersistence.ts` supprimé avec son test, `IdeShell.spec.ts` réécrit).
+  [ ] Aligner `Editor.vue` et `DiffView.vue` sur les onglets du centre (le titre d'onglet venait de l'API dockview) ; thème CodeMirror sur les jetons.
+  [ ] Vérification navigateur sur le cluster de test (1280 px et 1920 px) : rien ne déborde, séparateurs, repli, terminal conservé, console propre.
+  [?] Onglet latéral « Recherche » : aucun backend de recherche dans la sandbox (`/ws/fs` ne cherche pas dans les fichiers). Absent en v1 ; à rouvrir avec un besoin et un contrat de
+    recherche côté sandbox (`sandbox/src/…`).
+  [?] Onglet inférieur « Problèmes » (diagnostics LSP agrégés) : les diagnostics vivent aujourd'hui dans l'éditeur seul. Absent en v1 ; à rouvrir avec la spec de l'éditeur.
+  [?] Colonne droite « Exécutions » prévue le 2026-10-21 : abandonnée, les runs de la sandbox sont dans l'onglet « Workflows » du panneau inférieur (déjà le cas) et l'assistant occupe seul la colonne.
+  [?] Ouverture rapide de fichier (`Ctrl+P`) et palette de commandes (`Ctrl+Maj+P`), propres à VS Code : hors v1 (l'ouverture rapide demande un index des fichiers côté sandbox). À spécifier ensuite si
+    la ressemblance doit aller jusque-là.
+  [?] `Ctrl+W` est intercepté par les navigateurs (fermeture d'onglet du navigateur, non annulable) : le raccourci ne fonctionnera que dans une application installée. Le garder pour le jour où l'IDE tourne en PWA,
+    ou le retirer de la spec ?

@@ -56,7 +56,7 @@ Must:
     sélecteurs et boutons de 24 à 32 px de haut, marges de 4 à 8 px.
 
   Coquille (2026-10-21, refonte, cf. ./components/shell/shell.sdd) : hors route IDE, ./App.vue rend
-    `AppNav`, un bandeau de contexte de 28px (`AppBreadcrumb`) et une région de contenu qui
+    `AppNav`, UNE barre de contexte (2026-12-19 : `var(--ctl-h)` + 4px au plus, fil d'Ariane + emplacement `#ctx-actions`, qui remplace le bandeau de 28px et les titres d'écran redondants) et une région de contenu qui
     occupe le reste (rail à gauche à partir de `md`, barre
     d'onglets en bas en dessous) ; sur la route IDE, la coquille actuelle (barre de menu, dock,
     barre d'état) est inchangée. ./style.css importe `./theme.css` ; le fond de `body` et de la
@@ -64,6 +64,9 @@ Must:
 
   Rail (2026-12-18, `./components/shell/shell.sdd`) : hors IDE, `./App.vue` charge la liste des projets et celle des sandboxes de l'utilisateur
     (clients REST existants de `./api/`) et les passe à `AppNav` ; un échec de chargement laisse des listes vides, jamais une erreur affichée.
+
+  Parent d'un chat : tout conteneur qui monte un chat (`ChatWidget`, panneau d'assistant, IDE) est une colonne flex à hauteur imposée (`min-height: 0`) ; un `display: block` ou
+    un `height: auto` entre la coquille et le chat est un défaut (le chat y grandit à la hauteur de son contenu, sa saisie sort de l'écran).
 
 Must not:
   Écrire `min-height: 44px` / `height: 44px` hors de ./style.css (qui porte la valeur tactile).

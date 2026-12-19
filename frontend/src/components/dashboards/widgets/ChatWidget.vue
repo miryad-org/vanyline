@@ -62,9 +62,15 @@ function onTurnFinished(): void {
 </template>
 
 <style scoped>
+/* Colonne flex bornée (DashboardScreen.sdd « Hauteur du chat », layout.sdd « Parent
+   d'un chat ») : jamais un bloc — le chat grandirait à la hauteur de son contenu, sa
+   saisie sortirait de l'écran. Le défilement est interne au chat. */
 .chat-widget {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
   min-width: 0;
+  min-height: 0;
   height: 100%;
-  overflow: auto;
 }
 </style>
