@@ -449,6 +449,13 @@ const bodyStyle = computed(() => ({
   background: var(--bg);
 }
 
+.dashboard-screen__grid {
+  /* Marge intérieure de 12 px (DashboardScreen.sdd « Marges ») : les widgets ne
+     touchent ni le rail, ni la barre de contexte, ni la colonne d'assistant. */
+  box-sizing: border-box;
+  padding: 12px;
+}
+
 .dashboard-screen__origin {
   font-size: 12px;
   color: var(--muted);

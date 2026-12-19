@@ -7,6 +7,7 @@ import { mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DashboardView, Resolved, Widget } from '@vanyline/protocol';
 import DashboardScreen from './DashboardScreen.vue';
+import dashboardSource from './DashboardScreen.vue?raw';
 import ScreenContextBar from './ScreenContextBar.vue';
 import ContextChat from '../ContextChat.vue';
 import { useScreenTitle } from '../../composables/screenTitle';
@@ -462,6 +463,41 @@ describe('DashboardScreen', () => {
     expect(body.attributes('style')).toContain('flex-direction: column');
     const grid = wrapper.get('[data-test="dashboard-grid"]');
     expect(grid.attributes('style')).toContain('grid-template-columns: minmax(0, 1fr)');
+  });
+
+  // jsdom ne calcule pas les feuilles de style scoped : la marge intérieure est lue
+  // dans la source du composant (règle `.dashboard-screen__grid` du <style scoped>).
+  it('Scenario: marge_du_corps — la grille a une marge intérieure de 12 px, la colonne d\'assistant reste collée au bord droit', () => {
+    const rule = dashboardSource.match(/\.dashboard-screen__grid\s*\{([^}]*)\}/);
+    expect(rule, 'la règle .dashboard-screen__grid existe dans le <style scoped>').not.toBeNull();
+    const body = (rule?.[1] ?? '').replace(/\s+/g, ' ');
+    expect(body, 'marge intérieure de 12 px').toContain('padding: 12px');
+    expect(body, 'padding compris dans la taille de la section').toContain('box-sizing: border-box');
+
+    // La colonne d'assistant ne reçoit AUCUNE règle de marge/padding de la part de
+    // l'écran : elle reste collée au bord droit, pleine hauteur (AssistantPanel.vue
+    // n'est pas concerné par ce contrat).
+    expect(
+      dashboardSource,
+      'aucune marge ni padding n\'est ajouté à la colonne d\'assistant',
+    ).not.toMatch(/\.assistant-panel[^{}]*\{[^}]*(?:padding|margin)/);
+  });
+
+  // Garde structurelle : la section de la grille porte sa classe (rendue par le
+  // composant — la marge elle-même est vérifiée sur la source au test précédent).
+  it('Scenario: marge_du_corps — la section de la grille est rendue avec sa classe', async () => {
+    setupFetch((method, url) => {
+      if (method === 'GET' && url.startsWith('/api/dashboards/resolve')) {
+        return json({
+          origin: 'default',
+          dashboard: view({ title: 'Écran', widgets: [widget('m', 'markdown', 'note')] }),
+        } satisfies Resolved);
+      }
+      return undefined;
+    });
+    const { wrapper } = await mountScreen({ scope: 'home' });
+
+    expect(wrapper.find('section.dashboard-screen__grid').exists(), 'section de la grille').toBe(true);
   });
 
   it('Bandeau de contexte — éléments de ScreenContextBar montés sur project et sandbox, absents de l\'accueil ; aucun h1 d\'écran', async () => {
