@@ -1,0 +1,77 @@
+Spec: Explorer — arborescence de fichiers de la sandbox
+
+Platform: TypeScript/Vue 3/CSS
+
+Purpose:
+  Panneau « Fichiers » de la barre latérale de l'IDE (`../ide.sdd`) : l'arborescence du dépôt de la sandbox, chargée paresseusement par `/ws/fs`, avec le menu contextuel de gestion des fichiers et les
+  badges d'état git. Spécifié le 2026-12-19, au retour du développeur principal sur le premier essai de la refonte de l'IDE : le niveau racine portant le nom de la sandbox (« base ») ne sert à rien,
+  l'indentation est trop forte et les animations de dépliage sont lentes.
+
+Owns:
+  ./Explorer.vue
+  ./Explorer.spec.ts
+
+Can read:
+  ../ide.sdd
+  ./fileIcon.ts
+  ../../api/gitClient.ts
+  ../../api/sandboxWs.ts
+
+Exposes:
+  Entrées (provide/inject d'`IdeShell`) : `sandbox-fs` (client `/ws/fs`), `sandbox-name`, `open-file`, `close-file`, `fs-version` et `notify-fs-change` (rechargement après une opération de fichier).
+  Arbre : les entrées du DÉPÔT apparaissent directement au premier niveau — AUCUN nœud racine portant le nom de la sandbox. Un dossier se charge à son premier dépliage (op `list`, une requête par dossier) ;
+    un clic sur un fichier l'ouvre (`open-file`), un clic sur un dossier le déplie ou le replie.
+  Rendu d'un nœud : un dossier porte SA FLÈCHE de dépliage (replié ▸, déplié ▾) à la place d'une icône de dossier — il n'a aucune icône de dossier ; un fichier porte l'icône de son type
+    (`iconForPath`) dans la colonne qui suit celle des flèches. Le nom suit, tronqué par « … » sans retour à la ligne ; le badge d'état git (`modifié`, `conflit`…) est à droite d'un fichier.
+  Indentation : 9 px par niveau (la moitié de l'ancienne valeur d'Element Plus, 18 px). La flèche occupe 16 px ; un fichier réserve la même largeur (flèche invisible) pour que les noms d'un même niveau
+    restent alignés.
+  Animations : le dépliage et le repliage durent 80 ms au plus (transition de hauteur des enfants et rotation de la flèche), et sont supprimés quand l'utilisateur demande moins de mouvement
+    (`prefers-reduced-motion: reduce`).
+  Menu contextuel (`ContextMenu`) : sur un dossier : Nouveau fichier, Nouveau dossier, Copier le chemin relatif/absolu, Renommer, Supprimer ; sur un fichier : Copier les chemins, Renommer, Supprimer ; sur la zone
+    vide de l'arbre (fond du panneau, sous les entrées) : Nouveau fichier, Nouveau dossier — à la racine du dépôt (chemin `.`), seul accès à cette création depuis que la racine n'est plus un nœud.
+  État git : `GET /git/status` (par l'app) alimente un badge par fichier ; un échec (pas un dépôt, réseau) laisse l'arbre sans badge, sans erreur.
+  Erreurs d'opération : message `role="alert"` dans le panneau (création, renommage, suppression, copie) ; jamais d'exception non rattrapée.
+
+Handles:
+  Client `/ws/fs` pas encore prêt : l'arbre n'est pas monté, un message « Connexion à la sandbox… » s'affiche.
+  Dossier vide : aucun enfant, aucune erreur (les lignes « is empty » et « [truncated… » du serveur ne deviennent pas des entrées).
+  Renommer ou supprimer un fichier ouvert ferme son onglet (`close-file`).
+
+Must:
+  Couleurs EXCLUSIVEMENT par les jetons de `theme.css`.
+  Ne jamais interpréter un nom de fichier comme du HTML.
+
+Scenario: pas_de_racine
+  Given une sandbox dont le dépôt contient `app/`, `Cargo.toml`
+  When l'arborescence s'affiche
+  Then `app` et `Cargo.toml` sont au premier niveau, aucun nœud nommé d'après la sandbox n'existe, et la première requête `list` porte sur le chemin `.`
+
+Scenario: fleche_a_la_place_de_l_icone_de_dossier
+  Given un dossier `app/` et un fichier `Cargo.toml`
+  When ils s'affichent
+  Then `app` n'a pas d'icône de dossier (sa flèche tient lieu d'icône), `Cargo.toml` a son icône de fichier ; la colonne des noms est alignée au niveau 1
+
+Scenario: indentation_reduite
+  Given un dossier ouvert contenant un fichier
+  When la feuille de style est lue
+  Then l'indentation par niveau vaut 9 px
+
+Scenario: animation_rapide
+  Given la feuille de style de l'arbre
+  When on lit les transitions de dépliage
+  Then leur durée est d'au plus 80 ms et un bloc `prefers-reduced-motion: reduce` les annule
+
+Scenario: creation_a_la_racine
+  Given le menu contextuel ouvert sur la zone vide du panneau
+  When « Nouveau fichier » est choisi et le nom `a.txt` saisi
+  Then l'op `write` reçoit le chemin `a.txt` (racine du dépôt)
+
+Scenario: menus_par_type
+  Given un dossier, un fichier
+  When leur menu contextuel s'ouvre
+  Then les entrées sont celles de « Exposes » ; « Renommer » d'un fichier ouvert ferme son onglet
+
+Tasks:
+  [ ] Tests d'abord, dérivés des Scenario (compléter `Explorer.spec.ts` : suppression du nœud racine, flèche sans icône de dossier, indentation et animation lues dans la source `?raw`, création à la racine).
+  [ ] `Explorer.vue` : retirer le nœud racine (chargement du niveau 0 par `list` sur `.`), `:indent="9"`, supprimer l'icône de dossier, transitions ≤ 80 ms, menu contextuel de la zone vide.
+  [ ] Vérification navigateur sur le cluster de test.

@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import { mount } from '@vue/test-utils';
 import { ElTree } from 'element-plus';
 import Explorer from './Explorer.vue';
+import explorerSource from './Explorer.vue?raw';
 
 /** Mock singleton pour `gitClient.status` — partagé entre tous les tests
  *  git states. Créé avec `vi.hoisted` pour éviter le TDZ. */
@@ -68,49 +69,90 @@ describe('Explorer.vue — arbre réel', () => {
     openFileSpy = vi.fn();
   });
 
-  it('charge la racine au montage et affiche les entrées', async () => {
-    const wrapper = mount(Explorer, {
-      global: {
-        provide: {
-          'sandbox-fs': ref(client),
-          'sandbox-name': 'foo',
-          'open-file': openFileSpy,
-          'close-file': vi.fn(),
-        } as Record<string, unknown>,
-        components: { ElTree },
-      },
-      attachTo: document.body,
+  describe('pas_de_racine', () => {
+    it('le niveau 0 (racine invisible de l\'arbre lazy) liste le dépôt sur le chemin "." — pas de nœud racine', async () => {
+      const wrapper = mount(Explorer, {
+        global: {
+          provide: {
+            'sandbox-fs': ref(client),
+            'sandbox-name': 'foo',
+            'open-file': openFileSpy,
+            'close-file': vi.fn(),
+          } as Record<string, unknown>,
+          components: { ElTree },
+        },
+        attachTo: document.body,
+      });
+
+      await flushMicrotasks();
+
+      // le client est fourni → pas de placeholder
+      expect(wrapper.find('.empty').exists()).toBe(false);
+
+      // loadNode, exposée via defineExpose. L'arbre `lazy` sans prop `data`
+      // appelle `load` avec son nœud racine invisible : `level === 0` et
+      // `node.data` est le tableau vide par défaut de la prop `data`
+      // (element-plus, TreeStore.initialize). Ce niveau 0 doit query `list`
+      // sur '.' — les entrées du dépôt deviennent le premier niveau visible.
+      const { loadNode } = wrapper.vm as {
+        loadNode: (
+          node: { data: unknown; level: number },
+          resolve: (d: unknown[]) => void,
+          reject: (e: Error) => void,
+        ) => Promise<void>;
+        parseEntries: (p: string, t: string) => unknown[];
+      };
+      const rootResolve = vi.fn();
+      const rootReject = vi.fn();
+
+      await loadNode({ level: 0, data: [] }, rootResolve, rootReject);
+
+      expect(client.request).toHaveBeenCalledWith('list', { path: '.' });
+      expect(rootReject).not.toHaveBeenCalled();
+      const resolved = rootResolve.mock.calls[0][0];
+      expect(resolved).toHaveLength(3);
+      expect(resolved.map((e: { label: string }) => e.label)).toContain('README.md');
+      expect(resolved.map((e: { label: string }) => e.label)).toContain('src');
+      expect(resolved.map((e: { label: string }) => e.label)).toContain('workflows');
     });
 
-    await flushMicrotasks();
+    it('charge le dépôt automatiquement au montage (niveau 0), sans nœud nommé d\'après la sandbox', async () => {
+      // Régression : un arbre `lazy` sans prop `data` appelle `load` une
+      // première fois pour sa racine invisible (`node.level === 0`,
+      // `node.data` = tableau vide). Ce niveau 0 porte la requête `list`
+      // sur '.' ; les entrées du dépôt sont alors les nœuds de premier
+      // niveau — AUCUN nœud racine nommé d'après la sandbox (spec
+      // Explorer.sdd, Scenario pas_de_racine). Ce test n'appelle PAS
+      // loadNode manuellement — il vérifie le déclenchement automatique réel.
+      const wrapper = mount(Explorer, {
+        global: {
+          provide: {
+            'sandbox-fs': ref(client),
+            'sandbox-name': 'foo',
+            'open-file': openFileSpy,
+            'close-file': vi.fn(),
+          } as Record<string, unknown>,
+          components: { ElTree },
+        },
+        attachTo: document.body,
+      });
 
-    // le client est fourni → pas de placeholder
-    expect(wrapper.find('.empty').exists()).toBe(false);
+      await flushMicrotasks();
+      await flushMicrotasks();
 
-    // loadNode, exposée via defineExpose, appelée avec la racine
-    const { loadNode } = wrapper.vm as {
-      loadNode: (
-        node: { data: unknown },
-        resolve: (d: unknown[]) => void,
-        reject: (e: Error) => void,
-      ) => Promise<void>;
-      parseEntries: (p: string, t: string) => unknown[];
-    };
-    const rootResolve = vi.fn();
-    const rootReject = vi.fn();
-
-    await loadNode(
-      { data: { id: '.', label: 'foo', path: '.', leaf: false, children: [] } },
-      rootResolve,
-      rootReject,
-    );
-
-    expect(client.request).toHaveBeenCalledWith('list', { path: '.' });
-    const resolved = rootResolve.mock.calls[0][0];
-    expect(resolved).toHaveLength(3);
-    expect(resolved.map((e: { label: string }) => e.label)).toContain('README.md');
-    expect(resolved.map((e: { label: string }) => e.label)).toContain('src');
-    expect(resolved.map((e: { label: string }) => e.label)).toContain('workflows');
+      // Première requête : list sur la racine du dépôt.
+      expect(client.request.mock.calls[0]).toEqual(['list', { path: '.' }]);
+      expect(client.request).toHaveBeenCalledWith('list', { path: '.' });
+      expect(wrapper.text()).toContain('README.md');
+      expect(wrapper.text()).toContain('src');
+      // Les entrées du dépôt sont au premier niveau : exactement 3 nœuds,
+      // aucun nommé d'après la sandbox ('foo').
+      const nodes = wrapper.findAll('.el-tree-node[role="treeitem"]');
+      expect(nodes).toHaveLength(3);
+      const labels = wrapper.findAll('.label-text').map((n) => n.text());
+      expect(labels).not.toContain('foo');
+      expect(labels.sort()).toEqual(['README.md', 'src', 'workflows']);
+    });
   });
 
   it('déplie un dossier et charge paresseusement ses enfants', async () => {
@@ -129,10 +171,10 @@ describe('Explorer.vue — arbre réel', () => {
 
     await flushMicrotasks();
 
-    // loadNode, exposée via defineExpose, pour le nœud 'src'
+    // loadNode, exposée via defineExpose, pour le nœud 'src' (niveau 1)
     const { loadNode } = wrapper.vm as {
       loadNode: (
-        node: { data: unknown },
+        node: { data: unknown; level: number },
         resolve: (d: unknown[]) => void,
         reject: (e: Error) => void,
       ) => Promise<void>;
@@ -142,7 +184,7 @@ describe('Explorer.vue — arbre réel', () => {
     const reject = vi.fn();
 
     await loadNode(
-      { data: { id: 'src', label: 'src', path: 'src', leaf: false, children: [] } },
+      { level: 1, data: { id: 'src', label: 'src', path: 'src', leaf: false, children: [] } },
       resolve,
       reject,
     );
@@ -198,61 +240,50 @@ describe('Explorer.vue — arbre réel', () => {
     expect(openFileSpy.mock.calls.length).toBe(appelsAvant);
   });
 
-  it("charge la racine automatiquement (sans appel manuel a loadNode) via l'auto-expand d'el-tree", async () => {
-    // Régression : un arbre `lazy` (element-plus) appelle `load` une
-    // première fois pour sa propre racine invisible avant celle de nos
-    // données — `node.data` est alors le tableau `treeData` lui-même, pas
-    // un FsNode. Sans le gérer, `data.path` valait `undefined`, le serveur
-    // répondait `{"error":"missing path"}` et l'arbre affichait "No Data"
-    // sans le moindre signal d'erreur visible. Ce test n'appelle PAS
-    // loadNode manuellement — il vérifie le déclenchement automatique réel.
-    const wrapper = mount(Explorer, {
-      global: {
-        provide: {
-          'sandbox-fs': ref(client),
-          'sandbox-name': 'foo',
-          'open-file': openFileSpy,
-          'close-file': vi.fn(),
-        } as Record<string, unknown>,
-        components: { ElTree },
-      },
-      attachTo: document.body,
+  describe('fleche_a_la_place_de_l_icone_de_dossier', () => {
+    it('un dossier n\'a pas d\'icône (sa flèche tient lieu d\'icône), un fichier a son icône de type', async () => {
+      // Scenario fleche_a_la_place_de_l_icone_de_dossier (Explorer.sdd) :
+      // `app` (dossier) n'a AUCUNE icône de dossier — sa flèche de dépliage
+      // tient lieu d'icône ; `Cargo.toml` (fichier) porte l'icône de son type.
+      const wrapper = mount(Explorer, {
+        global: {
+          provide: {
+            'sandbox-fs': ref(client),
+            'sandbox-name': 'foo',
+            'open-file': openFileSpy,
+            'close-file': vi.fn(),
+          } as Record<string, unknown>,
+          components: { ElTree },
+        },
+        attachTo: document.body,
+      });
+
+      await flushMicrotasks();
+      await flushMicrotasks();
+
+      // 3 nœuds de premier niveau (pas de racine) : README.md, src, workflows
+      const labels = wrapper.findAll('.label');
+      expect(labels).toHaveLength(3);
+
+      const nodes = wrapper.findAll('.el-tree-node[role="treeitem"]');
+      const srcNode = nodes.find((n) => n.find('.label-text').text() === 'src');
+      const readmeNode = nodes.find((n) => n.find('.label-text').text() === 'README.md');
+      expect(srcNode).toBeDefined();
+      expect(readmeNode).toBeDefined();
+
+      // Dossier `src` : aucune icône de fichier/dossier, mais sa flèche de
+      // dépliage (`.el-tree-node__expand-icon`) — elle remplace l'icône.
+      expect(srcNode!.find('.file-icon').exists()).toBe(false);
+      expect(srcNode!.find('.el-tree-node__expand-icon').exists()).toBe(true);
+
+      // Fichier `README.md` : son icône de type (`.file-icon`), et sa flèche
+      // de dépliage est la version feuille (is-leaf) — largeur conservée pour
+      // l'alignement des noms (spec Exposes).
+      expect(readmeNode!.find('.file-icon').exists()).toBe(true);
+      const leafIcon = readmeNode!.find('.el-tree-node__expand-icon');
+      expect(leafIcon.exists()).toBe(true);
+      expect(leafIcon.classes()).toContain('is-leaf');
     });
-
-    await flushMicrotasks();
-    await flushMicrotasks();
-
-    expect(client.request).toHaveBeenCalledWith('list', { path: '.' });
-    expect(wrapper.text()).toContain('README.md');
-    expect(wrapper.text()).toContain('src');
-  });
-
-  it('une icône est rendue par nœud de l\'arbre', async () => {
-    const wrapper = mount(Explorer, {
-      global: {
-        provide: {
-          'sandbox-fs': ref(client),
-          'sandbox-name': 'foo',
-          'open-file': openFileSpy,
-          'close-file': vi.fn(),
-        } as Record<string, unknown>,
-        components: { ElTree },
-      },
-      attachTo: document.body,
-    });
-
-    await flushMicrotasks();
-
-    // Chaque `.label` contient un `.file-icon` (svg d'Element Plus Icon)
-    // 4 labels : "foo" (racine), README.md, src, workflows
-    const labels = wrapper.findAll('.label');
-    expect(labels).toHaveLength(4);
-
-    for (const label of labels) {
-      expect(label.find('.file-icon').exists()).toBe(true);
-    }
-    // Le dossier `src` est rendu par folderIcon (Folder) dont le tag est "el-icon"
-    // — vérifier par l'absence de distinction, les icônes sont dans chaque `.label`.
   });
 
   it('client non prêt → placeholder, pas de requête', async () => {
@@ -327,6 +358,42 @@ describe('Explorer.vue — CRUD arbre', () => {
     expect(client.request).toHaveBeenCalledWith('list', { path: '.' });
   });
 
+  describe('creation_a_la_racine', () => {
+    it('creation_a_la_racine : Nouveau fichier depuis la zone vide écrit le chemin relatif à la racine ("a.txt", pas "./a.txt")', async () => {
+      // Scenario creation_a_la_racine (Explorer.sdd) : le menu de la zone vide
+      // crée à la racine du dépôt — joinPath('.', 'a.txt') vaut 'a.txt'.
+      vi.mocked(window.prompt).mockReturnValue('a.txt');
+
+      const wrapper = mount(Explorer, {
+        global: {
+          provide: {
+            'sandbox-fs': ref(client),
+            'sandbox-name': 'foo',
+            'open-file': vi.fn(),
+            'close-file': closeFileSpy,
+          } as Record<string, unknown>,
+          components: { ElTree },
+        },
+        attachTo: document.body,
+      });
+
+      await flushMicrotasks();
+
+      const { createFile } = wrapper.vm as { createFile: (p: string) => void };
+      createFile('.');
+
+      await flushMicrotasks();
+      await flushMicrotasks();
+
+      expect(client.request).toHaveBeenCalledWith('write', { path: 'a.txt', content: '' });
+      // jamais de préfixe './'
+      const writeCalls = client.request.mock.calls.filter((c) => c[0] === 'write');
+      for (const c of writeCalls) {
+        expect((c[1] as { path: string }).path).not.toMatch(/^\.\//);
+      }
+    });
+  });
+
   it('nouveau dossier envoie mkdir et rafraîchit', async () => {
     vi.mocked(window.prompt).mockReturnValue('d');
 
@@ -352,38 +419,6 @@ describe('Explorer.vue — CRUD arbre', () => {
     await flushMicrotasks();
 
     expect(client.request).toHaveBeenCalledWith('mkdir', { path: 'src/d' });
-    expect(client.request).toHaveBeenCalledWith('list', { path: '.' });
-  });
-
-  it('renommer envoie rename, ferme l\'onglet du fichier et rafraîchit', async () => {
-    vi.mocked(window.prompt).mockReturnValue('renamed.txt');
-
-    const wrapper = mount(Explorer, {
-      global: {
-        provide: {
-          'sandbox-fs': ref(client),
-          'sandbox-name': 'foo',
-          'open-file': vi.fn(),
-          'close-file': closeFileSpy,
-        } as Record<string, unknown>,
-        components: { ElTree },
-      },
-      attachTo: document.body,
-    });
-
-    await flushMicrotasks();
-
-    const { renameNode } = wrapper.vm as { renameNode: (n: unknown) => void };
-    renameNode({ id: 'src/main.py', label: 'main.py', path: 'src/main.py', leaf: true });
-
-    await flushMicrotasks();
-    await flushMicrotasks();
-
-    expect(client.request).toHaveBeenCalledWith('rename', {
-      path: 'src/main.py',
-      to: 'src/renamed.txt',
-    });
-    expect(closeFileSpy).toHaveBeenCalledWith('src/main.py');
     expect(client.request).toHaveBeenCalledWith('list', { path: '.' });
   });
 
@@ -556,52 +591,88 @@ describe('Explorer.vue — CRUD arbre', () => {
     expect(closeFileSpy).not.toHaveBeenCalled();
   });
 
-  it('entriesForNode selon le type de nœud', async () => {
-    const wrapper = mount(Explorer, {
-      global: {
-        provide: {
-          'sandbox-fs': ref(client),
-          'sandbox-name': 'foo',
-          'open-file': vi.fn(),
-          'close-file': vi.fn(),
-        } as Record<string, unknown>,
-        components: { ElTree },
-      },
-      attachTo: document.body,
+  describe('menus_par_type', () => {
+    it('entriesForNode selon le type de nœud', async () => {
+      const wrapper = mount(Explorer, {
+        global: {
+          provide: {
+            'sandbox-fs': ref(client),
+            'sandbox-name': 'foo',
+            'open-file': vi.fn(),
+            'close-file': vi.fn(),
+          } as Record<string, unknown>,
+          components: { ElTree },
+        },
+        attachTo: document.body,
+      });
+
+      await flushMicrotasks();
+
+      const { entriesForNode } = wrapper.vm as { entriesForNode: (n: unknown) => unknown[] };
+
+      // racine { path: '.', leaf: false } → Nouveau fichier, Nouveau dossier
+      const rootEntries = entriesForNode({ id: '.', label: 'foo', path: '.', leaf: false });
+      expect(rootEntries).toHaveLength(2);
+      expect((rootEntries[0] as { label?: string }).label).toBe('Nouveau fichier');
+      expect((rootEntries[1] as { label?: string }).label).toBe('Nouveau dossier');
+
+      // fichier { path: 'a.py', leaf: true } → séparateur + copie de chemins + séparateur + Renommer + Supprimer
+      const fileEntries = entriesForNode({ id: 'a.py', label: 'a.py', path: 'a.py', leaf: true });
+      expect(fileEntries).toHaveLength(6);
+      expect((fileEntries[0] as { sep?: boolean }).sep).toBe(true);
+      expect((fileEntries[1] as { label?: string }).label).toBe('Copier le chemin relatif');
+      expect((fileEntries[2] as { label?: string }).label).toBe('Copier le chemin absolu');
+      expect((fileEntries[3] as { sep?: boolean }).sep).toBe(true);
+      expect((fileEntries[4] as { label?: string }).label).toBe('Renommer');
+      expect((fileEntries[5] as { label?: string }).label).toBe('Supprimer');
+
+      // dossier { path: 'src', leaf: false } → Nouveau fichier, Nouveau dossier, séparateur,
+      // copie de chemins, séparateur, Renommer, Supprimer
+      const dirEntries = entriesForNode({ id: 'src', label: 'src', path: 'src', leaf: false });
+      expect(dirEntries).toHaveLength(8);
+      expect((dirEntries[0] as { label?: string }).label).toBe('Nouveau fichier');
+      expect((dirEntries[1] as { label?: string }).label).toBe('Nouveau dossier');
+      expect((dirEntries[2] as { sep?: boolean }).sep).toBe(true);
+      expect((dirEntries[3] as { label?: string }).label).toBe('Copier le chemin relatif');
+      expect((dirEntries[4] as { label?: string }).label).toBe('Copier le chemin absolu');
+      expect((dirEntries[5] as { sep?: boolean }).sep).toBe(true);
+      expect((dirEntries[6] as { label?: string }).label).toBe('Renommer');
+      expect((dirEntries[7] as { label?: string }).label).toBe('Supprimer');
     });
 
-    await flushMicrotasks();
+    it('renommer envoie rename, ferme l\'onglet du fichier et rafraîchit', async () => {
+      // Scenario menus_par_type (Explorer.sdd) : « Renommer » d'un fichier
+      // ouvert ferme son onglet (close-file).
+      vi.mocked(window.prompt).mockReturnValue('renamed.txt');
 
-    const { entriesForNode } = wrapper.vm as { entriesForNode: (n: unknown) => unknown[] };
+      const wrapper = mount(Explorer, {
+        global: {
+          provide: {
+            'sandbox-fs': ref(client),
+            'sandbox-name': 'foo',
+            'open-file': vi.fn(),
+            'close-file': closeFileSpy,
+          } as Record<string, unknown>,
+          components: { ElTree },
+        },
+        attachTo: document.body,
+      });
 
-    // racine { path: '.', leaf: false } → Nouveau fichier, Nouveau dossier
-    const rootEntries = entriesForNode({ id: '.', label: 'foo', path: '.', leaf: false });
-    expect(rootEntries).toHaveLength(2);
-    expect((rootEntries[0] as { label?: string }).label).toBe('Nouveau fichier');
-    expect((rootEntries[1] as { label?: string }).label).toBe('Nouveau dossier');
+      await flushMicrotasks();
 
-    // fichier { path: 'a.py', leaf: true } → séparateur + copie de chemins + séparateur + Renommer + Supprimer
-    const fileEntries = entriesForNode({ id: 'a.py', label: 'a.py', path: 'a.py', leaf: true });
-    expect(fileEntries).toHaveLength(6);
-    expect((fileEntries[0] as { sep?: boolean }).sep).toBe(true);
-    expect((fileEntries[1] as { label?: string }).label).toBe('Copier le chemin relatif');
-    expect((fileEntries[2] as { label?: string }).label).toBe('Copier le chemin absolu');
-    expect((fileEntries[3] as { sep?: boolean }).sep).toBe(true);
-    expect((fileEntries[4] as { label?: string }).label).toBe('Renommer');
-    expect((fileEntries[5] as { label?: string }).label).toBe('Supprimer');
+      const { renameNode } = wrapper.vm as { renameNode: (n: unknown) => void };
+      renameNode({ id: 'src/main.py', label: 'main.py', path: 'src/main.py', leaf: true });
 
-    // dossier { path: 'src', leaf: false } → Nouveau fichier, Nouveau dossier, séparateur,
-    // copie de chemins, séparateur, Renommer, Supprimer
-    const dirEntries = entriesForNode({ id: 'src', label: 'src', path: 'src', leaf: false });
-    expect(dirEntries).toHaveLength(8);
-    expect((dirEntries[0] as { label?: string }).label).toBe('Nouveau fichier');
-    expect((dirEntries[1] as { label?: string }).label).toBe('Nouveau dossier');
-    expect((dirEntries[2] as { sep?: boolean }).sep).toBe(true);
-    expect((dirEntries[3] as { label?: string }).label).toBe('Copier le chemin relatif');
-    expect((dirEntries[4] as { label?: string }).label).toBe('Copier le chemin absolu');
-    expect((dirEntries[5] as { sep?: boolean }).sep).toBe(true);
-    expect((dirEntries[6] as { label?: string }).label).toBe('Renommer');
-    expect((dirEntries[7] as { label?: string }).label).toBe('Supprimer');
+      await flushMicrotasks();
+      await flushMicrotasks();
+
+      expect(client.request).toHaveBeenCalledWith('rename', {
+        path: 'src/main.py',
+        to: 'src/renamed.txt',
+      });
+      expect(closeFileSpy).toHaveBeenCalledWith('src/main.py');
+      expect(client.request).toHaveBeenCalledWith('list', { path: '.' });
+    });
   });
 
   it('copier le chemin relatif écrit le chemin dans le presse-papiers', async () => {
@@ -777,5 +848,181 @@ describe('Explorer.vue — badges d\'état git', () => {
     const { fileStates } = wrapper.vm as { fileStates: Map<string, string> };
     expect(fileStates.size).toBe(0);
     expect(wrapper.findAll('.git-state').length).toBe(0);
+  });
+});
+
+// ---------- Styles lus dans la source (Scenarios indentation_reduite,
+// ---------- animation_rapide et rendu sans icône de dossier) ----------
+
+describe('Explorer.vue — source ?raw : indentation, animations, sans racine', () => {
+  describe('indentation_reduite', () => {
+    it('indentation de 9 px par niveau (:indent="9")', () => {
+      // Scenario indentation_reduite : l'indentation par niveau vaut 9 px.
+      expect(explorerSource).toContain(':indent="9"');
+    });
+
+    it('le composant el-tree reçoit la prop indent valant 9 au montage', async () => {
+      // Renfort du Scenario indentation_reduite : au-delà de la chaîne
+      // `:indent="9"` lue dans la source, on vérifie que le composant
+      // `el-tree` réellement monté reçoit la prop `indent` à 9.
+      const wrapper = mount(Explorer, {
+        global: {
+          provide: {
+            'sandbox-fs': ref(makeClient()),
+            'sandbox-name': 'foo',
+            'open-file': vi.fn(),
+            'close-file': vi.fn(),
+          } as Record<string, unknown>,
+          components: { ElTree },
+        },
+        attachTo: document.body,
+      });
+
+      await flushMicrotasks();
+
+      const tree = wrapper.findComponent(ElTree);
+      expect(tree.exists()).toBe(true);
+      expect(tree.props('indent')).toBe(9);
+      wrapper.unmount();
+    });
+  });
+
+  it('la flèche occupe 16 px, y compris pour les fichiers (is-leaf), pour aligner les noms', () => {
+    // Scenario fleche_a_la_place_de_l_icone_de_dossier : « la colonne des
+    // noms est alignée au niveau 1 » — un fichier réserve la même largeur
+    // (flèche invisible) que la flèche d'un dossier.
+    expect(explorerSource).toMatch(/\.el-tree-node__expand-icon[^{}]*\{[^}]*width:\s*16px/);
+  });
+
+  describe('animation_rapide', () => {
+    it('transitions de dépliage ≤ 80 ms et annulées sous prefers-reduced-motion', () => {
+      // Scenario animation_rapide : transition de hauteur des enfants et
+      // rotation de la flèche à 80 ms au plus, supprimées quand l'utilisateur
+      // demande moins de mouvement.
+      expect(explorerSource).toContain('transition-duration: 80ms !important');
+      expect(explorerSource).toMatch(/\.el-tree-node__children[^{}]*\{[^}]*transition-duration:\s*80ms/);
+      expect(explorerSource).toContain('transition: transform 80ms');
+      expect(explorerSource).toMatch(/\.el-tree-node__expand-icon[^{}]*\{[^}]*transition:\s*transform 80ms/);
+      expect(explorerSource).toContain('@media (prefers-reduced-motion: reduce)');
+      expect(explorerSource).toMatch(/prefers-reduced-motion[^}]*\{[\s\S]*?transition:\s*none\s*!important/);
+    });
+  });
+
+  it('plus de nœud racine ni d\'icône de dossier dans la source', () => {
+    // Scenario pas_de_racine : rootNode/treeData et l'expansion forcée de
+    // la racine disparaissent ; le rendu ne porte plus d'icône de dossier.
+    expect(explorerSource).not.toContain('rootNode');
+    expect(explorerSource).not.toContain('treeData');
+    expect(explorerSource).not.toContain('default-expanded-keys');
+    expect(explorerSource).not.toContain('folderIcon');
+  });
+});
+
+// ---------- Menu contextuel de la zone vide (Scenario creation_a_la_racine,
+// ---------- côté rendu : seul accès à la création à la racine) ----------
+
+describe('Explorer.vue — menu contextuel de la zone vide', () => {
+  let client: ReturnType<typeof makeClient>;
+
+  beforeEach(() => {
+    client = makeClient();
+  });
+
+  afterEach(() => {
+    // Nettoyer le body après chaque test (les menus sont téléportés dedans).
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  /** Dispatche un `contextmenu` (bulles) sur `el`, ouvre le menu et rend
+   *  les libellés des items `[role=menuitem]` visibles dans le document. */
+  async function openMenu(el: Element): Promise<string[]> {
+    const before = document.querySelectorAll('[role="menuitem"]').length;
+    el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    const items = [...document.querySelectorAll('[role="menuitem"]')];
+    return items.slice(before).map((n) => n.textContent ?? '');
+  }
+
+  it('le conteneur .explorer est enveloppé par le ContextMenu de la racine', () => {
+    const wrapper = mount(Explorer, {
+      global: {
+        provide: {
+          'sandbox-fs': ref(client),
+          'sandbox-name': 'foo',
+          'open-file': vi.fn(),
+          'close-file': vi.fn(),
+        } as Record<string, unknown>,
+        components: { ElTree },
+      },
+      attachTo: document.body,
+    });
+
+    // Le trigger du ContextMenu enveloppe `.explorer` (zone vide comprise).
+    expect(wrapper.find('.explorer').element.closest('.trigger')).not.toBeNull();
+  });
+
+  it('clic droit sur la zone vide : Nouveau fichier / Nouveau dossier à la racine', async () => {
+    const wrapper = mount(Explorer, {
+      global: {
+        provide: {
+          'sandbox-fs': ref(client),
+          'sandbox-name': 'foo',
+          'open-file': vi.fn(),
+          'close-file': vi.fn(),
+        } as Record<string, unknown>,
+        components: { ElTree },
+      },
+      attachTo: document.body,
+    });
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    const labels = await openMenu(wrapper.find('.explorer').element);
+    expect(labels.some((t) => t.includes('Nouveau fichier'))).toBe(true);
+    expect(labels.some((t) => t.includes('Nouveau dossier'))).toBe(true);
+    // Pas de Renommer/Supprimer/Copier : la racine ne les offre pas.
+    expect(labels.some((t) => t.includes('Renommer'))).toBe(false);
+    expect(labels.some((t) => t.includes('Supprimer'))).toBe(false);
+    expect(labels.some((t) => t.includes('Copier'))).toBe(false);
+  });
+
+  describe('menus_par_type', () => {
+    it('clic droit sur un nœud : seul le menu du nœud s\'ouvre, pas celui de la zone', async () => {
+      // Scenario menus_par_type (Explorer.sdd) : le menu contextuel d'un
+      // dossier porte ses entrées ; Priorité : le ContextMenu du nœud garde
+      // la main — un clic droit sur un nœud ne déclenche PAS celui de la
+      // zone vide (ContextMenu.vue ne stoppe pas la propagation ; reka-ui
+      // ouvre le trigger le plus proche et pose preventDefault, que le
+      // trigger de la zone voit en remontée).
+      const wrapper = mount(Explorer, {
+        global: {
+          provide: {
+            'sandbox-fs': ref(client),
+            'sandbox-name': 'foo',
+            'open-file': vi.fn(),
+            'close-file': vi.fn(),
+          } as Record<string, unknown>,
+          components: { ElTree },
+        },
+        attachTo: document.body,
+      });
+      await flushMicrotasks();
+      await flushMicrotasks();
+
+      const nodes = wrapper.findAll('.el-tree-node[role="treeitem"]');
+      const srcNode = nodes.find((n) => n.find('.label-text').text() === 'src');
+      expect(srcNode).toBeDefined();
+
+      const labels = await openMenu(srcNode!.find('.label-text').element);
+      // Menu dossier 'src' : Nouveau fichier, Nouveau dossier, Copier le chemin
+      // relatif, Copier le chemin absolu, Renommer, Supprimer — 6 items
+      // (les 2 séparateurs ne sont pas des menuitem). Le menu de la zone
+      // (2 items supplémentaires) ne doit PAS s'ouvrir.
+      expect(labels).toHaveLength(6);
+      expect(labels.some((t) => t.includes('Nouveau fichier'))).toBe(true);
+      expect(labels.some((t) => t.includes('Renommer'))).toBe(true);
+      expect(labels.some((t) => t.includes('Supprimer'))).toBe(true);
+    });
   });
 });

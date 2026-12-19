@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { inject, computed, ref, watch, onMounted } from 'vue';
+import { inject, ref, watch, onMounted } from 'vue';
 import { ElTree } from 'element-plus';
 import type { SandboxFsClient } from '../../api/sandboxWs';
 import type { Ref } from 'vue';
 import ContextMenu, { type ContextMenuEntry } from '../ContextMenu.vue';
-import { iconForPath, folderIcon } from './fileIcon';
+import { iconForPath } from './fileIcon';
 import { gitClient } from '../../api/gitClient';
 
 interface FsNode {
@@ -31,25 +31,6 @@ const notifyFsChange = inject<() => void>('notify-fs-change', () => {});
 
 const refreshKey = ref(0);
 const errorMessage = ref<string | null>(null);
-
-const rootNode = computed(() => ({
-  id: '.',
-  label: sandboxName,
-  path: '.',
-  leaf: false,
-  children: [],
-}));
-
-// treeData : tableau brut (sans ref) que element-plus peut lire directement.
-// watch immediate copie la valeur de rootNode au montage.
-const treeData: FsNode[] = [];
-watch(
-  rootNode,
-  (val) => {
-    treeData[0] = val;
-  },
-  { immediate: true },
-);
 
 /** Join un chemin relatif parent + nom d'entrée. La racine est '.', les chemins
  *  produits sont relatifs à sandbox_root (résolus par confine_path côté serveur). */
@@ -86,25 +67,19 @@ function parseEntries(parentPath: string, text: string): FsNode[] {
   return nodes;
 }
 
-/** load el-tree : une requête list par dossier déplié. node.data.path est le
- *  chemin relatif du dossier — SAUF le tout premier appel : un arbre `lazy`
- *  fait charger sa propre racine invisible avant celle de nos données
- *  (`TreeStore.initialize()`, element-plus), et pour cet appel-là
- *  `node.data` est le tableau `treeData` passé en prop (pas un FsNode) — on
- *  le lui rend tel quel (c'est déjà exactement l'entrée racine "."), sans
- *  round-trip serveur. Sans ce cas, `data.path` vaut `undefined` : le
- *  serveur répond `{"error":"missing path","ok":false}` et l'arbre affiche
- *  "No Data" sans autre signal. */
+/** load el-tree : une requête `list` par dossier déplié. L'arbre est `lazy`
+ *  et sans prop `data` : element-plus appelle `load` d'abord pour sa racine
+ *  invisible (`node.level === 0`, `node.data` = le tableau vide par défaut de
+ *  la prop `data`, element-plus TreeStore.initialize) — ce niveau 0 liste la
+ *  racine du dépôt ('.'), dont les entrées deviennent le premier niveau
+ *  visible : AUCUN nœud racine nommé d'après la sandbox. Les chemins restent
+ *  relatifs (joinPath gère '.'), résolus par confine_path côté serveur. */
 async function loadNode(
-  node: { data: unknown },
+  node: { data: unknown; level: number },
   resolve: (data: FsNode[]) => void,
   reject: (e: Error) => void,
 ): Promise<void> {
-  if (Array.isArray(node.data)) {
-    resolve(node.data as FsNode[]);
-    return;
-  }
-  const data = node.data as FsNode;
+  const path = node.level === 0 ? '.' : (node.data as FsNode).path;
   const fs = fsClient.value;
   if (!fs) {
     reject(new Error('fs client not ready'));
@@ -112,9 +87,9 @@ async function loadNode(
   }
   try {
     const resp = await fs.request<{ ok: boolean; entries: string }>('list', {
-      path: data.path,
+      path,
     });
-    resolve(parseEntries(data.path, resp.entries));
+    resolve(parseEntries(path, resp.entries));
   } catch (e) {
     reject(e instanceof Error ? e : new Error(String(e)));
   }
@@ -297,41 +272,55 @@ defineExpose({
 </script>
 
 <template>
-  <div class="explorer">
-    <div v-if="!fsClient" class="empty">Connexion à la sandbox…</div>
-    <div v-if="errorMessage" class="explorer-error" role="alert">{{ errorMessage }}</div>
-    <el-tree
-      v-else
-      :key="refreshKey + '-' + (fsClient ? 'ready' : 'pending')"
-      :data="treeData"
-      node-key="id"
-      lazy
-      :load="loadNode"
-      :props="{ label: 'label', isLeaf: 'leaf', children: 'children' }"
-      :default-expanded-keys="['.']"
-      highlight-current
-      @node-click="onNodeClick"
-    >
-      <template #default="{ data: node }">
-        <ContextMenu :entries="entriesForNode(node)">
-          <span class="label">
-            <component :is="node.leaf ? iconForPath(node.path) : folderIcon" class="file-icon" />
-            <span class="label-text">{{ node.label }}</span>
-            <span
-              v-if="node.leaf && stateOf(node.path)"
-              class="git-state"
-              :class="stateClass(node.path)"
-            >{{ stateLabel(node.path) }}</span>
-          </span>
-        </ContextMenu>
-      </template>
-    </el-tree>
-  </div>
+  <!-- Le menu contextuel de la zone vide (fond du panneau, sous les entrées)
+       est le SEUL accès à la création à la racine du dépôt : la racine n'est
+       plus un nœud de l'arbre. Le trigger enveloppe tout `.explorer`, zone
+       vide comprise. Les menus des nœuds gardent la priorité : reka-ui ouvre
+       le trigger le plus proche du pointeur et pose `preventDefault`, que le
+       trigger de la zone voit en remontée (event.defaultPrevented). -->
+  <ContextMenu :entries="entriesForNode({ id: '.', label: '', path: '.', leaf: false })">
+    <div class="explorer">
+      <div v-if="!fsClient" class="empty">Connexion à la sandbox…</div>
+      <div v-if="errorMessage" class="explorer-error" role="alert">{{ errorMessage }}</div>
+      <el-tree
+        v-else
+        :key="refreshKey + '-' + (fsClient ? 'ready' : 'pending')"
+        node-key="id"
+        lazy
+        :load="loadNode"
+        :props="{ label: 'label', isLeaf: 'leaf', children: 'children' }"
+        :indent="9"
+        highlight-current
+        @node-click="onNodeClick"
+      >
+        <template #default="{ data: node }">
+          <ContextMenu :entries="entriesForNode(node)">
+            <span class="label">
+              <!-- Un dossier porte SA FLÈCHE de dépliage à la place d'une
+                   icône (rendue par element-plus) ; seul un fichier a une
+                   icône de type. -->
+              <component v-if="node.leaf" :is="iconForPath(node.path)" class="file-icon" />
+              <span class="label-text">{{ node.label }}</span>
+              <span
+                v-if="node.leaf && stateOf(node.path)"
+                class="git-state"
+                :class="stateClass(node.path)"
+              >{{ stateLabel(node.path) }}</span>
+            </span>
+          </ContextMenu>
+        </template>
+      </el-tree>
+    </div>
+  </ContextMenu>
 </template>
 
 <style scoped>
 .explorer {
   height: 100%;
+  /* La zone vide sous les entrées appartient au conteneur (et au trigger du
+     ContextMenu de la racine qui l'enveloppe) : l'arbre, lui, garde sa
+     hauteur de contenu et ne couvre pas toute la zone. */
+  min-height: 100%;
   overflow-y: auto;
   background: var(--surface);
   padding: 6px 0;
@@ -398,9 +387,31 @@ defineExpose({
   padding-right: 10px;
   border-radius: 3px;
 }
+/* La flèche de dépliage occupe 16 px (padding nul) — y compris sur les
+   fichiers : element-plus rend `.is-leaf` invisible mais de largeur fixe, si
+   bien que les noms d'un même niveau restent alignés (colonne des flèches
+   commune, dossier = flèche, fichier = place réservée). */
+.explorer :deep(.el-tree-node__expand-icon) {
+  width: 16px;
+  padding: 0;
+  transition: transform 80ms;
+}
 .explorer :deep(.el-tree-node__expand-icon svg) {
   width: 9px;
   height: 9px;
+}
+/* Dépliage/repliage rapides : la transition de hauteur des enfants est posée
+   en style inline par le JS d'element-plus (ElCollapseTransition) — d'où le
+   !important ; rotation de la flèche au même tempo. */
+.explorer :deep(.el-tree-node__children) {
+  transition-duration: 80ms !important;
+}
+/* Mouvement réduit demandé par l'utilisateur : on supprime les transitions. */
+@media (prefers-reduced-motion: reduce) {
+  .explorer :deep(.el-tree-node__children),
+  .explorer :deep(.el-tree-node__expand-icon) {
+    transition: none !important;
+  }
 }
 .explorer :deep(.el-tree--highlight-current .el-tree-node.is-current > .el-tree-node__content) {
   background: var(--border);

@@ -30,7 +30,7 @@ Can modify:
   ./MenuBar.vue — actions de menu (affichage des zones), et ses tests
   ./panels/Editor.vue — retrait de l'API dockview (titre d'onglet), remontage dans la zone centrale
   ./panels/DiffView.vue — idem
-  ./panels/Explorer.vue, ./panels/GitPanel.vue — couleurs : jetons de `theme.css` seulement (retrait des `--dv-*` et des hexadécimaux), et leurs tests
+  ./panels/GitPanel.vue — couleurs : jetons de `theme.css` seulement (retrait des `--dv-*` et des hexadécimaux), et ses tests ; `./panels/Explorer.vue` a sa propre spec (`./panels/Explorer.sdd`)
   ./panels/editorAutosave.ts — hook `onPendingChange` (état « modifié » de l'onglet), sans changer son comportement
   ../composables/useIdeSession.ts — action `toggleAssistant`
   ../api/lspWorkspace.ts — si elle dépend de dockview
