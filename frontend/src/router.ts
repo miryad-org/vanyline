@@ -4,6 +4,7 @@ import IdeShell from './components/IdeShell.vue';
 import SettingsView from './components/SettingsView.vue';
 import DashboardScreen from './components/dashboards/DashboardScreen.vue';
 import RunDetail from './components/workflows/RunDetail.vue';
+import ArtifactView from './components/artifacts/ArtifactView.vue';
 import { LG_MIN_WIDTH } from './components/dashboards/viewport';
 
 /** Largeur minimale de l'IDE (breakpoint `lg`, frontend.sdd) : source unique dans viewport.ts. */
@@ -81,6 +82,16 @@ export const routes: RouteRecordRaw[] = [
       dashboardId: Number(route.params.dashboardId),
     }),
     meta: { dashboardScreen: true },
+  },
+  {
+    // `:artifactId` est un entier : une autre valeur ne matche pas cette route.
+    path: '/p/:projectName/a/:artifactId(\\d+)',
+    name: 'artifact',
+    component: ArtifactView,
+    props: (route) => ({
+      projectName: route.params.projectName,
+      artifactId: Number(route.params.artifactId),
+    }),
   },
   {
     path: '/p/:projectName/runs/:runId',

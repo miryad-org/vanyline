@@ -23,7 +23,8 @@ export type ResourceName =
   | 'lymaille_catalog_contexts'
   | 'app-settings'
   | 'screen-toolsets'
-  | 'dashboards';
+  | 'dashboards'
+  | 'artifacts';
 
 /** Requête de liste : critères d'égalité par colonne (miryad-core), tri, et `all` pour suivre
  *  la pagination jusqu'à épuisement. `all` n'est jamais envoyé au serveur. */

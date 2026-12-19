@@ -1,7 +1,7 @@
 //! Registre des types de widgets (`FR-4`, `DEC-1`) — contrat : `./registry.sdd`.
 //! Montée 0.5.0 : le registre est celui de miryad-core (`miryad_core::dashboards::WidgetRegistry`)
 //! — les six types génériques de la crate (`bar`, `markdown`, `mermaid`, `pie`, `scripted`,
-//! `timeseries`) et les sept types de domaine de vanyline. Ce fichier ne fait que le composer :
+//! `timeseries`) et les huit types de domaine de vanyline. Ce fichier ne fait que le composer :
 //! nom, schéma JSON déclaratif de `config` (les clés inconnues sont tolérées), contrôle de
 //! contexte par forme d'écran (`./screen.sdd`). Les besoins et la source de données de l'ancien
 //! registre sont devenus le contrôle de contexte ; la validation de la `config` est celle de la
@@ -55,9 +55,17 @@ pub fn registre() -> Result<miryad_core::dashboards::WidgetRegistry, AppError> {
             _ => Err("écran non admis pour ce type"),
         }
     });
+    // Écran admis : `project/…` seul.
+    let projet: ContextCheck = std::sync::Arc::new(|screen: &str, _config: &Value| {
+        match super::screen::Screen::parse(screen) {
+            Some(super::screen::Screen::Project(_)) => Ok(()),
+            _ => Err("écran non admis pour ce type"),
+        }
+    });
 
     let objet = || json!({"type": "object"});
-    let definitions: [WidgetTypeDef; 7] = [
+    let definitions: [WidgetTypeDef; 8] = [
+        WidgetTypeDef::new("artifacts", objet()).with_context_check(projet),
         WidgetTypeDef::new("chat", objet()).with_context_check(std::sync::Arc::clone(&tous)),
         WidgetTypeDef::new("code-health", objet())
             .with_context_check(std::sync::Arc::clone(&sandbox)),
@@ -95,9 +103,10 @@ mod registre_tests {
     use super::*;
     use serde_json::json;
 
-    /// Les six génériques de la crate et les sept types de domaine de vanyline (`artifacts`
-    /// hors périmètre du lot 2 — see report), et eux seuls.
-    const TYPES_ATTENDUS: [&str; 13] = [
+    /// Les six génériques de la crate et les huit types de domaine de vanyline (`artifacts`
+    /// inclus, décision 2026-12-19 alpha.20), et eux seuls.
+    const TYPES_ATTENDUS: [&str; 14] = [
+        "artifacts",
         "bar",
         "chat",
         "code-health",
@@ -113,22 +122,43 @@ mod registre_tests {
         "workflows",
     ];
 
-    /// Scenario: `treize types sont connus` — les six génériques et les sept de la table, et
+    /// Scenario: `quatorze types sont connus` — les six génériques et les huit de la table, et
     /// eux seuls.
     #[test]
-    fn treize_types_sont_connus() {
+    fn quatorze_types_sont_connus() {
         let registry = registre().expect("le registre se construit");
         let mut noms = registry.names();
         noms.sort_unstable();
         assert_eq!(
             noms,
             TYPES_ATTENDUS.to_vec(),
-            "les six génériques et les sept types de domaine, et eux seuls"
+            "les six génériques et les huit types de domaine, et eux seuls"
+        );
+    }
+
+    /// Scenario: `artifacts_reserve_aux_projets` — `artifacts` est accepté sur `project/1`,
+    /// refusé sur `home` et sur `sandbox/1`.
+    #[test]
+    fn artifacts_reserve_aux_projets() {
+        let registry = registre().expect("le registre se construit");
+        let config = json!({});
+        let artifacts = registry.get("artifacts").expect("artifacts");
+        assert!(
+            artifacts.validate_in_context("project/1", &config).is_ok(),
+            "artifacts sur project/1"
+        );
+        assert!(
+            artifacts.validate_in_context("home", &config).is_err(),
+            "artifacts sur home"
+        );
+        assert!(
+            artifacts.validate_in_context("sandbox/1", &config).is_err(),
+            "artifacts sur sandbox/1"
         );
     }
 
     /// Scenario: `aucun type de domaine n'est scriptable` — l'indicateur ne est vrai que pour
-    /// `bar`, `pie` et `timeseries`, sur les treize types du registre.
+    /// `bar`, `pie` et `timeseries`, sur les quatorze types du registre.
     #[test]
     fn aucun_type_de_domaine_n_est_scriptable() {
         let registry = registre().expect("le registre se construit");

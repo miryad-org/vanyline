@@ -31,12 +31,12 @@ Structure:
   | écran   | widgets (ordre de rendu)                                        |
   |---------|-----------------------------------------------------------------|
   | home    | projects, sandboxes, runs, chat                                 |
-  | project | sandboxes, workflows, runs, dashboards, chat                    |
+  | project | sandboxes, workflows, runs, dashboards, artifacts, chat         |
   | sandbox | code-health, workflows, runs, chat                              |
 
   Grille 12 colonnes, sans chevauchement : les widgets de contenu par paires de largeur 6
   (`w=6`), dans l'ordre du tableau ; `runs` en pleine largeur (`w=12`) sous la première paire
-  (home, sandbox) ou en deuxième paire avec `dashboards` (project) ; `chat` pleine largeur en
+  (home, sandbox) ou en deuxième paire avec `dashboards` (project) ; `artifacts` (project) pleine largeur (`w=12`, `h=8`, `y=14`) sous cette paire ; `chat` pleine largeur en
   dernier.
   Chaque définition passe les bornes de `FR-3` (≤ 24 widgets, < 64 Kio, types connus,
   coordonnées valides, ids uniques) — vérifié par TEST, pas par promesse : le hook
@@ -84,7 +84,7 @@ Depends on:
   miryad-core (`dashboards`), ./screen.sdd, ./registry.sdd.
 
 Tasks:
-  [ ] Artefacts : ajouter à l'écran projet le widget `artifacts` (`id` `"w-artifacts"`, `dsd/app/artifacts.md#P-4`).
+  [x] Artefacts : ajouter à l'écran projet le widget `artifacts` (`id` `"w-artifacts"`, `dsd/app/artifacts.md#P-4`).
   [x] Test : chaque widget d'un défaut a pour `id` `w-<type>`.
   [x] Montée 0.5.0 (2026-12-10) : tests, puis passer `defaults.rs` sur le trait et les types de la crate ; la
     composition des trois tableaux ne change pas.

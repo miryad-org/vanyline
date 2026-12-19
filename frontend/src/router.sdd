@@ -41,4 +41,4 @@ Tasks:
     deux `<router-view>` par `route.fullPath` pour ces routes seulement (les autres routes, IDE compris, ne sont jamais remontées par un changement de requête). Prouvé par un test avec le VRAI routeur :
     de `/` vers `/p/a` puis `/p/a/s/x/overview`, l'écran affiché change à chaque étape.
   [ ] Route `sandbox-review` : avec le chantier de relecture.
-  [ ] Route `artifact` : avec le chantier des artefacts.
+  [x] Route `artifact` : avec le chantier des artefacts.

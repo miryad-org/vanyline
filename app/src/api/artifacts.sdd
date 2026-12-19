@@ -1,0 +1,57 @@
+Spec: Artifacts API — la liste des artefacts d'un projet, par son nom
+
+Platform: Rust/vanyline-app/axum 0.8/miryad-core
+
+Purpose:
+  Une route de lecture qui rend les artefacts d'UN projet de l'utilisateur, désigné par son NOM (décision du développeur principal, 2026-12-19).
+  Le frontend ne connaît que le nom du projet (les routes de projets rendent la CR Kubernetes, sans identifiant de base) ; la ressource
+  générique `artifacts` se filtre par `project_id` entier. Cette route résout le nom côté serveur, comme les routes de workflows qui prennent
+  `{project}` en nom (`./workflows.sdd`). Elle ne sert QUE la liste du widget et de la page de projet : la lecture, le renommage et la suppression d'un
+  artefact restent ceux de la ressource générique (`../db/entities/artifacts.sdd`, `OwnerOnly`).
+
+Owns:
+  ./artifacts.rs
+
+Can modify:
+  ./mod.rs — LA MONTÉE de la route de CE fichier seulement (déclaration `mod artifacts;` + un montage dans le routeur) ; ./mod.sdd suit.
+
+Can read:
+  ./mod.sdd ./workflows.sdd ./projects.sdd ./owners.sdd
+  ../db/entities/artifacts.sdd ../db/entities/projects.sdd
+  ../error.sdd
+
+Exposes:
+  Route (auth `AuthUser` de miryad-core ; chemin relatif à `/api`) :
+    `GET /projects/{project}/artifacts` — `[{ id, group, title, updated_at }]`, du plus récent (`updated_at`) au plus ancien, 200 lignes au plus
+      (la borne de `VNL-ART-004`) ; JAMAIS le champ `html`.
+
+Raises:
+  404 — projet inconnu OU appartenant à un autre utilisateur (aucune distinction, comme `./workflows.sdd`) ; 500 — base indisponible.
+
+Handles:
+  Résoudre l'Owner de l'utilisateur et la ligne `vanyline_projects` `(owner_id, name)` AVANT de lire ; ne lire que les artefacts dont `owner_id` ET `project_id`
+  correspondent. Sélectionner uniquement les colonnes rendues (le `html`, jusqu'à 1 Mio par ligne, n'est pas chargé).
+
+Must:
+  Ne jamais rendre le `html` ; ne rien rendre d'un autre utilisateur ; rendre 404 identique pour « inexistant » et « à un autre ».
+
+Must not:
+  Écrire quoi que ce soit ; exposer `project_id` ou `owner_id`.
+
+Scenario: liste_du_projet
+  Given deux projets de l'utilisateur, `a` avec deux artefacts (groupes `maquettes` et `plans`) et `b` avec un artefact
+  When `GET /projects/a/artifacts`
+  Then deux éléments, du plus récent au plus ancien, avec `id`, `group`, `title`, `updated_at` et sans `html`
+
+Scenario: artefacts_d_un_autre_projet_absents
+  Given les mêmes projets
+  When `GET /projects/b/artifacts`
+  Then un seul élément ; ceux de `a` n'apparaissent pas
+
+Scenario: projet_d_un_autre_utilisateur
+  Given un projet et ses artefacts appartenant à un autre utilisateur
+  When l'utilisateur appelle `GET /projects/<ce nom>/artifacts`
+  Then 404, la même réponse que pour un projet inexistant
+
+Tasks:
+  [x] Tests d'abord (un par Scenario, titre exact), puis ./artifacts.rs et le montage dans ./mod.rs.

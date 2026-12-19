@@ -17,11 +17,12 @@ References:
 
 Exposes:
   @registre() -> `Result<WidgetRegistry, AppError>` — `WidgetRegistry::with_generic_types(TimeseriesLimits::default())`
-    plus les sept types de la table.
+    plus les huit types de la table.
 
 Structure:
   | nom         | écrans admis (contrôle de contexte) | schéma de `config`                      |
   |-------------|-------------------------------------|-----------------------------------------|
+  | artifacts   | `project/…`                         | `{"type":"object"}`                     |
   | chat        | tous                                | `{"type":"object"}`                     |
   | code-health | `sandbox/…`                         | `{"type":"object"}`                     |
   | dashboards  | `project/…`, `sandbox/…`            | `{"type":"object"}`                     |
@@ -41,10 +42,15 @@ Must not:
   Enregistrer un nom réservé par la crate ; contenir de rendu, de chargement de données, de dépendance à axum ou
   SeaORM.
 
-Scenario: treize types sont connus
+Scenario: quatorze types sont connus
   Given @registre
   When ses noms sont listés
-  Then les six génériques et les sept de la table, et eux seuls
+  Then les six génériques et les huit de la table, et eux seuls
+
+Scenario: artifacts_reserve_aux_projets
+  Given @registre
+  When le type `artifacts` est posé sur `project/1`, sur `home` puis sur `sandbox/1`
+  Then accepté sur `project/1`, refusé sur `home` et sur `sandbox/1`
 
 Scenario: aucun type de domaine n'est scriptable
   Given @registre
@@ -65,8 +71,8 @@ Depends on:
   miryad-core (`WidgetRegistry`, `WidgetTypeDef`, `TimeseriesLimits`) ; ./screen.rs ; @serde_json.
 
 Tasks:
-  [ ] Artefacts : enregistrer le type `artifacts`, admis sur `project/…`, schéma `{"type":"object"}` (huit types
-    de domaine, quatorze en tout).
+  [x] Artefacts (décidé 2026-12-19, alpha.20) : enregistrer le type `artifacts`, admis sur `project/…`, schéma `{"type":"object"}` (huit types
+    de domaine, quatorze en tout) ; le test de cohérence de `./defaults.sdd` suit.
   [x] Montée 0.5.0 (2026-12-10) : tests des Scenario, puis réécrire `registry.rs`. `Needs`, `DataSource` et la table
     statique disparaissent : les besoins deviennent le contrôle de contexte, la source de données est l'affaire du
     frontend.

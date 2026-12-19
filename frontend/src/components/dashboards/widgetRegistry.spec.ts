@@ -6,11 +6,12 @@ import { WIDGET_TYPES, canMount, lookup } from './widgetRegistry';
 import type { WidgetType } from './widgetRegistry';
 
 // Scenarios de widgetRegistry.sdd. Le test d'alignement lit les noms dans
-// app/src/dashboards/registry.rs (les sept types de domaine) et dans le registre de la
+// app/src/dashboards/registry.rs (les huit types de domaine) et dans le registre de la
 // crate miryad-core (les six types génériques de `GENERIC_TYPES`) et les compare à la
 // table frontend.
 
-const TREIZE: WidgetType[] = [
+const QUATORZE: WidgetType[] = [
+  'artifacts',
   'bar',
   'chat',
   'code-health',
@@ -44,7 +45,7 @@ function nomsDuRegistreApp(): string[] {
   }
   const source = readFileSync(chemin, 'utf8');
   const noms = [...source.matchAll(/WidgetTypeDef::new\(\s*"([^"]+)"/g)].map((m) => m[1] as string);
-  expect(noms.length, 'le registre de l\'app déclare sept types').toBe(7);
+  expect(noms.length, "le registre de l'app déclare huit types").toBe(8);
   return noms;
 }
 
@@ -72,8 +73,9 @@ function nomsDeLaCrate(): string[] {
 }
 
 describe('widgetRegistry', () => {
-  it('Scenario: treize types connus — les treize noms de l\'app, avec leurs besoins', () => {
-    expect(Object.keys(WIDGET_TYPES).sort()).toEqual([...TREIZE].sort());
+  it('Scenario: quatorze types connus', () => {
+    expect(Object.keys(WIDGET_TYPES).sort()).toEqual([...QUATORZE].sort());
+    expect(WIDGET_TYPES.artifacts.needs).toStrictEqual({ project: true, sandbox: false });
     expect(WIDGET_TYPES['code-health'].needs).toStrictEqual({ project: false, sandbox: true });
     expect(WIDGET_TYPES.dashboards.needs).toStrictEqual({ project: true, sandbox: false });
     expect(WIDGET_TYPES.workflows.needs).toStrictEqual({ project: true, sandbox: false });
@@ -82,10 +84,10 @@ describe('widgetRegistry', () => {
     }
   });
 
-  it('alignement sur le registre de l\'app : les sept noms de registry.rs et les six de la crate', () => {
+  it("alignement sur le registre de l'app : les huit noms de registry.rs et les six de la crate", () => {
     const attente = [...nomsDuRegistreApp(), ...nomsDeLaCrate()].sort();
     expect(Object.keys(WIDGET_TYPES).sort()).toStrictEqual(attente);
-    expect(attente).toHaveLength(13);
+    expect(attente).toHaveLength(14);
   });
 
   it('Scenario: type inconnu — lookup("hologramme") rend undefined', () => {

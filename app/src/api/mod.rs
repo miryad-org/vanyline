@@ -1,3 +1,4 @@
+pub mod artifacts;
 pub mod me;
 pub mod owners;
 pub mod probes;
@@ -24,6 +25,11 @@ pub fn api_router() -> Router<AppState> {
         .route(
             "/projects/{name}",
             get(projects::get_project).delete(projects::delete_project),
+        )
+        // Artefacts d'un projet (api/artifacts.sdd — lecture seule, montée Q2).
+        .route(
+            "/projects/{project}/artifacts",
+            get(artifacts::list_artifacts),
         )
         // Workflows (OIDC) — mêmes chemins non versionnés sous `/api` que projects/sandboxes
         // (api/workflows.sdd ; montée ratifiée W4 2026-10-10).

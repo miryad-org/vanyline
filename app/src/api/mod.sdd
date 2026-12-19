@@ -21,7 +21,7 @@ Purpose:
   `.layer()`, pas de `.with_state()`, pas de fallback — uniquement des déclarations
   `pub mod` et des enregistrements `.route(...)`. Le comportement des handlers eux-mêmes
   est le contrat des specs enfants (`./me.sdd`, `./owners.sdd`, `./projects.sdd`,
-  `./sandboxes.sdd`, `./workflows.sdd`, `./probes.sdd`).
+  `./sandboxes.sdd`, `./workflows.sdd`, `./artifacts.sdd`, `./probes.sdd`).
 
 Owns:
   ./mod.rs
@@ -71,6 +71,7 @@ Structure:
     @put_schedule / @delete_schedule — planification (./schedules.sdd, 2026-12-17)
   - `POST` `/projects/{project}/workflows/{id}/runs` → @create_run — lancement, 202
       (monté W4b 2026-10-11)
+  - `GET` `/projects/{project}/artifacts` → ./artifacts.rs @list_artifacts (2026-12-19, `./artifacts.sdd` : liste d'un projet par son nom, jamais de `html`)
   - `GET` `/projects/{project}/runs` → @list_project_runs (monté W4b 2026-10-11)
   - `GET` `/sandboxes/{sandbox}/runs` → @list_sandbox_runs (monté W4b 2026-10-11)
   - `GET` `/runs/{run_id}` → @get_run — détail avec steps (monté W4b 2026-10-11)

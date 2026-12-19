@@ -2,6 +2,7 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import { describe, expect, it } from 'vitest';
 import { installRouteGuards, routes } from './router';
 import DashboardScreen from './components/dashboards/DashboardScreen.vue';
+import ArtifactView from './components/artifacts/ArtifactView.vue';
 
 function createTestRouter(): Router {
   return createRouter({
@@ -117,6 +118,29 @@ describe('router', () => {
   it('Scenario: identifiant invalide — /p/demo/d/abc mène à la page introuvable', async () => {
     const router = createTestRouter();
     await router.push('/p/demo/d/abc');
+    await router.isReady();
+    expect(router.currentRoute.value.name).toBe('not-found');
+  });
+
+  // Tâche « Route `artifact` » (router.sdd) : /p/:projectName/a/:artifactId, :artifactId
+  // entier (Exposes de router.sdd), monte ArtifactView avec ses props (ArtifactView.sdd).
+  it('route artifact — /p/foo/a/42 monte ArtifactView avec projectName et artifactId entier', async () => {
+    const router = createTestRouter();
+    await router.push('/p/foo/a/42');
+    await router.isReady();
+    const route = router.currentRoute.value;
+    expect(route.name).toBe('artifact');
+    const record = route.matched.at(-1)!;
+    expect(record.components?.default).toBe(ArtifactView);
+    const stored = record.props as { default?: unknown } | undefined;
+    const raw = stored?.default;
+    const props = typeof raw === 'function' ? raw(route) : raw;
+    expect(props).toMatchObject({ projectName: 'foo', artifactId: 42 });
+  });
+
+  it('route artifact — /p/foo/a/abc (:artifactId non entier) mène à la page introuvable', async () => {
+    const router = createTestRouter();
+    await router.push('/p/foo/a/abc');
     await router.isReady();
     expect(router.currentRoute.value.name).toBe('not-found');
   });

@@ -71,7 +71,8 @@ fn defaut_projet() -> &'static miryad_core::dashboards::DashboardDef {
                 { "id": "w-workflows",  "type": "workflows",  "config": {}, "x": 6, "y": 0, "w": 6,  "h": 8 },
                 { "id": "w-runs",       "type": "runs",       "config": {}, "x": 0, "y": 8, "w": 6,  "h": 6 },
                 { "id": "w-dashboards", "type": "dashboards", "config": {}, "x": 6, "y": 8, "w": 6,  "h": 6 },
-                { "id": "w-chat",       "type": "chat",       "config": {}, "x": 0, "y": 14, "w": 12, "h": 10 }
+                { "id": "w-artifacts",  "type": "artifacts",  "config": {}, "x": 0, "y": 14, "w": 12, "h": 8 },
+                { "id": "w-chat",       "type": "chat",       "config": {}, "x": 0, "y": 22, "w": 12, "h": 10 }
             ]
         }))
     })
@@ -112,7 +113,14 @@ mod trait_tests {
             ("home", &["projects", "sandboxes", "runs", "chat"]),
             (
                 "project/4",
-                &["sandboxes", "workflows", "runs", "dashboards", "chat"],
+                &[
+                    "sandboxes",
+                    "workflows",
+                    "runs",
+                    "dashboards",
+                    "artifacts",
+                    "chat",
+                ],
             ),
             ("sandbox/4", &["code-health", "workflows", "runs", "chat"]),
         ];

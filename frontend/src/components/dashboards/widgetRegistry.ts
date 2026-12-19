@@ -1,4 +1,5 @@
 import type { Component } from 'vue';
+import ArtifactsWidget from './widgets/ArtifactsWidget.vue';
 import ChatWidget from './widgets/ChatWidget.vue';
 import CodeHealthWidget from './widgets/CodeHealthWidget.vue';
 import DashboardsWidget from './widgets/DashboardsWidget.vue';
@@ -17,9 +18,9 @@ import WorkflowsWidget from './widgets/WorkflowsWidget.vue';
  *  (`app/src/dashboards/registry.rs`). Le moteur (DashboardRenderer) place les widgets et
  *  ne connaît rien de leur contenu ; un type inconnu est un emplacement d'erreur. */
 
-/** Les treize types livrés par l'app (six génériques de miryad-core + sept de domaine).
- *  Le type `artifacts` viendra avec son chantier. */
+/** Les quatorze types livrés par l'app (six génériques de miryad-core + huit de domaine). */
 export type WidgetType =
+  | 'artifacts'
   | 'bar'
   | 'chat'
   | 'code-health'
@@ -71,6 +72,7 @@ export const WIDGET_TYPES: Record<WidgetType, WidgetEntry> = {
   scripted: { component: ScriptedWidget, needs: { project: false, sandbox: false }, source: 'script' },
   timeseries: { component: TimeSeriesWidget, needs: { project: false, sandbox: false }, source: 'config' },
   // Types de domaine (données partagées via `useDashboardData`).
+  artifacts: { component: ArtifactsWidget, needs: { project: true, sandbox: false }, source: 'shared' },
   chat: { component: ChatWidget, needs: { project: false, sandbox: false }, source: 'shared' },
   'code-health': { component: CodeHealthWidget, needs: { project: false, sandbox: true }, source: 'shared' },
   dashboards: { component: DashboardsWidget, needs: { project: true, sandbox: false }, source: 'shared' },
