@@ -140,7 +140,8 @@ Hors périmètre, par décision :
   données, bases SQLite, y compris celle que `VSCODE_PORTABLE` déplace) est propre à chaque sandbox, sur ce même home,
   sous `.local/share/vanyline-vscode/sandboxes/<sandbox>`. Les sockets sont dans `/tmp`, locales au pod : leur chemin
   est limité à 108 octets, et code-server ne crée pas sa socket IPC au-delà (constaté le 2026-12-10).
-    - **Source:** décision du développeur, 2026-12-10 ; essai `spikes/vscode/`
+    - **Source:** décision du développeur, 2026-12-10 ; essai jetable (retiré du dépôt le 2026-12-19, l'enseignement est dans le code)
+    - **Constat 2026-12-19:** avec `VSCODE_PORTABLE`, les réglages utilisateur sont écrits dans `<portable>/user-data/User/settings.json`, hors du lien vers le fichier commun : le lien est aussi posé là (`sandbox/src/vscode/process.sdd`). Les extensions, elles, sont bien communes ; une extension installée depuis une autre sandbox n'apparaît dans un VS Code déjà ouvert qu'après « Developer: Reload Window » (pas de rechargement à chaud, DEC-5).
     - **Verified by:** `AC-6`
 
 - **FR-11 - MUST:** L'interface web propose « Ouvrir dans VS Code » sur une sandbox en cours d'exécution dont l'option

@@ -184,6 +184,8 @@ impl Supervisor {
                 "settings.json already exists and is not the shared symlink — left in place"
             );
         }
+
+        lier_reglages_portables(settings).map_err(StartError::Prep)?;
         Ok(())
     }
 
@@ -323,6 +325,86 @@ impl Drop for Supervisor {
             let _ = child.start_kill();
         }
     }
+}
+
+/// Pose le lien `<state_dir>/portable/user-data/User/settings.json` vers
+/// `<shared_dir>/settings.json`, en migrant au préalable les réglages
+/// utilisateur déjà écrits dans le dossier portable (jamais de perte — spec
+/// `./process.sdd`, `Must`) : avec `VSCODE_PORTABLE` posé, code-server lit et
+/// écrit les réglages UTILISATEUR dans `<portable>/user-data/User/`, pas dans
+/// `--user-data-dir`.
+fn lier_reglages_portables(settings: &VsCodeSettings) -> Result<(), std::io::Error> {
+    let shared_settings = settings.shared_dir.join("settings.json");
+    let portable_dir = settings
+        .state_dir
+        .join("portable")
+        .join("user-data")
+        .join("User");
+    std::fs::create_dir_all(&portable_dir)?;
+
+    let portable_settings = portable_dir.join("settings.json");
+    if let Ok(meta) = std::fs::symlink_metadata(&portable_settings) {
+        if meta.file_type().is_symlink() {
+            // Déjà un lien : celui qui désigne le fichier commun est laissé
+            // tel quel ; un lien vers autre chose est laissé aussi, signalé
+            // (même logique que le lien `data/User`).
+            if std::fs::read_link(&portable_settings).ok().as_ref() != Some(&shared_settings) {
+                tracing::warn!(
+                    target: "vanyline_sandbox::vscode",
+                    path = %portable_settings.display(),
+                    "portable settings.json is not the shared symlink — left in place"
+                );
+            }
+            return Ok(());
+        }
+        // Fichier ordinaire : réglages écrits par code-server dans le
+        // dossier portable — migration sans perte (spec `./process.sdd`,
+        // `Must`). Un fichier illisible n'est jamais modifié.
+        if std::fs::read(&portable_settings).is_err() {
+            tracing::warn!(
+                target: "vanyline_sandbox::vscode",
+                path = %portable_settings.display(),
+                "portable settings.json unreadable — left in place"
+            );
+            return Ok(());
+        }
+        let shared_content = std::fs::read(&shared_settings)?;
+        if shared_is_empty(&shared_content) {
+            // Le commun ne porte aucun réglage : son contenu est copié, puis
+            // le fichier ordinaire est remplacé par le lien.
+            std::fs::copy(&portable_settings, &shared_settings)?;
+            std::fs::remove_file(&portable_settings)?;
+        } else {
+            // Le commun porte déjà des réglages : sauvegarde à côté du lien,
+            // l'utilisateur fusionne à la main.
+            let backup = portable_dir.join("settings.json.avant-commun");
+            std::fs::rename(&portable_settings, &backup)?;
+            tracing::warn!(
+                target: "vanyline_sandbox::vscode",
+                path = %portable_settings.display(),
+                backup = %backup.display(),
+                "portable settings.json conflicts with shared settings — backed up, \
+                 merge them by hand"
+            );
+        }
+    }
+
+    std::os::unix::fs::symlink(&shared_settings, &portable_settings)?;
+    Ok(())
+}
+
+/// Vrai si le `settings.json` commun est vide ou ne contient qu'un objet JSON
+/// vide (espaces et sauts de ligne admis — spec `./process.sdd`, `Must`,
+/// migration des réglages portables).
+fn shared_is_empty(content: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(content);
+    if text.trim().is_empty() {
+        return true;
+    }
+    matches!(
+        serde_json::from_str::<serde_json::Value>(text.trim()),
+        Ok(value) if value.as_object().is_some_and(serde_json::Map::is_empty)
+    )
 }
 
 /// Variable d'environnement filtrée avant transmission à code-server :
@@ -540,6 +622,21 @@ mod tests {
             std::fs::read_link(sup.settings.state_dir.join("data/User/settings.json")).unwrap(),
             sup.settings.shared_dir.join("settings.json")
         );
+        assert!(
+            sup.settings
+                .state_dir
+                .join("portable/user-data/User")
+                .is_dir()
+        );
+        assert_eq!(
+            std::fs::read_link(
+                sup.settings
+                    .state_dir
+                    .join("portable/user-data/User/settings.json")
+            )
+            .unwrap(),
+            sup.settings.shared_dir.join("settings.json")
+        );
         let mode = std::fs::metadata(&sup.settings.runtime_dir)
             .unwrap()
             .permissions()
@@ -562,6 +659,93 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(sup.settings.shared_dir.join("settings.json")).unwrap(),
             "{\"a\":1}"
+        );
+    }
+
+    // Scenario: lien_dans_le_dossier_portable
+    #[tokio::test]
+    async fn lien_dans_le_dossier_portable() {
+        let h = Harness::new();
+        let bin = h.write_bin("exec sleep 600");
+        let sup = Supervisor::new(h.settings(bin, Duration::from_secs(10)));
+        let _keeper = spawn_socket_keeper(sup.http_socket.clone());
+
+        sup.ensure_running().await.unwrap();
+        let portable_settings = sup
+            .settings
+            .state_dir
+            .join("portable/user-data/User/settings.json");
+        assert!(
+            portable_settings.is_symlink(),
+            "le réglage portable doit être un lien vers le fichier commun"
+        );
+        assert_eq!(
+            std::fs::read_link(&portable_settings).unwrap(),
+            sup.settings.shared_dir.join("settings.json")
+        );
+    }
+
+    // Scenario: reglages_portables_migres_vers_le_commun
+    #[tokio::test]
+    async fn reglages_portables_migres_vers_le_commun() {
+        let h = Harness::new();
+        let portable_dir = h.dir.path().join("state/portable/user-data/User");
+        std::fs::create_dir_all(&portable_dir).unwrap();
+        std::fs::write(
+            portable_dir.join("settings.json"),
+            "{\"workbench.colorTheme\":\"Dark 2026\"}",
+        )
+        .unwrap();
+        let bin = h.write_bin("exec sleep 600");
+        let sup = Supervisor::new(h.settings(bin, Duration::from_secs(10)));
+        let _keeper = spawn_socket_keeper(sup.http_socket.clone());
+
+        sup.ensure_running().await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(sup.settings.shared_dir.join("settings.json")).unwrap(),
+            "{\"workbench.colorTheme\":\"Dark 2026\"}"
+        );
+        let portable_settings = portable_dir.join("settings.json");
+        assert!(
+            portable_settings.is_symlink(),
+            "le fichier portable ordinaire est remplacé par le lien"
+        );
+        assert_eq!(
+            std::fs::read_link(&portable_settings).unwrap(),
+            sup.settings.shared_dir.join("settings.json")
+        );
+    }
+
+    // Scenario: reglages_portables_en_conflit_sauvegardes
+    #[tokio::test]
+    async fn reglages_portables_en_conflit_sauvegardes() {
+        let h = Harness::new();
+        std::fs::create_dir_all(h.dir.path().join("shared")).unwrap();
+        std::fs::write(h.dir.path().join("shared/settings.json"), "{\"b\":2}").unwrap();
+        let portable_dir = h.dir.path().join("state/portable/user-data/User");
+        std::fs::create_dir_all(&portable_dir).unwrap();
+        std::fs::write(portable_dir.join("settings.json"), "{\"a\":1}").unwrap();
+        let bin = h.write_bin("exec sleep 600");
+        let sup = Supervisor::new(h.settings(bin, Duration::from_secs(10)));
+        let _keeper = spawn_socket_keeper(sup.http_socket.clone());
+
+        sup.ensure_running().await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(sup.settings.shared_dir.join("settings.json")).unwrap(),
+            "{\"b\":2}",
+            "le fichier commun est inchangé"
+        );
+        let backup = portable_dir.join("settings.json.avant-commun");
+        assert_eq!(
+            std::fs::read_to_string(&backup).unwrap(),
+            "{\"a\":1}",
+            "le fichier portable est renommé avec son contenu intact"
+        );
+        let portable_settings = portable_dir.join("settings.json");
+        assert!(portable_settings.is_symlink(), "le lien est posé");
+        assert_eq!(
+            std::fs::read_link(&portable_settings).unwrap(),
+            sup.settings.shared_dir.join("settings.json")
         );
     }
 

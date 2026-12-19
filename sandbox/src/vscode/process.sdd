@@ -16,7 +16,6 @@ Can read:
   ./proxy.sdd
   ../config.sdd
   ../lsp.sdd
-  /spikes/vscode/README.md
   /dsd/sandbox/vscode.md
 
 Exposes:
@@ -37,8 +36,15 @@ Must:
     `<shared_dir>/settings.json` contenant `{}` ;
     `<state_dir>/data/User/` ;
     `<state_dir>/portable/` ;
-    le lien symbolique `<state_dir>/data/User/settings.json` vers `<shared_dir>/settings.json`.
-    Si ce chemin existe déjà sans être ce lien, le laisser et logger `warn`.
+    le lien symbolique `<state_dir>/data/User/settings.json` vers `<shared_dir>/settings.json` ;
+    `<state_dir>/portable/user-data/User/` et le même lien symbolique `<state_dir>/portable/user-data/User/settings.json` vers `<shared_dir>/settings.json`
+    (constat du 2026-12-19 sur le cluster de test : avec `VSCODE_PORTABLE` posé, code-server lit et écrit les réglages UTILISATEUR dans `<portable>/user-data/User/`, pas dans
+    `--user-data-dir` : le thème choisi dans une sandbox n'était donc jamais écrit dans le fichier commun, contrairement à `dsd/sandbox/vscode.md` FR-10).
+    Si le chemin `data/User/settings.json` existe déjà sans être ce lien, le laisser et logger `warn`.
+    Migration des réglages déjà écrits dans le dossier portable (jamais de perte) : si `<state_dir>/portable/user-data/User/settings.json` est un FICHIER ordinaire (pas un lien) :
+    (a) si `<shared_dir>/settings.json` est vide ou ne contient qu'un objet JSON vide (`{}`, espaces et sauts de ligne admis), son contenu est COPIÉ dans le fichier commun, puis le fichier
+    ordinaire est remplacé par le lien ; (b) sinon (le commun porte déjà des réglages), le fichier ordinaire est RENOMMÉ `settings.json.avant-commun` à côté du lien, le lien est posé, et un `warn`
+    le signale (l'utilisateur fusionne à la main). Un fichier illisible ou un lien déjà correct n'est jamais modifié ; une erreur d'E/S est celle de `Prep`, comme les autres préparations.
   Supprimer une `http.sock` ou une `ipc.sock` restée d'une instance précédente.
   Lancer `bin` avec exactement ces arguments, passés en argv :
     `--auth none --socket <runtime_dir>/http.sock --socket-mode 600
@@ -77,6 +83,7 @@ Raises:
     terminé avant d'être prêt, délai dépassé. Le message porte la cause.
 
 Tasks:
+  [ ] Réglages communs réellement partagés (2026-12-19) : lien dans `portable/user-data/User/` et migration, tests d'abord (trois Scenarios ci-dessus), puis vérification en pod (thème choisi dans une sandbox visible dans l'autre).
   [x] Écrire les tests des Scenario, les voir échouer, implémenter. Un script de test joue le rôle
     du binaire ; la socket est ouverte par le test.
   [x] Vérifier avec le vrai code-server de l'image que le lancement par ces arguments répond sur
@@ -91,6 +98,21 @@ Scenario: preparation_du_disque
   When `ensure_running` lance le binaire factice
   Then les répertoires existent, `settings.json` commun contient `{}` et le lien le désigne
   And `runtime_dir` est en mode `0700`
+
+Scenario: lien_dans_le_dossier_portable
+  Given des `state_dir` et `shared_dir` vides
+  When `ensure_running` lance le binaire factice
+  Then `<state_dir>/portable/user-data/User/settings.json` est un lien vers `<shared_dir>/settings.json`
+
+Scenario: reglages_portables_migres_vers_le_commun
+  Given un `<state_dir>/portable/user-data/User/settings.json` ordinaire contenant `{"workbench.colorTheme":"Dark 2026"}` et un fichier commun `{}`
+  When `ensure_running`
+  Then le fichier commun contient `{"workbench.colorTheme":"Dark 2026"}` et le fichier portable est devenu un lien vers lui
+
+Scenario: reglages_portables_en_conflit_sauvegardes
+  Given un fichier portable ordinaire `{"a":1}` et un fichier commun `{"b":2}`
+  When `ensure_running`
+  Then le commun est inchangé, le fichier portable est renommé `settings.json.avant-commun` (contenu intact) et le lien est posé
 
 Scenario: reglages_existants_conserves
   Given un `<shared_dir>/settings.json` contenant `{"a":1}`
