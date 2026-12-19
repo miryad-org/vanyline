@@ -1,6 +1,6 @@
 //! Les toolsets de catalogue par lesquels les agents de `app` agissent — contrat :
 //! `./toolsets.sdd`. Six toolsets : `G_vanyline_resources` (dépendance
-//! `resources`, tous les écrans), `G_vanyline_sandbox` (dépendance `sandbox`,
+//! `resources`, tous les écrans, skill `vanyline-config`), `G_vanyline_sandbox` (dépendance `sandbox`,
 //! écran sandbox seulement — source portée par `vanyline-lib`),
 //! `G_vanyline_artifacts` (dépendance du module d'hôte `artifacts`),
 //! `G_vanyline_ui` (dépendance du module d'hôte `ui`), `G_vanyline_domain`
@@ -92,6 +92,13 @@ pub(crate) async fn publier_toolsets(
     )
     .map_err(panne_crate)?
     .with_dependency("resources".to_string())
+    .map_err(panne_crate)?
+    // Le skill `vanyline-config` (`toolsets.sdd` `Must`, 2026-12-19) : sans lui
+    // l'assistant de configuration tâtonnait (une quinzaine d'essais pour créer un
+    // tableau de bord, tous refusés `invalid body`).
+    .with_skill(
+        lymaille::Skill::parse(include_str!("./skills/vanyline-config.md")).map_err(panne_crate)?,
+    )
     .map_err(panne_crate)?;
     // Le rôle MCP `sandbox` est déclaré sur le toolset : miryad-core 0.5 ne monte un
     // rôle que s'il est déclaré (`role_requirements` ne lit que `toolset.roles()`) —
@@ -781,6 +788,124 @@ mod tests {
         }
     }
 
+    /// Scenario « le skill de configuration est exact » (`toolsets.sdd`, tâche
+    /// « Skill `vanyline-config` ») : un `SKILL.md` lisible (`Skill::parse` —
+    /// frontmatter `name`/`description`) qui nomme les onze ressources par leur nom
+    /// exact, dit `describe()` d'abord, le format du tableau de bord (`screen`,
+    /// `kind`, `title`, `body`, `layout`, `widgets`, `columns`), la règle « RÉFÉRENCE »
+    /// des secrets (`VNL_SECRET_`) et l'erreur courante `invalid body`.
+    #[test]
+    fn le_skill_vanyline_config_est_exact() {
+        let skill = lymaille::Skill::parse(include_str!("./skills/vanyline-config.md"))
+            .expect("un SKILL.md valide se lit");
+        assert_eq!(skill.name(), "vanyline-config", "le nom du frontmatter");
+        for attestation in [
+            // Les onze ressources, par leur nom exact.
+            "lymaille_providers",
+            "lymaille_profiles",
+            "lymaille_catalog_agents",
+            "lymaille_agents",
+            "lymaille_catalog_toolsets",
+            "lymaille_toolsets",
+            "lymaille_mcp_servers",
+            "lymaille_catalog_context_types",
+            "lymaille_catalog_contexts",
+            "lymaille_contexts",
+            "dashboards",
+            // La méthode et les champs du tableau de bord.
+            "describe",
+            "screen",
+            "kind",
+            "title",
+            "body",
+            "layout",
+            "widgets",
+            "columns",
+            // La règle « RÉFÉRENCE » des secrets et l'erreur courante.
+            "RÉFÉRENCE",
+            "VNL_SECRET_",
+            "invalid body",
+        ] {
+            assert!(
+                skill.body().contains(attestation),
+                "le corps du skill doit mentionner `{attestation}`"
+            );
+        }
+    }
+
+    /// Scenario « le skill de configuration est exact » (volet tableau de bord,
+    /// `toolsets.sdd`) : la forme JSON de l'exemple de tableau de bord du skill
+    /// (`screen`, `kind`, `title`, `body: { layout: { columns: 12 }, widgets: [ … ] }`)
+    /// se désérialise en `miryad_core::dashboards::entity::Model` — `id`, `owner_id`,
+    /// `created_at` et `updated_at` ont un défaut serde — et la même ligne avec un
+    /// `body` en `{ definition: … }`, la cause du `invalid body` constaté, est refusée
+    /// par serde.
+    #[test]
+    fn l_exemple_de_tableau_du_skill_est_un_modele_valide() {
+        use miryad_core::dashboards::entity::Model;
+
+        let widgets = serde_json::json!([
+            { "id": "w-projects", "type": "projects", "config": {}, "x": 0, "y": 0, "w": 6, "h": 8 },
+            { "id": "w-chat", "type": "chat", "config": {}, "x": 6, "y": 0, "w": 6, "h": 8 }
+        ]);
+        let exemple = serde_json::json!({
+            "screen": "home",
+            "kind": "custom",
+            "title": "Accueil",
+            "body": { "layout": { "columns": 12 }, "widgets": widgets.clone() }
+        });
+        let modele: Model = serde_json::from_value(exemple)
+            .expect("l'exemple de tableau du skill se désérialise en Model");
+        assert_eq!(modele.screen, "home");
+        assert_eq!(modele.kind, "custom");
+        assert_eq!(modele.title, "Accueil");
+        assert_eq!(modele.body.layout.columns, 12);
+        assert_eq!(modele.body.widgets.len(), 2);
+        // La variante au `body` en `{ definition: … }` — celle que l'assistant de
+        // configuration essayait — est refusée par serde : c'est la cause du
+        // `invalid body` constaté (texte serde « jamais au script »).
+        let invalide = serde_json::json!({
+            "screen": "home",
+            "kind": "custom",
+            "title": "Accueil",
+            "body": { "definition": { "layout": { "columns": 12 }, "widgets": widgets } }
+        });
+        assert!(
+            serde_json::from_value::<Model>(invalide).is_err(),
+            "le `body` en `{{ definition: … }}` doit être refusé par serde"
+        );
+    }
+
+    /// Scenario « les types de widget du skill sont ceux du registre »
+    /// (`toolsets.sdd`) : les types de widget cités par le skill `vanyline-config`
+    /// (liste « Types de widget », entre accents graves) forment EXACTEMENT l'ensemble
+    /// des noms du registre des widgets de l'application
+    /// (`crate::dashboards::registry::registre()`) — aucun nom inventé, aucun oublié ;
+    /// une dérive des noms fait échouer ce test.
+    #[test]
+    fn les_types_de_widget_du_skill_sont_ceux_du_registre() {
+        let skill = include_str!("./skills/vanyline-config.md");
+        // La liste « Types de widget » : le texte entre la première occurrence du titre
+        // et la première « Restrictions d'écran » ; les types sont les identifiants
+        // entre accents graves (segments impairs du découpage sur « ` »).
+        let debut = skill
+            .find("Types de widget")
+            .expect("le skill cite la liste des types de widget");
+        let fin = skill[debut..]
+            .find("Restrictions d'écran")
+            .map(|offset| debut + offset)
+            .expect("la liste des types est suivie des restrictions d'écran");
+        let cites: std::collections::BTreeSet<&str> =
+            skill[debut..fin].split('`').skip(1).step_by(2).collect();
+        let registre =
+            crate::dashboards::registry::registre().expect("le registre des widgets se construit");
+        let noms: std::collections::BTreeSet<&str> = registre.names().into_iter().collect();
+        assert_eq!(
+            cites, noms,
+            "les types de widget du skill doivent être exactement ceux du registre"
+        );
+    }
+
     /// Le `Must` de `toolsets.sdd` pour les deux skills du toolset `SpecDD` : chacun est
     /// un `SKILL.md` lisible (`Skill::parse` — frontmatter `name`/`description`), dit
     /// que les règles du dépôt (`.specdd/bootstrap.project.md`, `AGENTS.md`) priment,
@@ -849,7 +974,12 @@ mod tests {
         )
         .expect("le toolset se construit")
         .with_dependency("resources".to_string())
-        .expect("la dépendance est distincte du nom du toolset");
+        .expect("la dépendance est distincte du nom du toolset")
+        .with_skill(
+            lymaille::Skill::parse(include_str!("./skills/vanyline-config.md"))
+                .expect("le skill de configuration se lit"),
+        )
+        .expect("le skill de configuration est accepté");
         let sandbox = Toolset::new(
             G_VANYLINE_SANDBOX.to_string(),
             SANDBOX_TOOLSET_DESCRIPTION.to_string(),
@@ -914,7 +1044,8 @@ mod tests {
     /// capacités portant `resources` et des modules factices `sandbox`, `ui`,
     /// `artifacts` et `domain` ; les six toolsets assemblés — aucun n'est omis
     /// (failures vides), la présentation porte les modules et les skills `specdd`,
-    /// `dsd` et `vanyline-domain`.
+    /// `dsd`, `vanyline-domain` et `vanyline-config` (rattaché à `G_vanyline_resources`,
+    /// `toolsets.sdd` `Must`).
     ///
     /// Clause « la présentation porte les cinq modules hôtes » : la présentation de
     /// lymaille nomme chaque module d'après son toolset (`Presentation::modules`)
@@ -986,9 +1117,11 @@ mod tests {
             vec![
                 ("dsd", Some(G_VANYLINE_SPECDD)),
                 ("specdd", Some(G_VANYLINE_SPECDD)),
+                ("vanyline-config", Some(G_VANYLINE_RESOURCES)),
                 ("vanyline-domain", Some(G_VANYLINE_DOMAIN)),
             ],
-            "les skills `specdd`, `dsd` et `vanyline-domain` suivent leur toolset"
+            "les skills `specdd`, `dsd`, `vanyline-config` et `vanyline-domain` suivent \
+             leur toolset — `vanyline-config` au toolset des ressources"
         );
     }
 

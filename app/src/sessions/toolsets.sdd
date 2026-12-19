@@ -13,6 +13,7 @@ Owns:
   ./artifacts_toolset.rhai
   ./domain_toolset.rhai
   ./skills/vanyline-domain.md
+  ./skills/vanyline-config.md
   ./specdd_toolset.rhai
   ./skills/specdd.md
   ./skills/dsd.md
@@ -57,6 +58,15 @@ Must:
   Une publication refusée (source qui ne passe pas `check_toolset`) ⇒ @AppError citant `VNL-APP-SES-108`, le
     démarrage échoue.
 
+  `G_vanyline_resources` porte le skill `vanyline-config` (./skills/vanyline-config.md, 2026-12-19 : l'assistant de configuration n'avait
+    AUCUN skill et tâtonnait, par exemple une quinzaine d'essais pour créer un tableau de bord, tous refusés `invalid body`) : `describe()` d'abord ;
+    les onze ressources par leur nom exact (`lymaille_providers`, `lymaille_profiles`, `lymaille_catalog_agents`, `lymaille_agents`,
+    `lymaille_catalog_toolsets`, `lymaille_toolsets`, `lymaille_mcp_servers`, `lymaille_catalog_context_types`, `lymaille_catalog_contexts`,
+    `lymaille_contexts`, `dashboards`) et leur rôle ; l'ordre de création fournisseur → profil → agent → contexte (secret = RÉFÉRENCE
+    `VNL_SECRET_<NOM>`, jamais la valeur) ; lire avant de modifier, ne supprimer que sur demande nommée ; le format EXACT d'un tableau de
+    bord (`screen` = `home` | `project/<id>` | `sandbox/<id>`, `kind` = `custom` | `complementary`, `body` = `{ layout: { columns: 12 }, widgets: [ { id, type,
+    config, x, y, w, h } ] }`, les types de widget) ; les erreurs courantes (`invalid body` = forme, `hook refused: missing field`, refus de droits) ; ce qui n'est
+    pas possible (réglages globaux, valeur des secrets, artefacts) et qu'aucun outil de workflows n'existe dans la session.
   `G_vanyline_domain` : dépendance @DOMAIN_MODULE (`./domain_module.sdd`) ; son source (./domain_toolset.rhai) déclare
     une fonction par fonction du module, mêmes noms et mêmes arités, argument transmis sans transformation, chacune
     documentée par un commentaire `///` (`dsd/app/sessions.md#DEC-15`).
@@ -85,7 +95,19 @@ Scenario: les sources s'assemblent
   When les six toolsets sont assemblés
   Then aucun n'est omis, la présentation porte les cinq modules hôtes — nommés d'après leur
     toolset `G_vanyline_*`, le sixième (`G_vanyline_specdd`) n'en consommant aucun — et les
-    skills `specdd` et `dsd` rattachés à `G_vanyline_specdd`, et `vanyline-domain` à `G_vanyline_domain`
+    skills `specdd` et `dsd` rattachés à `G_vanyline_specdd`, et `vanyline-domain` à `G_vanyline_domain`, et `vanyline-config` à `G_vanyline_resources`
+
+Scenario: les types de widget du skill sont ceux du registre
+  Given le skill `vanyline-config` et le registre des widgets de l'application (`crate::dashboards::registry::registre()`)
+  When on extrait du skill les types de widget cités (liste « Types de widget », entre accents graves)
+  Then l'ensemble est EXACTEMENT celui des noms du registre (aucun nom inventé, aucun oublié) ; une dérive des noms fait échouer le test
+
+Scenario: le skill de configuration est exact
+  Given le skill `vanyline-config` et la forme JSON de son exemple de tableau de bord
+  When le test de garde le lit
+  Then il nomme les onze ressources (noms exacts), les champs `screen`/`kind`/`title`/`body`, `layout`, `widgets`, `columns`, la règle « RÉFÉRENCE » des secrets et `invalid body` ;
+    l'exemple de tableau (`screen`, `kind`, `title`, `body`) se désérialise en `miryad_core::dashboards::entity::Model` (champs `id`, `owner_id`, dates par défaut), et une variante
+    au `body` en `{ definition: … }` est refusée par serde — la cause du `invalid body` constaté
 
 Scenario: un toolset dépendant du module brut `host` est réservé aux administrateurs
   Given un utilisateur non administrateur
@@ -94,6 +116,11 @@ Scenario: un toolset dépendant du module brut `host` est réservé aux administ
   But un administrateur sauvegarde, active et assemble le même toolset
 
 Tasks:
+  [x] Skill `vanyline-config` (2026-12-19) : fichier écrit, `.with_skill` posé sur `G_vanyline_resources`, tests d'assemblage et de cohérence des types de widget avec le registre verts.
+  [?] Workflows : aucun toolset ni module d'hôte ne donne à un agent la main sur les workflows (créer, lancer, lister les runs) — constaté au test du 2026-12-19, l'assistant de sandbox
+    répond n'avoir « aucun outil lié aux workflows ». Un skill seul ne suffit pas : il faut d'abord un module d'hôte `workflows` (spec propre, comme `domain_module.sdd`).
+  [?] Amont (ticket miryad-org/miryad-core#143) : `invalid body` est la réponse unique de `resource_module` de miryad-core à un champ inconnu ET à un échec serde, sans nommer le champ (texte serde « jamais au script ») ;
+    un modèle qui s'essaie à l'aveugle ne s'en sort pas. Ticket ouvert : nommer le champ fautif (sans valeur) dans le message.
   [x] Tests d'abord, puis `toolsets.rs` et `resources_toolset.rhai`.
   [x] Domaine (`dsd/app/sessions.md#DEC-15`) : `domain_toolset.rhai`, le skill `./skills/vanyline-domain.md` (comment créer un
     projet, puis une sandbox, avec les fonctions du module ; les erreurs `VNL-APP-DOM-00N` et leur remède) et la publication
