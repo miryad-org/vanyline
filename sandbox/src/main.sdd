@@ -61,6 +61,11 @@ Structure:
     `telemetry::shutdown_otel()` → `Ok(())`.
 
 Must:
+  PID 1 (décidé le 2026-12-19, au constat de 46 processus zombies — `git`, `sleep`, `bash` — accumulés dans un pod au bout de 23 h : le serveur n'est pas un init et
+    ne récolte pas les orphelins reparentés à lui par les shells, les terminaux et les vérifications de santé ; `kill -0` réussit même sur un zombie, ce qui faussait
+    le test `timeout_tue_le_groupe` de `vanyline-health` dans le pod) : l'image lance le serveur SOUS UN INIT MINIMAL, `tini` (paquet Debian), en PID 1 :
+    `ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/vanyline-sandbox"]`. Le serveur lui-même n'appelle jamais `waitpid(-1)` (il volerait les statuts que tokio attend).
+    Les Jobs du controller (`command: ["vanyline-maint", …]`) remplacent l'ENTRYPOINT et ne sont pas concernés.
   Ordonner l'initialisation EXACTEMENT ainsi, chaque étape conditionnant la suivante :
     1) @Config::parse (clap — avant tout tracing, raison commentée dans le fichier :
       l'endpoint otel doit être connu de @telemetry::init ; la validation complète
@@ -93,7 +98,7 @@ Must:
     tout autre mélange → @anyhow::bail avec le message exact
     `Both --tls-cert and --tls-key must be provided together`.
   Écouter par défaut `0.0.0.0:3000` (port MCP + éditeur, cohérent avec @MCP_PORT = 3000
-    de /crds/src/lib.sdd, le `EXPOSE 3000 9090` et l'`ENTRYPOINT` nu du ../Dockerfile)
+    de /crds/src/lib.sdd, le `EXPOSE 3000 9090` et l'`ENTRYPOINT` du ../Dockerfile, qui ne passe aucun argument au serveur)
     et exploitation (`/health`, `/metrics`) `0.0.0.0:9090` — les deux issus des défauts
     compilés de ./config.rs ; le second n'est jamais publié (ni Service, ni Ingress).
   Ne dépendre d'AUCUN accès réseau ni cluster au démarrage : @AuthState::new ne
@@ -198,7 +203,7 @@ Accepts:
     `VNL_OWNER_SUBJECT`, `VNL_TOKEN_ISSUER`, `VNL_SANDBOX_ROOT` et `VNL_LSP_TOOLCHAINS`
     (/controller/src/sandbox.sdd) ; /deploy/sandbox/sandbox-test.yaml
     (mêmes env, toolchains en `volumes[].image`) ; ./Dockerfile `ENTRYPOINT` sans
-    argument (tout vient alors de l'env/défauts).
+    argument pour le serveur (tout vient alors de l'env/défauts).
 
 Returns:
   Logs tracing (fmt, stdout, filtre `RUST_LOG` sinon
@@ -277,6 +282,7 @@ Handles:
     runtime tue les tâches sans nettoyage explicite.
 
 Tasks:
+  [ ] Init minimal : installer `tini` dans l'image et poser l'`ENTRYPOINT` ci-dessus ; test de garde `sandbox/tests/image_init.rs` (lecture du Dockerfile) ; vérifier en pod que `ps` ne montre plus de zombies après plusieurs terminaux.
   [ ] Trancher chaque entrée `[?]` ci-dessous avec Sébastien avant toute tâche `[x]`.
     Relecture de reverse-engineering du 2026-09-26 (comportement actuel du code, rien
     de nouveau n'est supposé).
@@ -365,6 +371,11 @@ Example: notation des Scenario de démarrage
     system:serviceaccount:ns:owner-test --token-issuer https://k8s.test --jwks-file <F>` (<F> : JWKS
     de test produit par `auth::test_support`, ./auth.sdd) ; `<OPS>` désigne `--ops-listen <P2>`.
     Il n'existe aucun drapeau de contournement.
+
+Scenario: image_sous_init
+  Given le `../Dockerfile` de la sandbox
+  When le test de garde le lit
+  Then l'`ENTRYPOINT` est exactement `["/usr/bin/tini", "--", "/usr/local/bin/vanyline-sandbox"]`, l'image installe le paquet `tini`, et aucun argument n'est passé au serveur
 
 Scenario: clap_help_liste_seize_drapeaux
   Given le binaire `vanyline-sandbox`

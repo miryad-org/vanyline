@@ -31,7 +31,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         gcc g++ libc6-dev binutils make pkg-config \
         git curl vim ca-certificates \
         ripgrep fd-find jq procps less file tree patch diffutils \
-        unzip openssh-client python3 \
+        unzip openssh-client python3 tini \
     && rm -rf /var/lib/apt/lists/*
 RUN ln -s /usr/bin/fdfind /usr/local/bin/fd
 # FR-20 / AC-19 (dsd/sandbox/runtime.md) : répose PATH depuis VNL_TOOLCHAIN_PATH
@@ -56,4 +56,4 @@ RUN useradd --uid 1000 --home-dir /home/vanyline --shell /bin/bash vanyline
 USER vanyline
 
 EXPOSE 3000 9090
-ENTRYPOINT ["/usr/local/bin/vanyline-sandbox"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/vanyline-sandbox"]
