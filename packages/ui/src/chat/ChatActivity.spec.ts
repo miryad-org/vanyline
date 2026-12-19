@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';
 import ChatActivity from './ChatActivity.vue';
+import ChatCodeBlock from './ChatCodeBlock.vue';
 import type { ActivityStep } from './chatParts';
 
 /** Deux pas : un réussi (120 ms), un en échec (35 ms) — Scenario
@@ -13,6 +14,8 @@ const STEPS: ActivityStep[] = [
     durationMs: 120,
     failed: false,
     body: '{"ok":true}',
+    script: '',
+    scriptTruncated: false,
   },
   {
     label: 'rhai_pad',
@@ -20,6 +23,8 @@ const STEPS: ActivityStep[] = [
     durationMs: 35,
     failed: true,
     body: 'erreur : pad introuvable',
+    script: '',
+    scriptTruncated: false,
   },
 ];
 
@@ -73,7 +78,7 @@ describe('ChatActivity', () => {
 
   it('un pas sans échec : pas de pastille « ⚠ échec » au résumé', () => {
     const wrapper = mountActivity([
-      { label: 'Script', detail: '', durationMs: 5, failed: false, body: 'fin' },
+      { label: 'Script', detail: '', durationMs: 5, failed: false, body: 'fin', script: '', scriptTruncated: false },
     ]);
     expect(wrapper.get('summary').text()).toBe('1 étape · 5 ms');
     expect(wrapper.get('summary').text()).not.toContain('⚠ échec');
@@ -87,6 +92,8 @@ describe('ChatActivity', () => {
         durationMs: 1,
         failed: false,
         body: 'x'.repeat(5000),
+        script: '',
+        scriptTruncated: false,
       },
     ]);
     await wrapper.get('summary').trigger('click');
@@ -98,5 +105,96 @@ describe('ChatActivity', () => {
   it('le résumé porte une icône chevron SVG', () => {
     const wrapper = mountActivity();
     expect(wrapper.findAll('summary svg')).toHaveLength(1);
+  });
+
+  // Scenario: detail_montre_le_script_rhai (`chatRender.sdd`)
+  describe('detail_montre_le_script_rhai', () => {
+    const SCRIPT = 'let x = G_vanyline_home::projects();\nx';
+
+    function step(over: Partial<ActivityStep> = {}): ActivityStep {
+      return {
+        label: 'Script',
+        detail: '',
+        durationMs: 10,
+        failed: false,
+        body: '[]',
+        script: '',
+        scriptTruncated: false,
+        ...over,
+      };
+    }
+
+    /** Ouvre le détail du premier pas. */
+    async function openFirst(wrapper: ReturnType<typeof mountActivity>) {
+      await wrapper.get('summary').trigger('click');
+      await wrapper.get('.chat-activity__toggle').trigger('click');
+    }
+
+    it('source présent : un ChatCodeBlock de langage rhai AVANT le <pre> du résultat dans l’ordre du DOM', async () => {
+      const wrapper = mountActivity([step({ script: SCRIPT, body: '[]' })]);
+      await openFirst(wrapper);
+
+      const block = wrapper.findComponent(ChatCodeBlock);
+      expect(block.exists()).toBe(true);
+      expect(block.props('code')).toBe(SCRIPT);
+      expect(block.props('language')).toBe('rhai');
+
+      // Ordre du DOM : le bloc de code précède le `<pre>` du résultat.
+      const blockEl = wrapper.get('.chat-code-block').element;
+      const preEl = wrapper.get('pre').element;
+      expect(
+        blockEl.compareDocumentPosition(preEl) & Node.DOCUMENT_POSITION_FOLLOWING,
+        'ChatCodeBlock avant le <pre>',
+      ).toBeTruthy();
+
+      // Le résultat vient après, avec l'étiquette « Résultat ».
+      expect(wrapper.get('pre').text()).toContain('[]');
+      expect(wrapper.get('.chat-activity__body-label').text()).toBe('Résultat');
+    });
+
+    it('source tronqué : la mention « … source tronqué » apparaît juste sous le bloc de code', async () => {
+      const wrapper = mountActivity([step({ script: SCRIPT, scriptTruncated: true })]);
+      await openFirst(wrapper);
+
+      expect(wrapper.text()).toContain('… source tronqué');
+      const mention = wrapper.get('.chat-activity__script-truncated');
+      // La mention suit le bloc de code dans le DOM.
+      const blockEl = wrapper.get('.chat-code-block').element;
+      expect(
+        blockEl.compareDocumentPosition(mention.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it('pas sans source (script "") : aucun ChatCodeBlock, le corps seul', async () => {
+      const wrapper = mountActivity([step({ script: '', body: '{"ok":true}' })]);
+      await openFirst(wrapper);
+
+      expect(wrapper.findComponent(ChatCodeBlock).exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('… source tronqué');
+      // `formatBody` ré-indentе le JSON valide (contrat existant, chatParts.ts).
+      expect(wrapper.get('pre').text()).toContain('"ok": true');
+      expect(wrapper.get('.chat-activity__body-label').text()).toBe('Résultat');
+    });
+
+    it('échec : le corps est précédé de l’étiquette « Erreur »', async () => {
+      const wrapper = mountActivity([
+        step({ failed: true, body: 'erreur : pad introuvable', script: SCRIPT }),
+      ]);
+      await openFirst(wrapper);
+
+      expect(wrapper.get('.chat-activity__body-label').text()).toBe('Erreur');
+    });
+
+    it('corps vide mais source présent : le bouton « Voir le détail » existe et le détail s’ouvre', async () => {
+      const wrapper = mountActivity([step({ body: '', script: SCRIPT })]);
+
+      // Le bouton existe dès que le pas est listé (activité dépliée), même
+      // quand le corps est vide — il reste le seul point d'entrée du source.
+      await wrapper.get('summary').trigger('click');
+      const toggle = wrapper.get('.chat-activity__toggle');
+      expect(toggle.text()).toBe('Voir le détail');
+      await toggle.trigger('click');
+      expect(wrapper.findComponent(ChatCodeBlock).exists()).toBe(true);
+    });
   });
 });

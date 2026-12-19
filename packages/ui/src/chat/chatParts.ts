@@ -20,6 +20,13 @@ export interface ActivityStep {
   /** L'erreur si le pas a échoué, sinon le résultat — affiché en texte brut,
    *  jamais interprété comme HTML ni markdown (`chatRender.sdd`). */
   body: string;
+  /** Le source du script exécuté (`data.script`), chaîne vide s'il est absent
+   *  (journal ancien, appel d'outil seul) — affiché en texte brut, jamais
+   *  interprété comme HTML ni markdown (`chatRender.sdd`). */
+  script: string;
+  /** Vrai si le source a perdu des caractères à la borne de l'amont
+   *  (`data.script_truncated === true`) : le détail ajoute « … source tronqué ». */
+  scriptTruncated: boolean;
 }
 
 /** Bloc produit par `groupParts` à partir des parties d'un message assistant,
@@ -122,8 +129,10 @@ export function groupParts(parts: readonly unknown[]): ChatBlock[] {
  *  `data-tool_call_summary` (`chatRender.sdd`) : `label` = fonctions appelées
  *  jointes par « , », à défaut le nom de l'outil, à défaut « Script » ;
  *  `detail` = l'agent quand il existe et diffère du libellé ; `failed` si
- *  `error` ; `body` = l'erreur, sinon le résultat. L'agent n'est JAMAIS le
- *  libellé quand des fonctions ou un outil sont connus (`chatRender.sdd`). */
+ *  `error` ; `body` = l'erreur, sinon le résultat ; `script` = le source du
+ *  script (`data.script`, chaîne vide s'il est absent) et `scriptTruncated` =
+ *  `data.script_truncated === true`. L'agent n'est JAMAIS le libellé quand des
+ *  fonctions ou un outil sont connus (`chatRender.sdd`). */
 export function describeStep(part: unknown): ActivityStep {
   const d = partData(part);
   const agent = str(d.agent);
@@ -141,6 +150,9 @@ export function describeStep(part: unknown): ActivityStep {
     durationMs: finiteNumber(d.duration_ms),
     failed: error !== '',
     body: error !== '' ? error : str(d.result),
+    // Journal ancien (partie sans ces champs) : '' / false, sans exception.
+    script: str(d.script),
+    scriptTruncated: d.script_truncated === true,
   };
 }
 

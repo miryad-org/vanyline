@@ -39,10 +39,13 @@ interface ScriptCall {
 }
 
 /** Les données d'une partie « script » : fonctions MCP appelées, durée,
- *  résultat ou erreur, troncature. Alias (et non interface) : assignable aux
- *  `Record<string, unknown>` des parties `data-*`. */
+ *  résultat ou erreur, troncature, ET le source du script exécuté (masqué par
+ *  l'amont — `lymailleTransport.sdd`). Alias (et non interface) : assignable
+ *  aux `Record<string, unknown>` des parties `data-*`. */
 type ScriptData = {
   agent: string;
+  script: string;
+  script_truncated: boolean;
   duration_ms: number;
   result: string;
   truncated: boolean;
@@ -75,9 +78,18 @@ function scriptPart(data: ScriptData): DataPart {
 }
 
 /** Les appels MCP restants (jamais joints à un script) forment une partie
- *  « script » sans résultat. */
+ *  « script » sans résultat — sans source : journal sans script exécuté. */
 function resultlessScriptPart(calls: ScriptCall[]): DataPart {
-  return scriptPart({ agent: '', duration_ms: 0, result: '', truncated: false, error: null, calls });
+  return scriptPart({
+    agent: '',
+    script: '',
+    script_truncated: false,
+    duration_ms: 0,
+    result: '',
+    truncated: false,
+    error: null,
+    calls,
+  });
 }
 
 /** La ligne de résumé d'un appel d'outil, repliée. */
@@ -246,6 +258,8 @@ export function sessionEventsToUIStream(
               ctrl,
               scriptPart({
                 agent: kind.agent,
+                script: kind.script,
+                script_truncated: kind.script_truncated,
                 duration_ms: kind.duration_ms,
                 result: kind.result,
                 truncated: kind.truncated,
@@ -384,6 +398,8 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
         parts.push(
           scriptPart({
             agent: kind.agent,
+            script: kind.script,
+            script_truncated: kind.script_truncated,
             duration_ms: kind.duration_ms,
             result: kind.result,
             truncated: kind.truncated,

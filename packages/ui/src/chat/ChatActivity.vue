@@ -2,12 +2,17 @@
 import { computed, ref } from 'vue';
 import { formatBody, summarizeActivity } from './chatParts';
 import type { ActivityStep } from './chatParts';
+import ChatCodeBlock from './ChatCodeBlock.vue';
 
 /** Activité de l'agent (`chatRender.sdd`, Exposes `ChatActivity`) : un
  *  `<details>` replié dont le résumé est `summarizeActivity` ; au dépli, une
- *  ligne par pas ; le corps d'un pas se déplie à son tour dans un `<pre>` de
- *  hauteur bornée. Aucune couleur en dur : uniquement les jetons de
- *  `frontend/src/theme.css` (Must `chatRender.sdd`). Rien n'est journalisé. */
+ *  ligne par pas ; le détail d'un pas montre D'ABORD le script que le modèle a
+ *  envoyé (`ChatCodeBlock` de langage `rhai`, « … source tronqué » si
+ *  `scriptTruncated`), puis le résultat ou l'erreur dans un `<pre>` de hauteur
+ *  bornée, précédé de l'étiquette « Résultat » / « Erreur ». Un pas sans
+ *  source n'affiche que son corps. Aucune couleur en dur : uniquement les
+ *  jetons de `frontend/src/theme.css` (Must `chatRender.sdd`). Rien n'est
+ *  journalisé. */
 const props = defineProps<{
   /** Les pas d'activité du bloc (`groupParts` → bloc `activity`). */
   steps: ActivityStep[];
@@ -96,9 +101,23 @@ function bodyOf(step: ActivityStep) {
         <button type="button" class="chat-activity__toggle" @click="toggleBody(index)">
           {{ isBodyOpen(index) ? 'Masquer le détail' : 'Voir le détail' }}
         </button>
-        <pre v-if="isBodyOpen(index)" class="chat-activity__body"
-          >{{ bodyOf(step).text }}{{ bodyOf(step).truncated ? '… tronqué' : '' }}</pre
-        >
+        <div v-if="isBodyOpen(index)" class="chat-activity__detail-body">
+          <!-- Le source envoyé par le modèle, en lecture seule et colorisé comme
+               le reste du chat (`chatRender.sdd`, Exposes `ChatActivity`), avant
+               le résultat. Le source n'est jamais interprété comme HTML. -->
+          <template v-if="step.script !== ''">
+            <div class="chat-activity__script">
+              <ChatCodeBlock :code="step.script" language="rhai" />
+            </div>
+            <p v-if="step.scriptTruncated" class="chat-activity__script-truncated">
+              … source tronqué
+            </p>
+          </template>
+          <span class="chat-activity__body-label">{{ step.failed ? 'Erreur' : 'Résultat' }}</span>
+          <pre class="chat-activity__body"
+            >{{ bodyOf(step).text }}{{ bodyOf(step).truncated ? '… tronqué' : '' }}</pre
+          >
+        </div>
       </li>
     </ul>
   </details>
@@ -191,6 +210,27 @@ function bodyOf(step: ActivityStep) {
 
 .chat-activity__toggle:hover {
   color: var(--text);
+}
+
+/* Conteneur du source : hauteur bornée à 240 px avec défilement —
+   `ChatCodeBlock` ne borne que le défilement horizontal. */
+.chat-activity__script {
+  max-height: 240px;
+  overflow: auto;
+  margin-top: 4px;
+}
+
+.chat-activity__script-truncated {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.chat-activity__body-label {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .chat-activity__body {

@@ -170,6 +170,61 @@ describe('sessionEventsToUIStream', () => {
     ]);
   });
 
+  // Scenario: script replié (lymailleTransport.sdd, `script` → `data-script`) :
+  // le SOURCE du script exécuté (champs `script` / `script_truncated` de
+  // l'événement, masqués par l'amont) est repris tels quels dans la partie.
+  it('le source du script circule en direct', async () => {
+    const chunks = await drain(
+      sessionEventsToUIStream(
+        iterable([
+          ev({
+            type: 'script',
+            agent: 'G_vanyline_sandbox',
+            script: 'ecrire("bonjour")',
+            script_truncated: false,
+            duration_ms: 10,
+            result: 'ok',
+            truncated: false,
+            error: null,
+          }),
+          ev({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'fini' }),
+        ]),
+      ),
+    );
+
+    const scripts = chunks.filter((c) => c.type === 'data-script');
+    expect(scripts).toHaveLength(1);
+    const data = (scripts[0] as { data: Record<string, unknown> }).data;
+    expect(data.script).toBe('ecrire("bonjour")');
+    expect(data.script_truncated).toBe(false);
+  });
+
+  it('script tronqué : script_truncated repris tel quel', async () => {
+    const chunks = await drain(
+      sessionEventsToUIStream(
+        iterable([
+          ev({
+            type: 'script',
+            agent: 'G_vanyline_sandbox',
+            script: 'x'.repeat(16_384),
+            script_truncated: true,
+            duration_ms: 10,
+            result: 'ok',
+            truncated: false,
+            error: null,
+          }),
+          ev({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'fini' }),
+        ]),
+      ),
+    );
+
+    const scripts = chunks.filter((c) => c.type === 'data-script');
+    expect(scripts).toHaveLength(1);
+    const data = (scripts[0] as { data: Record<string, unknown> }).data;
+    expect(data.script).toBe('x'.repeat(16_384));
+    expect(data.script_truncated).toBe(true);
+  });
+
   // Scenario: tour en échec
   it('tour en échec', async () => {
     // `response` vide : aucun texte d'assistant, un error lisible, pas de finish.
@@ -309,6 +364,8 @@ describe('historyToAssistantParts', () => {
     expect(script.id).toMatch(UUID_V4);
     expect(script.data).toEqual({
       agent: 'G_vanyline_sandbox',
+      script: 'ecrire()',
+      script_truncated: false,
       duration_ms: 1200,
       result: 'sortie du script',
       truncated: false,
@@ -318,6 +375,31 @@ describe('historyToAssistantParts', () => {
 
     expect(loose(parts[1]).data).toEqual({ tool: 'read', call_id: 'c1', has_result: true });
     expect(loose(parts[2]).text).toBe('fini');
+  });
+
+  // Scenario: script replié à la relecture (lymailleTransport.sdd) : la reprise
+  // d'une session affiche le MÊME source que le direct — `script` et
+  // `script_truncated` sont rejoués tels quels.
+  it('historique : le source du script est rejoué tel quel', () => {
+    const parts = historyToAssistantParts([
+      ses({ type: 'turn_started', turn: 1 }),
+      ses({
+        type: 'script',
+        agent: 'G_vanyline_sandbox',
+        script: 'lire()',
+        script_truncated: true,
+        duration_ms: 5,
+        result: 'r',
+        truncated: false,
+        error: null,
+      }),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'fini' }),
+    ]);
+
+    expect(parts.map((p) => p.type)).toEqual(['data-script', 'text']);
+    const script = loose(parts[0]);
+    expect(script.data?.script).toBe('lire()');
+    expect(script.data?.script_truncated).toBe(true);
   });
 
   it('notices aux mêmes libellés que le direct', async () => {
@@ -410,6 +492,8 @@ describe('historyToAssistantParts', () => {
     expect(parts.map((p) => p.type)).toEqual(['data-script']);
     expect(loose(parts[0]).data).toEqual({
       agent: 'a',
+      script: 'f()',
+      script_truncated: false,
       duration_ms: 5,
       result: 'r',
       truncated: false,
@@ -427,6 +511,8 @@ describe('historyToAssistantParts', () => {
     expect(parts.map((p) => p.type)).toEqual(['data-script', 'text']);
     expect(loose(parts[0]).data).toEqual({
       agent: '',
+      script: '',
+      script_truncated: false,
       duration_ms: 0,
       result: '',
       truncated: false,

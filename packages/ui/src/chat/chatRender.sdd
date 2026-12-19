@@ -36,9 +36,9 @@ Exposes:
       `{ kind: 'notice', text }`, `{ kind: 'unavailable', server, reason }`. Les parties `data-script` et `data-tool_call_summary`
       CONSÉCUTIVES forment UN bloc `activity` (un tour qui appelle huit fois un outil montre une activité, pas huit lignes) ; toute autre partie
       interrompt le groupe. Une partie inconnue est ignorée ; une partie malformée donne un bloc vide, jamais une exception.
-    `describeStep(part)` -> `{ label, detail, durationMs, failed, body }` d'un pas d'activité : `label` = fonctions appelées (jointes par « , »), à défaut le nom de l'outil
+    `describeStep(part)` -> `{ label, detail, durationMs, failed, body, script, scriptTruncated }` d'un pas d'activité : `label` = fonctions appelées (jointes par « , »), à défaut le nom de l'outil
       (`tool_call_summary`), à défaut « Script » ; `detail` = l'agent (muted) quand il existe et diffère du libellé ; `failed` si `error` ;
-      `body` = l'erreur, sinon le résultat.
+      `body` = l'erreur, sinon le résultat ; `script` = le source du script (`data.script`, chaîne vide s'il est absent) et `scriptTruncated` = `data.script_truncated === true`.
     `formatBody(text, limit = 4000)` -> `{ text, truncated }` : un JSON valide est ré-indenté (2 espaces), sinon le texte tel quel ; au-delà de
       `limit` caractères il est coupé et `truncated` est vrai (le composant ajoute « … tronqué »).
     `summarizeActivity(steps)` -> « N étape(s) · <durée totale> » et `⚠ échec` si un pas a échoué.
@@ -53,7 +53,10 @@ Exposes:
     `json`, `yaml`/`yml`, `toml`, `markdown`/`md`, `vue`, `rhai`, `hbs`/`handlebars`, `dockerfile`/`containerfile`, `bash`/`sh`/`shell` par le mode `shell` de `@codemirror/legacy-modes`).
     Port absent, langue inconnue ou fence vide : même cadre et même `EditorView`, sans langage (monochrome).
   `ChatActivity` — prop `steps` : un `<details>` replié dont le résumé est `summarizeActivity` ; au dépli, une ligne par pas (libellé, détail, durée, marque d'échec) ;
-    le corps d'un pas se déplie à son tour, dans un `<pre>` de hauteur bornée (240 px, défilant), `formatBody`.
+    le détail d'un pas (bouton « Voir le détail ») montre D'ABORD le script que le modèle a envoyé, dans un `ChatCodeBlock` de langage `rhai` (même cadre en lecture seule, même coloration que le
+    reste du chat, bouton « Copier », hauteur bornée à 240 px avec défilement ; « … source tronqué » si `scriptTruncated`), puis le résultat ou l'erreur (étiquettes « Résultat » / « Erreur ») dans le
+    `<pre>` de hauteur bornée (240 px, défilant), `formatBody`. Un pas sans source (journal ancien, appel d'outil seul) n'affiche que son corps. Le source n'est jamais interprété comme HTML.
+  Espacement : les blocs d'un même message (activité, texte, raisonnement, notice) sont séparés de 8 px (colonne flex à `gap: 8px`) ; l'activité n'est jamais collée au texte qui la suit.
   `ChatNotice` — prop `text`, `kind?` : ligne d'avertissement `--warn` (icône SVG), `role="status"` ; `--err` pour une notice d'échec.
 
 Handles:
@@ -150,6 +153,16 @@ Scenario: resume_d_activite
   Given trois pas dont un en échec, 120 ms, 30 ms, 5 ms
   When `summarizeActivity` est appelé
   Then « 3 étapes · 155 ms » suivi de « ⚠ échec »
+
+Scenario: detail_montre_le_script_rhai
+  Given un pas dont `data.script` vaut `let x = G_vanyline_home::projects();\nx` et dont le résultat est `[]`
+  When le détail du pas est déplié
+  Then un `ChatCodeBlock` de langage `rhai` contient ce source (avant le résultat) ; le résultat vient après ; un pas sans source n'affiche que le résultat ; un source tronqué ajoute « … source tronqué »
+
+Scenario: blocs_espaces
+  Given un message d'assistant composé d'une activité puis d'un texte
+  When il est rendu
+  Then la feuille de style donne `gap: 8px` au conteneur des blocs (activité et texte ne se touchent pas)
 
 Scenario: activite_repliee_puis_depliee
   Given un bloc d'activité de deux pas

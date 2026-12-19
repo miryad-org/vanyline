@@ -249,7 +249,7 @@ describe('ChatMessageList — rendu des messages', () => {
     const activity = wrapper.findComponent(ChatActivity);
     expect(activity.exists()).toBe(true);
     expect(activity.props('steps')).toEqual([
-      { label: 'skill', detail: 'G_test', durationMs: 120, failed: false, body: 'ok' },
+      { label: 'skill', detail: 'G_test', durationMs: 120, failed: false, body: 'ok', script: '', scriptTruncated: false },
     ]);
   });
 
@@ -301,7 +301,7 @@ describe('ChatMessageList — parties_malformees (rendu)', () => {
     const activity = wrapper!.findComponent(ChatActivity);
     expect(activity.exists()).toBe(true);
     expect(activity.props('steps')).toEqual([
-      { label: 'Script', detail: '', durationMs: 0, failed: false, body: '' },
+      { label: 'Script', detail: '', durationMs: 0, failed: false, body: '', script: '', scriptTruncated: false },
     ]);
     const notices = wrapper!.findAllComponents(ChatNotice);
     expect(notices).toHaveLength(1);
@@ -561,6 +561,34 @@ describe('ChatMessageList — la_saisie_reste_en_bas (liste)', () => {
     expect(listSource).toContain('min-height: 0');
     expect(listSource).toContain('padding: 12px');
     expect(listSource).toContain('gap: 12px');
+  });
+});
+
+// --- Scenario: blocs_espaces (`chatRender.sdd`) ---
+
+describe('ChatMessageList — blocs_espaces', () => {
+  it('garde sur la feuille de style : le conteneur des blocs d’un message assistant est une colonne flex à gap: 8px', () => {
+    const rule = listSource.match(/\.chat-message-list__assistant\s*\{[^}]*\}/);
+    expect(rule, 'règle .chat-message-list__assistant présente').not.toBeNull();
+    expect(rule![0]).toContain('gap: 8px');
+    expect(rule![0]).toContain('flex-direction: column');
+  });
+
+  it('activité puis texte : les deux blocs sont les enfants directs du conteneur espacé', () => {
+    const wrapper = mountList({
+      messages: [
+        message('assistant', [
+          {
+            type: 'data-script',
+            data: { agent: 'G_test', calls: [{ function: 'skill' }], duration_ms: 5, result: 'ok' },
+          },
+          { type: 'text', text: 'Voici le résultat.' },
+        ]),
+      ],
+    });
+    const assistant = wrapper.get('.chat-message-list__assistant');
+    expect(assistant.findComponent(ChatActivity).exists()).toBe(true);
+    expect(assistant.findComponent(ChatMarkdown).exists()).toBe(true);
   });
 });
 

@@ -43,8 +43,9 @@ Handles:
     préparée et invite à vérifier le profil de modèle par défaut.
     Les `mcp_call` arrivent AVANT l'événement `script` qui les a provoqués : ils sont retenus et joints à la partie
     « script » du prochain `script` ; ceux qui restent à la fin du tour forment une partie « script » sans résultat.
-    `script` → une partie `data-script` repliée (fonctions MCP appelées, durée, résultat ou erreur, troncature ;
-    l'événement ne porte pas le source du script, sebt3/miryad-core#125) ; `inference_retry`, `mcp_reconnect`, `overrun`, `empty_response`,
+    `script` → une partie `data-script` repliée (fonctions MCP appelées, durée, résultat ou erreur, troncature, ET le SOURCE du script exécuté :
+    champs `script` et `script_truncated` de l'événement, repris tels quels dans `data.script` / `data.script_truncated`, au direct comme à la relecture d'historique ; une partie sans source
+    — journal ancien — reste valide) ; `inference_retry`, `mcp_reconnect`, `overrun`, `empty_response`,
     `response_truncated`, `turn_lease_lost` → partie « notice » visible ; `token_usage` → métadonnées d'usage ; `title_changed` →
     titre de la conversation ; `todo_changed` → événement d'hôte pour le panneau des tâches ; `host` (`HostEvent` `{ kind, payload }`,
     ex. `dashboard.show`) → transmis à l'hôte de l'écran tel quel ; `tool_call_summary` → ligne de résumé repliée ; `user_message`

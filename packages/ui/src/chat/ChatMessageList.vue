@@ -296,8 +296,14 @@ defineExpose({ scrollToBottom });
   overflow-wrap: anywhere;
 }
 
-/* Message assistant : sans bulle, pleine largeur de la colonne. */
+/* Message assistant : sans bulle, pleine largeur de la colonne. Colonne flex à
+   `gap: 8px` : les blocs du message (activité, texte, raisonnement, notice)
+   sont séparés de 8 px — l'activité n'est jamais collée au texte qui la suit
+   (`chatRender.sdd`, Exposes « Espacement », Scenario `blocs_espaces`). */
 .chat-message-list__assistant {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   width: 100%;
   min-width: 0;
 }

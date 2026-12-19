@@ -26,6 +26,8 @@ function toolSummaryPart(data: Record<string, unknown>): Record<string, unknown>
 function scriptData(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     agent: '',
+    script: '',
+    script_truncated: false,
     duration_ms: 0,
     result: '',
     truncated: false,
@@ -116,6 +118,44 @@ describe('chatParts', () => {
     expect(step.durationMs).toBe(0);
     expect(step.failed).toBe(false);
     expect(step.body).toBe('');
+    // Un appel d'outil seul n'a pas de source : '' / false.
+    expect(step.script).toBe('');
+    expect(step.scriptTruncated).toBe(false);
+  });
+
+  // Exposes `describeStep` (chatRender.sdd) : `script` = le source du script
+  // (`data.script`, chaîne vide s'il est absent) et `scriptTruncated` =
+  // `data.script_truncated === true`.
+  it('describeStep: le source du script et sa troncature', () => {
+    const source = 'let x = G_vanyline_home::projects();\nx';
+    const step = describeStep(scriptPart(scriptData({ script: source })));
+    expect(step.script).toBe(source);
+    expect(step.scriptTruncated).toBe(false);
+
+    const truncated = describeStep(scriptPart(scriptData({ script: 'x'.repeat(100), script_truncated: true })));
+    expect(truncated.script).toBe('x'.repeat(100));
+    expect(truncated.scriptTruncated).toBe(true);
+
+    // `scriptTruncated` n'est vrai que lorsque la valeur vaut exactement `true`.
+    const bidon = describeStep(scriptPart(scriptData({ script_truncated: 'true' })));
+    expect(bidon.scriptTruncated).toBe(false);
+
+    // Défensif : un champ qui n'est pas une chaîne donne ''.
+    const casse = describeStep(scriptPart(scriptData({ script: 42 })));
+    expect(casse.script).toBe('');
+  });
+
+  // Journal ancien : une partie `data-script` SANS les champs `script` /
+  // `script_truncated` donne '' / false, sans exception (chatRender.sdd — un
+  // pas sans source n'affiche que son corps).
+  it('describeStep: journal ancien sans champs de source', () => {
+    const ancien = describeStep(
+      scriptPart({ agent: 'G_vanyline_home', duration_ms: 3, result: 'ok', truncated: false, error: null, calls: [] }),
+    );
+    expect(ancien.script).toBe('');
+    expect(ancien.scriptTruncated).toBe(false);
+    expect(ancien.label).toBe('Script');
+    expect(ancien.body).toBe('ok');
   });
 
   // Scenario: corps_json_indente_et_borne
@@ -139,9 +179,9 @@ describe('chatParts', () => {
   // Scenario: resume_d_activite
   it('resume_d_activite', () => {
     const steps: ActivityStep[] = [
-      { label: 'skill', detail: 'G_vanyline_home', durationMs: 120, failed: true, body: 'boom' },
-      { label: 'grep', detail: '', durationMs: 30, failed: false, body: '' },
-      { label: 'Script', detail: '', durationMs: 5, failed: false, body: '' },
+      { label: 'skill', detail: 'G_vanyline_home', durationMs: 120, failed: true, body: 'boom', script: '', scriptTruncated: false },
+      { label: 'grep', detail: '', durationMs: 30, failed: false, body: '', script: '', scriptTruncated: false },
+      { label: 'Script', detail: '', durationMs: 5, failed: false, body: '', script: '', scriptTruncated: false },
     ];
     expect(summarizeActivity(steps)).toBe('3 étapes · 155 ms ⚠ échec');
   });
@@ -149,13 +189,13 @@ describe('chatParts', () => {
   // Exposes : « N étape(s) » (pluriel) et durée totale au-dessus de 1000 ms en secondes.
   it('resume_d_activite: singulier, pluriel et durée en secondes', () => {
     const one: ActivityStep[] = [
-      { label: 'a', detail: '', durationMs: 155, failed: false, body: '' },
+      { label: 'a', detail: '', durationMs: 155, failed: false, body: '', script: '', scriptTruncated: false },
     ];
     expect(summarizeActivity(one)).toBe('1 étape · 155 ms');
 
     const two: ActivityStep[] = [
-      { label: 'a', detail: '', durationMs: 600, failed: false, body: '' },
-      { label: 'b', detail: '', durationMs: 600, failed: false, body: '' },
+      { label: 'a', detail: '', durationMs: 600, failed: false, body: '', script: '', scriptTruncated: false },
+      { label: 'b', detail: '', durationMs: 600, failed: false, body: '', script: '', scriptTruncated: false },
     ];
     expect(summarizeActivity(two)).toBe('2 étapes · 1,2 s');
   });
@@ -179,7 +219,7 @@ describe('chatParts', () => {
     expect(blocks).toHaveLength(2);
     expect(blocks[0]?.kind).toBe('activity');
     expect(activityStepsOf(blocks[0] as ChatBlock)).toEqual([
-      { label: 'Script', detail: '', durationMs: 0, failed: false, body: '' },
+      { label: 'Script', detail: '', durationMs: 0, failed: false, body: '', script: '', scriptTruncated: false },
     ]);
     expect(blocks[1]).toEqual({ kind: 'notice', text: '' });
 
@@ -189,6 +229,8 @@ describe('chatParts', () => {
       durationMs: 0,
       failed: false,
       body: '',
+      script: '',
+      scriptTruncated: false,
     });
   });
 });
