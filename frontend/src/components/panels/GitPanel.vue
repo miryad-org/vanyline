@@ -400,20 +400,20 @@ defineExpose({
 .git-panel {
   height: 100%;
   overflow-y: auto;
-  background: var(--dv-group-view-background-color);
+  background: var(--surface);
   padding: 6px 0;
 }
 .git-error {
   padding: 6px 12px;
   margin: 0 8px 4px;
-  background: #5b1e3fdd;
-  color: #ffb4c8;
+  background: color-mix(in srgb, var(--err) 20%, transparent);
+  color: var(--err);
   font-size: 12px;
   border-radius: 6px;
 }
 .empty {
   padding: 8px 16px;
-  color: var(--dv-color-abyss-secondary-text);
+  color: var(--muted);
   font-size: 12px;
 }
 .changes {
@@ -423,13 +423,13 @@ defineExpose({
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
-  color: var(--dv-color-abyss-secondary-text);
+  color: var(--muted);
   margin: 8px 0 4px;
   letter-spacing: 0.5px;
 }
 .clean {
   padding: 8px 0;
-  color: var(--dv-color-abyss-secondary-text);
+  color: var(--muted);
   font-size: 12px;
   margin: 0;
 }
@@ -447,7 +447,7 @@ defineExpose({
   border-radius: 3px;
 }
 .file:hover {
-  background: var(--dv-color-abyss-light);
+  background: var(--surface-2);
 }
 .file .state {
   flex-shrink: 0;
@@ -456,13 +456,13 @@ defineExpose({
   letter-spacing: 0.3px;
 }
 .file.staged .state {
-  color: #7ecfff;
+  color: var(--accent);
 }
 .file.conflicted .state {
-  color: #ffb4c8;
+  color: var(--err);
 }
 .file.unstaged .state {
-  color: var(--dv-color-abyss-secondary-text);
+  color: var(--muted);
 }
 .file .path {
   flex: 1;
@@ -476,20 +476,20 @@ defineExpose({
   font-size: 11px;
   padding: 2px 8px;
   border-radius: 3px;
-  border: 1px solid var(--dv-color-abyss-light);
+  border: 1px solid var(--surface-2);
   background: transparent;
-  color: var(--dv-color-abyss-primary-text);
+  color: var(--text);
   cursor: pointer;
 }
 .file button:hover:not(:disabled) {
-  background: var(--dv-color-abyss-lighter);
+  background: var(--border);
 }
 .file button:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
 .file.conflicted {
-  background: #5b1e3f22;
+  background: color-mix(in srgb, var(--err) 20%, transparent);
 }
 .commit {
   padding: 8px;
@@ -497,10 +497,10 @@ defineExpose({
 .commit textarea {
   width: 100%;
   box-sizing: border-box;
-  background: var(--dv-color-abyss-light);
-  border: 1px solid var(--dv-color-abyss-lighter);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
   border-radius: 4px;
-  color: var(--dv-color-abyss-primary-text);
+  color: var(--text);
   padding: 4px 8px;
   font-size: 12px;
   resize: vertical;
@@ -510,14 +510,14 @@ defineExpose({
   margin-top: 4px;
   padding: 4px 12px;
   border-radius: 4px;
-  border: 1px solid var(--dv-color-abyss-lighter);
-  background: var(--dv-color-abyss-lighter);
-  color: var(--dv-color-abyss-primary-text);
+  border: 1px solid var(--border);
+  background: var(--border);
+  color: var(--text);
   font-size: 12px;
   cursor: pointer;
 }
 .commit button:hover:not(:disabled) {
-  background: var(--dv-color-abyss-light);
+  background: var(--surface-2);
 }
 .commit button:disabled {
   opacity: 0.4;
@@ -530,7 +530,7 @@ defineExpose({
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
-  color: var(--dv-color-abyss-secondary-text);
+  color: var(--muted);
   margin: 0 0 4px;
   letter-spacing: 0.5px;
 }
@@ -546,10 +546,10 @@ defineExpose({
 .branch-create input {
   flex: 1;
   min-width: 0;
-  background: var(--dv-color-abyss-light);
-  border: 1px solid var(--dv-color-abyss-lighter);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
   border-radius: 4px;
-  color: var(--dv-color-abyss-primary-text);
+  color: var(--text);
   padding: 2px 6px;
   font-size: 11px;
 }
@@ -557,13 +557,13 @@ defineExpose({
   padding: 2px 8px;
   font-size: 11px;
   border-radius: 3px;
-  border: 1px solid var(--dv-color-abyss-light);
+  border: 1px solid var(--surface-2);
   background: transparent;
-  color: var(--dv-color-abyss-primary-text);
+  color: var(--text);
   cursor: pointer;
 }
 .branch-create button:hover:not(:disabled) {
-  background: var(--dv-color-abyss-lighter);
+  background: var(--border);
 }
 .branch-create button:disabled {
   opacity: 0.4;
@@ -583,10 +583,10 @@ defineExpose({
   border-radius: 3px;
 }
 .branch:hover {
-  background: var(--dv-color-abyss-light);
+  background: var(--surface-2);
 }
 .branch.current {
-  background: #7ecfff22;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
 }
 .branch .branch-name {
   flex: 1;
@@ -598,20 +598,20 @@ defineExpose({
 .branch .branch-mark {
   flex-shrink: 0;
   font-size: 10px;
-  color: var(--dv-color-abyss-secondary-text);
+  color: var(--muted);
 }
 .branch .branch button {
   flex-shrink: 0;
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 3px;
-  border: 1px solid var(--dv-color-abyss-light);
+  border: 1px solid var(--surface-2);
   background: transparent;
-  color: var(--dv-color-abyss-primary-text);
+  color: var(--text);
   cursor: pointer;
 }
 .branch .branch button:hover:not(:disabled) {
-  background: var(--dv-color-abyss-lighter);
+  background: var(--border);
 }
 .branch .branch button:disabled {
   opacity: 0.4;
@@ -624,7 +624,7 @@ defineExpose({
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
-  color: var(--dv-color-abyss-secondary-text);
+  color: var(--muted);
   margin: 0 0 4px;
   letter-spacing: 0.5px;
 }
@@ -635,29 +635,29 @@ defineExpose({
 .push button {
   padding: 4px 12px;
   border-radius: 4px;
-  border: 1px solid var(--dv-color-abyss-lighter);
-  background: var(--dv-color-abyss-lighter);
-  color: var(--dv-color-abyss-primary-text);
+  border: 1px solid var(--border);
+  background: var(--border);
+  color: var(--text);
   font-size: 12px;
   cursor: pointer;
 }
 .push button:hover:not(:disabled) {
-  background: var(--dv-color-abyss-light);
+  background: var(--surface-2);
 }
 .push button:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
 .merge { padding: 8px; }
-.merge h3 { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--dv-color-abyss-secondary-text); margin: 0 0 4px; letter-spacing: 0.5px; }
+.merge h3 { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); margin: 0 0 4px; letter-spacing: 0.5px; }
 .merge-form { display: flex; gap: 4px; }
-.merge-form input { flex: 1; min-width: 0; background: var(--dv-color-abyss-light); border: 1px solid var(--dv-color-abyss-lighter); border-radius: 4px; color: var(--dv-color-abyss-primary-text); padding: 2px 6px; font-size: 11px; }
-.merge-form button { padding: 2px 8px; font-size: 11px; border-radius: 3px; border: 1px solid var(--dv-color-abyss-light); background: transparent; color: var(--dv-color-abyss-primary-text); cursor: pointer; }
-.merge-form button:hover:not(:disabled) { background: var(--dv-color-abyss-lighter); }
+.merge-form input { flex: 1; min-width: 0; background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; color: var(--text); padding: 2px 6px; font-size: 11px; }
+.merge-form button { padding: 2px 8px; font-size: 11px; border-radius: 3px; border: 1px solid var(--surface-2); background: transparent; color: var(--text); cursor: pointer; }
+.merge-form button:hover:not(:disabled) { background: var(--border); }
 .merge-form button:disabled { opacity: 0.4; cursor: not-allowed; }
 .merge-in-progress { font-size: 12px; margin: 0 0 4px; }
 .graph { padding: 8px; }
-.graph h3 { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--dv-color-abyss-secondary-text); margin: 0 0 4px; letter-spacing: 0.5px; }
+.graph h3 { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); margin: 0 0 4px; letter-spacing: 0.5px; }
 .git-graph { overflow-x: auto; }
 .git-graph svg { display: block; max-width: 100%; }
 </style>

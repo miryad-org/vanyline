@@ -1,0 +1,345 @@
+/**
+ * Tests de la barre d'onglets des documents de l'IDE
+ * (spec `ide.sdd`, sections « CENTRE », « Accessibilité des onglets »,
+ * « Marque de modification », Scenario `clic_droit_sur_un_onglet_editeur`).
+ */
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { mount } from '@vue/test-utils';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import IdeTabs, { docPanelId } from './IdeTabs.vue';
+import type { IdeDocument } from './ideDocuments';
+
+const SOURCE = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), 'IdeTabs.vue'),
+  'utf8',
+);
+
+function editorDoc(path: string): IdeDocument {
+  const base = path.slice(path.lastIndexOf('/') + 1);
+  return { id: `editor:${path}`, kind: 'editor', path, title: base };
+}
+
+function diffDoc(path: string): IdeDocument {
+  const base = path.slice(path.lastIndexOf('/') + 1);
+  return { id: `diff:${path}`, kind: 'diff', path, title: `Diff · ${base}` };
+}
+
+const DOCS: IdeDocument[] = [
+  editorDoc('src/main.rs'),
+  diffDoc('src/lib.rs'),
+  editorDoc('Cargo.toml'),
+];
+
+function mountTabs(overrides: Record<string, unknown> = {}) {
+  return mount(IdeTabs, {
+    // Attaché au document : jsdom ne déplace `activeElement` que pour un
+    // élément focusable rattaché (tests du clavier).
+    attachTo: document.body,
+    props: {
+      documents: DOCS,
+      activeId: 'editor:src/main.rs',
+      dirty: {} as Record<string, boolean>,
+      ...overrides,
+    },
+  });
+}
+
+/** Ouvre le menu contextuel d'un onglet (contextmenu sur l'onglet) et retourne
+ *  les items du menu (le portal de reka-ui téléporte dans `document.body`). */
+async function openMenuOf(wrapper: ReturnType<typeof mount>, docId: string) {
+  const tab = wrapper.find(`[data-doc-id="${docId}"]`);
+  expect(tab.exists()).toBe(true);
+  tab.element.dispatchEvent(
+    new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+  );
+  await wrapper.vm.$nextTick();
+  await new Promise((r) => setTimeout(r, 0));
+  return [...document.querySelectorAll('[role="menuitem"]')];
+}
+
+/** Presse une touche (keydown bubbling — le handler vit sur la tablist). */
+function pressKey(el: Element, key: string): void {
+  el.dispatchEvent(
+    new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+  );
+}
+
+describe('IdeTabs', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  it('rend une barre d\'onglets tablist avec un onglet par document (Scenario ouvrir_un_fichier)', () => {
+    const wrapper = mountTabs();
+    const tablist = wrapper.find('[role="tablist"]');
+    expect(tablist.exists()).toBe(true);
+    expect(tablist.attributes('aria-label')).toBe('Documents ouverts');
+    const tabs = wrapper.findAll('[role="tab"]');
+    expect(tabs).toHaveLength(3);
+    expect(tabs.map((t) => t.attributes('data-doc-id'))).toEqual([
+      'editor:src/main.rs',
+      'diff:src/lib.rs',
+      'editor:Cargo.toml',
+    ]);
+    expect(tabs[0].text()).toContain('main.rs');
+    expect(tabs[2].text()).toContain('Cargo.toml');
+  });
+
+  it('aria-selected seulement sur l\'onglet actif', () => {
+    const wrapper = mountTabs({ activeId: 'diff:src/lib.rs' });
+    const tabs = wrapper.findAll('[role="tab"]');
+    expect(tabs[0].attributes('aria-selected')).toBe('false');
+    expect(tabs[1].attributes('aria-selected')).toBe('true');
+    expect(tabs[2].attributes('aria-selected')).toBe('false');
+  });
+
+  it('clic gauche sur un onglet émet activate(id)', async () => {
+    const wrapper = mountTabs();
+    const tab = wrapper.find('[data-doc-id="editor:Cargo.toml"]');
+    await tab.trigger('click');
+    expect(wrapper.emitted('activate')).toEqual([['editor:Cargo.toml']]);
+    expect(wrapper.emitted('close')).toBeUndefined();
+  });
+
+  it('clic du milieu sur un onglet émet close(id) sans activate', async () => {
+    const wrapper = mountTabs();
+    const tab = wrapper.find('[data-doc-id="editor:Cargo.toml"]');
+    tab.element.dispatchEvent(
+      new MouseEvent('click', { button: 1, bubbles: true, cancelable: true }),
+    );
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('close')).toEqual([['editor:Cargo.toml']]);
+    expect(wrapper.emitted('activate')).toBeUndefined();
+  });
+
+  it('clic sur le bouton de fermeture émet close(id) sans activer (stopPropagation)', async () => {
+    const wrapper = mountTabs({ activeId: null });
+    const tab = wrapper.find('[data-doc-id="editor:src/main.rs"]');
+    // Le ✕ n'est visible qu'au survol d'un onglet inactif.
+    await tab.trigger('mouseenter');
+    const close = tab.find('button[aria-label="Fermer main.rs"]');
+    expect(close.exists()).toBe(true);
+    await close.trigger('click');
+    expect(wrapper.emitted('close')).toEqual([['editor:src/main.rs']]);
+    expect(wrapper.emitted('activate')).toBeUndefined();
+  });
+
+  it('point de modification sur l\'onglet modifié non survolé ; ✕ sur l\'onglet actif', () => {
+    const wrapper = mountTabs({
+      dirty: { 'editor:Cargo.toml': true },
+      activeId: 'editor:src/main.rs',
+    });
+    const dirtyTab = wrapper.find('[data-doc-id="editor:Cargo.toml"]');
+    expect(dirtyTab.find('.dirty-dot').exists()).toBe(true);
+    expect(dirtyTab.text()).toContain('●');
+    // L'onglet actif montre le bouton de fermeture même sans survol.
+    const activeTab = wrapper.find('[data-doc-id="editor:src/main.rs"]');
+    expect(activeTab.find('button[aria-label="Fermer main.rs"]').exists()).toBe(true);
+  });
+
+  it('au survol d\'un onglet modifié, le ✕ remplace le point de modification', async () => {
+    const wrapper = mountTabs({
+      dirty: { 'editor:Cargo.toml': true },
+      activeId: null,
+    });
+    const dirtyTab = wrapper.find('[data-doc-id="editor:Cargo.toml"]');
+    await dirtyTab.trigger('mouseenter');
+    expect(dirtyTab.find('button[aria-label="Fermer Cargo.toml"]').exists()).toBe(true);
+    expect(dirtyTab.find('.dirty-dot').exists()).toBe(false);
+  });
+
+  it('menu contextuel d\'un onglet editor : Fermer, Fermer les autres, Fermer tout, séparateur, Copier le chemin (Scenario clic_droit_sur_un_onglet_editeur)', async () => {
+    const wrapper = mountTabs();
+    const items = await openMenuOf(wrapper, 'editor:src/main.rs');
+    const labels = items.map((el) => el.textContent ?? '');
+    expect(labels.some((l) => l.includes('Fermer'))).toBe(true);
+    expect(labels.some((l) => l.includes('Fermer les autres'))).toBe(true);
+    expect(labels.some((l) => l.includes('Fermer tout'))).toBe(true);
+    expect(labels.some((l) => l.includes('Copier le chemin'))).toBe(true);
+    expect(document.querySelector('[role="separator"]')).toBeTruthy();
+  });
+
+  it('« Copier le chemin » écrit le chemin sans le préfixe editor: dans le presse-papiers', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    const wrapper = mountTabs();
+    const items = await openMenuOf(wrapper, 'editor:src/main.rs');
+    const item = items.find((el) => el.textContent?.includes('Copier le chemin'));
+    expect(item).toBeTruthy();
+    item!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await wrapper.vm.$nextTick();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(writeText).toHaveBeenCalledWith('src/main.rs');
+  });
+
+  it('pas de « Copier le chemin » sur un onglet de diff', async () => {
+    const wrapper = mountTabs();
+    const items = await openMenuOf(wrapper, 'diff:src/lib.rs');
+    const labels = items.map((el) => el.textContent ?? '');
+    expect(labels.some((l) => l.includes('Copier le chemin'))).toBe(false);
+    expect(labels.some((l) => l.includes('Fermer les autres'))).toBe(true);
+  });
+
+  it('garde : aucune couleur hexadécimale ni console.log dans IdeTabs.vue', () => {
+    expect(SOURCE).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(SOURCE).not.toContain('console.log');
+  });
+});
+
+describe('IdeTabs — accessibilité clavier (ide.sdd « Accessibilité des onglets »)', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  it('roving tabindex : seul l\'onglet actif a tabindex=0, les autres -1', () => {
+    const wrapper = mountTabs({ activeId: 'diff:src/lib.rs' });
+    const tabs = wrapper.findAll('[role="tab"]');
+    expect(tabs.map((t) => t.attributes('tabindex'))).toEqual(['-1', '0', '-1']);
+  });
+
+  it('roving tabindex : sans onglet actif, le premier a tabindex=0', () => {
+    const wrapper = mountTabs({ activeId: null });
+    expect(wrapper.findAll('[role="tab"]').map((t) => t.attributes('tabindex')))
+      .toEqual(['0', '-1', '-1']);
+  });
+
+  it('ArrowRight déplace le focus sur l\'onglet voisin ET l\'active', async () => {
+    const wrapper = mountTabs();
+    const tabs = wrapper.findAll('[role="tab"]');
+    pressKey(tabs[0].element, 'ArrowRight');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('activate')).toEqual([['diff:src/lib.rs']]);
+    expect(document.activeElement).toBe(tabs[1].element);
+  });
+
+  it('ArrowLeft sur le premier onglet passe au dernier (circulaire) et l\'active', async () => {
+    const wrapper = mountTabs();
+    const tabs = wrapper.findAll('[role="tab"]');
+    pressKey(tabs[0].element, 'ArrowLeft');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('activate')).toEqual([['editor:Cargo.toml']]);
+    expect(document.activeElement).toBe(tabs[2].element);
+  });
+
+  it('ArrowRight sur le dernier onglet passe au premier (circulaire) et l\'active', async () => {
+    const wrapper = mountTabs({ activeId: 'editor:Cargo.toml' });
+    const tabs = wrapper.findAll('[role="tab"]');
+    pressKey(tabs[2].element, 'ArrowRight');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('activate')).toEqual([['editor:src/main.rs']]);
+    expect(document.activeElement).toBe(tabs[0].element);
+  });
+
+  it('Home/End déplacent le focus au premier/dernier onglet', async () => {
+    const wrapper = mountTabs();
+    const tabs = wrapper.findAll('[role="tab"]');
+    pressKey(tabs[0].element, 'End');
+    await wrapper.vm.$nextTick();
+    expect(document.activeElement).toBe(tabs[2].element);
+    pressKey(tabs[2].element, 'Home');
+    await wrapper.vm.$nextTick();
+    expect(document.activeElement).toBe(tabs[0].element);
+  });
+
+  it('Entrée active l\'onglet focalisé', async () => {
+    const wrapper = mountTabs();
+    const tabs = wrapper.findAll('[role="tab"]');
+    (tabs[2].element as HTMLElement).focus();
+    pressKey(tabs[2].element, 'Enter');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('activate')).toEqual([['editor:Cargo.toml']]);
+  });
+
+  it('Espace active l\'onglet focalisé', async () => {
+    const wrapper = mountTabs();
+    const tabs = wrapper.findAll('[role="tab"]');
+    (tabs[2].element as HTMLElement).focus();
+    pressKey(tabs[2].element, ' ');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('activate')).toEqual([['editor:Cargo.toml']]);
+  });
+
+  it('Delete (Suppr) émet close sur l\'onglet focalisé, sans activate', async () => {
+    const wrapper = mountTabs();
+    const tabs = wrapper.findAll('[role="tab"]');
+    (tabs[1].element as HTMLElement).focus();
+    pressKey(tabs[1].element, 'Delete');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('close')).toEqual([['diff:src/lib.rs']]);
+    expect(wrapper.emitted('activate')).toBeUndefined();
+  });
+
+  it('chaque role="tab" porte aria-controls = docPanelId(id du document)', () => {
+    const wrapper = mountTabs();
+    wrapper.findAll('[role="tab"]').forEach((tab, i) => {
+      expect(tab.attributes('aria-controls')).toBe(docPanelId(DOCS[i].id));
+    });
+  });
+
+  it('docPanelId : préfixe « ide-doc- » et tout caractère hors [A-Za-z0-9_-] remplacé par _', () => {
+    expect(docPanelId('editor:src/main.rs')).toBe('ide-doc-editor_src_main_rs');
+    expect(docPanelId('diff:src/lib.rs')).toBe('ide-doc-diff_src_lib_rs');
+    expect(docPanelId('a b+c.d')).toBe('ide-doc-a_b_c_d');
+  });
+});
+
+describe('IdeTabs — structure du bouton de fermeture et marque de modification (ide.sdd)', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  it('le bouton de fermeture est un vrai <button> frère du role="tab", pas imbriqué', () => {
+    const wrapper = mountTabs(); // actif : main.rs → ✕ visible
+    const item = wrapper.get('.ide-tabs__item');
+    const tab = item.get('[role="tab"]');
+    const btn = item.get('button.tab-close');
+    expect(btn.element.tagName).toBe('BUTTON');
+    expect(btn.attributes('type')).toBe('button');
+    expect(btn.attributes('aria-label')).toBe('Fermer main.rs');
+    // Frère, pas descendant : le role="tab" ne contient jamais le bouton.
+    expect(tab.element.contains(btn.element)).toBe(false);
+    expect(btn.element.parentElement).toBe(item.element);
+  });
+
+  it('le bouton ✕ : tabindex=0 sur l\'onglet actif, -1 sur un onglet inactif', async () => {
+    const wrapper = mountTabs();
+    expect(wrapper.get('button.tab-close').attributes('tabindex')).toBe('0');
+    // Onglet inactif : le ✕ n'apparaît qu'au survol, avec tabindex=-1.
+    const inactive = wrapper.findAll('.ide-tabs__item')[1];
+    await inactive.trigger('mouseenter');
+    expect(inactive.get('button.tab-close').attributes('tabindex')).toBe('-1');
+  });
+
+  it('un document modifié ACTIF montre toujours le point ● (non survolé, sans focus)', () => {
+    const wrapper = mountTabs({
+      dirty: { 'editor:src/main.rs': true },
+      activeId: 'editor:src/main.rs',
+    });
+    const item = wrapper.get('.ide-tabs__item');
+    // Le point est présent même quand l'onglet est actif (spec « Marque de
+    // modification » : TOUJOURS le point ●, actif ou non).
+    expect(item.find('.dirty-dot').exists()).toBe(true);
+    expect(item.text()).toContain('●');
+  });
+
+  it('au focus (focus-within) d\'un onglet modifié inactif, le ✕ remplace le point', async () => {
+    const wrapper = mountTabs({
+      dirty: { 'editor:Cargo.toml': true },
+      activeId: null,
+    });
+    const tabs = wrapper.findAll('[role="tab"]');
+    (tabs[2].element as HTMLElement).focus();
+    await wrapper.vm.$nextTick();
+    const item = wrapper.get('[data-doc-id="editor:Cargo.toml"]');
+    expect(item.find('button[aria-label="Fermer Cargo.toml"]').exists()).toBe(true);
+    expect(item.find('.dirty-dot').exists()).toBe(false);
+  });
+});

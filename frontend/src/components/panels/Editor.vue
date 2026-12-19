@@ -11,27 +11,22 @@ import { search, openSearchPanel } from '@codemirror/search';
 import { languageExtensionForPath, lspToolchainForPath } from './editorLanguage';
 import { autosaveExtension, applyDiskReload, registerEditorSync } from './editorAutosave';
 import { registerIdeActions } from '../../composables/useIdeSession';
-import type { DockviewPanelApi } from 'dockview-vue';
 import type { Ref } from 'vue';
 import type { SandboxFsClient } from '../../api/sandboxWs';
 import ContextMenu, { type ContextMenuEntry } from '../ContextMenu.vue';
 
-// Un panel Editor par fichier ouvert (IdeShell.openFile) : le chemin est
-// fixe pour la durée de vie de cette instance — pas un ref partagé entre
-// onglets (cf. docs/architecture.md, section Frontend, limite levée).
-//
-// dockview-vue (composants enregistrés via `components:`, pas via slot) ne
-// lie qu'UN SEUL prop réel sur le composant de contenu : `params`, dont la
-// valeur enveloppe TOUT — `{ params: <params passé à addPanel>, api,
-// containerApi, tabLocation }` (vérifié à l'exécution, cf. commit qui a
-// introduit ce commentaire : un `defineProps<{ params; api }>()` avec `api`
-// en prop top-level séparée — pattern documenté pour `gridview`, pas pour
-// `dockview` — laissait `props.api` systématiquement `undefined`).
-const props = defineProps<{
-  params: { params: { path: string }; api: DockviewPanelApi };
-}>();
-const filePath = props.params.params.path;
-const panelApi = props.params.api;
+// Un panel Editor par fichier ouvert (ideDocuments.ts) : le chemin est
+// fixe pour la durée de vie de cette instance — une lecture au setup suffit,
+// le composant n'est jamais réutilisé pour un autre chemin. `active` indique
+// que l'onglet est visible : seul l'éditeur actif réclame les actions de menu
+// (saveActiveFile, recherche) — cf. ide.sdd « Contrat des panneaux de
+// document ». Plus aucune API de docking (refonte du 2026-12-19).
+const props = defineProps<{ path: string; active: boolean }>();
+const filePath = props.path;
+
+// `dirty` : une écriture autosave est en attente (marque de modification de
+// l'onglet — ide.sdd, ideDocuments.setDirty).
+const emit = defineEmits<{ dirty: [boolean] }>();
 
 // Fourni par IdeShell (task-05) : 'sandbox-fs' : Ref<SandboxFsClient | null>
 const fsClient = inject<Ref<SandboxFsClient | null>>('sandbox-fs', ref(null) as Ref<SandboxFsClient | null>);
@@ -71,6 +66,7 @@ const autosave = autosaveExtension({
   getClient: () => fsClient.value,
   onWriteSuccess: () => notifyFsChange(),
   onWriteError: (m) => showStatus(`Échec de l'enregistrement automatique : ${m}`),
+  onPendingChange: (pending) => emit('dirty', pending),
 });
 let unregisterEditorSync: (() => void) | undefined;
 
@@ -272,7 +268,7 @@ async function loadFile(path: string): Promise<void> {
 // active (cf. useIdeSession.registerIdeActions : fusion, dernier appelant
 // gagne pour la même clé — l'instance active gagne donc bien la course).
 function claimSaveActionIfActive() {
-  if (panelApi.isActive) {
+  if (props.active) {
     registerIdeActions({
       saveActiveFile: save,
       findInActiveFile: () => { if (view) openSearchPanel(view); },
@@ -280,7 +276,17 @@ function claimSaveActionIfActive() {
     });
   }
 }
-let activeChangeDisposable: { dispose(): void } | undefined;
+// L'onglet redevient visible (masqué ≠ démonté, ide.sdd) : l'instance
+// réclame les actions de menu ET se re-mesure — CodeMirror ne suit pas les
+// changements d'intersection `display:none` tout seul. Le watch est créé au
+// setup : arrêté automatiquement au démontage.
+watch(
+  () => props.active,
+  (active) => {
+    if (active) view?.requestMeasure();
+    claimSaveActionIfActive();
+  },
+);
 let stopFsClientWatch: (() => void) | undefined;
 
 onMounted(() => {
@@ -292,9 +298,9 @@ onMounted(() => {
     parent: hostRef.value!,
   });
   // `fsClient` (injecté depuis IdeShell) démarre à `null` et ne se résout
-  // qu'après un aller-retour réseau (ticket + handshake WS) — restaurer un
-  // layout dockview sauvegardé (`IdeShell.onReady` → `api.fromJSON`) recrée
-  // les panels Editor **avant** que cette connexion soit établie. Sans ce
+  // qu'après un aller-retour réseau (ticket + handshake WS) — un montage de
+  // panneau Editor avant que cette connexion soit établie recréerait l'éditeur
+  // sans fichier chargé. Sans ce
   // watch, `loadFile` s'exécutait une fois pour toutes au montage, voyait
   // `fs === null` et abandonnait en silence — le fichier ne se chargeait
   // jamais, sans erreur ni requête visible (bug trouvé en usage réel sur
@@ -314,7 +320,6 @@ onMounted(() => {
     );
   }
   claimSaveActionIfActive();
-  activeChangeDisposable = panelApi.onDidActiveChange(claimSaveActionIfActive);
   // Hooks de synchronisation de CET onglet (registre 08b) : ciblés par le
   // flush global avant écriture LLM (08c, `flushAllEditors`) et par le
   // handler `file-changed` (reload du buffer via lecture raw). `view` est
@@ -330,7 +335,6 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  activeChangeDisposable?.dispose();
   stopFsClientWatch?.();
   // Dernière frappe à moins de 300 ms du debounce ne doit pas être perdue :
   // flush tant que la vue et le client sont encore valides (avant destroy).
@@ -376,8 +380,9 @@ onBeforeUnmount(() => {
   right: 8px;
   max-width: 70%;
   padding: 6px 12px;
-  background: #5b1e3fdd;
-  color: #ffb4c8;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
   font-size: 12px;
   border-radius: 6px;
   pointer-events: none;

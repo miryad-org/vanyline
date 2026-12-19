@@ -205,9 +205,14 @@ export function autosaveExtension(opts: {
   getClient: () => AutosaveFsClient | null;
   onWriteSuccess: () => void;
   onWriteError: (message: string) => void;
+  /** Hook de changement d'état « écriture en attente » (contrat ide.sdd,
+   *  événement `dirty` d'Editor) : appelé avec `true` dès qu'une écriture
+   *  debounce est planifiée, `false` quand elle part (writeNow) ou est
+   *  consommée. Optionnel — le comportement d'autosave reste inchangé. */
+  onPendingChange?: (pending: boolean) => void;
 }): EditorAutosave {
   // Debounce « schedule-once » (patron useSandboxState) et NON le debounce à
-  // timer repoussé de ideLayoutPersistence : une frappe continue repousserait
+  // timer repoussé (cf. `debounce` de ideLayoutState.ts) : une frappe continue repousserait
   // le timer indéfiniment et ne serait jamais écrite. La rafale déclenche un
   // timer unique ; le contenu lu à l'expiration est celui du document à ce
   // moment-là (dernier état de la rafale).
@@ -220,6 +225,7 @@ export function autosaveExtension(opts: {
   const writeNow = (view: EditorView): void => {
     pending = false;
     timer = undefined;
+    opts.onPendingChange?.(false);
     const client = opts.getClient();
     // Client pas prêt (WS en cours de connexion) : écriture abandonnée
     // silencieusement — le fichier est dans le buffer, la prochaine frappe
@@ -246,6 +252,7 @@ export function autosaveExtension(opts: {
     if (!view) {
       pending = false;
       timer = undefined;
+      opts.onPendingChange?.(false);
       return false;
     }
     writeNow(view);
@@ -268,6 +275,7 @@ export function autosaveExtension(opts: {
     }
     if (pending) return;
     pending = true;
+    opts.onPendingChange?.(true);
     timer = setTimeout(() => writeNow(update.view), AUTOSAVE_DEBOUNCE_MS);
   });
 

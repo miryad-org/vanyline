@@ -6,7 +6,6 @@ import { EditorSelection } from '@codemirror/state';
 import Editor from './Editor.vue';
 import ContextMenu from '../ContextMenu.vue';
 import { clearIdeActions, useIdeSession } from '../../composables/useIdeSession';
-import type { DockviewPanelApi } from 'dockview-vue';
 import { jumpToDefinition } from '@codemirror/lsp-client';
 import { renameSymbolFromView } from '../../api/lspRename';
 
@@ -30,23 +29,11 @@ function makeClient() {
   };
 }
 
-/** Un panel Editor par fichier (task multi-onglets) : `path` est fixe pour la
- *  durée de vie de l'instance, plus `sandbox-fs` toujours injecté par
- *  IdeShell. dockview-vue ne lie qu'UN prop réel (`params`) sur les
- *  composants enregistrés via `components:` — sa valeur enveloppe le
- *  `params` passé à `addPanel` ET `api` ensemble (vérifié à l'exécution,
- *  cf. commentaire en tête d'Editor.vue) : la forme imbriquée ci-dessous
- *  n'est pas arbitraire, c'est celle que le composant reçoit vraiment.
- */
-function makePanelApi(isActive = true): DockviewPanelApi {
-  return {
-    isActive,
-    onDidActiveChange: vi.fn(() => ({ dispose: vi.fn() })),
-  } as unknown as DockviewPanelApi;
-}
-
-function editorProps(path: string, isActive = true) {
-  return { params: { params: { path }, api: makePanelApi(isActive) } };
+/** Contrat ide.sdd « Contrat des panneaux de document » : un panel Editor par
+ *  fichier ouvert, props `path` (fixe pour la durée de vie de l'instance) et
+ *  `active` (onglet visible) — plus aucune API de docking. */
+function editorProps(path: string, active = true) {
+  return { path, active };
 }
 
 async function flushMicrotasks() {
@@ -109,8 +96,8 @@ describe('Editor.vue — contenu réel', () => {
   });
 
   it('charge le fichier dès que sandbox-fs devient prêt après le montage (fsClient null au départ)', async () => {
-    // Reproduit la restauration d'un layout dockview sauvegardé : le panel
-    // Editor est recréé avant que la connexion /ws/fs (async) soit établie.
+    // Reproduit un montage de panneau avant que la connexion /ws/fs (async)
+    // soit établie.
     const fsClientRef = ref<typeof client | null>(null);
     const wrapper = mount(Editor, {
       props: editorProps('src/main.py'),
@@ -186,6 +173,31 @@ describe('Editor.vue — contenu réel', () => {
     });
     // Vérifie que c'est bien l'instance active qui a écrit, pas l'inactive.
     expect((activeWrapper.vm as { save: () => void }).save).toBeDefined();
+  });
+
+  it('active passe false→true : l\'instance masquée réclame saveActiveFile en redevenant visible', async () => {
+    const { ideActions } = useIdeSession();
+    clearIdeActions();
+
+    const wrapper = mount(Editor, {
+      props: editorProps('src/a.rs', false),
+      global: { provide: { 'sandbox-fs': ref(client) }, components: { ContextMenu } },
+    });
+    await flushMicrotasks();
+
+    expect(ideActions.value.saveActiveFile).toBeUndefined();
+
+    await wrapper.setProps({ active: true });
+    await wrapper.vm.$nextTick();
+
+    expect(ideActions.value.saveActiveFile).toBeDefined();
+    ideActions.value.saveActiveFile?.();
+    await flushMicrotasks();
+
+    expect(client.request).toHaveBeenCalledWith('write', {
+      path: 'src/a.rs',
+      content: 'ligne1\nligne2\n',
+    });
   });
 
   it('enregistre findInActiveFile/replaceInActiveFile quand l\'onglet est actif et ouvre le panneau de recherche', async () => {
@@ -630,6 +642,33 @@ describe('Editor.vue — autosave (debounce 300 ms)', () => {
       path: 'src/main.py',
       content: 'Xligne1\nligne2\n',
     });
+  });
+
+  it('émet dirty true quand une écriture autosave est en attente, puis false quand elle part', async () => {
+    const wrapper = mount(Editor, {
+      props: editorProps('src/main.py'),
+      global: { provide: { 'sandbox-fs': ref(client) }, components: { ContextMenu } },
+    });
+    mounted = wrapper;
+
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    // Rien en attente au montage : aucun événement.
+    expect(wrapper.emitted('dirty')).toBeUndefined();
+
+    // Frappe → écriture debounce en attente → dirty true.
+    const { getView } = wrapper.vm as { getView: () => EditorView };
+    getView().dispatch({
+      changes: { from: 0, to: 0, insert: 'X' },
+      userEvent: 'input',
+    });
+    expect(wrapper.emitted('dirty')).toEqual([[true]]);
+
+    // Debounce expiré, écriture partie → dirty false.
+    vi.advanceTimersByTime(300);
+    await flushMicrotasks();
+    expect(wrapper.emitted('dirty')).toEqual([[true], [false]]);
   });
 
   it('Ctrl+S juste après une édition : un seul write (autosave non doublonné)', async () => {

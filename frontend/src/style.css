@@ -1,5 +1,4 @@
 @import "./theme.css";
-@import "dockview-vue/dist/styles/dockview.css";
 @import "element-plus/theme-chalk/base.css";
 @import "element-plus/theme-chalk/el-tree.css";
 
@@ -29,10 +28,10 @@ body {
   font-size: 13px;
 }
 
-/* Scrollbars discrètes alignées sur le thème sombre (mêmes teintes que
-   dockview-theme-abyss, cf. --dv-color-abyss-light/-lighter) — le défaut
-   navigateur (clair, épais) tranchait fort sur ce fond dans l'Explorer,
-   l'Editor, les terminaux et les modales Settings. */
+/* Scrollbars discrètes alignées sur le thème sombre de l'application (teintes
+   des jetons de theme.css) — le défaut navigateur (clair, épais) tranchait
+   fort sur ce fond dans l'Explorer, l'Editor, les terminaux et les modales
+   Settings. */
 * {
   scrollbar-width: thin;
   scrollbar-color: #2b2b4a transparent;

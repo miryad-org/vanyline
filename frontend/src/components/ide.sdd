@@ -20,7 +20,9 @@ Owns:
   ./IdeShell.vue
   ./IdeLayout.vue
   ./IdeSplitter.vue
-  ./ideLayout.ts
+  ./ideLayoutState.ts
+  ./ideDocuments.ts
+  ./IdeTabs.vue
   ./StatusBar.vue
   ./panels/Workflow.vue
 
@@ -28,6 +30,9 @@ Can modify:
   ./MenuBar.vue — actions de menu (affichage des zones), et ses tests
   ./panels/Editor.vue — retrait de l'API dockview (titre d'onglet), remontage dans la zone centrale
   ./panels/DiffView.vue — idem
+  ./panels/Explorer.vue, ./panels/GitPanel.vue — couleurs : jetons de `theme.css` seulement (retrait des `--dv-*` et des hexadécimaux), et leurs tests
+  ./panels/editorAutosave.ts — hook `onPendingChange` (état « modifié » de l'onglet), sans changer son comportement
+  ../composables/useIdeSession.ts — action `toggleAssistant`
   ../api/lspWorkspace.ts — si elle dépend de dockview
   ../main.ts — retrait de l'enregistrement de dockview
   ../style.css — retrait de l'import `dockview.css`
@@ -43,7 +48,7 @@ Can read:
 
 Exposes:
   Coquille (`IdeLayout`) : sous la barre de menu (`MenuBar`) et au-dessus de la barre d'état (`StatusBar`), quatre régions sur ordinateur :
-    (1) BARRE LATÉRALE à gauche : une barre d'activité de 40 px (icônes `aria-label` : « Fichiers », « Git ») puis le panneau de l'entrée
+    (1) BARRE LATÉRALE à gauche : une barre d'activité de 48 px (icônes `aria-label` : « Fichiers », « Git ») puis le panneau de l'entrée
         active — `Explorer` ou `GitPanel` ; un clic sur l'entrée active replie la barre latérale ;
     (2) CENTRE : barre d'onglets des documents ouverts (éditeurs `editor:<chemin>` et diffs `diff:<chemin>`, marque de modification, bouton de
         fermeture, menu contextuel maison `ContextMenu` : Fermer, Fermer les autres, Fermer tout, Copier le chemin) puis le document actif ;
@@ -55,7 +60,8 @@ Exposes:
     Les régions sont séparées par des séparateurs (`IdeSplitter`) : `role="separator"` avec `aria-orientation`, `aria-valuenow`, focusable ;
     tirés à la souris ou réglés aux flèches (pas de 16 px) ; double-clic = taille par défaut. Bornes : barre latérale 160–480 px (défaut 260),
     panneau inférieur 120 px à 70 % de la hauteur du centre (défaut 240), centre jamais sous 320 px de large ; la colonne d'assistant suit les
-    bornes d'`AssistantPanel`. Les redimensionnements ne remontent aucun panneau (terminal, éditeur gardent leur état) et le terminal et
+    bornes d'`AssistantPanel`. Le « centre jamais sous 320 px » tient compte de la LARGEUR COURANTE de l'assistant (et de la barre d'activité de 48 px) : la barre latérale, tirée ou restaurée, est
+    réduite en conséquence, et le séparateur reçoit ce maximum dynamique dans `aria-valuemax`. Les redimensionnements ne remontent aucun panneau (terminal, éditeur gardent leur état) et le terminal et
     l'éditeur sont redimensionnés (`fit`/layout) quand leur zone change.
   Fidélité à VS Code (la liste fait foi pour la recette au navigateur) : barre d'activité de 48 px, icônes de 24 px, entrée active marquée par un liseré de 2 px `--accent` du côté du contenu ;
     en-tête de la barre latérale en capitales de 11 px (« EXPLORATEUR », « CONTRÔLE DE CODE SOURCE ») avec ses actions à droite ; onglets de documents de 35 px, à fond `--surface-2` quand actifs,
@@ -63,7 +69,14 @@ Exposes:
     onglets sont des capitales de 11 px (« TERMINAL », « WORKFLOWS ») avec « + », agrandir/réduire et fermer à droite ; séparateurs de 1 px à zone de préhension de 4–6 px qui se colorent en
     `--accent` au survol et au glissement ; barre d'état de 22 px sur toute la largeur ; l'assistant occupe la barre latérale secondaire (à droite), comme le chat de VS Code. Les noms de
     l'explorateur et de Git gardent leur vocabulaire actuel (« Fichiers », « Git ») dans les `aria-label`.
-  Persistance (`ideLayout.ts`) : clé `vanyline.ide.layout.<sandbox>`, JSON `{ version: 2, sidebar: { width, tab, collapsed }, bottom:
+  Documents (`ideDocuments.ts`, logique pure sans DOM) : `useIdeDocuments()` tient la liste ordonnée des documents ouverts `{ id, kind: 'editor'|'diff', path, staged?, title }`
+    (`id` = `editor:<chemin>` / `diff:<chemin>`, `title` = nom de base, `Diff · <nom>` pour une diff), le document actif, et l'état « modifié » par id (`setDirty(id, bool)`) ;
+    `open` crée ou active (jamais de doublon), `close(id)` active le voisin (précédent, sinon suivant) et vaut `false` sans fermer si le document est modifié et que `confirm` refuse,
+    `closeOthers`, `closeAll`, `closeByPath`. `IdeTabs.vue` en est la barre d'onglets (menu contextuel `ContextMenu`, marque de modification, bouton de fermeture).
+  Contrat des panneaux de document : `Editor` reçoit les props `path: string` et `active: boolean` et émet `dirty(boolean)` (écriture d'autosave en attente) ; `DiffView` reçoit `path` et
+    `staged?`. Ils ne connaissent plus aucune API de docking. Seul l'éditeur `active` (onglet visible) réclame les actions de menu (`saveActiveFile`, recherche) ; les autres documents
+    restent montés mais masqués (leur état — curseur, défilement, historique — est conservé).
+  Persistance (`ideLayoutState.ts`) : clé `vanyline.ide.layout.<sandbox>`, JSON `{ version: 2, sidebar: { width, tab, collapsed }, bottom:
     { height, tab, collapsed } }` ; les largeurs de l'assistant utilisent les clés du shell. Une valeur absente, illisible, de version
     inconnue (dont l'ancien format dockview) ou hors bornes vaut la disposition par défaut, jamais une erreur ; les écritures sont
     temporisées (anti-rebond). Les documents ouverts ne sont pas persistés (v1).
@@ -74,10 +87,16 @@ Exposes:
   Barre d'état : indicateur de santé du code de la sandbox — statut (`passed`/`failed`/`errored`), couverture, et fraîcheur
     (`fresh`/`stale`/`computing`) ; un clic ouvre le détail de santé (la carte de ./dashboards/widgets/CodeHealthWidget.sdd en panneau). Données
     par l'API de l'app.
+  Accessibilité des onglets (documents, sous-onglets de terminal) : `tablist` à tabulation unique (« roving tabindex » : seul l'onglet actif est dans l'ordre de tabulation), flèches ←/→ déplacent
+    le focus ET activent, Début/Fin vont au premier/dernier, Entrée/Espace activent, `Suppr` ferme ; le bouton de fermeture est un vrai `<button>` frère de l'onglet (pas imbriqué dans le `role="tab"`),
+    focusable, `aria-label` « Fermer <titre> » ; chaque onglet porte `aria-controls` vers son `role="tabpanel"` (`id` du document), les panneaux de barre latérale et du panneau inférieur aussi ;
+    focus visible (`:focus-visible` en `--accent`).
+  Marque de modification : un document modifié montre TOUJOURS le point ● (actif ou non) ; au survol ou au focus de l'onglet le point cède la place au bouton de fermeture.
   Garde : largeur minimale `lg` ; en dessous, la route redirige vers `/overview`. Un lien vers la vue d'ensemble de la même sandbox est
     toujours disponible depuis l'IDE (les deux écrans restent accessibles l'un depuis l'autre).
 
 Handles:
+  Fermer un document retire son état « modifié » (un onglet rouvert n'hérite jamais d'un point périmé).
   Une sandbox qui n'est pas `Running` : la zone centrale et les panneaux qui en dépendent affichent l'état (« Sandbox non démarrée (phase : …) »)
     au lieu d'erreurs ; la coquille, elle, reste intacte et utilisable (séparateurs, assistant).
   Un panneau qui échoue à se monter ne fait pas tomber la coquille : sa zone affiche un message d'erreur lisible (`ErrorCard`), les autres zones
@@ -88,6 +107,7 @@ Handles:
     la fenêtre (défaut constaté le 2026-12-19 : l'explorateur et le panneau git débordaient du bas de l'écran).
 
 Must:
+  La garde de couleurs (`ide.guard.spec.ts`) couvre TOUS les fichiers de l'IDE : `IdeLayout`, `IdeSplitter`, `IdeTabs`, `IdeShell`, `StatusBar`, `panels/Workflow`, `panels/Explorer`, `panels/GitPanel`, `panels/Editor`, `panels/DiffView`.
   Ne dépendre d'AUCUNE bibliothèque de docking ni d'AUCUNE fonctionnalité payante ; aucune variable `--dv-*`.
   Couleurs EXCLUSIVEMENT par les jetons de `theme.css` ; aucune couleur hexadécimale propre à l'IDE hors du thème de l'éditeur (qui dérive des jetons).
   Ne pas être adapté au mobile : aucune règle responsive ; la garde `lg` redirige.
@@ -188,10 +208,10 @@ Scenario: plus_de_dockview
 
 Tasks:
   [ ] Spec à RELIRE par le développeur principal avant toute implémentation (réécriture du 2026-12-19 ; les choix marqués `[?]` ci-dessous sont à trancher).
-  [ ] Tests d'abord, dérivés des Scenario : `ideLayout.spec.ts`, `IdeSplitter.spec.ts`, `IdeLayout.spec.ts`, `IdeShell.spec.ts` (réécrit), garde `ide.guard.spec.ts`.
-  [ ] `ideLayout.ts` (persistance, bornes), `IdeSplitter.vue`, `IdeLayout.vue`, remontage des panneaux dans `IdeShell.vue`, retrait de dockview
+  [x] Tests d'abord, dérivés des Scenario : `ideLayoutState.spec.ts`, `IdeSplitter.spec.ts`, `IdeLayout.spec.ts`, `IdeShell.spec.ts` (réécrit), garde `ide.guard.spec.ts`.
+  [x] `ideLayoutState.ts` (persistance, bornes), `IdeSplitter.vue`, `IdeLayout.vue`, remontage des panneaux dans `IdeShell.vue`, retrait de dockview
     (`ideLayoutPersistence.ts` supprimé avec son test, `IdeShell.spec.ts` réécrit).
-  [ ] Aligner `Editor.vue` et `DiffView.vue` sur les onglets du centre (le titre d'onglet venait de l'API dockview) ; thème CodeMirror sur les jetons.
+  [x] Aligner `Editor.vue` et `DiffView.vue` sur les onglets du centre (le titre d'onglet venait de l'API dockview) ; thème CodeMirror sur les jetons.
   [ ] Vérification navigateur sur le cluster de test (1280 px et 1920 px) : rien ne déborde, séparateurs, repli, terminal conservé, console propre.
   [?] Onglet latéral « Recherche » : aucun backend de recherche dans la sandbox (`/ws/fs` ne cherche pas dans les fichiers). Absent en v1 ; à rouvrir avec un besoin et un contrat de
     recherche côté sandbox (`sandbox/src/…`).

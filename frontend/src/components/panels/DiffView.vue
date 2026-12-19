@@ -10,15 +10,15 @@ import { unifiedMergeView } from '@codemirror/merge';
 import { gitClient } from '../../api/gitClient';
 import { languageExtensionForPath } from './editorLanguage';
 import { reconstructBase } from './diffPatch';
-import type { DockviewPanelApi } from 'dockview-vue';
 import type { Ref } from 'vue';
 import type { SandboxFsClient } from '../../api/sandboxWs';
 
-const props = defineProps<{
-  params: { params: { path: string; staged?: boolean }; api: DockviewPanelApi };
-}>();
-const filePath = props.params.params.path;
-const staged = props.params.params.staged ?? false;
+// Un panel DiffView par diff ouvert (ideDocuments.ts) : `path` et `staged`
+// sont fixes pour la durée de vie de l'instance — lecture au setup. Plus
+// aucune API de docking (ide.sdd « Contrat des panneaux de document »).
+const props = defineProps<{ path: string; staged?: boolean }>();
+const filePath = props.path;
+const staged = props.staged ?? false;
 
 const fsClient = inject<Ref<SandboxFsClient | null>>('sandbox-fs', ref(null) as Ref<SandboxFsClient | null>);
 const sandboxName = inject<string>('sandbox-name', '');
@@ -159,8 +159,9 @@ defineExpose({ getView: () => view, loadDiff });
   right: 8px;
   max-width: 70%;
   padding: 6px 12px;
-  background: #5b1e3fdd;
-  color: #ffb4c8;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
   font-size: 12px;
   border-radius: 6px;
   pointer-events: none;

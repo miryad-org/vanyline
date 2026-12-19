@@ -34,7 +34,6 @@
     "@xterm/xterm": "^6.0.0",
     "ai": "^7.0.93",
     "codemirror": "^6.0.2",
-    "dockview-vue": "^8.1.0",
     "echarts": "^6.1.0",
     "element-plus": "^2.14.5",
     "markdown-it": "^15.0.3",

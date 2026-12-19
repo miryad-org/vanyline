@@ -23,6 +23,12 @@ describe('useIdeSession', () => {
     expect(ideActions.value.closeActiveTab).toBeDefined();
   });
 
+  it('IdeActions porte toggleAssistant (colonne d\'assistant de l\'IDE, ide.sdd)', () => {
+    const toggle = () => {};
+    registerIdeActions({ toggleAssistant: toggle });
+    expect(useIdeSession().ideActions.value.toggleAssistant).toBe(toggle);
+  });
+
   it('clearIdeActions réinitialise handlers, conversation et erreur', () => {
     registerIdeActions({ saveActiveFile: () => {} });
     const { activeConversationId, sessionError, ideActions } = useIdeSession();

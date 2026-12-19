@@ -333,14 +333,14 @@ defineExpose({
 .explorer {
   height: 100%;
   overflow-y: auto;
-  background: var(--dv-group-view-background-color);
+  background: var(--surface);
   padding: 6px 0;
 }
 .explorer-error {
   padding: 6px 12px;
   margin: 0 8px 4px;
-  background: #5b1e3fdd;
-  color: #ffb4c8;
+  background: color-mix(in srgb, var(--err) 20%, transparent);
+  color: var(--err);
   font-size: 12px;
   border-radius: 6px;
 }
@@ -366,7 +366,7 @@ defineExpose({
   flex-shrink: 0;
   width: 13px;
   height: 13px;
-  color: var(--dv-color-abyss-secondary-text);
+  color: var(--muted);
 }
 .git-state {
   flex-shrink: 0;
@@ -378,19 +378,19 @@ defineExpose({
   border-radius: 3px;
 }
 .git-state.changed {
-  color: #7ecfff;
-  background: #7ecfff22;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
 }
 .git-state.conflicted {
-  color: #ffb4c8;
-  background: #ffb4c822;
+  color: var(--err);
+  background: color-mix(in srgb, var(--err) 20%, transparent);
 }
 
 .explorer :deep(.el-tree) {
   --el-tree-node-content-height: 22px;
-  --el-tree-node-hover-bg-color: var(--dv-color-abyss-light);
-  --el-tree-text-color: var(--dv-color-abyss-secondary-text);
-  --el-tree-expand-icon-color: var(--dv-color-abyss-secondary-text);
+  --el-tree-node-hover-bg-color: var(--surface-2);
+  --el-tree-text-color: var(--muted);
+  --el-tree-expand-icon-color: var(--muted);
   background: transparent;
   font-size: 12.5px;
 }
@@ -403,9 +403,9 @@ defineExpose({
   height: 9px;
 }
 .explorer :deep(.el-tree--highlight-current .el-tree-node.is-current > .el-tree-node__content) {
-  background: var(--dv-color-abyss-lighter);
+  background: var(--border);
 }
 .explorer :deep(.el-tree--highlight-current .el-tree-node.is-current > .el-tree-node__content .label) {
-  color: var(--dv-color-abyss-primary-text);
+  color: var(--text);
 }
 </style>

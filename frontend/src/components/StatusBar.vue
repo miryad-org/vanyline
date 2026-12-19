@@ -164,7 +164,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 14px;
   padding: 0 10px;
-  background: var(--dv-color-abyss-accent);
+  background: var(--accent);
   color: white;
   font-size: 11px;
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
@@ -181,8 +181,8 @@ onBeforeUnmount(() => {
 .health:hover { text-decoration: underline; }
 .health-label { opacity: 0.75; }
 .health-status { font-weight: 600; }
-.health-fresh.busy { color: #e0a83d; }
-.health-fresh.warn { color: #e0a83d; }
-.health-fresh.ok { color: #3fb56d; }
-.health-error { color: #ffb4c8; }
+.health-fresh.busy { color: var(--warn); }
+.health-fresh.warn { color: var(--warn); }
+.health-fresh.ok { color: var(--ok); }
+.health-error { color: var(--err); }
 </style>

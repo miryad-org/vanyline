@@ -88,7 +88,7 @@ export class VanylineWorkspace extends Workspace {
    *  et attend (poll borné) que l'`Editor.vue` nouvellement monté charge le fichier
    *  et s'enregistre dans CE workspace via `openFile` (appelé par le plugin LSP à
    *  l'attache du CodeMirror view — pas directement par nous, pas de lien promesse
-   *  entre la création du panel dockview et cet enregistrement).
+   *  entre la création du panneau éditeur et cet enregistrement).
    *
    *  Limite connue et acceptée : ne gère que les cibles à l'intérieur du workspace.
    *  Une définition dans la bibliothèque standard (montée en volume toolchain,

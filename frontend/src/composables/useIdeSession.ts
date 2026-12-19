@@ -7,6 +7,9 @@ export interface IdeActions {
   newTerminal?: () => void;
   findInActiveFile?: () => void;
   replaceInActiveFile?: () => void;
+  /** Inverse la colonne d'assistant de l'IDE (`ide.sdd` « Raccourcis » :
+   *  Ctrl+Alt+B ; enregistrée par `IdeShell.vue`). */
+  toggleAssistant?: () => void;
 }
 
 /** Singleton partagé — pont entre le menu global (`MenuBar.vue`, monté une

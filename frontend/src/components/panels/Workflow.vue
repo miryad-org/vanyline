@@ -97,23 +97,23 @@ function onLaunched(_run: RunLaunch) {
   overflow: auto;
   padding: 12px;
   box-sizing: border-box;
-  background: var(--dv-group-view-background-color);
-  color: var(--dv-color-abyss-secondary-text);
+  background: var(--surface);
+  color: var(--muted);
   font-size: 12px;
 }
 .section { margin-bottom: 16px; }
-.notice { margin: 0 0 8px; color: #e0a83d; }
+.notice { margin: 0 0 8px; color: var(--warn); }
 .section-title {
   margin: 0 0 8px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--dv-color-abyss-primary-text);
+  color: var(--text);
 }
 .back {
   margin-bottom: 8px;
   background: none;
   border: none;
-  color: var(--dv-color-abyss-secondary-text);
+  color: var(--muted);
   cursor: pointer;
   font-size: 12px;
 }

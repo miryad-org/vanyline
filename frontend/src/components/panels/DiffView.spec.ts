@@ -36,15 +36,10 @@ function makeClient() {
   };
 }
 
-function makePanelApi(isActive = true) {
-  return {
-    isActive,
-    onDidActiveChange: vi.fn(() => ({ dispose: vi.fn() })),
-  } as unknown as import('dockview-vue').DockviewPanelApi;
-}
-
-function diffViewProps(path: string, staged = false, isActive = true) {
-  return { params: { params: { path, staged }, api: makePanelApi(isActive) } };
+/** Contrat ide.sdd « Contrat des panneaux de document » : props `path` et
+ *  `staged?` — plus aucune API de docking. */
+function diffViewProps(path: string, staged = false) {
+  return { path, staged };
 }
 
 async function flushMicrotasks() {

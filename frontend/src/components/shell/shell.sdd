@@ -236,6 +236,6 @@ Tasks:
     547 tests, build, check, specdd lint verts.)
   [x] Monter `AssistantPanel` dans les écrans Accueil, Projet, Vue de sandbox (`DashboardScreen`) ; bouton « Assistant » et mémorisation de l'état ouvert
     (validé 2026-12-19). Réglages : déjà monté.
-  [ ] Monter `AssistantPanel` dans l'IDE (lot D, `../ide.sdd`).
+  [x] Monter `AssistantPanel` dans l'IDE (lot D, `../ide.sdd`).
   [ ] Vérification navigateur (mobile 390 px / bureau 1280 px) au smoke test : règles `@media`
     d'AppNav et d'AssistantPanel non vérifiées visuellement.
