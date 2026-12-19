@@ -108,11 +108,16 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* Colonne du chat (Handles « Mise en page » de chat.sdd) : la hauteur est
+   imposée par le parent — jamais la hauteur du contenu. Couleurs exclusivement
+   par les jetons de theme.css (Must) : aucune couleur en dur, aucune variable
+   dockview. */
 .chat-host {
-  height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--dv-group-view-background-color);
+  flex: 1;
+  min-height: 0;
+  height: 100%;
 }
 
 .chat-session-slot {
@@ -120,43 +125,51 @@ onMounted(() => {
   min-height: 0;
 }
 
+/* Barre de session de 34 px (Handles « Barre de session »). */
 .session-bar {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 4px;
   height: 34px;
   padding: 0 6px;
-  background: var(--dv-color-abyss-light);
-  border-bottom: 1px solid var(--dv-color-abyss-lighter);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
 }
 
 .create-error {
   flex: none;
   padding: 4px 8px;
   font-size: 11.5px;
-  color: #e85d5d;
-  border-bottom: 1px solid var(--dv-color-abyss-lighter);
+  color: var(--err);
+  border-bottom: 1px solid var(--border);
 }
 
+/* Contrôles de 28 px de haut, aux jetons du shell. */
 .session-select {
   flex: 1;
   min-width: 0;
-  height: 22px;
-  background: var(--dv-color-abyss-lighter);
-  color: var(--dv-color-abyss-primary-text);
-  border: 1px solid #2b2b4a;
+  height: 28px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
   border-radius: 4px;
   font-size: 11.5px;
   padding: 0 4px;
 }
 
+.session-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .session-btn {
   flex: none;
-  width: 22px;
-  height: 22px;
-  background: var(--dv-color-abyss-lighter);
-  color: var(--dv-color-abyss-primary-text);
-  border: 1px solid #2b2b4a;
+  width: 28px;
+  height: 28px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
   border-radius: 4px;
   font-size: 13px;
   line-height: 1;
@@ -164,11 +177,16 @@ onMounted(() => {
 }
 
 .session-btn:hover {
-  background: #2b2b4a;
+  border-color: var(--accent);
+}
+
+.session-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .session-btn:disabled {
-  color: var(--dv-color-abyss-secondary-text);
+  color: var(--muted);
   cursor: not-allowed;
 }
 </style>

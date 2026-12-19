@@ -1,0 +1,194 @@
+import { describe, expect, it } from 'vitest';
+import {
+  describeStep,
+  formatBody,
+  groupParts,
+  summarizeActivity,
+  type ActivityStep,
+  type ChatBlock,
+} from './chatParts';
+
+// Un test par Scenario de chatRender.sdd — taggé par son titre.
+// `chatParts.ts` est la logique pure du rendu : pas de DOM, pas de composant.
+
+/** Partie `data-script` à la forme produite par `sessionEventsToUIStream.ts`. */
+function scriptPart(data: Record<string, unknown>): Record<string, unknown> {
+  return { type: 'data-script', id: 'p-script', data };
+}
+
+/** Partie `data-tool_call_summary` à la forme produite par
+ *  `sessionEventsToUIStream.ts`. */
+function toolSummaryPart(data: Record<string, unknown>): Record<string, unknown> {
+  return { type: 'data-tool_call_summary', id: 'p-tool', data };
+}
+
+/** Données `data-script` complètes (celles de `ScriptData`), avec remplacements. */
+function scriptData(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    agent: '',
+    duration_ms: 0,
+    result: '',
+    truncated: false,
+    error: null,
+    calls: [],
+    ...overrides,
+  };
+}
+
+function activityStepsOf(block: ChatBlock): ActivityStep[] {
+  expect(block.kind).toBe('activity');
+  return (block as Extract<ChatBlock, { kind: 'activity' }>).steps;
+}
+
+describe('chatParts', () => {
+  // Scenario: activite_groupee
+  it('activite_groupee', () => {
+    const blocks = groupParts([
+      scriptPart(scriptData({ agent: 'G_vanyline_home', duration_ms: 10 })),
+      toolSummaryPart({ tool: 'grep', call_id: 'c1', has_result: true }),
+      toolSummaryPart({ tool: 'cat', call_id: 'c2', has_result: false }),
+      scriptPart(scriptData({ agent: 'G_vanyline_home', duration_ms: 20 })),
+      { type: 'text', text: 'voilà' },
+    ]);
+
+    // Quatre parties d'activité consécutives forment UN bloc ; le texte suit.
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]?.kind).toBe('activity');
+    expect(activityStepsOf(blocks[0] as ChatBlock)).toHaveLength(4);
+    expect(blocks[1]).toEqual({ kind: 'text', text: 'voilà' });
+  });
+
+  // Scenario: activite_interrompue
+  it('activite_interrompue', () => {
+    const blocks = groupParts([
+      scriptPart(scriptData()),
+      { type: 'text', text: 'entre' },
+      scriptPart(scriptData()),
+    ]);
+
+    // Toute autre partie interrompt le groupe : deux blocs d'activité séparés.
+    expect(blocks).toHaveLength(3);
+    expect(blocks.map((b) => b.kind)).toEqual(['activity', 'text', 'activity']);
+    expect(activityStepsOf(blocks[0] as ChatBlock)).toHaveLength(1);
+    expect(activityStepsOf(blocks[2] as ChatBlock)).toHaveLength(1);
+    expect(blocks[1]).toEqual({ kind: 'text', text: 'entre' });
+  });
+
+  // Scenario: libelle_d_un_pas
+  it('libelle_d_un_pas', () => {
+    const withCalls = describeStep(
+      scriptPart(
+        scriptData({
+          agent: 'G_vanyline_home',
+          duration_ms: 42,
+          calls: [
+            { role: 'mcp', function: 'skill', status: 'ok', duration_ms: 20 },
+            { role: 'mcp', function: 'rhai_pad', status: 'ok', duration_ms: 22 },
+          ],
+        }),
+      ),
+    );
+    // Les fonctions jointes par « , » ; l'agent est le détail, jamais le libellé.
+    expect(withCalls.label).toBe('skill, rhai_pad');
+    expect(withCalls.detail).toBe('G_vanyline_home');
+
+    const withoutCalls = describeStep(
+      scriptPart(scriptData({ agent: 'G_vanyline_home', duration_ms: 7, result: 'fait' })),
+    );
+    expect(withoutCalls.label).toBe('Script');
+    expect(withoutCalls.detail).toBe('G_vanyline_home');
+
+    // Aucun pas n'a l'agent comme libellé.
+    expect(withCalls.label).not.toBe('G_vanyline_home');
+    expect(withoutCalls.label).not.toBe('G_vanyline_home');
+
+    // Sans agent (appels MCP restants vidés en fin de tour) : détail vide.
+    const resultless = describeStep(scriptPart(scriptData({ calls: [{ function: 'skill' }] })));
+    expect(resultless.label).toBe('skill');
+    expect(resultless.detail).toBe('');
+  });
+
+  // Exposes : « à défaut le nom de l'outil (tool_call_summary) ».
+  it("libelle_d_un_pas: le nom de l'outil pour data-tool_call_summary", () => {
+    const step = describeStep(toolSummaryPart({ tool: 'grep', call_id: 'c1', has_result: true }));
+    expect(step.label).toBe('grep');
+    expect(step.detail).toBe('');
+    expect(step.durationMs).toBe(0);
+    expect(step.failed).toBe(false);
+    expect(step.body).toBe('');
+  });
+
+  // Scenario: corps_json_indente_et_borne
+  it('corps_json_indente_et_borne', () => {
+    const json = formatBody('{"a":1,"b":[1,2],"c":"d"}');
+    // Un JSON valide est ré-indenté (2 espaces), non tronqué.
+    expect(json.text).toBe('{\n  "a": 1,\n  "b": [\n    1,\n    2\n  ],\n  "c": "d"\n}');
+    expect(json.truncated).toBe(false);
+
+    const long = formatBody('x'.repeat(10_000));
+    // Au-delà de 4000 caractères : coupé à 4000, `truncated` vrai.
+    expect(long.truncated).toBe(true);
+    expect(long.text).toHaveLength(4000);
+    expect(long.text).toBe('x'.repeat(4000));
+
+    // Texte non-JSON tel quel ; limite personnalisée honorée.
+    expect(formatBody('texte brut')).toEqual({ text: 'texte brut', truncated: false });
+    expect(formatBody('abcdef', 3)).toEqual({ text: 'abc', truncated: true });
+  });
+
+  // Scenario: resume_d_activite
+  it('resume_d_activite', () => {
+    const steps: ActivityStep[] = [
+      { label: 'skill', detail: 'G_vanyline_home', durationMs: 120, failed: true, body: 'boom' },
+      { label: 'grep', detail: '', durationMs: 30, failed: false, body: '' },
+      { label: 'Script', detail: '', durationMs: 5, failed: false, body: '' },
+    ];
+    expect(summarizeActivity(steps)).toBe('3 étapes · 155 ms ⚠ échec');
+  });
+
+  // Exposes : « N étape(s) » (pluriel) et durée totale au-dessus de 1000 ms en secondes.
+  it('resume_d_activite: singulier, pluriel et durée en secondes', () => {
+    const one: ActivityStep[] = [
+      { label: 'a', detail: '', durationMs: 155, failed: false, body: '' },
+    ];
+    expect(summarizeActivity(one)).toBe('1 étape · 155 ms');
+
+    const two: ActivityStep[] = [
+      { label: 'a', detail: '', durationMs: 600, failed: false, body: '' },
+      { label: 'b', detail: '', durationMs: 600, failed: false, body: '' },
+    ];
+    expect(summarizeActivity(two)).toBe('2 étapes · 1,2 s');
+  });
+
+  // Scenario: parties_malformees
+  it('parties_malformees', () => {
+    const parts = [
+      { type: 'data-script', id: 'p1' }, // sans `data`
+      { type: 'data-notice', id: 'p2' }, // sans texte
+      { type: 'data-tout-autre', id: 'p3', data: {} }, // type inconnu
+      null, // partie non-objet
+    ];
+
+    // Aucune exception, quelle que soit la malformation.
+    expect(() => groupParts(parts)).not.toThrow();
+    expect(() => describeStep(null)).not.toThrow();
+
+    const blocks = groupParts(parts);
+    // La partie inconnue est ignorée ; les parties malformées donnent un bloc
+    // vide (pas d'exception, pas de contenu inventé).
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]?.kind).toBe('activity');
+    expect(activityStepsOf(blocks[0] as ChatBlock)).toEqual([
+      { label: 'Script', detail: '', durationMs: 0, failed: false, body: '' },
+    ]);
+    expect(blocks[1]).toEqual({ kind: 'notice', text: '' });
+
+    expect(describeStep(null)).toEqual({
+      label: 'Script',
+      detail: '',
+      durationMs: 0,
+      failed: false,
+      body: '',
+    });
+  });
+});

@@ -12,6 +12,7 @@ Purpose:
 
 Owns:
   ./ContextChat.vue
+  ./codeHighlighter.ts
 
 Can read:
   ../frontend.sdd
@@ -20,6 +21,9 @@ Can read:
   ../api/contextChatBackend.sdd
 
 Exposes:
+  `codeHighlighter.ts` (2026-12-19) : `codeHighlighter` = `{ language(fence), theme }`, fourni par `ContextChat` sous la clé `vanyline.codeHighlighter` (port lu par `ChatCodeBlock`,
+    `@vanyline/ui` `chatRender.sdd`) : le nom de la fence (insensible à la casse, alias courants) devient l'extension CodeMirror de l'éditeur de l'IDE ; inconnu ou vide → `null` ; `theme` =
+    la coloration de l'éditeur, sans imposer son fond.
   ContextChat — props : `kind: 'settings' | 'home' | 'project' | 'sandbox'`, `data` (`{}` pour `settings`/`home`, `{ project_name }`
     pour `project`, `{ owner, sandbox }` pour `sandbox` : l'Owner K8s de l'utilisateur et le nom K8s de la CR de la sandbox,
     `../api/contextChatBackend.sdd`), et `session` facultative (`v-model:session`) : l'identifiant de la session à montrer.

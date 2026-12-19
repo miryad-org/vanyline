@@ -1,25 +1,44 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
-import { mount } from '@vue/test-utils';
+import { mount, type VueWrapper } from '@vue/test-utils';
 import { useChat } from '@ai-sdk/vue';
-import type { UIMessage, ChatBackend, ChatMessageRecord } from '../ports';
+import type { ChatBackend, ChatMessageRecord, UIMessage } from '../ports';
 import ChatSession from './ChatSession.vue';
 
-// La stack AI SDK est mockée au point `useChat` : on pilote `messages`
-// directement depuis les tests (le flux transport/streaming complet est
-// couvert par ChatWindow.spec.ts et lymailleTransport.spec.ts — ici le rendu
-// des parties lymaille et le rafraîchissement des fichiers, cf. `chat.sdd`).
+// La stack AI SDK est mockée au point `useChat` : on pilote `messages`,
+// `status` et `error` directement depuis les tests (le flux transport/streaming
+// complet est couvert par ChatWindow.spec.ts, ChatMessageList.spec.ts et
+// lymailleTransport.spec.ts — ici la session : reprise, signal de changement
+// de fichiers, erreur du tour avec « Réessayer », branchement de la saisie,
+// cf. `chat.sdd`).
 vi.mock('@ai-sdk/vue', async () => {
   const { ref } = await import('vue');
   return {
     useChat: vi.fn(() => ({
       messages: ref([]),
       status: ref('ready'),
+      error: ref<Error | null>(null),
       sendMessage: vi.fn(),
-      error: ref(null),
+      regenerate: vi.fn(),
       stop: vi.fn(),
     })),
   };
+});
+
+/** État retourné par le mock de `useChat` pour le dernier montage. */
+interface ChatState {
+  messages: { value: UIMessage[] };
+  status: { value: string };
+  error: { value: Error | null };
+  sendMessage: ReturnType<typeof vi.fn>;
+  regenerate: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
+}
+
+const mounted: VueWrapper[] = [];
+
+afterEach(() => {
+  while (mounted.length > 0) mounted.pop()!.unmount();
 });
 
 function mountSession(loadMessages?: ChatBackend['loadMessages']) {
@@ -32,26 +51,19 @@ function mountSession(loadMessages?: ChatBackend['loadMessages']) {
           listConversations: vi.fn(async () => []),
           loadMessages: loadMessages ?? vi.fn(async () => []),
           createConversation: vi.fn(async () => 'conv-1'),
-        },
+        } as unknown as ChatBackend,
         'vanyline.chatTransport': {
           sendMessages: vi.fn(),
           reconnectToStream: vi.fn(async () => null),
         },
         'notify-fs-change': notifyFsChange,
       },
-      // Les composants Nuxt UI sont auto-importés à la compilation : les stubs
-      // ne s'y appliquent pas — les vrais composants tournent (cf. le test du
-      // champ de saisie ci-dessous) et rendent le slot `#content` : c'est ce
-      // rendu qui est testé ici.
     },
   });
-  return { wrapper, notifyFsChange };
-}
-
-function latestMessages() {
+  mounted.push(wrapper);
   const call = vi.mocked(useChat).mock.results.at(-1);
   if (!call) throw new Error('useChat should have been called by ChatSession setup');
-  return call.value.messages;
+  return { wrapper, notifyFsChange, chat: call.value as unknown as ChatState };
 }
 
 async function flush() {
@@ -59,104 +71,50 @@ async function flush() {
   await nextTick();
 }
 
-describe('ChatSession — rendu des parties lymaille', () => {
-  // Scenario: script_et_notice_visibles
-  it('script_et_notice_visibles', async () => {
-    const { wrapper } = mountSession();
-    // Le montage charge l'historique (vide) et écrase `messages` pendant le
-    // premier flush : l'affectation suivante est la seule source du rendu.
-    await flush();
-    latestMessages().value = [
-      {
-        id: 'msg-1',
-        role: 'assistant',
-        parts: [
-          { type: 'text', text: "Voici ce que j'ai trouvé." },
-          {
-            type: 'data-script',
-            id: 'script-1',
-            data: {
-              agent: 'G_vanyline_project',
-              duration_ms: 1234,
-              result: '',
-              truncated: false,
-              error: 'shell a rendu 127',
-              calls: [
-                { role: 'config', function: 'read_file', status: 'ok', duration_ms: 10 },
-                { role: 'config', function: 'write_file', status: 'ok', duration_ms: 20 },
-              ],
-            },
-          },
-          { type: 'data-notice', id: 'notice-1', data: { text: 'Réponse tronquée.' } },
-          {
-            type: 'data-tool_call_summary',
-            id: 'tcs-1',
-            data: { tool: 'recherche', call_id: 'c1', has_result: true },
-          },
-        ],
-      },
-    ] as unknown as UIMessage[];
-    await flush();
+/** Laisse passer les macrotâches : le rendu markdown de `ChatMessageList`
+ *  (`ChatMarkdown`, `@comark/vue`) a un setup async sous `<Suspense>`. */
+async function flushMarkdown() {
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await nextTick();
+  }
+}
 
-    // La ligne du script nomme ses fonctions, sa durée et signale l'échec.
-    const script = wrapper.find('details.chat-script');
-    expect(script.exists()).toBe(true);
-    const summary = script.find('summary').text();
-    expect(summary).toContain('read_file');
-    expect(summary).toContain('write_file');
-    expect(summary).toContain('1234 ms');
-    expect(summary).toContain('⚠️ échec');
-    // Au dépli : l'erreur (le contenu d'un <details> reste dans le DOM).
-    expect(script.text()).toContain('shell a rendu 127');
-    // La notice est lisible.
-    expect(wrapper.find('.chat-notice').text()).toContain('Réponse tronquée.');
-    // Le résumé d'appel d'outil est une ligne discrète.
-    expect(wrapper.find('.tool-call-summary').text()).toContain('recherche');
-    wrapper.unmount();
-  });
+/** Stub contrôlable de `ResizeObserver` (absent de jsdom) : le test déclenche
+ *  le callback à la main, simulant le markdown qui grandit après coup. */
+const observations: Array<{ callback: ResizeObserverCallback; disconnected: boolean }> = [];
 
-  // Scenario: un_script_rafraichit_les_fichiers
-  it('un_script_rafraichit_les_fichiers', async () => {
-    const { wrapper, notifyFsChange } = mountSession();
-    // Le montage charge l'historique (vide) et écrase `messages` pendant le
-    // premier flush : les affectations suivantes sont les seules sources du
-    // rendu et du watch testés.
-    await flush();
-    const scriptPart = (id: string) => ({
-      type: 'data-script',
-      id,
-      data: { agent: '', duration_ms: 5, result: 'ok', truncated: false, error: null, calls: [] },
-    });
-
-    latestMessages().value = [
-      { id: 'msg-1', role: 'assistant', parts: [{ type: 'text', text: 'a' }, scriptPart('s-1')] },
-    ] as unknown as UIMessage[];
-    await flush();
-    expect(notifyFsChange).toHaveBeenCalledTimes(1);
-
-    // Le message change encore (le texte suit) : pas un second rappel.
-    latestMessages().value = [
-      { id: 'msg-1', role: 'assistant', parts: [{ type: 'text', text: 'ab' }, scriptPart('s-1')] },
-    ] as unknown as UIMessage[];
-    await flush();
-    expect(notifyFsChange).toHaveBeenCalledTimes(1);
-
-    // Un second script (autre identifiant) : un second rappel.
-    latestMessages().value = [
-      {
-        id: 'msg-1',
-        role: 'assistant',
-        parts: [{ type: 'text', text: 'ab' }, scriptPart('s-1'), scriptPart('s-2')],
-      },
-    ] as unknown as UIMessage[];
-    await flush();
-    expect(notifyFsChange).toHaveBeenCalledTimes(2);
-    wrapper.unmount();
-  });
+beforeEach(() => {
+  observations.length = 0;
+  class StubResizeObserver {
+    private readonly callback: ResizeObserverCallback;
+    private readonly own: Array<{ callback: ResizeObserverCallback; disconnected: boolean }> = [];
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback;
+    }
+    observe(): void {
+      const entry = { callback: this.callback, disconnected: false };
+      this.own.push(entry);
+      observations.push(entry);
+    }
+    unobserve(): void {}
+    disconnect(): void {
+      for (const entry of this.own) entry.disconnected = true;
+    }
+  }
+  (globalThis as { ResizeObserver?: unknown }).ResizeObserver = StubResizeObserver;
 });
 
+function triggerResize(): void {
+  for (const o of observations) {
+    if (!o.disconnected) o.callback([], {} as ResizeObserver);
+  }
+}
+
 describe('ChatSession — reprise d\'une session', () => {
-  // Scenario: reprise_identique_au_direct
+  // Scenario: reprise_identique_au_direct (chat.sdd) — un message de
+  // l'historique portant des parties s'affiche par ces parties, au même rendu
+  // que le direct ; la liste est au bas.
   it('reprise_identique_au_direct', async () => {
     const loadMessages = vi.fn(async (): Promise<ChatMessageRecord[]> => [
       {
@@ -183,73 +141,210 @@ describe('ChatSession — reprise d\'une session', () => {
         ] as unknown as UIMessage['parts'],
       },
     ]);
-    const { wrapper } = mountSession(loadMessages);
-    await flush();
-    // Le composant `Markdown` (@comark/vue) a un setup async sous Suspense : le
-    // texte de la partie `text` ne rend qu'après des macrotâches.
-    for (let i = 0; i < 5; i += 1) {
-      await new Promise((r) => setTimeout(r, 20));
-      await nextTick();
-    }
 
-    // La ligne du script reprend le rendu du direct : fonctions, durée, échec.
-    const script = wrapper.find('details.chat-script');
-    expect(script.exists()).toBe(true);
-    const summary = script.find('summary').text();
-    expect(summary).toContain('read_file');
-    expect(summary).toContain('write_file');
-    expect(summary).toContain('1234 ms');
-    expect(summary).toContain('⚠️ échec');
-    // Le texte de la partie reprend le rendu du direct.
-    expect(wrapper.text()).toContain("Voici ce que j'ai trouvé.");
-    wrapper.unmount();
+    // Les métriques de défilement existent avant le montage : « la liste est au
+    // bas » après la reprise est observable (même motif que
+    // ChatMessageList.spec.ts).
+    const proto = Element.prototype;
+    const scrollDesc = Object.getOwnPropertyDescriptor(proto, 'scrollHeight');
+    const clientDesc = Object.getOwnPropertyDescriptor(proto, 'clientHeight');
+    Object.defineProperty(proto, 'scrollHeight', { configurable: true, get: () => 1000 });
+    Object.defineProperty(proto, 'clientHeight', { configurable: true, get: () => 200 });
+    try {
+      const { wrapper } = mountSession(loadMessages);
+      await flush();
+      await flushMarkdown();
+
+      // La ligne d'activité reprend le rendu du direct : une étape, la durée,
+      // l'échec signalé.
+      const activity = wrapper.find('.chat-activity');
+      expect(activity.exists()).toBe(true);
+      const summary = activity.get('.chat-activity__summary').text();
+      expect(summary).toContain('1 étape');
+      expect(summary).toContain('1,2 s');
+      expect(summary).toContain('⚠ échec');
+
+      // Au dépli : les fonctions appelées du pas.
+      activity.get('.chat-activity__summary').trigger('click');
+      await flush();
+      const labels = wrapper.findAll('.chat-activity__label').map((node) => node.text());
+      expect(labels.some((label) => label.includes('read_file') && label.includes('write_file'))).toBe(true);
+
+      // Le texte de la partie reprend le rendu du direct.
+      expect(wrapper.text()).toContain("Voici ce que j'ai trouvé.");
+
+      // La liste est au bas après la reprise.
+      const list = wrapper.get('.chat-message-list').element;
+      expect(list.scrollTop).toBe(1000);
+    } finally {
+      Object.defineProperty(proto, 'scrollHeight', scrollDesc ?? { configurable: true, get: () => 0 });
+      Object.defineProperty(proto, 'clientHeight', clientDesc ?? { configurable: true, get: () => 0 });
+    }
+  });
+
+  // Scenario: suivi_du_bas + contenu_qui_grandit_apres_coup (chat.sdd) —
+  // après la reprise, la liste est au bas et le suivi continue : le markdown
+  // rendu en différé fait grandir le contenu APRÈS le défilement de la reprise ;
+  // c'est le ResizeObserver qui ramène au bas, pas l'appel initial.
+  it('la reprise place la liste au bas puis le suivi suit une croissance du markdown rendu en différé', async () => {
+    const loadMessages = vi.fn(async (): Promise<ChatMessageRecord[]> => [
+      { id: 'msg-1', role: 'assistant', content: '', parts: [{ type: 'text', text: 'Bonjour' }] },
+    ]);
+
+    const proto = Element.prototype;
+    const scrollDesc = Object.getOwnPropertyDescriptor(proto, 'scrollHeight');
+    const clientDesc = Object.getOwnPropertyDescriptor(proto, 'clientHeight');
+    let scrollHeight = 1000;
+    Object.defineProperty(proto, 'scrollHeight', { configurable: true, get: () => scrollHeight });
+    Object.defineProperty(proto, 'clientHeight', { configurable: true, get: () => 200 });
+    try {
+      const { wrapper } = mountSession(loadMessages);
+      await flush();
+      await flushMarkdown();
+
+      // Au bas après la reprise.
+      const list = wrapper.get('.chat-message-list').element;
+      expect(list.scrollTop).toBe(1000);
+
+      // Le markdown se rend en différé : la taille du contenu augmente sans
+      // changement de données — la liste suit (ResizeObserver, suivi actif).
+      scrollHeight = 1600;
+      triggerResize();
+      expect(list.scrollTop).toBe(1600);
+    } finally {
+      Object.defineProperty(proto, 'scrollHeight', scrollDesc ?? { configurable: true, get: () => 0 });
+      Object.defineProperty(proto, 'clientHeight', clientDesc ?? { configurable: true, get: () => 0 });
+    }
   });
 });
 
-// Scenario `champ_de_saisie_compact` (chat.sdd) : champ d'une ligne au repos, paddings
-// réduits par l'emplacement `ui`, bouton d'envoi petit (xs/sm). Les composants Nuxt UI sont
-// auto-importés : on inspecte les vrais composants (pas de stub, qui ne s'applique pas ici).
-describe('ChatSession — champ de saisie compact (champ_de_saisie_compact)', () => {
-  function mountSessionReal() {
-    return mount(ChatSession, {
-      props: { conversationId: 'conv-1' },
-      global: {
-        provide: {
-          'vanyline.chatBackend': {
-            listConversations: vi.fn(async () => []),
-            loadMessages: vi.fn(async () => []),
-            createConversation: vi.fn(async () => 'conv-1'),
-          },
-          'vanyline.chatTransport': {
-            sendMessages: vi.fn(),
-            reconnectToStream: vi.fn(async () => null),
-          },
-          'notify-fs-change': vi.fn(),
-        },
-        stubs: { UChatMessages: true, UChatReasoning: true, Markdown: true },
-      },
+describe('ChatSession — changement de fichiers', () => {
+  // Scenario: un_script_rafraichit_les_fichiers (chat.sdd) — `notifyFsChange`
+  // est appelé une fois par nouvelle partie `data-script`, jamais deux fois
+  // pour la même.
+  it('un_script_rafraichit_les_fichiers', async () => {
+    const { notifyFsChange, chat } = mountSession();
+    // Le montage charge l'historique (vide) et écrase `messages` pendant le
+    // premier flush : les affectations suivantes sont les seules sources du
+    // watch testé.
+    await flush();
+    const scriptPart = (id: string) => ({
+      type: 'data-script',
+      id,
+      data: { agent: '', duration_ms: 5, result: 'ok', truncated: false, error: null, calls: [] },
     });
-  }
 
-  it('UChatPrompt : une ligne au repos, paddings réduits via `ui`, croissance plafonnée à 6 lignes', () => {
-    const wrapper = mountSessionReal();
-    const prompt = wrapper.findComponent({ name: 'ChatPrompt' });
-    expect(prompt.exists()).toBe(true);
-    expect(prompt.props('rows')).toBe(1);
-    expect(prompt.props('maxrows')).toBe(6);
-    const ui = prompt.props('ui') as Record<string, string> | undefined;
-    expect(ui).toBeDefined();
-    expect(ui?.root).toMatch(/(?:^|\s)py-1(?:\s|$)/);
-    expect(ui?.root).not.toMatch(/(?:^|\s)py-2(?:\s|$)/);
-    expect(ui?.base).toMatch(/(?:^|\s)py-1(?:\s|$)/);
-    wrapper.unmount();
+    chat.messages.value = [
+      { id: 'msg-1', role: 'assistant', parts: [{ type: 'text', text: 'a' }, scriptPart('s-1')] },
+    ] as unknown as UIMessage[];
+    await flush();
+    expect(notifyFsChange).toHaveBeenCalledTimes(1);
+
+    // Le message change encore (le texte suit) : pas un second rappel.
+    chat.messages.value = [
+      { id: 'msg-1', role: 'assistant', parts: [{ type: 'text', text: 'ab' }, scriptPart('s-1')] },
+    ] as unknown as UIMessage[];
+    await flush();
+    expect(notifyFsChange).toHaveBeenCalledTimes(1);
+
+    // Un second script (autre identifiant) : un second rappel.
+    chat.messages.value = [
+      {
+        id: 'msg-1',
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'ab' }, scriptPart('s-1'), scriptPart('s-2')],
+      },
+    ] as unknown as UIMessage[];
+    await flush();
+    expect(notifyFsChange).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('ChatSession — erreur du tour', () => {
+  // Scenario: erreur_et_reessayer (chat.sdd) — le message est dans une bande
+  // `role="alert"` au-dessus de la saisie ; « Réessayer » relance le dernier
+  // tour ; la bande s'efface quand l'erreur disparaît.
+  it('erreur_et_reessayer', async () => {
+    const { wrapper, chat } = mountSession();
+    await flush();
+
+    // Pas de bande sans erreur.
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+
+    chat.error.value = new Error('connexion perdue');
+    await flush();
+
+    const band = wrapper.find('[role="alert"]');
+    expect(band.exists()).toBe(true);
+    expect(band.text()).toContain('connexion perdue');
+    expect(band.get('button').text()).toBe('Réessayer');
+    // La bande est au-dessus de la saisie (elle précède le formulaire).
+    const form = wrapper.get('form');
+    expect(
+      band.element.compareDocumentPosition(form.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // « Réessayer » relance le dernier tour.
+    await band.get('button').trigger('click');
+    expect(chat.regenerate).toHaveBeenCalledTimes(1);
+
+    // La bande s'efface au tour suivant (erreur levée).
+    chat.error.value = null;
+    await flush();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  });
+});
+
+describe('ChatSession — mise en page', () => {
+  // Scenario: la_saisie_reste_en_bas (chat.sdd, côté session) : la colonne est
+  // la liste (seul élément qui défile, `flex: 1; min-height: 0`) puis la
+  // bande d'erreur éventuelle puis la saisie, ancrée en bas (`flex: none`).
+  // jsdom ne calcule pas la mise en page : on verrouille la structure — la
+  // liste est le premier enfant, la saisie le dernier.
+  it('la liste précède la saisie, ancrée en bas de la colonne', async () => {
+    const { wrapper } = mountSession();
+    await flush();
+
+    const root = wrapper.get('.chat-session');
+    const children = Array.from(root.element.children);
+    expect(children[0]?.classList.contains('chat-message-list')).toBe(true);
+    expect(children.at(-1)?.querySelector('textarea')).not.toBeNull();
+  });
+});
+
+describe('ChatSession — branchement de la saisie', () => {
+  // Le `submit` de ChatComposer envoie le texte ; pendant un tour le bouton
+  // devient « Arrêter » et émet `stop` ; le démontage arrête le tour.
+  it('Entrée envoie le texte via sendMessage', async () => {
+    const { wrapper, chat } = mountSession();
+    await flush();
+
+    const textarea = wrapper.get('textarea');
+    await textarea.setValue('bonjour');
+    await textarea.trigger('keydown', { key: 'Enter' });
+    await flush();
+
+    expect(chat.sendMessage).toHaveBeenCalledTimes(1);
+    expect(chat.sendMessage).toHaveBeenCalledWith({ text: 'bonjour' });
   });
 
-  it('UChatPromptSubmit : bouton petit (xs ou sm), jamais lg', () => {
-    const wrapper = mountSessionReal();
-    const submit = wrapper.findComponent({ name: 'ChatPromptSubmit' });
-    expect(submit.exists()).toBe(true);
-    expect(['xs', 'sm']).toContain(submit.props('size'));
+  it('pendant un tour le bouton est « Arrêter » et arrête le tour', async () => {
+    const { wrapper, chat } = mountSession();
+    await flush();
+
+    chat.status.value = 'streaming';
+    await flush();
+
+    const stopButton = wrapper.get('button[aria-label="Arrêter"]');
+    await stopButton.trigger('click');
+    expect(chat.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('le démontage arrête le tour en cours', async () => {
+    const { wrapper, chat } = mountSession();
+    await flush();
+
     wrapper.unmount();
+    expect(chat.stop).toHaveBeenCalledTimes(1);
   });
 });

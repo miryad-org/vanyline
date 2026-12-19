@@ -1,0 +1,350 @@
+<script setup lang="ts">
+/** Liste de messages du chat (`chat.sdd`, Exposes `ChatMessageList`) : possède
+ *  le défilement — la liste est le seul élément qui défile de la session
+ *  (Handles « Mise en page ») — et rend les messages par `chatRender.sdd`
+ *  (`groupParts`, `ChatMarkdown`, `ChatActivity`, `ChatNotice`). La bulle de
+ *  l'utilisateur est du texte brut (jamais HTML ni markdown, Must) ; la liste
+ *  affiche l'invite d'une session vide et la ligne d'attente ; le suivi du bas
+ *  (Handles « Suivi du bas ») ne repose que sur l'état de défilement de la
+ *  liste elle-même. Couleurs exclusivement par les jetons de
+ *  `frontend/src/theme.css` (Must `chat.sdd`). Rien n'est journalisé. */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import type { UIMessage } from 'ai';
+import ChatMarkdown from './ChatMarkdown.vue';
+import ChatActivity from './ChatActivity.vue';
+import ChatNotice from './ChatNotice.vue';
+import { groupParts } from './chatParts';
+
+const props = defineProps<{
+  /** Messages de la session (parties AI SDK), ordre chronologique. */
+  messages: UIMessage[];
+  /** État du tour — même contrat que `ChatComposer`. */
+  status: 'ready' | 'submitted' | 'streaming' | 'error';
+}>();
+
+/** Distance au bas en deçà de laquelle le suivi du bas reste actif
+ *  (`chat.sdd`, Handles « Suivi du bas »). */
+const BOTTOM_THRESHOLD_PX = 48;
+
+/** Élément qui défile : la racine de la liste. */
+const root = ref<HTMLElement | null>(null);
+
+/** Élément INTERNE qui enveloppe la liste de messages : c'est sa TAILLE que
+ *  observe le `ResizeObserver` (le markdown se rend de façon asynchrone, le
+ *  contenu peut grandir après la mise à jour du DOM). */
+const content = ref<HTMLElement | null>(null);
+
+/** « Le lecteur suit le bas » (`chat.sdd`, Handles « Suivi du bas ») : vrai au
+ *  départ, mis à jour par l'événement `scroll` (distance au bas ≤ 48 px),
+ *  forcé à vrai par `scrollToBottom()` (envoi d'un message, reprise, clic
+ *  « Aller en bas »). */
+const stick = ref(true);
+
+/** Observateur de la taille du contenu — déconnecté au démontage. */
+let resizeObserver: ResizeObserver | null = null;
+
+/** Ramène la liste au bas et reprend le suivi. Exposés : `ChatSession` (et
+ *  tout parent) peut appeler `scrollToBottom()` après un envoi. `stick` est
+ *  forcé à vrai AVANT le rendu ; le défilement est posé APRÈS la mise à jour
+ *  du DOM (`nextTick`) — jamais avant (Handles « Suivi du bas »). */
+function scrollToBottom(): void {
+  stick.value = true;
+  const el = root.value;
+  if (el === null) return;
+  void nextTick(() => {
+    el.scrollTop = el.scrollHeight;
+  });
+}
+
+/** Distance, en pixels, du lecteur au bas de la liste. */
+function distanceToBottom(): number {
+  const el = root.value;
+  if (el === null) return 0;
+  return el.scrollHeight - el.scrollTop - el.clientHeight;
+}
+
+/** Écouteur `scroll` : l'état de suivi vient de la liste elle-même
+ *  (`chat.sdd` — jamais `document.querySelector`). */
+function onScroll(): void {
+  stick.value = distanceToBottom() <= BOTTOM_THRESHOLD_PX;
+}
+
+/** Dernier message de la session, ou `undefined` si la session est vide. */
+const lastMessage = computed(() =>
+  props.messages.length === 0 ? undefined : props.messages[props.messages.length - 1],
+);
+
+/** Ligne d'attente (`chat.sdd`, Handles « Attente ») : de l'envoi à la
+ *  première partie de l'assistant — `submitted`, ou `streaming` dont le
+ *  dernier message est de l'utilisateur ou n'a aucune partie. */
+const waiting = computed<boolean>(() => {
+  if (props.messages.length === 0) return false;
+  if (props.status === 'submitted') return true;
+  if (props.status !== 'streaming') return false;
+  const last = lastMessage.value;
+  return (
+    last === undefined ||
+    last.role === 'user' ||
+    !Array.isArray(last.parts) ||
+    last.parts.length === 0
+  );
+});
+
+/** Texte brut d'un message utilisateur : concatenation de ses parties `text`,
+ *  rendu par interpolation — jamais interprété comme markdown ni comme HTML
+ *  (Must `chat.sdd`). Déensif comme `chatParts.ts` : toute forme malformée
+ *  donne une chaîne vide, jamais une exception. */
+function userText(msg: UIMessage): string {
+  if (!Array.isArray(msg.parts)) return '';
+  let text = '';
+  for (const part of msg.parts) {
+    if (part === null || typeof part !== 'object') continue;
+    const record = part as { type?: unknown; text?: unknown };
+    if (record.type === 'text' && typeof record.text === 'string') text += record.text;
+  }
+  return text;
+}
+
+/** Blocs d'un message assistant (`groupParts`, `chatRender.sdd`) : une partie
+ *  malformée donne un bloc vide, jamais une exception. */
+function blocksOf(msg: UIMessage) {
+  return groupParts(Array.isArray(msg.parts) ? msg.parts : []);
+}
+
+/** Un bloc texte est-il en cours de flux ? Streaming seulement pour le
+ *  dernier message d'un tour `streaming`. */
+function isStreaming(index: number): boolean {
+  return props.status === 'streaming' && index === props.messages.length - 1;
+}
+
+// Tout nouveau contenu (message, delta de texte, partie) maintient la liste au
+// bas tant que le lecteur y est (`chat.sdd`, Handles « Suivi du bas ») ; sinon
+// le bouton « Aller en bas » prend le relais. Envoyer un message — un message
+// utilisateur apparaît en fin de liste — ramène toujours au bas et reprend le
+// suivi (Scenario `envoi_ramene_au_bas`). `flush: 'post'` : les décisions de
+// position sont prises APRÈS la mise à jour du DOM, jamais avant.
+watch(
+  [() => props.messages, () => props.status],
+  () => {
+    const last = lastMessage.value;
+    if (last !== undefined && last.role === 'user') {
+      scrollToBottom();
+      return;
+    }
+    if (!stick.value) return;
+    scrollToBottom();
+  },
+  { deep: true, flush: 'post' },
+);
+
+// À l'ouverture d'une session reprise : la liste est au bas. Le suivi du bas
+// observe ensuite la TAILLE du contenu (`ResizeObserver`) : le markdown de
+// `@comark/vue` se rend de façon asynchrone, le contenu peut grandir APRÈS le
+// défilement — sans observateur, aucun événement `scroll` ne rattrape le
+// retard (Scenario `contenu_qui_grandit_apres_coup`). `ResizeObserver` est
+// absent de jsdom : la garde rend le suivi inerte là où l'API n'existe pas.
+onMounted(() => {
+  scrollToBottom();
+  if (typeof ResizeObserver !== 'undefined' && content.value !== null) {
+    resizeObserver = new ResizeObserver(() => {
+      if (!stick.value) return;
+      const el = root.value;
+      if (el !== null) el.scrollTop = el.scrollHeight;
+    });
+    resizeObserver.observe(content.value);
+  }
+});
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+});
+
+defineExpose({ scrollToBottom });
+</script>
+
+<template>
+  <div ref="root" class="chat-message-list" @scroll="onScroll">
+    <!-- Élément INTERNE dont le `ResizeObserver` suit la taille : le contenu
+         qui grandit après coup (markdown asynchrone) est rattrapé ici. -->
+    <div ref="content" class="chat-message-list__content">
+      <div v-if="messages.length === 0" class="chat-message-list__empty">
+        Posez une question ou demandez une action.
+      </div>
+
+      <div
+        v-for="(msg, index) in messages"
+        :key="msg.id"
+        class="chat-message-list__message"
+      >
+        <div v-if="msg.role === 'user'" class="chat-message-list__user">
+          <div class="chat-message-list__bubble">{{ userText(msg) }}</div>
+        </div>
+        <div v-else class="chat-message-list__assistant">
+          <template v-for="(block, blockIdx) in blocksOf(msg)" :key="blockIdx">
+            <ChatMarkdown
+              v-if="block.kind === 'text'"
+              :text="block.text"
+              :streaming="isStreaming(index)"
+            />
+            <details
+              v-else-if="block.kind === 'reasoning'"
+              class="chat-message-list__reasoning"
+            >
+              <summary class="chat-message-list__reasoning-summary">Raisonnement</summary>
+              <p class="chat-message-list__reasoning-text">{{ block.text }}</p>
+            </details>
+            <ChatActivity v-else-if="block.kind === 'activity'" :steps="block.steps" />
+            <ChatNotice v-else-if="block.kind === 'notice'" :text="block.text" />
+            <ChatNotice
+              v-else-if="block.kind === 'unavailable'"
+              kind="warn"
+              :text="`Outils indisponibles (${block.server}) : ${block.reason}`"
+            />
+          </template>
+        </div>
+      </div>
+
+      <div v-if="waiting" class="chat-message-list__waiting" role="status">
+        L’assistant réfléchit…
+      </div>
+    </div>
+
+    <button
+      v-if="!stick"
+      type="button"
+      class="chat-message-list__to-bottom"
+      aria-label="Aller en bas"
+      @click="scrollToBottom"
+    >
+      <svg
+        viewBox="0 0 16 16"
+        width="14"
+        height="14"
+        aria-hidden="true"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <polyline points="4 6 8 10 12 6" />
+      </svg>
+    </button>
+  </div>
+</template>
+
+<style scoped>
+/* Racine = élément qui défile, seul de la session (`chat.sdd`, Handles
+   « Mise en page ») : la hauteur vient du parent, jamais du contenu.
+   Couleurs exclusivement par les jetons de theme.css. */
+.chat-message-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  color: var(--text);
+}
+
+/* Élément INTERNE qui enveloppe la liste de messages : c'est sa TAILLE que le
+   `ResizeObserver` suit (le markdown rendu en différé la fait grandir après
+   le défilement — Handles « Suivi du bas »). Il s'étire pour que l'invite
+   d'une session vide (`margin: auto`) reste centrée ; sans lui, le défilement
+   rattraperait le contenu qui grandit après coup. */
+.chat-message-list__content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 0 auto;
+  min-width: 0;
+}
+
+/* Session vide (`chat.sdd`, Handles « Session vide ») : invite discrète,
+   centrée, jamais une zone vide. */
+.chat-message-list__empty {
+  margin: auto;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.chat-message-list__message {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Message utilisateur : bulle à droite, texte brut (`white-space: pre-wrap`,
+   interpolation — jamais injecté comme HTML). */
+.chat-message-list__user {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.chat-message-list__bubble {
+  max-width: 85%;
+  background: var(--accent-bg);
+  color: var(--accent-text);
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Message assistant : sans bulle, pleine largeur de la colonne. */
+.chat-message-list__assistant {
+  width: 100%;
+  min-width: 0;
+}
+
+/* Raisonnement : bloc discret, replié. */
+.chat-message-list__reasoning {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.chat-message-list__reasoning-summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.chat-message-list__reasoning-text {
+  margin: 4px 0 0;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Ligne d'attente (`chat.sdd`, Handles « Attente »). */
+.chat-message-list__waiting {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Bouton « Aller en bas » : bas à droite de la zone, visible dès que le
+   lecteur s'écarte du bas. */
+.chat-message-list__to-bottom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.chat-message-list__to-bottom:focus-visible {
+  outline: 2px solid var(--accent);
+}
+</style>

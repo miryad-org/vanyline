@@ -1,0 +1,224 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Comment, h, nextTick } from 'vue';
+import { flushPromises, mount } from '@vue/test-utils';
+import ChatMarkdown from './ChatMarkdown.vue';
+import ChatCodeBlock from './ChatCodeBlock.vue';
+import { vnodeText } from './ChatMarkdownPre.vue';
+import tableSource from './ChatMarkdownTable.vue?raw';
+
+// Drapeau hoisted : le `vi.mock` est hissé au sommet du fichier, le drapeau vit
+// donc dans `vi.hoisted` pour exister avant le mock (cf. IdeShell.spec.ts).
+const markdownMock = vi.hoisted(() => ({ failParse: false }));
+
+// `Markdown` (@comark/vue) est enveloppé : drapeau `failParse` levé, son setup
+// async rejette — simulateur d'échec du parse (Scenario texte_brut_avant_le_parse,
+// Handles « Premier rendu et échec du parse »). Sinon il délègue au composant
+// réel : les autres tests de ce fichier utilisent le vrai comark.
+vi.mock('@comark/vue', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@comark/vue')>();
+  const { defineComponent, h } = await import('vue');
+  const RealMarkdown = actual.Markdown;
+  const Wrapper = defineComponent({
+    name: 'Markdown',
+    inheritAttrs: false,
+    setup(_props, { attrs }) {
+      if (markdownMock.failParse) return Promise.reject(new Error('parse failure'));
+      return () => h(RealMarkdown, attrs);
+    },
+  });
+  return { ...actual, Markdown: Wrapper as typeof RealMarkdown };
+});
+
+const writeText = vi.fn(async (_text: string) => {});
+
+beforeEach(() => {
+  writeText.mockClear();
+  Object.defineProperty(globalThis.navigator, 'clipboard', {
+    value: { writeText },
+    configurable: true,
+    writable: true,
+  });
+});
+
+/** Le composant `Markdown` (@comark/vue) a un setup async : sous `<Suspense>` il ne
+ *  rend qu'après des macrotâches — même attente que ChatSession.spec.ts. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((r) => setTimeout(r, 20));
+    await nextTick();
+  }
+}
+
+describe('ChatMarkdown', () => {
+  // Scenario: tableau_lisible
+  it('tableau_lisible', async () => {
+    const text = [
+      '| Colonne A | Colonne B | Colonne C |',
+      '| --- | --- | --- |',
+      '| a1 | b1 | c1 |',
+      '| a2 | b2 | c2 |',
+    ].join('\n');
+    const wrapper = mount(ChatMarkdown, { props: { text } });
+    await settle();
+
+    // Le `table` est dans un conteneur défilant.
+    const scroll = wrapper.get('.chat-table-scroll');
+    const table = scroll.get('table');
+    expect(table.findAll('th')).toHaveLength(3);
+    expect(table.findAll('td')).toHaveLength(6);
+
+    // Garde sur la feuille de style (Handles « Densité ») : jsdom n'applique pas
+    // le CSS scopé — on verrouille les règles écrites à la source.
+    expect(tableSource).toContain('border-collapse: collapse');
+    expect(tableSource).toContain('padding: 4px 8px');
+    expect(tableSource).toContain('border: 1px solid var(--border)');
+    expect(tableSource).toContain('background: var(--surface-2)');
+    wrapper.unmount();
+  });
+
+  // Scenario: html_brut_inerte
+  // Test de garde : le plugin `html` de comark n'est pas activé, le HTML brut
+  // doit rester échappé — aucun élément `script` ni `img` dans le DOM, et le
+  // texte de ces balises est visible, échappé.
+  it('html_brut_inerte', async () => {
+    const text = '<script>alert(1)</script> et <img src=x onerror=y>';
+    const wrapper = mount(ChatMarkdown, { props: { text } });
+    await settle();
+    expect(wrapper.find('script').exists()).toBe(false);
+    expect(wrapper.find('img').exists()).toBe(false);
+    expect(wrapper.text()).toContain('<script>alert(1)</script>');
+    expect(wrapper.text()).toContain('<img src=x onerror=y>');
+    wrapper.unmount();
+  });
+
+  // Scenario: lien_a_schema_refuse
+  it('lien_a_schema_refuse', async () => {
+    const text = '[a](https://exemple.fr) et [b](javascript:alert(1))';
+    const wrapper = mount(ChatMarkdown, { props: { text } });
+    await settle();
+
+    // `a` : lien avec target et rel.
+    const links = wrapper.findAll('a');
+    expect(links).toHaveLength(1);
+    const link = links[0];
+    expect(link.attributes('href')).toBe('https://exemple.fr');
+    expect(link.attributes('target')).toBe('_blank');
+    expect(link.attributes('rel')).toBe('noopener noreferrer');
+    expect(link.text()).toBe('a');
+
+    // `b` : schéma refusé — texte seul, jamais un lien.
+    expect(wrapper.text()).toContain('b');
+    expect(wrapper.find('a[href^="javascript"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  // Exposes `ChatMarkdown` : les blocs de code passent par `ChatCodeBlock`.
+  it('bloc fencé : rendu par ChatCodeBlock avec la langue et le code extraits', async () => {
+    const text = '```rust\nfn main() {}\n```';
+    const wrapper = mount(ChatMarkdown, { props: { text } });
+    await settle();
+    const block = wrapper.findComponent(ChatCodeBlock);
+    expect(block.exists()).toBe(true);
+    expect(block.props('language')).toBe('rust');
+    expect(String(block.props('code'))).toContain('fn main() {}');
+    wrapper.unmount();
+  });
+
+  // Scenario: code_en_flux_texte_courant
+  // Défaut reproduit par le validateur le 2026-12-19 : `ChatMarkdownPre` lisait
+  // les slots de comark via un `computed` — non réactifs — si bien que le bloc
+  // restait figé au premier texte du flux. Le `<pre>` montre le texte courant à
+  // chaque étape ; l'`EditorView` final contient le texte complet et « Copier »
+  // le copie.
+  it('code_en_flux_texte_courant', async () => {
+    const wrapper = mount(ChatMarkdown, {
+      props: { text: '```rust\nfn a', streaming: true },
+    });
+    await settle();
+
+    // Fence ouverte, flux en cours : `<pre>` simple portant le texte courant.
+    expect(wrapper.get('.chat-code-block__pre').text()).toBe('fn a');
+
+    await wrapper.setProps({ text: '```rust\nfn a(){', streaming: true });
+    await settle();
+    expect(wrapper.get('.chat-code-block__pre').text()).toBe('fn a(){');
+
+    await wrapper.setProps({ text: '```rust\nfn a(){}\nfn b(){}\n```', streaming: false });
+    await settle();
+
+    // Fence fermée et flux terminé : promotion en `EditorView`, texte complet.
+    expect(wrapper.find('.chat-code-block__pre').exists()).toBe(false);
+    expect(wrapper.findAll('.cm-line').map((line) => line.element.textContent)).toEqual([
+      'fn a(){}',
+      'fn b(){}',
+    ]);
+
+    // « Copier » copie le texte complet (prop `code`), jamais le DOM tronqué.
+    await wrapper.get('button').trigger('click');
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith('fn a(){}\nfn b(){}');
+
+    wrapper.unmount();
+  });
+
+  // Handles « Coût » (`chatRender.sdd`) : un bloc fermé est promu en `EditorView`
+  // dès que la fence se ferme, sans attendre la fin du tour — `streaming` reste
+  // vrai mais `hasOpenFence(props.text)` est faux.
+  it('bloc fermé promu en EditorView même en flux continu', async () => {
+    const wrapper = mount(ChatMarkdown, {
+      props: { text: '```rust\nfn a\n```\nsuite', streaming: true },
+    });
+    await settle();
+    expect(wrapper.find('.chat-code-block__pre').exists()).toBe(false);
+    expect(wrapper.findAll('.cm-line').map((line) => line.element.textContent)).toEqual(['fn a']);
+    wrapper.unmount();
+  });
+
+  // Scenario: texte_brut_avant_le_parse
+  it('texte_brut_avant_le_parse : le texte brut est visible pendant que le parse est en attente', async () => {
+    const wrapper = mount(ChatMarkdown, { props: { text: 'salut **monde**' } });
+
+    // Le premier parse est asynchrone (setup async sous `<Suspense>`) : avant
+    // qu'il n'aboutisse, le texte brut s'affiche — jamais un conteneur vide.
+    expect(wrapper.find('.chat-markdown__plain').exists()).toBe(true);
+    expect(wrapper.get('.chat-markdown__plain').text()).toBe('salut **monde**');
+
+    await settle();
+
+    // Parse abouti : le markdown est rendu, le texte brut a disparu.
+    expect(wrapper.find('.chat-markdown__plain').exists()).toBe(false);
+    expect(wrapper.get('strong').text()).toBe('monde');
+    wrapper.unmount();
+  });
+
+  // Scenario: texte_brut_avant_le_parse — le parse échoue : repli sur le texte
+  // brut (mock `Markdown` qui rejette, drapeau `failParse` ci-dessus).
+  it('texte_brut_avant_le_parse : un parse qui échoue montre le texte brut', async () => {
+    markdownMock.failParse = true;
+    try {
+      const wrapper = mount(ChatMarkdown, { props: { text: 'salut **monde**' } });
+      await settle();
+      expect(wrapper.find('.chat-markdown__plain').exists()).toBe(true);
+      expect(wrapper.get('.chat-markdown__plain').text()).toBe('salut **monde**');
+      wrapper.unmount();
+    } finally {
+      markdownMock.failParse = false;
+    }
+  });
+});
+
+describe('vnodeText', () => {
+  it('concatène récursivement les enfants texte des vnodes', () => {
+    const vnodes = [h('div', null, ['a', h('span', null, 'b')])];
+    expect(vnodeText(vnodes)).toBe('ab');
+  });
+
+  it('ignore les nœuds de commentaire', () => {
+    const vnodes = [h(Comment, undefined, 'caching'), h('div', null, 'y')];
+    expect(vnodeText(vnodes)).toBe('y');
+  });
+
+  it('une liste vide donne une chaîne vide', () => {
+    expect(vnodeText([])).toBe('');
+  });
+});

@@ -3,6 +3,8 @@ Spec: Rendu des parties d'un message de chat
 Platform: TypeScript/Vue 3/CSS
 
 Purpose:
+  (Les sous-composants `ChatMarkdownPre`, `ChatMarkdownTable` et `ChatMarkdownLink` sont les trois balises que `ChatMarkdown` fait rendre par comark : `pre` → `ChatCodeBlock`,
+  `table` → conteneur défilant, `a` → lien filtré par schéma. Un seul contrat avec `ChatMarkdown`.)
   Comment un message d'assistant s'affiche : texte markdown (`ChatMarkdown`), bloc de code (`ChatCodeBlock`), activité de l'agent
   (`ChatActivity` : scripts et appels d'outils, repliés), notices et raisonnement. Ce que le flux lymaille produit (parties `text`,
   `data-script`, `data-tool_call_summary`, `data-notice`, `data-tool_unavailable`) est décrit par `./lymailleTransport.sdd` ; cette spec ne
@@ -14,6 +16,9 @@ Purpose:
 Owns:
   ./chatParts.ts
   ./ChatMarkdown.vue
+  ./ChatMarkdownPre.vue
+  ./ChatMarkdownTable.vue
+  ./ChatMarkdownLink.vue
   ./ChatCodeBlock.vue
   ./ChatActivity.vue
   ./ChatNotice.vue
@@ -57,8 +62,12 @@ Handles:
   Flux : pendant `streaming`, un bloc de code ou une liste inachevés se rendent sans erreur ni clignotement de structure (auto-fermeture de comark).
   Défaillance : un texte que le markdown ne sait pas rendre s'affiche en texte brut, jamais un message vide.
   Coloration du code : la langue du bloc (fence) choisit la coloration ; une langue inconnue ou absente donne un code monochrome lisible, jamais une erreur.
-  Coût : tant que le bloc est inachevé (`streaming` et fence non fermée) il est rendu en `<pre>` simple, et il est promu en `EditorView` à sa fermeture (ou à la fin du tour) ; l'instance est
-    détruite au démontage du bloc. Un message de vingt blocs ne crée pas vingt éditeurs avant que chacun soit fermé. Le texte copié est toujours `code`, jamais le contenu du DOM.
+  Coût : tant que le TEXTE du message contient une fence ouverte et que `streaming` est vrai (`hasOpenFence(text)` : nombre impair de lignes de fence), les blocs de code sont rendus en `<pre>` simple ;
+    dès que la dernière fence se ferme, ou à la fin du tour, ils sont promus en `EditorView` ; l'instance est détruite au démontage du bloc. Aucun éditeur n'est créé par fragment reçu. Le texte copié est toujours
+    `code`, jamais le contenu du DOM.
+  Flux et réactivité : le texte et la langue d'un bloc de code se relisent à CHAQUE rendu du composant `pre` (les slots de comark ne sont pas réactifs : jamais de `computed` dessus) ; un bloc dont le texte
+    s'allonge pendant le flux montre le texte courant, et le texte complet une fois promu ; un changement de langue met à jour la coloration.
+  Premier rendu et échec du parse : tant que le markdown n'est pas rendu (premier parse asynchrone) ou si son parse échoue, le texte s'affiche en texte brut (`white-space: pre-wrap`) — jamais un message vide.
   Densité : corps 13 px, interligne 1,5 ; titres de 15 px (h1) à 13 px (h4), gras ; tableaux à bordures `--border`, cellules de 4×8 px, première ligne en
     `--surface-2` ; aucune marge au-dessus du premier bloc ni au-dessous du dernier.
 
@@ -87,6 +96,16 @@ Scenario: code_en_flux_inacheve
   When il est rendu
   Then le bloc est rendu en `<pre>` sans erreur, sans `EditorView` ; une fois la fence fermée, il devient un `EditorView` de même contenu
 
+Scenario: code_en_flux_texte_courant
+  Given `ChatMarkdown` rendu avec « ```rust\nfn a », puis le même texte rallongé en « fn a(){ », puis complété en « fn a(){}\nfn b(){}\n``` » avec `streaming` revenu à faux
+  When chaque mise à jour du texte est appliquée
+  Then le `<pre>` montre le texte courant à chaque étape, l'`EditorView` final contient le texte complet et « Copier » copie ce texte complet
+
+Scenario: texte_brut_avant_le_parse
+  Given `ChatMarkdown` dont le parse n'a pas encore abouti, puis un parse qui échoue
+  When il est rendu
+  Then le texte brut est visible dans les deux cas (jamais un conteneur vide)
+
 Scenario: code_colore_en_lecture_seule
   Given un bloc « rust » et un port `vanyline.codeHighlighter` dont `language('rust')` rend une extension
   When il est rendu hors flux
@@ -100,7 +119,7 @@ Scenario: code_nettoye_au_demontage
 Scenario: html_brut_inerte
   Given un texte contenant `<script>alert(1)</script>` et `<img src=x onerror=y>`
   When il est rendu
-  Then aucun élément `script` ni `img` n'existe dans le DOM
+  Then aucun élément `script` ni `img` n'existe dans le DOM ET le texte de ces balises est visible, échappé
 
 Scenario: lien_a_schema_refuse
   Given deux liens : `[a](https://exemple.fr)` et `[b](javascript:alert(1))`
@@ -139,8 +158,8 @@ Scenario: activite_repliee_puis_depliee
 
 Scenario: parties_malformees
   Given une partie `data-script` sans `data`, une partie `data-notice` sans texte et une partie de type inconnu
-  When `groupParts` puis le rendu les traitent
-  Then aucune exception ; la partie inconnue est ignorée
+  When `groupParts` puis le rendu (`ChatMessageList`) les traitent
+  Then aucune exception ; la partie inconnue est ignorée ; la partie malformée donne une ligne vide, pas un plantage
 
 Scenario: aucune_couleur_en_dur
   Given les sources des cinq fichiers
@@ -148,9 +167,9 @@ Scenario: aucune_couleur_en_dur
   Then aucune couleur hexadécimale, aucun `--dv-` et aucun `<U…` de Nuxt UI n'y figurent
 
 Tasks:
-  [ ] Tests d'abord, dérivés des Scenario (`chatParts.spec.ts`, specs de composant, garde `chatRender.guard.spec.ts`).
-  [ ] `chatParts.ts`, puis `ChatCodeBlock`, `ChatMarkdown`, `ChatActivity`, `ChatNotice`.
+  [x] Tests d'abord, dérivés des Scenario (`chatParts.spec.ts`, specs de composant, garde `chatRender.guard.spec.ts`).
+  [x] `chatParts.ts`, puis `ChatCodeBlock`, `ChatMarkdown`, `ChatActivity`, `ChatNotice`.
   [x] Coloration du code (décision du développeur principal, 2026-12-19) : un bloc CodeMirror en lecture seule plutôt que `shiki` ; la coloration rhai et handlebars de l'éditeur est réutilisée ;
     aucune dépendance ajoutée (`codemirror` et `@codemirror/*` sont déjà dans `packages/ui` et `frontend`).
-  [ ] Fournir `vanyline.codeHighlighter` depuis le frontend (à côté de `vanyline.chatBackend`, dans `ContextChat.vue` ou la racine) : alias de fences → `languageExtensionForPath`, mode `shell` ajouté ;
+  [x] Fournir `vanyline.codeHighlighter` depuis le frontend (à côté de `vanyline.chatBackend`, dans `ContextChat.vue` ou la racine) : alias de fences → `languageExtensionForPath`, mode `shell` ajouté ;
     `@codemirror/language` déjà présent côté `packages/ui`, `@codemirror/view` et `@codemirror/legacy-modes` à ajouter à `packages/ui/package.json` si l'import direct y est nécessaire.

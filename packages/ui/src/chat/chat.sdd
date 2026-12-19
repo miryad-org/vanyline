@@ -39,7 +39,8 @@ Handles:
     saisie reste ancré en bas, `flex: none`. Un parent qui ne borne pas la hauteur du chat est un défaut du parent (`layout.sdd`), pas
     une raison de laisser le chat déborder.
   Suivi du bas : tant que le lecteur est à moins de 48 px du bas de la liste, chaque nouveau contenu (message, delta de texte, partie)
-    la maintient au bas ; dès qu'il remonte, le suivi s'arrête et un bouton « Aller en bas » (`aria-label`) apparaît ; le cliquer, ou
+    la maintient au bas — y compris le contenu qui GRANDIT après coup (le markdown se rend de façon asynchrone) : le suivi observe la TAILLE du contenu
+    (`ResizeObserver`), pas seulement les changements de données, et la position est posée APRÈS la mise à jour du DOM (jamais avant) ; dès qu'il remonte, le suivi s'arrête et un bouton « Aller en bas » (`aria-label`) apparaît ; le cliquer, ou
     envoyer un message, ramène au bas et reprend le suivi. À l'ouverture d'une session reprise, la liste est au bas. Le suivi repose
     sur l'état de défilement de la liste elle-même, jamais sur `document.querySelector`.
   Session vide : un texte d'invite discret (« Posez une question ou demandez une action. ») au centre de la liste, jamais une zone vide.
@@ -85,6 +86,11 @@ Scenario: suivi_du_bas
   Given une réponse en cours de flux et le lecteur au bas de la liste
   When des deltas de texte arrivent
   Then la liste reste au bas ; si le lecteur remonte de plus de 48 px elle ne bouge plus et « Aller en bas » apparaît ; le cliquer ramène au bas
+
+Scenario: contenu_qui_grandit_apres_coup
+  Given le lecteur au bas et un contenu dont la hauteur augmente sans changement de données (markdown rendu en différé)
+  When la taille du contenu change
+  Then la liste est ramenée au bas ; si le lecteur était remonté, elle ne bouge pas
 
 Scenario: envoi_ramene_au_bas
   Given le lecteur remonté dans l'historique
@@ -147,8 +153,8 @@ Scenario: aucun_composant_tiers
   Then aucun `<U…` de Nuxt UI, aucun `--dv-` et aucune couleur hexadécimale n'y figurent
 
 Tasks:
-  [ ] Tests d'abord, dérivés des Scenario (réécrire `ChatSession.spec.ts` et `ChatWindow.spec.ts`, créer `ChatMessageList.spec.ts`, `ChatComposer.spec.ts`, garde `chat.guard.spec.ts`).
-  [ ] `ChatComposer.vue`, `ChatMessageList.vue`, puis réécriture de `ChatSession.vue` et de la présentation de `ChatWindow.vue`.
+  [x] Tests d'abord, dérivés des Scenario (réécrire `ChatSession.spec.ts` et `ChatWindow.spec.ts`, créer `ChatMessageList.spec.ts`, `ChatComposer.spec.ts`, garde `chat.guard.spec.ts`).
+  [x] `ChatComposer.vue`, `ChatMessageList.vue`, puis réécriture de `ChatSession.vue` et de la présentation de `ChatWindow.vue`.
   [ ] Vérification navigateur (cluster de test, colonne de 280 px, 340 px et plein largeur) : saisie visible, défilement, suivi du bas.
   [?] Libellé des sessions du sélecteur : le titre porté par le backend de contexte est aujourd'hui « G_vanyline_home · G_home · <date> » (noms internes
     d'agent et de contexte). À reprendre dans `frontend/src/api/contextChatBackend` : titre lisible (date + début du premier message) ; hors de ce lot si

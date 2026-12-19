@@ -2,6 +2,7 @@
 import { onMounted, provide, ref, watch } from 'vue';
 import type { ChatTransport, UIMessage, UIMessageChunk } from 'ai';
 import { ChatWindow, lymailleTransport, type LymailleChatPort } from '@vanyline/ui';
+import { codeHighlighter } from './codeHighlighter';
 import { createApiClient } from '../api/client';
 import { createLymailleClient } from '../api/lymailleClient';
 import {
@@ -68,6 +69,9 @@ provide('vanyline.chatBackend', {
   loadMessages: (id: string) => backend.value.loadMessages(id),
   createConversation: () => backend.value.createConversation(),
 });
+/** Coloration des blocs de code du chat : mêmes langages et même thème que
+ *  l'éditeur de l'IDE (`chatRender.sdd`, Exposes `ChatCodeBlock`). */
+provide('vanyline.codeHighlighter', codeHighlighter);
 provide('vanyline.chatTransport', {
   sendMessages: (options: Parameters<ChatTransport<UIMessage>['sendMessages']>[0]) => {
     const current = transport.value;

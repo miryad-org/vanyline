@@ -1,8 +1,20 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+/** Session de chat (`chat.sdd`, Exposes `ChatSession`) : porte `useChat`
+ *  (identifiant = conversation, transport injecté), reprend l'historique via
+ *  le port `ChatBackend`, signale un changement de fichiers une fois par
+ *  nouvelle partie `data-script` et compose `ChatMessageList` (liste, seul
+ *  élément qui défile) et `ChatComposer` (saisie ancrée en bas). La colonne
+ *  est une colonne flex à hauteur imposée par le parent : la hauteur ne vient
+ *  jamais du contenu (Handles « Mise en page »). L'erreur d'un tour s'affiche
+ *  dans une bande `role="alert"` avec « Réessayer » (`regenerate`) ; la bande
+ *  s'efface au tour suivant (Handles « Erreur du tour »). Couleurs
+ *  exclusivement par les jetons de `frontend/src/theme.css` (Must). Rien n'est
+ *  journalisé. */
+import { inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useChat } from '@ai-sdk/vue';
 import type { ChatTransport, UIMessage, ChatBackend } from '../ports';
-import { Markdown } from '@comark/vue';
+import ChatMessageList from './ChatMessageList.vue';
+import ChatComposer from './ChatComposer.vue';
 
 const props = defineProps<{ conversationId: string }>();
 
@@ -10,41 +22,19 @@ const chatBackend = inject<ChatBackend>('vanyline.chatBackend');
 const transport = inject<ChatTransport<UIMessage>>('vanyline.chatTransport');
 const notifyFsChange = inject<() => void>('notify-fs-change', () => {});
 
-const { messages, status, sendMessage, error, stop } = useChat({
+const { messages, status, error, sendMessage, regenerate, stop } = useChat({
   id: props.conversationId,
   transport,
 });
 
-const displayMessages = computed(() =>
-  messages.value.map((m) => ({
-    ...m,
-    parts: (m.parts as unknown[]).map((p) => ({ ...(p as Record<string, unknown>) })) as unknown as UIMessage['parts'],
-  })),
-);
+/** Liste de messages — `scrollToBottom()` est exposé par `ChatMessageList`
+ *  (appelé après la reprise de l'historique). */
+const listRef = ref<InstanceType<typeof ChatMessageList> | null>(null);
 
-const chatMessagesRef = ref<HTMLElement | null>(null);
-
-watch(
-  displayMessages,
-  async () => {
-    if (status.value !== 'streaming') return;
-    await nextTick();
-    const raw = chatMessagesRef.value as unknown as { $el?: HTMLElement } | HTMLElement | null;
-    const el = (raw as { $el?: HTMLElement })?.$el ?? (raw as HTMLElement | null);
-    const target = el ?? (document.querySelector('.chat-messages') as HTMLElement | null);
-    if (!target) return;
-    const scrollParent = target.parentElement?.classList.contains('chat-messages')
-      ? target.parentElement
-      : target;
-    const scrollEl = (scrollParent.scrollHeight ? scrollParent : target) as HTMLElement;
-    scrollEl.scrollTop = scrollEl.scrollHeight;
-  },
-  { deep: true },
-);
-
-/** Identifiants des parties `data-script` déjà signalées : un script peut avoir
- *  écrit dans la sandbox, l'explorateur de l'IDE se rafraîchit une fois par
- *  nouvelle partie (`chat.sdd`). */
+/** Identifiants des parties `data-script` déjà signalées : un script peut
+ *  avoir écrit dans la sandbox, l'explorateur de l'IDE se rafraîchit une fois
+ *  par nouvelle partie (`chat.sdd`, Handles « Signaler un changement de
+ *  fichiers »). */
 const seenScriptIds = new Set<string>();
 watch(
   messages,
@@ -62,53 +52,6 @@ watch(
   { deep: true },
 );
 
-/** Forme d'une partie `data-script` (`lymailleTransport.sdd`) — lue de façon
- *  défensive : une partie malformée rend une ligne vide, jamais d'erreur. */
-interface ScriptPart {
-  agent: string;
-  durationMs: number;
-  result: string;
-  error: string | null;
-  calls: Array<{ function: string }>;
-}
-
-function asScriptPart(part: unknown): ScriptPart {
-  const data = (part as { data?: unknown } | null | undefined)?.data;
-  const d = (data !== null && typeof data === 'object' ? data : {}) as Record<string, unknown>;
-  const rawCalls = Array.isArray(d.calls) ? (d.calls as unknown[]) : [];
-  return {
-    agent: typeof d.agent === 'string' ? d.agent : '',
-    durationMs: typeof d.duration_ms === 'number' ? d.duration_ms : 0,
-    result: typeof d.result === 'string' ? d.result : '',
-    error: typeof d.error === 'string' ? d.error : null,
-    calls: rawCalls
-      .map((c) => (c !== null && typeof c === 'object' ? (c as Record<string, unknown>) : {}))
-      .map((c) => ({ function: typeof c.function === 'string' ? c.function : '' })),
-  };
-}
-
-/** La ligne repliée d'un script : fonctions appelées, durée, échec signalé. */
-function scriptSummary(script: ScriptPart): string {
-  const names = script.calls.map((c) => c.function).filter((name) => name !== '');
-  const label = names.length > 0 ? names.join(', ') : script.agent !== '' ? script.agent : 'Script';
-  const duration = `${script.durationMs} ms`;
-  return script.error !== null ? `${label} · ${duration} · ⚠️ échec` : `${label} · ${duration}`;
-}
-
-/** Texte d'une partie `data-notice` (défensif). */
-function noticeText(part: unknown): string {
-  const data = (part as { data?: unknown } | null | undefined)?.data;
-  const text = data !== null && typeof data === 'object' ? (data as Record<string, unknown>).text : undefined;
-  return typeof text === 'string' ? text : '';
-}
-
-/** Nom d'un outil d'un `data-tool_call_summary` (défensif). */
-function toolCallText(part: unknown): string {
-  const data = (part as { data?: unknown } | null | undefined)?.data;
-  const tool = data !== null && typeof data === 'object' ? (data as Record<string, unknown>).tool : undefined;
-  return typeof tool === 'string' ? tool : '';
-}
-
 onUnmounted(() => {
   void stop();
 });
@@ -116,9 +59,9 @@ onUnmounted(() => {
 onMounted(async () => {
   try {
     const records = await chatBackend!.loadMessages(props.conversationId);
-    // Reprise d'une session (`chat.sdd`) : un enregistrement qui porte des
-    // parties s'affiche par ces parties (même rendu que le direct) ; sinon le
-    // texte de `content` seul.
+    // Reprise d'une session (`chat.sdd`, Handles « Reprise ») : un
+    // enregistrement qui porte des parties s'affiche par ces parties (même
+    // rendu que le direct) ; sinon le texte de `content` seul.
     messages.value = records.map((r) => ({
       id: r.id,
       role: r.role,
@@ -127,140 +70,101 @@ onMounted(async () => {
           ? r.parts
           : [{ type: 'text' as const, text: r.content }],
     })) as UIMessage[];
+    // À l'ouverture d'une session reprise, la liste est au bas. `stick` reste
+    // vrai : le `ResizeObserver` de la liste suit ensuite le markdown rendu en
+    // différé jusqu'à stabilisation (`chat.sdd`, Handles « Suivi du bas »).
+    await nextTick();
+    listRef.value?.scrollToBottom();
   } catch {
     // Historique optionnel — une conversation neuve n'a simplement aucun message.
   }
 });
 
-const input = ref('');
-
-/**
- * Densité du champ de saisie (chat.sdd, champ_de_saisie_compact) : paddings réduits par
- * les emplacements `ui` de UChatPrompt (root = coquille, base = zone de texte).
- */
-const promptUi = {
-  root: 'px-1.5 py-1 gap-1',
-  base: 'px-2 py-1 text-sm/5',
-};
-
-function onSubmit(e: Event) {
-  e.preventDefault();
-  const text = input.value.trim();
-  if (!text || status.value === 'streaming' || status.value === 'submitted') return;
-  input.value = '';
+/** Envoi de la saisie (`ChatComposer` émet un texte déjà `trim()`é). */
+function onSubmit(text: string): void {
   void sendMessage({ text });
+}
+
+/** Arrêt du tour en cours (bouton « Arrêter » de `ChatComposer`). */
+function onStop(): void {
+  void stop();
+}
+
+/** « Réessayer » : relance le dernier tour en échec. */
+function onRetry(): void {
+  void regenerate();
 }
 </script>
 
 <template>
   <div class="chat-session">
-    <Suspense>
-      <UChatMessages
-        ref="chatMessagesRef"
-        :messages="displayMessages"
-        :status="status"
-        should-auto-scroll
-        class="chat-messages"
-      >
-        <template #content="{ parts }">
-          <template v-for="(part, idx) in parts" :key="idx">
-            <UChatReasoning
-              v-if="part.type === 'reasoning'"
-              :text="part.text"
-              :streaming="part.state === 'streaming'"
-            />
-            <Markdown v-else-if="part.type === 'text'" :value="part.text" streaming class="chat-markdown" />
-            <details v-else-if="part.type === 'data-script'" class="chat-script">
-              <summary>{{ scriptSummary(asScriptPart(part)) }}</summary>
-              <pre v-if="asScriptPart(part).error !== null" class="chat-script__error">{{ asScriptPart(part).error }}</pre>
-              <pre v-else-if="asScriptPart(part).result !== ''" class="chat-script__result">{{ asScriptPart(part).result }}</pre>
-            </details>
-            <div v-else-if="part.type === 'data-notice'" class="chat-notice">⚠️ {{ noticeText(part) }}</div>
-            <div v-else-if="part.type === 'data-tool_call_summary'" class="tool-call-summary">{{ toolCallText(part) }}</div>
-            <div v-else-if="part.type === 'data-tool_unavailable'" class="tool-unavailable">
-              ⚠️ Outils indisponibles ({{ (part as { data: { server: string } }).data.server }}) :
-              {{ (part as { data: { reason: string } }).data.reason }}
-            </div>
-          </template>
-        </template>
-      </UChatMessages>
-    </Suspense>
-    <div v-if="error" class="chat-error">⚠️ {{ error.message }}</div>
-    <UChatPrompt
-      v-model="input"
-      class="chat-prompt"
-      :rows="1"
-      :maxrows="6"
-      :ui="promptUi"
-      @submit="onSubmit"
-    >
-      <UChatPromptSubmit :status="status" size="sm" />
-    </UChatPrompt>
+    <ChatMessageList
+      ref="listRef"
+      :messages="messages"
+      :status="status"
+      class="chat-session__list"
+    />
+
+    <div v-if="error" class="chat-error" role="alert">
+      <span class="chat-error__text">{{ error.message }}</span>
+      <button type="button" class="chat-error__retry" @click="onRetry">
+        Réessayer
+      </button>
+    </div>
+
+    <ChatComposer :status="status" @submit="onSubmit" @stop="onStop" />
   </div>
 </template>
 
 <style scoped>
+/* Colonne à hauteur imposée par le parent (Handles « Mise en page ») : la
+   liste est seule à défiler, la saisie reste ancrée en bas. Couleurs
+   exclusivement par les jetons de theme.css. */
 .chat-session {
-  height: 100%;
   display: flex;
   flex-direction: column;
+  height: 100%;
   min-height: 0;
 }
 
-.chat-messages {
+.chat-session__list {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
 }
 
-.chat-prompt {
-  flex: none;
-}
-
+/* Bande d'erreur du tour (Handles « Erreur du tour ») : message lisible,
+   bouton « Réessayer », au-dessus de la saisie. */
 .chat-error {
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 6px 12px;
   font-size: 12px;
-  color: #e85d5d;
+  color: var(--err);
+  border-top: 1px solid var(--err);
+  background: var(--surface);
 }
 
-.tool-unavailable {
-  font-size: 12px;
-  color: #d9a441;
-  padding: 4px 0;
-}
-
-.chat-script {
-  font-size: 12px;
-  padding: 4px 0;
-}
-
-.chat-script summary {
-  cursor: pointer;
-  color: rgba(255, 255, 255, 0.6);
-}
-
-.chat-script__error,
-.chat-script__result {
-  margin: 4px 0 0;
-  font-size: 11px;
-  white-space: pre-wrap;
+.chat-error__text {
+  flex: 1;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.chat-script__error {
-  color: #e85d5d;
+.chat-error__retry {
+  flex: none;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
 }
 
-.chat-notice {
-  font-size: 12px;
-  color: #d9a441;
-  padding: 4px 0;
-}
-
-.tool-call-summary {
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.45);
-  padding: 2px 0;
+.chat-error__retry:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 </style>

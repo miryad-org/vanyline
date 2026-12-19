@@ -1,0 +1,179 @@
+/** Logique pure du rendu des parties d'un message (`chatRender.sdd`) :
+ *  regroupement des parties en blocs, description des pas d'activité,
+ *  formatage des corps, résumé d'activité. Aucun composant, aucun DOM, aucune
+ *  couleur : la présentation appartient aux composants de `chatRender.sdd`.
+ *  Total : toute partie, même malformée, ne lève jamais d'exception. */
+
+/** Un pas d'activité : une partie `data-script` (script et appels MCP) ou une
+ *  partie `data-tool_call_summary` (ligne de résumé d'un outil). */
+export interface ActivityStep {
+  /** Fonctions appelées jointes par « , », à défaut le nom de l'outil, à
+   *  défaut « Script » (`chatRender.sdd` — l'agent n'est jamais le libellé). */
+  label: string;
+  /** L'agent quand il existe et diffère du libellé (rendu en `--muted`),
+   *  sinon une chaîne vide. */
+  detail: string;
+  /** Durée du pas en millisecondes (0 quand elle est inconnue). */
+  durationMs: number;
+  /** Vrai si le pas s'est terminé en erreur (`error` de `data-script`). */
+  failed: boolean;
+  /** L'erreur si le pas a échoué, sinon le résultat — affiché en texte brut,
+   *  jamais interprété comme HTML ni markdown (`chatRender.sdd`). */
+  body: string;
+}
+
+/** Bloc produit par `groupParts` à partir des parties d'un message assistant,
+ *  dans l'ordre des parties. */
+export type ChatBlock =
+  | { kind: 'text'; text: string }
+  | { kind: 'reasoning'; text: string; streaming: boolean }
+  | { kind: 'activity'; steps: ActivityStep[] }
+  | { kind: 'notice'; text: string }
+  | { kind: 'unavailable'; server: string; reason: string };
+
+/** Corps d'un pas après formatage : le texte (ré-indenté s'il est un JSON
+ *  valide) et le drapeau de troncature — le composant ajoute « … tronqué ». */
+export interface FormattedBody {
+  text: string;
+  truncated: boolean;
+}
+
+/** Lit `value` comme un objet simple : tout le reste donne `{}` (défensif,
+ *  `chatRender.sdd` — parties_malformees). */
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+}
+
+/** Champ texte défensif : tout ce qui n'est pas une chaîne donne ''. */
+function str(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+/** Champ numérique défensif : tout ce qui n'est pas un nombre fini donne 0. */
+function finiteNumber(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+/** Champ `type` d'une partie, défensif : tout le reste donne '' (partie
+ *  inconnue — `chatRender.sdd`, ignorée par `groupParts`). */
+function partType(part: unknown): string {
+  return str(asRecord(part).type);
+}
+
+/** Champ `data` d'une partie `data-*`, défensif : `{}` si absent ou malformé. */
+function partData(part: unknown): Record<string, unknown> {
+  return asRecord(asRecord(part).data);
+}
+
+/** Regroupe les parties d'un message en blocs (`chatRender.sdd`) : les
+ *  parties `data-script` et `data-tool_call_summary` CONSÉCUTIVES forment un
+ *  bloc `activity` (un tour qui appelle huit fois un outil montre une
+ *  activité, pas huit lignes) ; toute autre partie interrompt le groupe. Une
+ *  partie inconnue est ignorée ; une partie malformée donne un bloc vide,
+ *  jamais une exception. */
+export function groupParts(parts: readonly unknown[]): ChatBlock[] {
+  const blocks: ChatBlock[] = [];
+  /** Le groupe d'activité en cours, ou `null` hors groupe : les parties
+   *  `data-script` et `data-tool_call_summary` consécutives y sont joints. */
+  let group: ActivityStep[] | null = null;
+
+  for (const part of parts) {
+    const type = partType(part);
+    if (type === 'data-script' || type === 'data-tool_call_summary') {
+      if (group === null) {
+        group = [];
+        blocks.push({ kind: 'activity', steps: group });
+      }
+      group.push(describeStep(part));
+      continue;
+    }
+    // Toute autre partie interrompt le groupe d'activité.
+    group = null;
+    switch (type) {
+      case 'text':
+        blocks.push({ kind: 'text', text: str(asRecord(part).text) });
+        break;
+      case 'reasoning': {
+        const p = asRecord(part);
+        blocks.push({
+          kind: 'reasoning',
+          text: str(p.text),
+          streaming: p.state === 'streaming',
+        });
+        break;
+      }
+      case 'data-notice':
+        blocks.push({ kind: 'notice', text: str(partData(part).text) });
+        break;
+      case 'data-tool_unavailable': {
+        const d = partData(part);
+        blocks.push({ kind: 'unavailable', server: str(d.server), reason: str(d.reason) });
+        break;
+      }
+      default:
+        // Partie inconnue (y compris une partie sans `type`) : ignorée.
+        break;
+    }
+  }
+  return blocks;
+}
+
+/** Décrit un pas d'activité à partir d'une partie `data-script` ou
+ *  `data-tool_call_summary` (`chatRender.sdd`) : `label` = fonctions appelées
+ *  jointes par « , », à défaut le nom de l'outil, à défaut « Script » ;
+ *  `detail` = l'agent quand il existe et diffère du libellé ; `failed` si
+ *  `error` ; `body` = l'erreur, sinon le résultat. L'agent n'est JAMAIS le
+ *  libellé quand des fonctions ou un outil sont connus (`chatRender.sdd`). */
+export function describeStep(part: unknown): ActivityStep {
+  const d = partData(part);
+  const agent = str(d.agent);
+  const tool = str(d.tool);
+  const error = str(d.error);
+  const calls = Array.isArray(d.calls)
+    ? d.calls.map((call) => str(asRecord(call).function)).filter((name) => name !== '')
+    : [];
+
+  const label = calls.length > 0 ? calls.join(', ') : tool !== '' ? tool : 'Script';
+  return {
+    label,
+    // L'agent n'est un détail que s'il existe et qu'il n'est pas le libellé.
+    detail: agent !== '' && agent !== label ? agent : '',
+    durationMs: finiteNumber(d.duration_ms),
+    failed: error !== '',
+    body: error !== '' ? error : str(d.result),
+  };
+}
+
+/** Formate le corps d'un pas (`chatRender.sdd`) : un JSON valide est
+ *  ré-indenté (2 espaces), sinon le texte est tel quel ; au-delà de `limit`
+ *  caractères il est coupé et `truncated` est vrai (le composant ajoute
+ *  « … tronqué »). Jamais d'exception : un JSON invalide reste tel quel. */
+export function formatBody(text: string, limit: number = 4000): FormattedBody {
+  let formatted = text;
+  try {
+    formatted = JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    // JSON invalide (ou vide) : le texte est laissé tel quel.
+  }
+  if (formatted.length > limit) {
+    return { text: formatted.slice(0, limit), truncated: true };
+  }
+  return { text: formatted, truncated: false };
+}
+
+/** Durée totale d'une activité : « 155 ms » jusqu'à 1000 ms compris,
+ *  « 1,2 s » au-delà (une décimale, séparateur décimal français). */
+function formatDuration(ms: number): string {
+  if (ms >= 1000) return `${(ms / 1000).toFixed(1).replace('.', ',')} s`;
+  return `${ms} ms`;
+}
+
+/** Résume une activité (`chatRender.sdd`) : « N étape(s) · <durée totale> »,
+ *  suivi de « ⚠ échec » si un pas a échoué. */
+export function summarizeActivity(steps: readonly ActivityStep[]): string {
+  const count = steps.length;
+  const totalMs = steps.reduce((total, step) => total + finiteNumber(step.durationMs), 0);
+  const failed = steps.some((step) => step.failed);
+  const summary = `${count} ${count === 1 ? 'étape' : 'étapes'} · ${formatDuration(totalMs)}`;
+  return failed ? `${summary} ⚠ échec` : summary;
+}
