@@ -330,8 +330,7 @@ fn build_router(state: AppState, static_dir: &str) -> Result<Router, AppError> {
     let feeds: Router<AppState> = state
         .feeds
         .clone()
-        .map(feeds::feeds_router)
-        .unwrap_or_default();
+        .map_or_else(Router::new, feeds::feeds_router);
     Ok(Router::new()
         .route("/health", get(health))
         .merge(miryad_core::auth::auth_router())
