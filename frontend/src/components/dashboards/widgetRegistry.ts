@@ -3,7 +3,9 @@ import ArtifactsWidget from './widgets/ArtifactsWidget.vue';
 import ChatWidget from './widgets/ChatWidget.vue';
 import CodeHealthWidget from './widgets/CodeHealthWidget.vue';
 import DashboardsWidget from './widgets/DashboardsWidget.vue';
+import FeedWidget from './widgets/FeedWidget.vue';
 import MarkdownWidget from './widgets/MarkdownWidget.vue';
+import MemoryWidget from './widgets/MemoryWidget.vue';
 import ProjectsWidget from './widgets/ProjectsWidget.vue';
 import RunsWidget from './widgets/RunsWidget.vue';
 import SandboxesWidget from './widgets/SandboxesWidget.vue';
@@ -18,14 +20,18 @@ import WorkflowsWidget from './widgets/WorkflowsWidget.vue';
  *  (`app/src/dashboards/registry.rs`). Le moteur (DashboardRenderer) place les widgets et
  *  ne connaît rien de leur contenu ; un type inconnu est un emplacement d'erreur. */
 
-/** Les quatorze types livrés par l'app (six génériques de miryad-core + huit de domaine). */
+/** Les seize types livrés par l'app (six génériques de miryad-core + dix de domaine ;
+ *  `feed` et `memory` ajoutés en alpha.21, `dsd/app/feeds.md#FR-3`,
+ *  `dsd/app/memory.md#FR-1`). */
 export type WidgetType =
   | 'artifacts'
   | 'bar'
   | 'chat'
   | 'code-health'
   | 'dashboards'
+  | 'feed'
   | 'markdown'
+  | 'memory'
   | 'mermaid'
   | 'pie'
   | 'projects'
@@ -76,6 +82,12 @@ export const WIDGET_TYPES: Record<WidgetType, WidgetEntry> = {
   chat: { component: ChatWidget, needs: { project: false, sandbox: false }, source: 'shared' },
   'code-health': { component: CodeHealthWidget, needs: { project: false, sandbox: true }, source: 'shared' },
   dashboards: { component: DashboardsWidget, needs: { project: true, sandbox: false }, source: 'shared' },
+  // `feed` (alpha.21, `dsd/app/feeds.md#FR-3`) : écran projet seul ; ses données viennent
+  // de son propre client (`feedsClient.ts`), pas de `useDashboardData`.
+  feed: { component: FeedWidget, needs: { project: true, sandbox: false }, source: 'shared' },
+  // `memory` (alpha.21, `dsd/app/memory.md#FR-1`) : écran projet seul ; ses données
+  // viennent de `memoryClient.ts` (REST de la crate), pas de `useDashboardData`.
+  memory: { component: MemoryWidget, needs: { project: true, sandbox: false }, source: 'shared' },
   projects: { component: ProjectsWidget, needs: { project: false, sandbox: false }, source: 'shared' },
   runs: { component: RunsWidget, needs: { project: false, sandbox: false }, source: 'shared' },
   sandboxes: { component: SandboxesWidget, needs: { project: false, sandbox: false }, source: 'shared' },

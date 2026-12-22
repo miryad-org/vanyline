@@ -15,7 +15,8 @@ import ContextTypeForm from './forms/ContextTypeForm.vue';
 /** Contrat : `ConfigShell.sdd` — coque de `/settings` : navigation par groupes
  *  (Compte, Configuration, Administration) et zone d'écran. Elle choisit l'écran
  *  d'après `resources.ts` : liste (`ResourceListScreen`) puis formulaire de la
- *  ressource (le champ `form` de la table), l'écran du compte et l'écran « Global »
+ *  ressource (le champ `form` de la table), l'écran du compte, l'écran « Mémoire »
+ *  (slot `memory`, il suit le compte dans le groupe `account`) et l'écran « Global »
  *  (slots fournis par le frontend). Elle ne contient aucune logique de ressource. */
 
 const props = defineProps<{ isAdmin: boolean }>();
@@ -43,18 +44,21 @@ interface ScreenRef {
   id: string;
   label: string;
   group: ConfigGroupId;
-  kind: 'account' | 'global' | 'list';
+  kind: 'account' | 'memory' | 'global' | 'list';
   entry?: ResourceEntry;
 }
 
-/** Écrans construits depuis la table : le compte (slot), les ressources de chaque
- *  groupe visible (listes) et « Global » (slot — ressource sans formulaire).
- *  Le groupe Administration et ses ressources n'existent que pour l'administrateur. */
+/** Écrans construits depuis la table : le compte et « Mémoire » (slots — hors
+ *  ressource, le « Mémoire » suit le compte dans le MÊME groupe `account`,
+ *  ConfigShell.sdd `Exposes`), les ressources de chaque groupe visible (listes) et
+ *  « Global » (slot — ressource sans formulaire). Le groupe Administration et ses
+ *  ressources n'existent que pour l'administrateur. */
 const screens = computed<ScreenRef[]>(() => {
   const result: ScreenRef[] = [];
   for (const group of visibleGroups(props.isAdmin)) {
     if (group.id === 'account') {
       result.push({ id: 'account', label: group.label, group: group.id, kind: 'account' });
+      result.push({ id: 'memory', label: 'Mémoire', group: group.id, kind: 'memory' });
       continue;
     }
     for (const entry of RESOURCES) {
@@ -244,6 +248,7 @@ const navOpen = ref(false);
         @created="onCreated"
       />
       <slot v-else-if="openScreen !== undefined && openScreen.kind === 'account'" name="account" />
+      <slot v-else-if="openScreen !== undefined && openScreen.kind === 'memory'" name="memory" />
       <slot v-else-if="openScreen !== undefined && openScreen.kind === 'global'" name="global" />
     </main>
   </div>

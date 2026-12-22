@@ -27,6 +27,11 @@ export interface ActivityStep {
   /** Vrai si le source a perdu des caractères à la borne de l'amont
    *  (`data.script_truncated === true`) : le détail ajoute « … source tronqué ». */
   scriptTruncated: boolean;
+  /** Vrai si `script` ou `body` est non vide (`chatRender.sdd`,
+   *  `pas_repris_sans_detail`) : un pas sans détail (reprise d'une session :
+   *  la route d'historique ne rend que des `tool_call_summary`, DEC-30) affiche
+   *  « détail non conservé » au lieu du bouton « Voir le détail ». */
+  hasDetail: boolean;
 }
 
 /** Bloc produit par `groupParts` à partir des parties d'un message assistant,
@@ -130,8 +135,9 @@ export function groupParts(parts: readonly unknown[]): ChatBlock[] {
  *  jointes par « , », à défaut le nom de l'outil, à défaut « Script » ;
  *  `detail` = l'agent quand il existe et diffère du libellé ; `failed` si
  *  `error` ; `body` = l'erreur, sinon le résultat ; `script` = le source du
- *  script (`data.script`, chaîne vide s'il est absent) et `scriptTruncated` =
- *  `data.script_truncated === true`. L'agent n'est JAMAIS le libellé quand des
+ *  script (`data.script`, chaîne vide s'il est absent), `scriptTruncated` =
+ *  `data.script_truncated === true` et `hasDetail` = `script` ou `body` non
+ *  vide. L'agent n'est JAMAIS le libellé quand des
  *  fonctions ou un outil sont connus (`chatRender.sdd`). */
 export function describeStep(part: unknown): ActivityStep {
   const d = partData(part);
@@ -143,16 +149,21 @@ export function describeStep(part: unknown): ActivityStep {
     : [];
 
   const label = calls.length > 0 ? calls.join(', ') : tool !== '' ? tool : 'Script';
+  const script = str(d.script);
+  const body = error !== '' ? error : str(d.result);
   return {
     label,
     // L'agent n'est un détail que s'il existe et qu'il n'est pas le libellé.
     detail: agent !== '' && agent !== label ? agent : '',
     durationMs: finiteNumber(d.duration_ms),
     failed: error !== '',
-    body: error !== '' ? error : str(d.result),
+    body,
     // Journal ancien (partie sans ces champs) : '' / false, sans exception.
-    script: str(d.script),
+    script,
     scriptTruncated: d.script_truncated === true,
+    // `script` ou `body` non vide : le détail est conservé (chatRender.sdd,
+    // `pas_repris_sans_detail`).
+    hasDetail: script !== '' || body !== '',
   };
 }
 

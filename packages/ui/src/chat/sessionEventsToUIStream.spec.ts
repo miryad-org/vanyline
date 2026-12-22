@@ -293,6 +293,118 @@ describe('sessionEventsToUIStream', () => {
     expect(chunks[chunks.length - 1].type).toBe('error');
   });
 
+  // Scenario: raisonnement avant la réponse (lymailleTransport.sdd, 0.7.0) :
+  // `reasoning_delta` ouvre une plage (une fois par tour et par plage
+  // consécutive), close avant le premier `text_delta`.
+  it('raisonnement avant la réponse', async () => {
+    const chunks = await drain(
+      sessionEventsToUIStream(
+        iterable([
+          ev({ type: 'turn_started', turn: 1 }),
+          ev({ type: 'reasoning_delta', turn: 1, text: 'je ' }),
+          ev({ type: 'reasoning_delta', turn: 1, text: 'réfléchis' }),
+          ev({ type: 'text_delta', turn: 1, text: 'a' }),
+          ev({ type: 'text_delta', turn: 1, text: 'b' }),
+          ev({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'ab' }),
+        ]),
+      ),
+    );
+
+    expect(chunks.map((c) => c.type)).toEqual([
+      'start',
+      'reasoning-start',
+      'reasoning-delta',
+      'reasoning-delta',
+      'reasoning-end',
+      'text-start',
+      'text-delta',
+      'text-delta',
+      'text-end',
+      'finish',
+    ]);
+    const reasoning = chunks.filter(
+      (c): c is Extract<UIMessageChunk, { type: 'reasoning-delta' }> => c.type === 'reasoning-delta',
+    );
+    expect(reasoning.map((c) => c.delta)).toEqual(['je ', 'réfléchis']);
+  });
+
+  // Scenario: raisonnement sans réponse (lymailleTransport.sdd) : la plage de
+  // raisonnement est close avant `finish`, aucun plantage.
+  it('raisonnement sans réponse', async () => {
+    const chunks = await drain(
+      sessionEventsToUIStream(
+        iterable([
+          ev({ type: 'reasoning_delta', turn: 1, text: 'hmm' }),
+          ev({ type: 'turn_ended', turn: 1, outcome: 'valid', response: '' }),
+        ]),
+      ),
+    );
+
+    const types = chunks.map((c) => c.type);
+    expect(types).toEqual(['reasoning-start', 'reasoning-delta', 'reasoning-end', 'finish']);
+    // La plage est close avant `finish`.
+    expect(types.indexOf('reasoning-end')).toBeLessThan(types.indexOf('finish'));
+    expect(chunks.some((c) => c.type === 'error')).toBe(false);
+    expect(textDeltas(chunks)).toEqual([]);
+  });
+
+  // Scenario: statistiques ignorées (lymailleTransport.sdd, 0.7.0) :
+  // `turn_stats` et `context_usage` ne produisent aucun morceau visible et le
+  // tour se termine normalement.
+  it('statistiques ignorées', async () => {
+    const chunks = await drain(
+      sessionEventsToUIStream(
+        iterable([
+          ev({ type: 'turn_started', turn: 1 }),
+          ev({
+            type: 'turn_stats',
+            turn: 1,
+            elapsed_ms: 1200,
+            inference_ms: 900,
+            tools_ms: 300,
+            steps: 2,
+            prompt_tokens: 100,
+            completion_tokens: 50,
+            ttft_ms: [120],
+          }),
+          ev({ type: 'context_usage', used: 150, max: 8000, estimated: false }),
+          ev({ type: 'text_delta', turn: 1, text: 'a' }),
+          ev({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'a' }),
+        ]),
+      ),
+    );
+
+    expect(chunks.map((c) => c.type)).toEqual([
+      'start',
+      'text-start',
+      'text-delta',
+      'text-end',
+      'finish',
+    ]);
+  });
+
+  // Scenario: contexte compacté (lymailleTransport.sdd, 0.7.0) : la même
+  // notice « Contexte compacté (<before> → <after> jetons). » au direct et à
+  // la relecture d'historique.
+  it('contexte compacté', async () => {
+    const events = [
+      ses({ type: 'turn_started', turn: 1 }),
+      ses({ type: 'context_compacted', before: 9000, after: 3000 }),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'ok' }),
+    ];
+
+    // Au direct : une notice, libellé exact.
+    const direct = await drain(sessionEventsToUIStream(iterable(events.map((event) => ({ event })))));
+    const directNotices = dataParts(direct, 'notice');
+    expect(directNotices).toHaveLength(1);
+    expect(directNotices[0].text).toBe('Contexte compacté (9000 → 3000 jetons).');
+
+    // À la relecture : la MÊME notice.
+    const parts = historyToAssistantParts(events);
+    const replayed = parts.filter((p) => p.type === 'data-notice').map((p) => loose(p).data?.text);
+    expect(replayed).toEqual(['Contexte compacté (9000 → 3000 jetons).']);
+  });
+
   // Scenario: séquence inattendue
   it('séquence inattendue', async () => {
     const chunks = await drain(
@@ -328,6 +440,7 @@ interface LoosePart {
   id?: string;
   data?: Record<string, unknown>;
   text?: string;
+  state?: string;
 }
 
 function loose(part: UIMessage['parts'][number]): LoosePart {
@@ -337,6 +450,26 @@ function loose(part: UIMessage['parts'][number]): LoosePart {
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 describe('historyToAssistantParts', () => {
+  // Scenario: raisonnement relu depuis l'historique (lymailleTransport.sdd,
+  // 0.7.0) : les `reasoning_delta` consécutifs forment UNE seule partie
+  // `reasoning` (texte concaténé, non en cours), dans l'ordre des événements,
+  // avant la partie texte.
+  it('raisonnement relu depuis l\'historique', () => {
+    const parts = historyToAssistantParts([
+      ses({ type: 'turn_started', turn: 1 }),
+      ses({ type: 'reasoning_delta', turn: 1, text: 'je ' }),
+      ses({ type: 'reasoning_delta', turn: 1, text: 'réfléchis' }),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'fini' }),
+    ]);
+
+    expect(parts.map((p) => p.type)).toEqual(['reasoning', 'text']);
+    const reasoning = loose(parts[0]);
+    expect(reasoning.text).toBe('je réfléchis');
+    // Partie terminée, jamais « en cours » à la relecture.
+    expect(reasoning.state).not.toBe('streaming');
+    expect(loose(parts[1]).text).toBe('fini');
+  });
+
   it('historique avec mcp_call + script + tool_call_summary + turn_ended', () => {
     const parts = historyToAssistantParts([
       ses({ type: 'turn_started', turn: 1 }),

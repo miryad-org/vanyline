@@ -182,6 +182,30 @@ describe('createLymailleClient', () => {
     expect((fetchSpy.mock.calls[3] as [string, RequestInit])[0]).toBe('/api/v1/lymaille/conversations/a/resume');
   });
 
+  // Scenario: historique avec scripts
+  it('historique avec scripts', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(jsonResponse({ events: [] }))
+      .mockResolvedValueOnce(jsonResponse({ events: [] }))
+      .mockResolvedValueOnce(jsonResponse({ events: [] }));
+
+    const client = createLymailleClient(createApiClient());
+    await client.history('c1', { scripts: true });
+    await client.history('c1');
+    await client.history('c1', { scripts: false });
+
+    // `scripts` vrai : le serveur ajoute les événements `script` (source et
+    // résultat expurgés, miryad-core 0.7.0 #144).
+    expect((fetchSpy.mock.calls[0] as [string])[0]).toBe(
+      '/api/v1/lymaille/conversations/c1/history?scripts=true',
+    );
+    // Sans option : aucune query.
+    expect((fetchSpy.mock.calls[1] as [string])[0]).toBe('/api/v1/lymaille/conversations/c1/history');
+    // `scripts` faux : aucun paramètre non plus (le serveur n'ajoute les
+    // scripts que sur demande explicite).
+    expect((fetchSpy.mock.calls[2] as [string])[0]).toBe('/api/v1/lymaille/conversations/c1/history');
+  });
+
   // Couverture Exposes : `event: error` → `{ failed: true }`.
   it("Exposes : un événement `error` du flux devient { failed: true }", async () => {
     const sse = ['event: error', 'data: {"code":"MRD-LYMAILLE-012"}', '', ''].join('\n');

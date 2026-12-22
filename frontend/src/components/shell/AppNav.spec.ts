@@ -8,6 +8,26 @@ const STORAGE_KEY = 'vanyline.nav.favorites';
 
 enableAutoUnmount(afterEach);
 
+let fetchSpy: ReturnType<typeof vi.spyOn>;
+
+// La cloche (NotificationsBell, notifications.sdd) interroge
+// `/api/v1/notifications/count` à son montage : faux serveur hermetique pour tous les
+// montages de la nav (compteurs à zéro — badge masqué).
+beforeEach(() => {
+  fetchSpy = vi.spyOn(globalThis, 'fetch');
+  fetchSpy.mockReset();
+  fetchSpy.mockImplementation(async () =>
+    new Response(JSON.stringify({ unread: 0, unread_groups: 0 }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+});
+
+afterEach(() => {
+  fetchSpy.mockRestore();
+});
+
 interface NavProps {
   projects?: string[];
   sandboxes?: { project: string; name: string }[];
@@ -256,5 +276,22 @@ describe('AppNav — nav_entree_active', () => {
     for (const svg of wrapper.findAll('svg')) {
       expect(svg.attributes('aria-hidden')).toBe('true');
     }
+  });
+});
+
+// Contrat : ./notifications.sdd (montage — lot 15). La cloche est une entrée de la nav :
+// même boîte que les autres entrées (rail aligné, shell.sdd « Alignement »), badge masqué
+// à zéro (compteurs à zéro servis par le faux serveur du fichier).
+describe('AppNav — cloche (montage)', () => {
+  it('la nav porte la cloche : bouton « Notifications », sans badge à zéro', async () => {
+    const { wrapper } = await mountNav('/', PROPS);
+
+    const bell = wrapper.get('button[aria-label^="Notifications"]');
+    expect(bell.attributes('aria-label')).toBe('Notifications');
+    expect(bell.find('.notif-bell-badge').exists()).toBe(false);
+    // Même boîte que les autres entrées du rail (classe partagée).
+    expect(bell.classes()).toContain('app-nav-link');
+    // L'icône de la cloche est décorative (aria-hidden), comme les autres.
+    expect(bell.get('svg').attributes('aria-hidden')).toBe('true');
   });
 });

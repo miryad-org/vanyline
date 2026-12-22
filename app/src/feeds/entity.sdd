@@ -1,0 +1,51 @@
+Spec: Feeds — entité `project_feeds` et migration
+
+Platform: Rust/vanyline-app — SeaORM
+
+Purpose:
+  La liste de sources de veille d'un projet (`dsd/app/feeds.md#FR-1`, `P-2`, `DEC-2`) : une ligne par (Owner, projet, URL). La table ne porte que la DÉCLARATION ; l'abonnement et les entrées
+  sont à la crate. Scopée par Owner comme les artefacts.
+
+Owns:
+  ./entity.rs
+  ../migration/m20261220_000001_create_vanyline_project_feeds.rs
+
+References:
+  /dsd/app/feeds.md — `FR-1`, `FR-4`, `P-2`, `DEC-2`
+  ../db/entities/mod.sdd ../migration/mod.sdd — conventions d'entité et de chaîne de migrations
+  ../api/artifacts.sdd — entité scopée par Owner, même patron
+
+Exposes:
+  @project_feeds::Model { id: i32, owner_id: i32, project_name: String, url: String, label: String, kind: String, feed_id: i32, created_at }
+  @migration — `vanyline_project_feeds`, insérée À LA SUITE de la chaîne existante ; index unique (`owner_id`, `project_name`, `url`) ; index (`owner_id`, `feed_id`).
+
+  @valider(url, label, kind) -> `Result<(), AppError>` — fonction pure portant les bornes du `Must` ; seule porte d'entrée avant toute écriture (`VNL-APP-FDS-010`).
+  Enregistrement : la migration est la DERNIÈRE de la chaîne dans `../migration/mod.rs` (le comptage cité par `../migration/mod.sdd` est mis à jour).
+
+Must:
+  `url` : 1 à 2048 octets, schéma `http` ou `https` seulement, sans identifiants (`user:pass@`) ; `label` 1 à 80 caractères ; `kind` parmi `issues`, `releases`, `autre`. Toute valeur hors bornes est refusée AVANT l'écriture
+    (`VNL-APP-FDS-010`), message sans l'URL complète si elle porte une requête.
+  `down` réversible : supprime la table.
+  Aucune clé étrangère vers les tables de la crate (la dérive est corrigée par le réconciliateur, `./sources.sdd`).
+
+Must not:
+  Stocker un secret, un en-tête d'authentification ou le contenu des entrées.
+
+Scenario: unicité
+  Given une source (Owner A, projet `p`, URL `u`)
+  When la même est insérée deux fois, puis (Owner B, `p`, `u`)
+  Then la deuxième est refusée, la troisième réussit
+
+Scenario: bornes
+  Given une URL `ftp://x`, une URL avec identifiants, un libellé vide, un `kind` inconnu
+  When la validation s'exécute
+  Then chacune rend `VNL-APP-FDS-010`, rien n'est écrit
+
+Scenario: migration réversible
+  Given une base migrée (la chaîne se termine désormais par `m20261222_000001_migrate_schedules_to_triggers`, dont le `down` est un no-op)
+  When la migration des flux est rejouée : `down` de DEUX pas (planification no-op, puis flux) puis `up`
+  Then la table `vanyline_project_feeds` existe, disparaît, puis revient
+
+Tasks:
+  [x] 2026-12-22 (DEC-5, retour du lot 44) : le test `migration_reversible` roule `down(Some(2))` (la dernière migration est la reprise des planifications) au lieu d'un pas ; tests d'abord.
+  [x] Tests d'abord, puis `entity.rs` et la migration (en dernière position de la chaîne ; mettre à jour le comptage dans `../migration/mod.sdd`).

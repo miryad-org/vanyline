@@ -153,7 +153,8 @@ Must:
     validé ici) et `args` à `#[serde(default)]` (absent ⇒ vec vide).
   Définir @SandboxStatus avec @Default : `phase` (`Option<String>` — valeurs documentées
     `Provisioning` | `Running` | `Failed`, pas un enum, pas de validation) et `service`
-    optionnels, `conditions` à `#[serde(default)]`.
+    optionnels, `conditions` à `#[serde(default)]`, et (alpha.21, `dsd/workspaces/sandboxes.md#FR-15`) `toolchains`
+    (`Vec<EffectiveToolchain>`, `#[serde(default)]`, absent ⇒ vide) : @EffectiveToolchain porte `name` (`String`), `image` (`Option<String>`) et `derived` (`bool`).
   Rendre @ApplicationSpec : `oidcSecretRef`, `databaseSecretRef`, `host`, `ingressClassName`
     et `tlsIssuerName` REQUIS ; `image`, `replicas`, `cookieSecretRef`, `secretsFrom`, `tlsIssuerKind`,
     `ingressController`, `storageDefaults`, `restate` optionnels ; `ingressAnnotations` à
@@ -311,6 +312,7 @@ Handles:
   Entrée vide de @service_name : retourne exactement `"sandbox-"` (aucun contrôle).
 
 Tasks:
+  [x] alpha.21 : ajouter @EffectiveToolchain et `SandboxStatus.toolchains` (rétrocompatible : un status sans le champ se désérialise) ; le CRD généré porte le champ ; tests d'abord (aller-retour serde, absence).
   [x] Planification (`dsd/app/planning.md#P-3`) : `specdd` rejoint les valeurs possibles de
     `languages` (/sandbox/src/maint.sdd) — FAIT 2026-12-17 (doc de @ProjectStatus::languages).
   [x] S6c (2026-10-13) : ajouter `ApplicationSpec.restate: Option<RestateSpec>` à ./lib.rs

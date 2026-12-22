@@ -217,7 +217,11 @@ export function contextChatBackend(
     },
 
     async loadMessages(conversationId: string): Promise<ChatMessageRecord[]> {
-      const history = await client.history(conversationId);
+      // L'historique est demandé avec les scripts (miryad-core 0.7.0 #144) :
+      // le serveur rend le source et le résultat expurgés de chaque appel
+      // `rhai_pad`, donc la reprise d'une session affiche les scripts comme le
+      // direct (« détail non conservé » réservé aux journaux anciens).
+      const history = await client.history(conversationId, { scripts: true });
       const messages: ChatMessageRecord[] = [];
       // Le serveur rend un `turn_ended` par message d'assistant : plusieurs par
       // tour possible — l'identifiant porte un rang par rôle et par tour

@@ -102,6 +102,11 @@ describe('DashboardRenderer', () => {
     expect(cellules[1]!.attributes('style')).toContain('grid-column: 7 / span 6');
     expect(cellules[2]!.attributes('style')).toContain('grid-column: 2 / span 3');
     expect(cellules[2]!.attributes('style')).toContain('grid-row: 5 / span 2');
+    // alpha.21 : la grille large est INCHANGÉE — lignes de 96 px (`gridAutoRows`) et
+    // aucune hauteur minimale sur les cellules (le défilement et le minimum `h` ne
+    // concernent que la racine du moteur et la pile).
+    expect(grille.attributes('style')).toContain('grid-auto-rows: 96px');
+    expect(cellules[0]!.attributes('style'), 'aucune hauteur minimale en grille large').not.toContain('min-height');
   });
 
   it('Scenario: pile sous 768 px — une colonne, dans l\'ordre y puis x, sans défilement horizontal', () => {
@@ -125,6 +130,69 @@ describe('DashboardRenderer', () => {
     expect(ordre).toEqual(['haut-gauche', 'haut-droite', 'bas']);
   });
 
+  // alpha.21 (Must « défilement ») : la page ne défile jamais, mais une grille plus
+  // haute que la zone doit pouvoir défiler — le moteur est LUI-MÊME la région de
+  // contenu qui défile en interne.
+  it('Scenario: grille plus haute que la zone — le moteur défile verticalement et ne masque rien', () => {
+    setViewportWidth(1200);
+    const wrapper = mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([
+          // h 8 = 8×96 + 7×12 = 852 px par widget : les lignes dépassent largement
+          // la hauteur disponible.
+          widget('a', 'markdown', { x: 0, y: 0, w: 12, h: 8 }),
+          widget('b', 'markdown', { x: 0, y: 8, w: 12, h: 8 }),
+        ]),
+        context: {},
+      },
+    });
+
+    const style = wrapper.attributes('style') ?? '';
+    expect(style, 'le moteur défile verticalement').toContain('overflow-y: auto');
+    expect(style, 'jamais de défilement horizontal').toContain('overflow-x: hidden');
+    expect(style, 'la région de contenu porte min-height: 0').toContain('min-height: 0');
+    expect(style, 'le style du moteur n\'est jamais overflow: hidden').not.toContain('overflow: hidden');
+  });
+
+  // alpha.21 (Must « Pile ») : sous 768 px, chaque widget a la hauteur de SON
+  // CONTENU, jamais tronquée ; `h` n'est qu'un minimum (h×96 + (h−1)×12 px). Les
+  // lignes automatiques de 96 px ne s'appliquent pas en pile.
+  it('Scenario: pile à la hauteur du contenu — aucune ligne automatique de 96 px, chaque cellule porte h×96+(h−1)×12 px de minimum', () => {
+    setViewportWidth(360);
+    const wrapper = mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([
+          widget('un', 'markdown', { x: 0, y: 0, w: 12, h: 1 }),
+          widget('deux', 'markdown', { x: 0, y: 1, w: 12, h: 2 }),
+          widget('quatre', 'markdown', { x: 0, y: 3, w: 12, h: 4 }),
+        ]),
+        context: {},
+      },
+    });
+
+    const grille = wrapper.get('[data-test="dashboard-grid"]');
+    expect(grille.attributes('style'), 'aucune ligne automatique de 96 px en pile').toContain(
+      'grid-auto-rows: auto',
+    );
+    expect(grille.attributes('style')).not.toContain('grid-auto-rows: 96px');
+
+    const cellules = wrapper.findAll('[data-test="widget-cell"]');
+    expect(cellules).toHaveLength(3);
+    // h×96 + (h−1)×12 : h 1 → 96 px, h 2 → 204 px, h 4 → 420 px.
+    expect(cellules[0]!.attributes('style')).toContain('min-height: 96px');
+    expect(cellules[1]!.attributes('style')).toContain('min-height: 204px');
+    expect(cellules[2]!.attributes('style')).toContain('min-height: 420px');
+    for (const cellule of cellules) {
+      const style = cellule.attributes('style') ?? '';
+      expect(style, 'la cellule est une colonne').toContain('display: flex');
+      expect(style).toContain('flex-direction: column');
+      // Le cadre prend flex: 1 dans sa cellule : il occupe au moins le minimum `h`
+      // puis prend la hauteur de son contenu (`height: 100%` ne résout rien sur une
+      // ligne automatique).
+      expect(cellule.get('.widget-frame').attributes('style'), 'le cadre prend flex: 1').toContain('flex: 1');
+    }
+  });
+
   it('Scenario: type inconnu — un emplacement d\'erreur pour « hologramme », le markdown rendu normalement', () => {
     setViewportWidth(1200);
     const wrapper = mount(DashboardRenderer, {
@@ -139,6 +207,21 @@ describe('DashboardRenderer', () => {
 
     expect(wrapper.text()).toContain('widget non pris en charge : hologramme');
     expect(wrapper.find('[data-widget="markdown"]').exists()).toBe(true);
+  });
+
+  it('FeedWidget.sdd Scenario: sans projet — le widget feed posé sur l\'accueil reçoit l\'emplacement d\'erreur du moteur', () => {
+    setViewportWidth(1200);
+    const wrapper = mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([widget('f', 'feed', { x: 0, y: 0, w: 12, h: 6 })]),
+        // Écran d'accueil : aucun projet — le besoin `feed` n'est pas rempli
+        // (widgetRegistry.sdd : `feed` exige un projet).
+        context: {},
+      },
+    });
+
+    expect(wrapper.text()).toContain('widget non pris en charge : feed');
+    expect(wrapper.find('[data-widget="feed"]').exists()).toBe(false);
   });
 
   it('Scenario: erreur d\'un widget — l\'exception est confinée à son cadre', async () => {

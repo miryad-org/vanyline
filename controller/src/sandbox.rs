@@ -34,8 +34,8 @@ use crate::project::{
     WORKSPACE_MOUNT_PATH, cache_dir_name, effective_caches, effective_pvc_name, worktree_path,
 };
 use vanyline_crds::{
-    Application, EgressPort, EgressRule, LspSpec, MCP_PORT, OPS_PORT, Owner, Project, Sandbox,
-    SandboxSpec, SandboxStatus, Toolchain, service_name,
+    Application, EffectiveToolchain, EgressPort, EgressRule, LspSpec, MCP_PORT, OPS_PORT, Owner,
+    Project, Sandbox, SandboxSpec, SandboxStatus, Toolchain, service_name,
 };
 
 /// Fin de `PATH` commune à tous les pods sandbox (PATH standard Debian), reprise
@@ -1501,7 +1501,18 @@ pub fn build_sandbox_egress_netpol(
 /// `pod` existe et que son annotation d'empreinte diffère de `spec_hash(spec)` ou est absente ;
 /// `False`/`UpToDate` sinon. `pod` = Pod existant de la sandbox, `None` s'il est absent ou supprimé
 /// (suspension). La phase ne dépend jamais de `RestartPending`.
-pub fn compute_status(sandbox: &Sandbox, phase: &str, pod: Option<&Pod>) -> SandboxStatus {
+/// `effective` = toolchains effectives résolues par l'appelant via
+/// `effective_toolchains(sandbox, project, ctx)` ; publiées dans
+/// `status.toolchains` (alpha.21, `dsd/workspaces/sandboxes.md#FR-15`) : ordre
+/// conservé, `image` repris de la toolchain, `derived` =
+/// `sandbox.spec.toolchains.is_empty()`. Aucune incidence sur le hash de spec ni
+/// sur `RestartPending`.
+pub fn compute_status(
+    sandbox: &Sandbox,
+    phase: &str,
+    pod: Option<&Pod>,
+    effective: &[Toolchain],
+) -> SandboxStatus {
     let (status, reason) = match phase {
         "Running" => ("True", "PodRunning"),
         "Suspended" => ("False", "Suspended"),
@@ -1549,6 +1560,17 @@ pub fn compute_status(sandbox: &Sandbox, phase: &str, pod: Option<&Pod>) -> Sand
                 observed_generation: sandbox.meta().generation,
             },
         ],
+        // alpha.21 (FR-15) : toolchains effectives publiées telles que résolues
+        // par l'appelant (`effective_toolchains`) — ordre conservé, `image` repris
+        // de la toolchain, `derived` = `spec.toolchains` vide.
+        toolchains: effective
+            .iter()
+            .map(|t| EffectiveToolchain {
+                name: t.name.clone(),
+                image: Some(t.image.clone()),
+                derived: sandbox.spec.toolchains.is_empty(),
+            })
+            .collect(),
     }
 }
 
@@ -1664,6 +1686,25 @@ async fn apply(sandbox: &Sandbox, ctx: &Context, ns: &str) -> Result<Action, Con
     let pods: Api<k8s_openapi::api::core::v1::Pod> = Api::namespaced(ctx.client.clone(), ns);
     // Pod existant, lu une fois : phase et condition `RestartPending` (sandbox.sdd, « Détecter la dérive de spec »).
     let existing_pod = pods.get_opt(&pod_name(&sandbox.name_any())).await?;
+    // Contexte du pod résolu une fois par l'appelant (builders purs) : consommé
+    // par `build_sandbox_pod` et par `effective_toolchains` pour
+    // `status.toolchains` (alpha.21, `dsd/workspaces/sandboxes.md#FR-15`).
+    let pod_ctx = SandboxPodContext {
+        owner_name: project.spec.owner.clone(),
+        owner_pvc_name,
+        owner_service_account,
+        token_issuer: token_issuer.clone(),
+        default_image: ctx.default_image.clone(),
+        toolchain_image_rust: ctx.toolchain_image_rust.clone(),
+        toolchain_image_node: ctx.toolchain_image_node.clone(),
+        toolchain_image_docker: ctx.toolchain_image_docker.clone(),
+        toolchain_image_python: ctx.toolchain_image_python.clone(),
+        lsp_image_rust: ctx.lsp_image_rust.clone(),
+        lsp_image_node: ctx.lsp_image_node.clone(),
+        lsp_image_docker: ctx.lsp_image_docker.clone(),
+        lsp_image_python: ctx.lsp_image_python.clone(),
+        vscode_image: ctx.vscode_image.clone(),
+    };
     let phase = if sandbox.spec.suspended {
         if existing_pod.is_some() {
             pods.delete(&pod_name(&sandbox.name_any()), &DeleteParams::default())
@@ -1672,34 +1713,16 @@ async fn apply(sandbox: &Sandbox, ctx: &Context, ns: &str) -> Result<Action, Con
         "Suspended".to_string()
     } else if !checked_out {
         "Provisioning".to_string()
-    } else {
-        let pod_ctx = SandboxPodContext {
-            owner_name: project.spec.owner.clone(),
-            owner_pvc_name,
-            owner_service_account,
-            token_issuer: token_issuer.clone(),
-            default_image: ctx.default_image.clone(),
-            toolchain_image_rust: ctx.toolchain_image_rust.clone(),
-            toolchain_image_node: ctx.toolchain_image_node.clone(),
-            toolchain_image_docker: ctx.toolchain_image_docker.clone(),
-            toolchain_image_python: ctx.toolchain_image_python.clone(),
-            lsp_image_rust: ctx.lsp_image_rust.clone(),
-            lsp_image_node: ctx.lsp_image_node.clone(),
-            lsp_image_docker: ctx.lsp_image_docker.clone(),
-            lsp_image_python: ctx.lsp_image_python.clone(),
-            vscode_image: ctx.vscode_image.clone(),
-        };
-        if let Some(pod) = &existing_pod {
-            match pod.status.as_ref().and_then(|s| s.phase.as_deref()) {
-                Some("Running") => "Running".to_string(),
-                Some("Failed") => "Failed".to_string(),
-                _ => "Provisioning".to_string(),
-            }
-        } else {
-            let pod = build_sandbox_pod(sandbox, &project, &pod_ctx, restate_url.as_deref());
-            pods.create(&PostParams::default(), &pod).await?;
-            "Provisioning".to_string()
+    } else if let Some(pod) = &existing_pod {
+        match pod.status.as_ref().and_then(|s| s.phase.as_deref()) {
+            Some("Running") => "Running".to_string(),
+            Some("Failed") => "Failed".to_string(),
+            _ => "Provisioning".to_string(),
         }
+    } else {
+        let pod = build_sandbox_pod(sandbox, &project, &pod_ctx, restate_url.as_deref());
+        pods.create(&PostParams::default(), &pod).await?;
+        "Provisioning".to_string()
     };
 
     let app_opt = fetch_application(&owner, ctx, ns).await?;
@@ -1781,7 +1804,11 @@ async fn apply(sandbox: &Sandbox, ctx: &Context, ns: &str) -> Result<Action, Con
     } else {
         existing_pod.as_ref()
     };
-    let status = compute_status(sandbox, &phase, status_pod);
+    // alpha.21 (FR-15) : toolchains effectives recalculées à chaque
+    // réconciliation et publiées dans `status.toolchains` — sans incidence sur le
+    // hash de spec ni sur `RestartPending`.
+    let effective = effective_toolchains(sandbox, &project, &pod_ctx);
+    let status = compute_status(sandbox, &phase, status_pod, &effective);
     let patch = serde_json::json!({ "status": status });
     sandboxes
         .patch_status(
@@ -3385,7 +3412,7 @@ mod tests {
     #[test]
     fn compute_status_running() {
         let sandbox = make_sandbox("demo-branch", vec![], None);
-        let status = compute_status(&sandbox, "Running", None);
+        let status = compute_status(&sandbox, "Running", None, &[]);
 
         assert_eq!(status.phase, Some("Running".to_string()));
         assert_eq!(status.service, Some("sandbox-demo-branch".to_string()));
@@ -3398,7 +3425,7 @@ mod tests {
     #[test]
     fn compute_status_provisioning() {
         let sandbox = make_sandbox("demo-branch", vec![], None);
-        let status = compute_status(&sandbox, "Provisioning", None);
+        let status = compute_status(&sandbox, "Provisioning", None, &[]);
 
         assert_eq!(status.phase, Some("Provisioning".to_string()));
         assert_eq!(status.service, Some("sandbox-demo-branch".to_string()));
@@ -3411,7 +3438,7 @@ mod tests {
     #[test]
     fn compute_status_suspended() {
         let sandbox = make_sandbox("demo-branch", vec![], None);
-        let status = compute_status(&sandbox, "Suspended", None);
+        let status = compute_status(&sandbox, "Suspended", None, &[]);
 
         assert_eq!(status.phase, Some("Suspended".to_string()));
         assert_eq!(status.service, Some("sandbox-demo-branch".to_string()));
@@ -3419,6 +3446,110 @@ mod tests {
         let cond = &status.conditions[0];
         assert_eq!(cond.status, "False");
         assert_eq!(cond.reason, "Suspended");
+    }
+
+    // ===== status.toolchains (alpha.21, `dsd/workspaces/sandboxes.md#FR-15`) =====
+
+    // Scenario: status_toolchains_explicites
+    #[test]
+    fn status_toolchains_explicites() {
+        let sandbox = make_sandbox("demo-branch", vec![make_rust_tc(BTreeMap::new())], None);
+        // Les langages du Project ne doivent pas fusionner avec la spec explicite.
+        let project = make_project_with_languages(&["rust"]);
+        let effective = effective_toolchains(&sandbox, &project, &make_ctx());
+        let status = compute_status(&sandbox, "Running", None, &effective);
+
+        assert_eq!(
+            status.toolchains.len(),
+            1,
+            "seule la toolchain explicite est publiée"
+        );
+        assert_eq!(status.toolchains[0].name, "rust");
+        assert_eq!(
+            status.toolchains[0].image.as_deref(),
+            Some("rust:slim-trixie"),
+            "image reprise de la toolchain"
+        );
+        assert!(
+            !status.toolchains[0].derived,
+            "spec.toolchains non vide => derived false"
+        );
+    }
+
+    // Scenario: status_toolchains_derivees
+    #[test]
+    fn status_toolchains_derivees() {
+        let sandbox = make_sandbox("demo-branch", vec![], None);
+        let project = make_project_with_languages(&["rust", "vue"]);
+        let ctx = make_ctx();
+        let effective = effective_toolchains(&sandbox, &project, &ctx);
+        let status = compute_status(&sandbox, "Running", None, &effective);
+
+        assert_eq!(
+            status.toolchains.len(),
+            2,
+            "un seul node malgré les marqueurs rust + vue"
+        );
+        assert_eq!(status.toolchains[0].name, "rust");
+        assert_eq!(
+            status.toolchains[0].image.as_deref(),
+            Some(ctx.toolchain_image_rust.as_str())
+        );
+        assert!(status.toolchains[0].derived);
+        assert_eq!(status.toolchains[1].name, "node");
+        assert_eq!(
+            status.toolchains[1].image.as_deref(),
+            Some(ctx.toolchain_image_node.as_str())
+        );
+        assert!(status.toolchains[1].derived);
+    }
+
+    // Scenario: status_toolchains_vide
+    #[test]
+    fn status_toolchains_vide() {
+        let sandbox = make_sandbox("demo-branch", vec![], None);
+        // Project sans status => aucune langue détectée.
+        let project = make_project(None);
+        let effective = effective_toolchains(&sandbox, &project, &make_ctx());
+        let status = compute_status(&sandbox, "Running", None, &effective);
+
+        assert!(
+            status.toolchains.is_empty(),
+            "aucune toolchain => status.toolchains vide"
+        );
+    }
+
+    // Scenario: status_toolchains_sans_restart
+    #[test]
+    fn status_toolchains_sans_restart() {
+        let sandbox = make_sandbox("demo-branch", vec![], None);
+        let pod = pod_annotated(Some(&spec_hash(&sandbox.spec)));
+        let ctx = make_ctx();
+
+        let project = make_project_with_languages(&["rust"]);
+        let effective = effective_toolchains(&sandbox, &project, &ctx);
+        let status = compute_status(&sandbox, "Running", Some(&pod), &effective);
+        let rp = condition(&status, "RestartPending");
+        assert_eq!(rp.status, "False");
+        assert_eq!(rp.reason, "UpToDate");
+        assert_eq!(status.toolchains.len(), 1);
+
+        // Les langages changent : les toolchains effectives suivent, mais le hash
+        // de spec (et donc `RestartPending`) ne bouge pas.
+        let project2 = make_project_with_languages(&["rust", "python"]);
+        let effective2 = effective_toolchains(&sandbox, &project2, &ctx);
+        let status2 = compute_status(&sandbox, "Running", Some(&pod), &effective2);
+        assert_eq!(
+            status2.toolchains.len(),
+            2,
+            "la dérivation suit les langages"
+        );
+        let rp2 = condition(&status2, "RestartPending");
+        assert_eq!(
+            rp2.status, "False",
+            "changer les langages ne déclenche jamais RestartPending"
+        );
+        assert_eq!(rp2.reason, "UpToDate");
     }
 
     // ===== spec_hash / annotation / RestartPending (sandbox.sdd, Must « Détecter la dérive de spec ») =====
@@ -3487,7 +3618,7 @@ mod tests {
         let old = make_sandbox("demo-branch", vec![], None);
         let pod = pod_annotated(Some(&spec_hash(&old.spec)));
         let new = make_sandbox("demo-branch", vec![make_rust_tc(BTreeMap::new())], None);
-        let status = compute_status(&new, "Running", Some(&pod));
+        let status = compute_status(&new, "Running", Some(&pod), &[]);
         assert_eq!(status.phase.as_deref(), Some("Running"));
         let rp = condition(&status, "RestartPending");
         assert_eq!(rp.status, "True");
@@ -3499,12 +3630,12 @@ mod tests {
     fn restart_pending_faux_apres_redemarrage() {
         let sandbox = make_sandbox("demo-branch", vec![make_rust_tc(BTreeMap::new())], None);
         let pod = pod_annotated(Some(&spec_hash(&sandbox.spec)));
-        let running = compute_status(&sandbox, "Running", Some(&pod));
+        let running = compute_status(&sandbox, "Running", Some(&pod), &[]);
         let rp = condition(&running, "RestartPending");
         assert_eq!(rp.status, "False");
         assert_eq!(rp.reason, "UpToDate");
 
-        let suspended = compute_status(&sandbox, "Suspended", None);
+        let suspended = compute_status(&sandbox, "Suspended", None, &[]);
         let rp = condition(&suspended, "RestartPending");
         assert_eq!(rp.status, "False");
         assert_eq!(rp.reason, "UpToDate");
@@ -3514,7 +3645,7 @@ mod tests {
     fn restart_pending_pod_sans_annotation() {
         let sandbox = make_sandbox("demo-branch", vec![], None);
         let pod = pod_annotated(None);
-        let status = compute_status(&sandbox, "Running", Some(&pod));
+        let status = compute_status(&sandbox, "Running", Some(&pod), &[]);
         let rp = condition(&status, "RestartPending");
         assert_eq!(rp.status, "True");
         assert_eq!(rp.reason, "SpecDrift");
@@ -5520,7 +5651,7 @@ mod tests {
     #[test]
     fn status_failed_ready_false_not_running() {
         let sandbox = make_sandbox("demo-branch", vec![], None);
-        let status = compute_status(&sandbox, "Failed", None);
+        let status = compute_status(&sandbox, "Failed", None, &[]);
         assert_eq!(status.phase.as_deref(), Some("Failed"));
         let ready = &status.conditions[0];
         assert_eq!(ready.type_, "Ready");
@@ -5533,7 +5664,7 @@ mod tests {
         let mut sandbox = make_sandbox("demo-branch", vec![], None);
         sandbox.meta_mut().generation = Some(3);
         for phase in ["Provisioning", "Running", "Suspended", "Failed"] {
-            let status = compute_status(&sandbox, phase, None);
+            let status = compute_status(&sandbox, phase, None, &[]);
             assert_eq!(
                 status.service.as_deref(),
                 Some("sandbox-demo-branch"),

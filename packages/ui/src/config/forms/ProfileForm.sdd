@@ -21,7 +21,8 @@ Exposes:
 Handles:
   Champs : `name`, `provider` (liste des fournisseurs), `model` (liste issue de « Lister les modèles » du fournisseur quand disponible, texte libre
   sinon), `context_size`, `max_response`, `tools` (oui/non/défaut), `sampling` (`temperature`, `top_p`, `top_k`), `tokenization_hint`,
-  `concurrency`, `replay` (`none` | `intra_turn` | `all_turns`). Réservé à l'administrateur. Une taille de contexte inconnue est signalée : lymaille
+  `concurrency`, `replay` (`none` | `intra_turn` | `all_turns`), `reasoning_events` (plafond en caractères du texte de raisonnement,
+  `{ cap_chars }` ; champ vide = `null` = réglage par défaut de l'amont, actif ; `0` est accepté et supprime tout le texte de raisonnement). Réservé à l'administrateur. Une taille de contexte inconnue est signalée : lymaille
   refuse d'ouvrir une session sans elle.
   Le nom n'est pas modifiable après la création (le serveur le refuse).
 
@@ -61,6 +62,22 @@ Scenario: les options non éditées survivent
   When il vide la température et enregistre
   Then `extra` est inchangé
 
+Scenario: plafond de raisonnement saisi
+  Given un profil sans `reasoning_events`
+  When l'administrateur tape 4000 dans le plafond du raisonnement (champ numérique réel) et enregistre
+  Then la requête porte `reasoning_events: { cap_chars: 4000 }`
+
+Scenario: plafond de raisonnement à zéro
+  Given un profil
+  When l'administrateur saisit 0 et enregistre
+  Then la requête porte `reasoning_events: { cap_chars: 0 }` (zéro n'est pas « vide »)
+
+Scenario: plafond de raisonnement vidé
+  Given un profil dont `reasoning_events` vaut `{ cap_chars: 4000 }`
+  When l'administrateur vide le champ et enregistre
+  Then la requête porte `reasoning_events: null` (clé présente)
+
 Tasks:
+  [x] Champ `reasoning_events` (miryad-core 0.7.0, 2026-12-22) : tests d'abord (3 Scenarios ci-dessus), puis `ProfileForm.vue`.
   [x] Seconde passe (2026-12-11, tests d'abord) : champs numériques, `sampling.extra` conservé, nom figé.
   [x] `ProfileForm.vue` et ses tests (un test par Scenario).

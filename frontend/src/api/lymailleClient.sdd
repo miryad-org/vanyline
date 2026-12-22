@@ -31,7 +31,7 @@ Exposes:
     `GET /api/v1/lymaille/conversations`, lu dans `items`. Un `SessionItem` porte `id`, `title`, `agent`, `kind`, `turns`,
     `review`, `armed` — ni le contexte ni une date.
   `sendMessage(id, text)` : `POST …/{id}/messages` `{ text }`, réponse `202` sans attendre le tour ; `409` si un tour est
-    déjà actif ; `history(id)` -> `HistoryBody` : `GET …/{id}/history` ; `cancel(id)` -> `CancelledBody` :
+    déjà actif ; `history(id, { scripts? })` -> `HistoryBody` : `GET …/{id}/history`, avec `?scripts=true` si `scripts` est vrai (miryad-core 0.7.0, #144 : le serveur ajoute alors après chaque résumé d'appel `rhai_pad` l'événement `script`, source et résultat expurgés) ; `cancel(id)` -> `CancelledBody` :
     `POST …/{id}/cancel` ; `resume(id)` -> `ResumeBody` : `POST …/{id}/resume` ; `close(id)` : `DELETE …/{id}`.
   `openEvents(id, signal)` -> `Promise<AsyncIterable<SessionStreamItem>>` : lit le flux SSE
     `GET /api/v1/lymaille/conversations/{id}/events`. La promesse est résolue quand la réponse HTTP est reçue
@@ -81,6 +81,12 @@ Scenario: fermer l'itérateur ferme la connexion
   When l'appelant ferme l'itérateur
   Then le lecteur de la réponse est annulé
 
+Scenario: historique avec scripts
+  Given un client
+  When `history('c1', { scripts: true })` puis `history('c1')`
+  Then la première requête est `GET …/c1/history?scripts=true`, la seconde `GET …/c1/history` sans paramètre
+
 Tasks:
+  [x] `history(id, { scripts })` : tests d'abord (Scenario « historique avec scripts »), puis `lymailleClient.ts` (miryad-core#144, 2026-12-22).
   [x] Ouverture en promesse et fermeture de la connexion (validation du 2026-12-11).
   [x] `lymailleClient.ts` et ses tests (D2).

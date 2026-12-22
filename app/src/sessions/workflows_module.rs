@@ -677,6 +677,7 @@ async fn lancer(
         id,
         sandbox,
         "agent",
+        None,
         lookup,
     )
     .await?;
@@ -793,6 +794,7 @@ mod tests {
             auth: crate::auth::test_support::test_auth_state_with_db(db),
             shared_sandbox_state: crate::ws::sandbox_state::SharedState::new(),
             workflow: None,
+            feeds: None,
             widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
         }
     }
@@ -1095,6 +1097,7 @@ mod tests {
             auth: crate::auth::test_support::test_auth_state(),
             shared_sandbox_state: crate::ws::sandbox_state::SharedState::new(),
             workflow: None,
+            feeds: None,
             widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
         }
     }

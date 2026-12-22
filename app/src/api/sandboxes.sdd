@@ -348,7 +348,7 @@ Must:
     traité ici (tâche distincte) : `cr_name` vaut le nom demandé. Le réconciliateur reste le filet.
 
   Fonctions de service (2026-12-18, partagées avec le module d'hôte `domain`, `../sessions/domain_module.sdd`) : @list_sandboxes_for,
-    @create_sandbox_for et @set_sandbox_suspended_for (sujet et email en paramètres, sans extracteur axum), que les routes appellent et
+    @create_sandbox_for, @set_sandbox_suspended_for et @set_sandbox_vscode_for (alpha.21, SANS route REST : seul le module `domain` l'appelle ; même contrôle d'Owner que la suspension ; sujet et email en paramètres, sans extracteur axum), que les routes appellent et
     dont elles gardent les statuts.
 
 Must not:

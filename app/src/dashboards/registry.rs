@@ -1,7 +1,7 @@
 //! Registre des types de widgets (`FR-4`, `DEC-1`) — contrat : `./registry.sdd`.
 //! Montée 0.5.0 : le registre est celui de miryad-core (`miryad_core::dashboards::WidgetRegistry`)
 //! — les six types génériques de la crate (`bar`, `markdown`, `mermaid`, `pie`, `scripted`,
-//! `timeseries`) et les huit types de domaine de vanyline. Ce fichier ne fait que le composer :
+//! `timeseries`) et les dix types de domaine de vanyline. Ce fichier ne fait que le composer :
 //! nom, schéma JSON déclaratif de `config` (les clés inconnues sont tolérées), contrôle de
 //! contexte par forme d'écran (`./screen.sdd`). Les besoins et la source de données de l'ancien
 //! registre sont devenus le contrôle de contexte ; la validation de la `config` est celle de la
@@ -64,13 +64,17 @@ pub fn registre() -> Result<miryad_core::dashboards::WidgetRegistry, AppError> {
     });
 
     let objet = || json!({"type": "object"});
-    let definitions: [WidgetTypeDef; 8] = [
-        WidgetTypeDef::new("artifacts", objet()).with_context_check(projet),
+    let definitions: [WidgetTypeDef; 10] = [
+        WidgetTypeDef::new("artifacts", objet()).with_context_check(std::sync::Arc::clone(&projet)),
         WidgetTypeDef::new("chat", objet()).with_context_check(std::sync::Arc::clone(&tous)),
         WidgetTypeDef::new("code-health", objet())
             .with_context_check(std::sync::Arc::clone(&sandbox)),
         WidgetTypeDef::new("dashboards", objet())
             .with_context_check(std::sync::Arc::clone(&projet_ou_sandbox)),
+        // `feed` (alpha.21, `dsd/app/feeds.md#FR-3`) : écran projet seul.
+        WidgetTypeDef::new("feed", objet()).with_context_check(std::sync::Arc::clone(&projet)),
+        // `memory` (alpha.21, `dsd/app/memory.md#FR-1`) : écran projet seul.
+        WidgetTypeDef::new("memory", objet()).with_context_check(projet),
         WidgetTypeDef::new("projects", objet()).with_context_check(std::sync::Arc::clone(&tous)),
         WidgetTypeDef::new(
             "runs",
@@ -103,15 +107,17 @@ mod registre_tests {
     use super::*;
     use serde_json::json;
 
-    /// Les six génériques de la crate et les huit types de domaine de vanyline (`artifacts`
-    /// inclus, décision 2026-12-19 alpha.20), et eux seuls.
-    const TYPES_ATTENDUS: [&str; 14] = [
+    /// Les six génériques de la crate et les dix types de domaine de vanyline
+    /// (`memory` ajouté en alpha.21, `dsd/app/memory.md#FR-1`), et eux seuls.
+    const TYPES_ATTENDUS: [&str; 16] = [
         "artifacts",
         "bar",
         "chat",
         "code-health",
         "dashboards",
+        "feed",
         "markdown",
+        "memory",
         "mermaid",
         "pie",
         "projects",
@@ -122,17 +128,18 @@ mod registre_tests {
         "workflows",
     ];
 
-    /// Scenario: `quatorze types sont connus` — les six génériques et les huit de la table, et
-    /// eux seuls.
+    /// Scenario: `quatorze types sont connus` (comptage adapté en alpha.21 : dix types de
+    /// domaine après l'ajout de `memory`) — les six génériques et les dix de la table, et eux
+    /// seuls.
     #[test]
-    fn quatorze_types_sont_connus() {
+    fn seize_types_sont_connus() {
         let registry = registre().expect("le registre se construit");
         let mut noms = registry.names();
         noms.sort_unstable();
         assert_eq!(
             noms,
             TYPES_ATTENDUS.to_vec(),
-            "les six génériques et les huit types de domaine, et eux seuls"
+            "les six génériques et les dix types de domaine, et eux seuls"
         );
     }
 
@@ -158,7 +165,7 @@ mod registre_tests {
     }
 
     /// Scenario: `aucun type de domaine n'est scriptable` — l'indicateur ne est vrai que pour
-    /// `bar`, `pie` et `timeseries`, sur les quatorze types du registre.
+    /// `bar`, `pie` et `timeseries`, sur les seize types du registre.
     #[test]
     fn aucun_type_de_domaine_n_est_scriptable() {
         let registry = registre().expect("le registre se construit");
@@ -220,7 +227,39 @@ mod registre_tests {
                 "runs sur {ecran}"
             );
         }
-        for type_de_domaine in ["chat", "projects", "runs", "sandboxes"] {
+
+        // `feed` (table Structure de `./registry.sdd`) : admis sur `project/…` seul.
+        let feed = registry.get("feed").expect("feed");
+        assert!(
+            feed.validate_in_context("project/1", &config).is_ok(),
+            "feed sur project/1"
+        );
+        assert!(
+            feed.validate_in_context("home", &config).is_err(),
+            "feed sur home"
+        );
+        assert!(
+            feed.validate_in_context("sandbox/1", &config).is_err(),
+            "feed sur sandbox/1"
+        );
+
+        // `memory` (alpha.21, table Structure de `./registry.sdd`, `dsd/app/memory.md#FR-1`) :
+        // admis sur `project/…` seul.
+        let memory = registry.get("memory").expect("memory");
+        assert!(
+            memory.validate_in_context("project/1", &config).is_ok(),
+            "memory sur project/1"
+        );
+        assert!(
+            memory.validate_in_context("home", &config).is_err(),
+            "memory sur home"
+        );
+        assert!(
+            memory.validate_in_context("sandbox/1", &config).is_err(),
+            "memory sur sandbox/1"
+        );
+
+        for type_de_domaine in ["chat", "feed", "memory", "projects", "runs", "sandboxes"] {
             let invalide = registry
                 .get(type_de_domaine)
                 .unwrap_or_else(|| panic!("{type_de_domaine}"));

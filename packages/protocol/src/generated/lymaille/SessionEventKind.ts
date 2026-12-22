@@ -188,7 +188,87 @@ watchers: Array<string>, } | { "type": "watcher_disarmed",
 /**
  * Identifiant du watcher désarmé par le plafond horaire.
  */
-watcher: string, } | { "type": "other", 
+watcher: string, } | { "type": "reasoning_delta", 
+/**
+ * Rang du tour auquel appartient le fragment.
+ */
+turn: number, 
+/**
+ * Texte du fragment de raisonnement, déjà masqué et plafonné par l'amont.
+ */
+text: string, } | { "type": "turn_stats", 
+/**
+ * Rang du tour dans sa session.
+ */
+turn: number, 
+/**
+ * Durée totale du tour, en millisecondes.
+ */
+elapsed_ms: number, 
+/**
+ * Somme des durées des tentatives d'inférence du tour, en millisecondes.
+ */
+inference_ms: number, 
+/**
+ * Temps passé des appels d'outils du tour, en millisecondes, sans double-comptage des
+ * appels imbriqués.
+ */
+tools_ms: number, 
+/**
+ * Nombre de tentatives d'inférence du runner principal, rejouages compris, sans les
+ * appels du résumeur de compaction.
+ */
+steps: number, 
+/**
+ * Jetons des prompts, accumulés sur les événements [`TokenUsage`](Self::TokenUsage) du
+ * tour.
+ */
+prompt_tokens: number, 
+/**
+ * Jetons des complétions, accumulés sur les événements [`TokenUsage`](Self::TokenUsage)
+ * du tour.
+ */
+completion_tokens: number, 
+/**
+ * Jetons de raisonnement, accumulés sur les valeurs reportées seulement ; absent du
+ * JSON quand le serveur n'en a reporté aucun.
+ */
+reasoning_tokens?: number, 
+/**
+ * Temps jusqu'au premier jeton de chaque tentative, en millisecondes ; `null` pour une
+ * tentative qui n'a reçu aucun fragment de texte.
+ */
+ttft_ms: Array<number | null>, 
+/**
+ * Moyenne des valeurs présentes de `ttft_ms`, arrondie vers le bas ; absente du JSON
+ * quand aucune tentative n'a reçu de fragment de texte.
+ */
+mean_ttft_ms?: number, 
+/**
+ * Jetons par seconde en millièmes (`completion_tokens * 1000 / inference_ms`, arrondi
+ * vers le bas) ; absent du JSON quand `inference_ms` est nul.
+ */
+tokens_per_second_milli?: number, } | { "type": "context_usage", 
+/**
+ * Jetons utilisés dans la fenêtre de contexte.
+ */
+used: number, 
+/**
+ * Nombre maximal de jetons de la fenêtre de contexte.
+ */
+max: number, 
+/**
+ * L'usage est une estimation plutôt qu'un comptage exact.
+ */
+estimated: boolean, } | { "type": "context_compacted", 
+/**
+ * Jetons avant la compaction.
+ */
+before: number, 
+/**
+ * Jetons après la compaction.
+ */
+after: number, } | { "type": "other", 
 /**
  * Nom de la variante amont.
  */

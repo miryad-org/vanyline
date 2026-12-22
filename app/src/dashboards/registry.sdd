@@ -17,7 +17,7 @@ References:
 
 Exposes:
   @registre() -> `Result<WidgetRegistry, AppError>` — `WidgetRegistry::with_generic_types(TimeseriesLimits::default())`
-    plus les huit types de la table.
+    plus les dix types de la table (alpha.21 : `feed`, `dsd/app/feeds.md#FR-3`, et `memory`, `dsd/app/memory.md#FR-1`).
 
 Structure:
   | nom         | écrans admis (contrôle de contexte) | schéma de `config`                      |
@@ -25,6 +25,8 @@ Structure:
   | artifacts   | `project/…`                         | `{"type":"object"}`                     |
   | chat        | tous                                | `{"type":"object"}`                     |
   | code-health | `sandbox/…`                         | `{"type":"object"}`                     |
+  | feed        | `project/…`                         | `{"type":"object"}`                     |
+  | memory      | `project/…`                         | `{"type":"object"}`                     |
   | dashboards  | `project/…`, `sandbox/…`            | `{"type":"object"}`                     |
   | projects    | tous                                | `{"type":"object"}`                     |
   | runs        | tous                                | objet, `days` et `max` entiers positifs, facultatifs |
@@ -71,6 +73,9 @@ Depends on:
   miryad-core (`WidgetRegistry`, `WidgetTypeDef`, `TimeseriesLimits`) ; ./screen.rs ; @serde_json.
 
 Tasks:
+  [x] alpha.21 : enregistrer le type `memory` (admis sur `project/…`, schéma `{"type":"object"}`) ; compter dix types et mettre à jour le skill `vanyline-config` ; tests d'abord.
+  [x] alpha.21 : enregistrer le type `feed` (admis sur `project/…`, schéma `{"type":"object"}`) ; adapter les tests de comptage (neuf types) et le test de cohérence du skill `vanyline-config`
+    (`../sessions/toolsets.sdd`, liste « Types de widget ») ; tests d'abord.
   [x] Artefacts (décidé 2026-12-19, alpha.20) : enregistrer le type `artifacts`, admis sur `project/…`, schéma `{"type":"object"}` (huit types
     de domaine, quatorze en tout) ; le test de cohérence de `./defaults.sdd` suit.
   [x] Montée 0.5.0 (2026-12-10) : tests des Scenario, puis réécrire `registry.rs`. `Needs`, `DataSource` et la table

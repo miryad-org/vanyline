@@ -36,9 +36,10 @@ Exposes:
       `{ kind: 'notice', text }`, `{ kind: 'unavailable', server, reason }`. Les parties `data-script` et `data-tool_call_summary`
       CONSÉCUTIVES forment UN bloc `activity` (un tour qui appelle huit fois un outil montre une activité, pas huit lignes) ; toute autre partie
       interrompt le groupe. Une partie inconnue est ignorée ; une partie malformée donne un bloc vide, jamais une exception.
-    `describeStep(part)` -> `{ label, detail, durationMs, failed, body, script, scriptTruncated }` d'un pas d'activité : `label` = fonctions appelées (jointes par « , »), à défaut le nom de l'outil
+    `describeStep(part)` -> `{ label, detail, durationMs, failed, body, script, scriptTruncated, hasDetail }` d'un pas d'activité : `label` = fonctions appelées (jointes par « , »), à défaut le nom de l'outil
       (`tool_call_summary`), à défaut « Script » ; `detail` = l'agent (muted) quand il existe et diffère du libellé ; `failed` si `error` ;
-      `body` = l'erreur, sinon le résultat ; `script` = le source du script (`data.script`, chaîne vide s'il est absent) et `scriptTruncated` = `data.script_truncated === true`.
+      `body` = l'erreur, sinon le résultat ; `script` = le source du script (`data.script`, chaîne vide s'il est absent) et `scriptTruncated` = `data.script_truncated === true` ;
+      `hasDetail` = `script` ou `body` non vide (faux pour un pas issu d'un `tool_call_summary`, qui ne porte ni source ni résultat).
     `formatBody(text, limit = 4000)` -> `{ text, truncated }` : un JSON valide est ré-indenté (2 espaces), sinon le texte tel quel ; au-delà de
       `limit` caractères il est coupé et `truncated` est vrai (le composant ajoute « … tronqué »).
     `summarizeActivity(steps)` -> « N étape(s) · <durée totale> » et `⚠ échec` si un pas a échoué.
@@ -56,6 +57,9 @@ Exposes:
     le détail d'un pas (bouton « Voir le détail ») montre D'ABORD le script que le modèle a envoyé, dans un `ChatCodeBlock` de langage `rhai` (même cadre en lecture seule, même coloration que le
     reste du chat, bouton « Copier », hauteur bornée à 240 px avec défilement ; « … source tronqué » si `scriptTruncated`), puis le résultat ou l'erreur (étiquettes « Résultat » / « Erreur ») dans le
     `<pre>` de hauteur bornée (240 px, défilant), `formatBody`. Un pas sans source (journal ancien, appel d'outil seul) n'affiche que son corps. Le source n'est jamais interprété comme HTML.
+    Un pas SANS détail (`hasDetail` faux) n'a ni bouton « Voir le détail », ni étiquette « Résultat », ni `<pre>` vide : il affiche, en `--muted`, « détail non conservé » à la place du bouton
+    (alpha.21 : à la reprise d'une session, la route d'historique de miryad-core ne rend QUE des `tool_call_summary` — « ni arguments d'outil ni contenu de `ToolResult` ne sortent »,
+    `miryad-core/src/lymaille/http/routes.rs`, DEC-30 — là où le direct a le script et son résultat : l'écran vide « Résultat » des captures du 2026-12-20 était ce cas).
   Espacement : les blocs d'un même message (activité, texte, raisonnement, notice) sont séparés de 8 px (colonne flex à `gap: 8px`) ; l'activité n'est jamais collée au texte qui la suit.
   `ChatNotice` — prop `text`, `kind?` : ligne d'avertissement `--warn` (icône SVG), `role="status"` ; `--err` pour une notice d'échec.
 
@@ -77,7 +81,8 @@ Handles:
 Must:
   Couleurs EXCLUSIVEMENT par les jetons de `theme.css` ; aucune couleur hexadécimale, aucun `--dv-*`.
   Ne rien journaliser du contenu des messages, des scripts ni de leurs résultats.
-  Rendre un message identique en direct et à la reprise (mêmes parties, mêmes composants).
+  Rendre un message identique en direct et à la reprise (mêmes parties, mêmes composants), à UNE exception connue et dite à l'utilisateur : le source et le résultat d'un script
+    ne sont pas conservés par l'amont (voir `ChatActivity`) ; le pas repris dit « détail non conservé » plutôt que d'afficher un résultat vide.
   Un pas d'activité n'affiche JAMAIS le nom d'un agent comme libellé quand des fonctions ou un outil sont connus.
 
 Must not:
@@ -159,6 +164,12 @@ Scenario: detail_montre_le_script_rhai
   When le détail du pas est déplié
   Then un `ChatCodeBlock` de langage `rhai` contient ce source (avant le résultat) ; le résultat vient après ; un pas sans source n'affiche que le résultat ; un source tronqué ajoute « … source tronqué »
 
+Scenario: pas_repris_sans_detail
+  Given un pas issu d'un `data-tool_call_summary` (`tool: rhai_pad`, aucun script, aucun résultat), tel que rendu à la reprise d'une session
+  When le bloc d'activité est déplié
+  Then la ligne du pas montre « rhai_pad » et « détail non conservé » ; aucun bouton « Voir le détail », aucune étiquette « Résultat », aucun `<pre>` ;
+    un pas avec script ou résultat garde son bouton (`detail_montre_le_script_rhai`)
+
 Scenario: blocs_espaces
   Given un message d'assistant composé d'une activité puis d'un texte
   When il est rendu
@@ -182,6 +193,9 @@ Scenario: aucune_couleur_en_dur
 Tasks:
   [x] Tests d'abord, dérivés des Scenario (`chatParts.spec.ts`, specs de composant, garde `chatRender.guard.spec.ts`).
   [x] `chatParts.ts`, puis `ChatCodeBlock`, `ChatMarkdown`, `ChatActivity`, `ChatNotice`.
+  [x] alpha.21 : `hasDetail` et le pas « détail non conservé » (Scenario `pas_repris_sans_detail`) ; tests d'abord.
+  [?] Amont (ticket miryad-org/miryad-core#144, ouvert 2026-12-20) : demander à miryad-core que l'historique rende le source et le résultat d'un `rhai_pad` (expurgés par le `Redactor`), pour que la reprise soit identique au direct.
+    DEC-30 les exclut volontairement ; le ticket demande une option, pas un revirement.
   [x] Coloration du code (décision du développeur principal, 2026-12-19) : un bloc CodeMirror en lecture seule plutôt que `shiki` ; la coloration rhai et handlebars de l'éditeur est réutilisée ;
     aucune dépendance ajoutée (`codemirror` et `@codemirror/*` sont déjà dans `packages/ui` et `frontend`).
   [x] Fournir `vanyline.codeHighlighter` depuis le frontend (à côté de `vanyline.chatBackend`, dans `ContextChat.vue` ou la racine) : alias de fences → `languageExtensionForPath`, mode `shell` ajouté ;

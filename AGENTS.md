@@ -87,8 +87,8 @@ npm run test  --workspace=frontend   # vitest run
 npm run check --workspace=frontend   # vue-tsc --noEmit
 ```
 
-Job CI `tsrs` (types ts-rs à jour) : `cargo test -p vanyline-lib --features ts-rs`
-puis `cargo test -p vanyline-health --features ts-rs`,
+Job CI `tsrs` (types ts-rs à jour) : `cargo test -p vanyline-health --features ts-rs`
+puis `cargo test -p vanyline-app --features ts-rs`,
 puis `git diff --exit-code -- packages/protocol/src/generated/`.
 
 ## Git

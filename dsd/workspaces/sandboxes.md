@@ -109,6 +109,9 @@ Dépendances :
 - **FR-14 - MUST:** À la suppression de la CR, le finalizer `vanyline.solidite.fr/sandbox-cleanup` crée le Job `sandbox-<n>-remove` (argv `vanyline-maint remove`) et ne le lève qu'après `succeeded > 0`. Si le Project ou l'Owner est absent, ou si l'Owner n'a plus de `pvcName`, le finalizer est levé sans Job : le worktree est abandonné (best-effort v1).
     - **Source:** SpecDD /controller/src/sandbox.sdd (Gérer @cleanup ; Handles, Cleanup avec Project ou Owner disparus) ; `sandbox#BR-8` ; `workspaces#BR-7`
     - **Verified by:** `AC-10`
+- **FR-15 - MUST:** Le contrôleur publie dans `status.toolchains` les toolchains EFFECTIVES de la Sandbox (celles que `effective_toolchains` retient) : pour chacune `name`, `image` et `derived` (vrai si la liste vient de la détection de langages du Project, faux si `spec.toolchains` est non vide). Absentes tant que la Sandbox n'a pas été réconciliée. Elles se recalculent à chaque réconciliation ; elles NE déclenchent PAS de redémarrage (`FR-11`).
+    - **Source:** décision du 2026-12-19 (« toolchains effectives ») ; `effective_toolchains` (`controller/src/sandbox.rs`)
+    - **Verified by:** `AC-11`
 
 ## Sécurité
 
@@ -234,9 +237,12 @@ Les Scenarios cités sont ceux de `controller/src/sandbox.sdd`. Les Scenarios `_
 - **AC-7:** Une modification de spec ne touche pas un Pod vivant. Scenarios : `reconcile_job_pod_existant_jamais_mute_cluster`, `reconcile_changement_branche_ne_redecheckoute_pas_cluster`. Statut : contrat « figé après arbitrage » dans la spec ; la vérification est ouverte (OI-2, OI-3). Le signal de redémarrage exigé par `workspaces#AC-7` n'a aucun Scenario (OI-1).
 - **AC-8:** Les phases et conditions de `status` suivent FR-12. Scenarios : `status_running_ready_true_pod_running`, `status_provisioning_ready_false_not_running`, `status_suspended_motif_distinct_suspended`, `status_failed_ready_false_not_running`, `status_service_toujours_pose_et_generation_suivie`, `reconcile_pod_failed_non_recree_cluster`.
 - **AC-9:** Les requeues suivent FR-13. Scenarios : `error_policy_project_not_ready_requeue_quinze_secondes`, `error_policy_erreur_courante_requeue_trente_secondes`, `reconcile_phase_pod_running_requeue_long_cluster`. Le Scenario `error_policy_worktree_pending_requeue_dix_secondes` n'est pas atteignable tel quel (OI-10).
+- **AC-11:** `status.toolchains` liste les toolchains effectives avec `derived` exact : `spec.toolchains` non vide donne `derived: false`, une liste vide donne celle des langages du Project avec `derived: true` ; aucune toolchain donne une liste vide. Scenarios : voir `controller/src/sandbox.sdd`.
 - **AC-10:** La suppression retire le worktree par Job avant de lever le finalizer. Scenarios : `cleanup_supprime_worktree_via_job_puis_leve_finalizer_cluster`, `cleanup_project_disparu_leve_finalizer_cluster`, `cleanup_job_remove_exist_non_succeeded_attente_cluster` (voir OI-11).
 
 ## Open Issues
+
+- **OI-19 - Dérive entre statut et Pod:** `status.toolchains` se recalcule alors que le Pod vivant garde celles de son démarrage (`FR-11`) : si les langages du Project changent, le statut montre ce qu'un NOUVEAU Pod aurait, pas ce que le Pod exécute. **DÉCIDÉ 2026-12-20 :** accepter la dérive (la condition `RestartPending` signale déjà l'écart) ; la liste du Pod n'est pas publiée.
 
 - **OI-1 - Détection du redémarrage requis à spécifier:** `DEC-10` fixe la forme du signal, mais `controller/src/sandbox.sdd` ne spécifie ni la détection de dérive (empreinte de la spec utile portée par le Pod, comparée à la spec courante), ni le checkout de la nouvelle branche au redémarrage. Lié à `OI-2` (Pod immuable ou recréé). **TBD :** à écrire dans `controller/src/sandbox.sdd`.
 - **OI-2 - Pod immuable ou recréé ?** Le Must de `controller/src/sandbox.sdd` dit « v1 immutable » ; `docs/architecture.md`, cité par le `[?]` de cette spec, dit « recréation du pod ». **TBD :** immunité totale (compléter la doc) ou recréation sur empreinte de spec.

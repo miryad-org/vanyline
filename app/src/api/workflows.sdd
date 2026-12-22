@@ -61,7 +61,12 @@ Exposes:
       hors bornes sont CLAMPÉS silencieusement (`[1, 50]`, `[1, 14]` j — jamais 400,
       verrouillé par test) ; `since` est un entier de JOURS.
     `GET /runs/{run_id}` — détail avec le statut des steps.
+    `GET /runs/by-key/{run_key}` (alpha.21, `dsd/app/notifications.md#P-4`) — `{ project, run_id }` du run de l'utilisateur dont l'index porte cette `run_key` ; la référence qu'une notification de fin de run
+      porte. Un run d'un autre utilisateur ou inconnu : 404 indistinct. Déclarée AVANT `/runs/{run_id}` (segment littéral prioritaire). Aucun autre champ.
     `POST /runs/{run_id}/cancel` — 202.
+  Identité du déclencheur (alpha.21, `dsd/app/notifications.md#P-2`) : @launch_workflow transmet à `runtime.trigger` le `subject` de `user` et le nom nu de la définition (dernier segment de `definition.name` après `/`, comme le rend déjà l'API ; `trigger_run_named` rejette tout nom contenant `/`) : le run de l'utilisateur
+    notifie CET utilisateur à sa fin ; test d'abord (faux ingress qui capture `trigger` et `workflow`).
+  Projet du run (miryad-core 0.7.0, #148) : @launch_workflow transmet aussi le nom du projet à `runtime.trigger`, qui le pose dans le `context` du run ; il revient dans la charge utile de `workflow.run.finished` (`context.project`) pour le libellé des notifications ; test d'abord (faux ingress qui capture `context`).
   @launch_workflow(state, user, project, workflow_id, sandbox: Option<String>, triggered_by) ->
     Result<RunLaunch, AppError> — fonction de service commune à la route et au MCP de domaine
     (../mcp_domain.sdd) ; de même @create_workflow, @list_runs.
@@ -112,6 +117,7 @@ Must not:
   Exécuter quoi que ce soit si le moteur n'est pas configuré.
 
 Tasks:
+  [x] @launch_workflow (miryad-core 0.7.0, #145, 2026-12-22) accepte une `run_key` optionnelle (`Option<String>`) : fournie (tir d'une liaison), elle est transmise telle quelle à `runtime.trigger_keyed` ; absente (UI, MCP), le comportement est inchangé (clé aléatoire). La réponse @RunLaunch gagne `already_accepted: bool` (faux hors tir de liaison) ; un tir `already_accepted` n'écrit PAS de seconde ligne `workflow_runs` (index unique par `run_id`). Tests d'abord : même clé deux fois ⇒ une seule ligne ; sans clé ⇒ inchangé.
   [x] Déclarer le module dans ./mod.sdd et monter les routes (table de routage) — FAIT
     2026-10-11 (validations W4a + W4b : 10 routes, table d'./mod.sdd ressynchronisée).
   [ ] Unicité du `name` global côté miryad-core : le préfixe `{owner}/{project}/` est un contournement ;

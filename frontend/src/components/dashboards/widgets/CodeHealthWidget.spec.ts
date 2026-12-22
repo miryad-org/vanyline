@@ -227,7 +227,14 @@ describe('CodeHealthWidget', () => {
 
     // Jamais un « 0 % » qui passerait une mesure absente pour une mesure nulle.
     expect(wrapper.text()).not.toContain('0 %');
-    expect(wrapper.get('[data-test="health-coverage"]').text()).toContain('non mesurée');
+    const bloc = wrapper.get('[data-test="health-coverage"]');
+    expect(bloc.text()).toContain('non mesurée');
+    // Mesure absente : un avertissement, PAS de bouton ni de chevron (rien à montrer).
+    expect(bloc.classes()).toContain('hw-coverage--warn');
+    expect(bloc.find('button').exists()).toBe(false);
+    expect(bloc.text()).not.toContain('▸');
+    expect(bloc.text()).not.toContain('▾');
+    expect(wrapper.findAll('[data-test="file-coverage"]')).toHaveLength(0);
     wrapper.unmount();
   });
 
@@ -264,8 +271,9 @@ describe('CodeHealthWidget', () => {
     wrapper.unmount();
   });
 
-  it('Scenario: couverture par fichier — la liste des fichiers avec leur pourcentage et « non couvert : lignes »', async () => {
+  it('Scenario: couverture par fichier — replié aucun fichier dans le DOM ; déplié la liste ; un nouveau clic la replie', async () => {
     const etat = healthState('fresh', 'passed', [check('coverage', 'passed')]);
+    etat.summary.coverage_percent = 89.1;
     etat.summary.files = [
       { path: 'src/lib.rs', percent: 91.5 },
       { path: 'src/main.rs', percent: 40 },
@@ -301,6 +309,21 @@ describe('CodeHealthWidget', () => {
     const wrapper = mountWidget({ sandbox: 'sb1' });
     await settle();
 
+    // Replié par défaut : UNE ligne « Couverture » et le pourcentage global ;
+    // aucun fichier dans le DOM.
+    const bloc = wrapper.get('[data-test="health-coverage"]');
+    expect(bloc.text()).toContain('Couverture');
+    expect(bloc.text()).toContain('89.1');
+    expect(wrapper.findAll('[data-test="file-coverage"]')).toHaveLength(0);
+    const ligne = bloc.get('[data-test="coverage-row"]');
+    expect(ligne.attributes('type')).toBe('button');
+    expect(ligne.attributes('aria-expanded')).toBe('false');
+    expect(ligne.text()).toContain('▸');
+
+    // Déplié : la liste des fichiers avec leur pourcentage et « non couvert : lignes ».
+    await ligne.trigger('click');
+    expect(ligne.attributes('aria-expanded')).toBe('true');
+    expect(ligne.text()).toContain('▾');
     const fichiers = wrapper.findAll('[data-test="file-coverage"]');
     expect(fichiers).toHaveLength(2);
     // Pourcentage tel que rendu par l'API, chemins tronqués au milieu.
@@ -311,6 +334,50 @@ describe('CodeHealthWidget', () => {
     // Lignes non couvertes (comme l'ancienne carte Santé) ; plus de trois plages : tronquées.
     expect(fichiers[0]!.text()).toContain('non couvert : 10–20, 30–35');
     expect(fichiers[1]!.text()).toContain('non couvert : 1–2, 5–6, 9–10…');
+
+    // Un nouveau clic replie : la liste quitte le DOM.
+    await ligne.trigger('click');
+    expect(ligne.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.findAll('[data-test="file-coverage"]')).toHaveLength(0);
+    wrapper.unmount();
+  });
+
+  it("la couverture ouverte survit à un recalcul", async () => {
+    const etat = healthState('fresh', 'passed', [check('coverage', 'passed')]);
+    etat.summary.coverage_percent = 89.1;
+    etat.summary.files = [{ path: 'src/lib.rs', percent: 91.5 }];
+    etat.report.coverage = {
+      files: [{ path: 'src/lib.rs', lines_found: 100, lines_hit: 91, uncovered: [] }],
+    };
+    let lectures = 0;
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/sandboxes/sb1/code-health') {
+        lectures += 1;
+        return json(
+          lectures === 1 ? etat : { ...etat, summary: { ...etat.summary, coverage_percent: 90.2 } },
+        );
+      }
+      if (method === 'POST' && url === '/api/sandboxes/sb1/code-health/refresh') {
+        return new Response(null, { status: 204 });
+      }
+      return undefined;
+    });
+
+    const wrapper = mountWidget({ sandbox: 'sb1' });
+    await settle();
+
+    await wrapper.get('[data-test="coverage-row"]').trigger('click');
+    expect(wrapper.get('[data-test="coverage-row"]').attributes('aria-expanded')).toBe('true');
+    expect(wrapper.findAll('[data-test="file-coverage"]')).toHaveLength(1);
+
+    // « Recalculer » : POST refresh puis relecture — l'ouverture survit au recalcul.
+    await wrapper.get('[data-test="health-refresh"]').trigger('click');
+    await settle();
+
+    expect(wrapper.get('[data-test="coverage-row"]').attributes('aria-expanded')).toBe('true');
+    expect(wrapper.findAll('[data-test="file-coverage"]')).toHaveLength(1);
+    // Le pourcentage global est relu, jamais figé.
+    expect(wrapper.get('[data-test="health-coverage"]').text()).toContain('90.2');
     wrapper.unmount();
   });
 

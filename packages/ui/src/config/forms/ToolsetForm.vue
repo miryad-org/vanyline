@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { EditorView } from 'codemirror';
 import { StreamLanguage } from '@codemirror/language';
 import type { StreamParser, StringStream } from '@codemirror/language';
+import type { Extension } from '@codemirror/state';
 import { useResourceRepo } from '../resourceRepo';
 import type { ResourceName } from '../resourceRepo';
 import ErrorCard from '../../common/ErrorCard.vue';
@@ -27,6 +28,17 @@ const props = withDefaults(
 const emit = defineEmits<{ saved: [row: Record<string, unknown>]; cancel: [] }>();
 
 const repo = useResourceRepo();
+
+/** Port de coloration fourni par l'hôte (`chatRender.sdd`, même port que
+ *  `ChatCodeBlock`) : la source du toolset est colorée comme le reste de l'interface
+ *  (`ToolsetForm.sdd`, Must « Libellé et coloration de la source »). Port absent : le
+ *  mode `StreamLanguage` Rhai de repli du formulaire, sans erreur. */
+interface CodeHighlighterPort {
+  language(fence: string): Extension | null;
+  theme: Extension;
+}
+
+const highlighter = inject<CodeHighlighterPort | null>('vanyline.codeHighlighter', null);
 
 /** Mode Rhai (StreamLanguage) — coloration seule, jamais d'exécution : mots-clés, commentaires,
  *  chaînes `"` et backtick, nombres, identifiants. */
@@ -237,14 +249,24 @@ let view: EditorView | null = null;
 
 onMounted(() => {
   if (editorHost.value === null) return;
+  // Coloration : le port hôte s'il existe (langue `rhai` + thème), sinon le mode
+  // `StreamLanguage` Rhai de repli du formulaire (`ToolsetForm.sdd`, Must).
+  const extensions: Extension[] = [];
+  if (highlighter !== null) {
+    const language = highlighter.language('rhai');
+    if (language !== null) extensions.push(language);
+    extensions.push(highlighter.theme);
+  } else {
+    extensions.push(StreamLanguage.define(rhaiMode));
+  }
+  extensions.push(
+    EditorView.updateListener.of((update) => {
+      if (update.docChanged) sourceText.value = update.state.doc.toString();
+    }),
+  );
   view = new EditorView({
     doc: sourceText.value,
-    extensions: [
-      StreamLanguage.define(rhaiMode),
-      EditorView.updateListener.of((update) => {
-        if (update.docChanged) sourceText.value = update.state.doc.toString();
-      }),
-    ],
+    extensions,
     parent: editorHost.value,
   });
 });
@@ -405,7 +427,7 @@ defineExpose({ sourceText });
       <input id="toolset-version" v-model="version" class="field-input" type="text" placeholder="1.0.0" />
     </Field>
 
-    <Field label="Source (Rhai — affichée, jamais exécutée)" top-align>
+    <Field label="Source" top-align>
       <div ref="editorHost" data-testid="source-editor" class="source-editor" />
     </Field>
 

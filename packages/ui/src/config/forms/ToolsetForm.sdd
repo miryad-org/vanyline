@@ -35,6 +35,11 @@ Must:
   Présenter un refus du serveur (403, 409, 422 avec son code) sans le deviner.
   Ne jamais exécuter ni évaluer la source du toolset côté interface.
 
+  Libellé et coloration de la source (retour du développeur principal, 2026-12-20) : le champ s'intitule simplement « Source » — pas de mention du langage ni de « affichée, jamais exécutée »
+    (le contrat « jamais exécutée » reste vrai, il n'a pas à être dit à l'écran). L'éditeur est COLORÉ comme le reste de l'interface : il prend la langue `rhai` et le thème du port injectable
+    `vanyline.codeHighlighter` (`../../chat/chatRender.sdd`, même port que `ChatCodeBlock`) ; sans port, il garde le mode `StreamLanguage` Rhai de repli du formulaire (aucune erreur). Le frontend fournit ce port à la
+    racine de l'application, pas seulement dans le chat : l'écran des réglages le reçoit.
+
 Must not:
   Contourner le dépôt injecté (aucun `fetch`).
 
@@ -42,6 +47,12 @@ Scenario: éditeur de source
   Given un toolset avec une source Rhai
   When le formulaire s'affiche
   Then la source est dans un éditeur de code, jamais exécutée
+
+Scenario: source colorée et libellé
+  Given un toolset avec une source Rhai et un port `vanyline.codeHighlighter` fourni (langue `rhai` demandée, thème reconnaissable)
+  When le formulaire s'affiche
+  Then le libellé du champ est exactement « Source » (aucun « Rhai », aucun « jamais exécutée ») ; le port est interrogé avec `rhai` et son thème est monté dans l'éditeur ;
+    sans port, l'éditeur s'affiche quand même
 
 Scenario: brouillon puis activation
   Given une modification de la source
@@ -66,3 +77,4 @@ Scenario: pas d'activation d'une saisie non enregistrée
 Tasks:
   [x] Seconde passe (2026-12-11, tests d'abord) : `space`, nom figé en modification, retour d'activation.
   [x] `ToolsetForm.vue` et ses tests (un test par Scenario).
+  [x] alpha.21 : libellé « Source » et coloration par le port `vanyline.codeHighlighter` (Scenario `source colorée et libellé`) ; fournir le port à la racine du frontend (`frontend/src/main.ts`, `app.provide`) ; tests d'abord.

@@ -52,8 +52,13 @@ Handles:
     et `other` ignorés (le message de l'utilisateur est déjà affiché) ; `run_interrupted` (0.5.0) → partie « notice »
     « un sous-agent a été interrompu » ; `auto_turn_started` et `watcher_disarmed` (0.5.0, délégation que `app` n'active
     pas) ignorés. Un élément `lagged` → partie « notice » « des événements ont été perdus » ; un élément `failed` → partie
-    « notice ». Toute autre variante est ignorée sans erreur. Le raisonnement du modèle n'est pas affiché (aucun événement de
-    flux).
+    « notice ». Toute autre variante est ignorée sans erreur. `reasoning_delta` (0.7.0, actif par défaut côté amont) → morceaux `reasoning-start` (une fois par tour et par
+    plage consécutive) puis `reasoning-delta` ; la plage de raisonnement est close (`reasoning-end`) avant le premier
+    `text_delta`, avant tout autre morceau visible, et à la fin du tour ; elle s'affiche comme le bloc repliable
+    « Raisonnement » existant de `ChatMessageList`. `context_compacted` → partie « notice » « Contexte compacté
+    (<before> → <after> jetons). » ; `turn_stats` et `context_usage` (0.7.0) ignorés (aucun affichage prévu). À la
+    relecture, `historyToAssistantParts` regroupe les `reasoning_delta` consécutifs en une seule partie `reasoning`
+    (état terminé), dans l'ordre des événements ; `context_compacted` donne la même notice qu'au direct.
   Fin de flux, quelle qu'en soit la cause (`turn_ended`, annulation, erreur) : l'abonnement est abandonné et la
     connexion HTTP fermée (le serveur ne clôt pas le flux de lui-même).
   Erreur de transport (SSE coupé, HTTP ≥ 400) : un morceau `error` lisible, le flux se ferme proprement ; une annulation par
@@ -125,7 +130,35 @@ Scenario: séquence inattendue
   When le flux est traduit
   Then aucun plantage, le texte vient de `response`, l'appel apparaît dans une partie « script » sans résultat
 
+Scenario: raisonnement avant la réponse
+  Given `TurnStarted`, deux `ReasoningDelta`, deux `TextDelta`, `TurnEnded`
+  When le flux est traduit
+  Then `start`, `reasoning-start`, deux `reasoning-delta`, `reasoning-end`, `text-start`, deux `text-delta`, `text-end`, `finish` (dans cet ordre)
+
+Scenario: raisonnement sans réponse
+  Given `ReasoningDelta` puis `TurnEnded` valide dont `response` est vide
+  When le flux est traduit
+  Then la plage de raisonnement est close avant `finish`, aucun plantage
+
+Scenario: raisonnement relu depuis l'historique
+  Given des événements `reasoning_delta` consécutifs puis `turn_ended` dont `response` est non vide
+  When `historyToAssistantParts`
+  Then une seule partie `reasoning` (texte concaténé, non en cours) précède la partie texte
+
+Scenario: contexte compacté
+  Given un événement `context_compacted` (before 9000, after 3000)
+  When le flux est traduit, puis à la relecture d'historique
+  Then la même notice « Contexte compacté (9000 → 3000 jetons). » dans les deux cas
+
+Scenario: statistiques ignorées
+  Given des événements `turn_stats` et `context_usage` dans un tour
+  When le flux est traduit
+  Then aucun morceau visible n'est produit pour eux et le tour se termine normalement
+
 Tasks:
+  [x] Événements de raisonnement et `context_compacted` (miryad-core 0.7.0, 2026-12-22) : tests d'abord (Scenarios
+    ci-dessus), puis `sessionEventsToUIStream.ts` (direct et `historyToAssistantParts`) ; mettre à jour
+    `chatRender.sdd` si le bloc `reasoning` y change.
   [x] `historyToAssistantParts` (tests d'abord) : la reprise d'une session s'affiche comme le direct
     (retour du test alpha.15 : l'historique ne rejouait que le texte).
   [x] Corrections de la validation du 2026-12-11 : ouverture attendue avant l'envoi, fermeture de la connexion, tour en

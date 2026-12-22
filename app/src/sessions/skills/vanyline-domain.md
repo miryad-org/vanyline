@@ -6,7 +6,7 @@ description: Créer et piloter les projets et les sandboxes de l'utilisateur —
 # Le domaine de l'utilisateur : projets et sandboxes
 
 Les projets et les sandboxes sont des ressources Kubernetes de l'utilisateur.
-Le toolset `G_vanyline_domain` les expose par cinq fonctions — toutes prennent
+Le toolset `G_vanyline_domain` les expose par six fonctions — toutes prennent
 UNE map d'arguments, en rendent une map ou une liste de maps, et agissent sous
 l'identité de l'utilisateur (son Owner est créé au premier besoin).
 
@@ -35,7 +35,8 @@ let sandbox = G_vanyline_domain::create_sandbox(#{
     project: "vynil",
     branch: "main"
 })
-// => #{ name, project, branch }
+// => #{ name, project, branch, vscode }
+// `vscode: true` (optionnel, booléen) crée la sandbox avec l'option VS Code.
 ```
 
 ## Lister les sandboxes
@@ -43,7 +44,7 @@ let sandbox = G_vanyline_domain::create_sandbox(#{
 ```rhai
 G_vanyline_domain::list_sandboxes(#{})                 // toutes
 G_vanyline_domain::list_sandboxes(#{ project: "vynil" }) // d'un seul projet
-// => [{ name, project, branch, phase }]
+// => [{ name, project, branch, phase, vscode }]
 ```
 
 ## Suspendre et reprendre
@@ -53,6 +54,30 @@ G_vanyline_domain::set_suspended(#{ name: "dev", suspended: true })   // suspend
 G_vanyline_domain::set_suspended(#{ name: "dev", suspended: false })  // reprend
 // => #{ name, suspended }
 ```
+
+## VS Code
+
+L'option VS Code s'ajoute à une sandbox, au moment de la création ou ensuite :
+
+```rhai
+// À la création :
+G_vanyline_domain::create_sandbox(#{
+    name: "dev", project: "vynil", branch: "main", vscode: true
+})
+
+// Sur une sandbox existante :
+G_vanyline_domain::set_vscode(#{ name: "dev", enabled: true })
+// => #{ name, vscode, restart_required }
+```
+
+Le Pod est immuable : `set_vscode` écrit l'option mais ne la fait pas jouer
+tout de suite. Le Pod n'est recréé QUE par `set_suspended` à `true` puis à
+`false` — ce qui COUPE les sessions en cours de l'utilisateur : ne le fais
+qu'avec son accord explicite. Tant que ce n'est pas fait, le bouton « VS Code »
+de l'écran de la sandbox n'apparaît pas. `restart_required` vaut `true` quand
+la valeur a changé et que la sandbox a un Pod (phase autre que `Suspended`) ;
+il vaut `false` quand la sandbox est déjà suspendue : sa prochaine reprise
+recréera le Pod avec la nouvelle valeur, rien d'autre à faire.
 
 ## Jamais de suppression
 
@@ -66,8 +91,9 @@ Chaque échec rend un code `VNL-APP-DOM-00N` dans le message :
 
 - **`VNL-APP-DOM-001`** — argument manquant, inconnu ou mal typé. Le message
   NOMME le champ fautif. Correction : retire le champ inconnu, complète les
-  champs obligatoires (`name`, `repo_url`, `project`, `branch`, `suspended`),
-  corrige le type (`suspended` est un booléen, pas `"oui"`).
+  champs obligatoires (`name`, `repo_url`, `project`, `branch`, `suspended`,
+  `enabled`), corrige le type (`suspended`, `vscode` et `enabled` sont des
+  booléens, pas `"oui"`).
 - **`VNL-APP-DOM-002`** — projet ou sandbox introuvable OU interdit à
   l'utilisateur, sans distinction (ni l'un ni l'autre n'est révélé).
   Correction : vérifie les listes (`list_projects`, `list_sandboxes`) ; si le

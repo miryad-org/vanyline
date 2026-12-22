@@ -492,6 +492,8 @@ Handles:
     (suppression de la CR jamais bloquée éternellement par un prérequis manquant).
 
 Tasks:
+  [x] alpha.21 (`dsd/workspaces/sandboxes.md#FR-15`) : `compute_status` (ou son appelant) pose `status.toolchains` depuis `effective_toolchains` : `derived = sandbox.spec.toolchains.is_empty()` ; ordre de `effective_toolchains` conservé ; aucune incidence sur le hash de spec ni sur `RestartPending`. Tests d'abord :
+    Scenario `status_toolchains_explicites` (spec non vide → `derived: false`), `status_toolchains_derivees` (langages rust+vue → `rust`,`node` avec `derived: true`, un seul `node`), `status_toolchains_vide`, `status_toolchains_sans_restart` (changer les langages ne change pas le hash).
   [x] DÉCIDÉ 2026-10-18 (recommandation validée : règle conservée, formulation corrigée ci-dessus ; recommander `VNL_OPS_ALLOWED_NAMESPACES` en déploiement) — Port d'exploitation (revue 2026-10-18) : la règle d'ingress sans `from` est décrite comme « toute source
     interne au cluster », ce que Kubernetes ne garantit pas — sans `from`, la règle autorise toute source
     atteignant le pod, selon le CNI ; `/health` et `/metrics` n'ont pas d'authentification.

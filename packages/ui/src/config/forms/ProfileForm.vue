@@ -55,6 +55,15 @@ const replay = ref<'none' | 'intra_turn' | 'all_turns' | ''>(
     ? (prof0.replay as 'none' | 'intra_turn' | 'all_turns')
     : '',
 );
+/** Plafond en caractères du texte de raisonnement (`reasoning_events.cap_chars`) : champ vide
+ *  ⇒ `null` (réglage par défaut de l'amont, actif) ; `0` est accepté et supprime tout le texte
+ *  de raisonnement. */
+const reasoningEvents0 = (prof0.reasoning_events ?? null) as Record<string, unknown> | null;
+const reasoningCap = ref<string | number>(
+  reasoningEvents0 !== null && reasoningEvents0.cap_chars !== undefined && reasoningEvents0.cap_chars !== null
+    ? String(reasoningEvents0.cap_chars)
+    : '',
+);
 
 const error = ref<string | null>(null);
 const providers = ref<{ id: number; name: string }[]>([]);
@@ -116,6 +125,7 @@ async function listModels(): Promise<void> {
 function buildEditedProfile(): Record<string, unknown> {
   // Les clés non éditées de `sampling` survivent à la reconstruction.
   const { temperature: _temperature, top_p: _topP, top_k: _topK, ...restSampling } = sampling0;
+  const reasoningCapValue = optionalNumber(reasoningCap.value);
   const profile: Record<string, unknown> = {
     name: name.value,
     provider: provider.value,
@@ -132,6 +142,9 @@ function buildEditedProfile(): Record<string, unknown> {
     tokenization_hint: optionalNumber(tokenizationHint.value),
     concurrency: optionalNumber(concurrency.value),
     replay: replay.value === '' ? null : replay.value,
+    // Plafond du raisonnement : vide ⇒ null (clé présente, réglage par défaut de l'amont) ;
+    // 0 est un plafond légal, pas une valeur vide.
+    reasoning_events: reasoningCapValue === null ? null : { cap_chars: reasoningCapValue },
   };
   return profile;
 }
@@ -234,6 +247,11 @@ async function save(): Promise<void> {
         <option value="all_turns">all_turns</option>
       </select>
     </Field>
+
+    <Field label="Plafond du raisonnement (caractères)">
+      <input id="profile-reasoning-cap" v-model="reasoningCap" class="field-input" type="number" min="0" step="1" />
+    </Field>
+    <p class="hint">Vide : réglage par défaut de l'amont (actif). 0 supprime tout le texte de raisonnement.</p>
 
     <div class="actions">
       <button type="submit" class="btn btn-create">Enregistrer</button>

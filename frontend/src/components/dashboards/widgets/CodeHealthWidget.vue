@@ -13,6 +13,9 @@
 // ensemble ; l'état d'ouverture (par identifiant) survit à un recalcul tant que
 // l'identifiant existe. Un avertissement qui vise une vérification `errored` est un lien
 // qui la déplie et fait défiler jusqu'à elle.
+// Couverture : UN bloc dépliable (replié par défaut, même forme que les lignes de
+// vérification) ; la liste par fichier n'existe dans le DOM que déplié. Mesure absente :
+// un avertissement, sans chevron ni dépliage. L'état d'ouverture survit à un recalcul.
 
 import { computed, nextTick, ref, watch } from 'vue';
 import type { CheckStatus, HealthReport, HealthState } from '@vanyline/protocol';
@@ -280,6 +283,15 @@ const gapsByPath = computed(
   () => new Map((report.value?.coverage?.files ?? []).map((f) => [f.path, f.uncovered])),
 );
 
+/** Couverture : UN bloc dépliable (Handles « Couverture en UN bloc dépliable ») — replié
+ *  par défaut, la liste par fichier n'existe dans le DOM que déplié. L'état est un état du
+ *  widget : il survit à un recalcul. */
+const coverageOpen = ref(false);
+
+function toggleCoverage(): void {
+  coverageOpen.value = !coverageOpen.value;
+}
+
 /** Plages de lignes non couvertes : au plus trois, puis ellipse (ancienne carte Santé). */
 function gapText(ranges: { start: number; end: number }[]): string {
   const shown = ranges.slice(0, 3)
@@ -358,23 +370,42 @@ async function refresh(): Promise<void> {
 
         <p data-test="health-synthesis" class="hw-synthesis">{{ synthesis }}</p>
 
-        <p v-if="summary?.coverage_percent != null" data-test="health-coverage" class="hw-coverage">
-          Couverture : {{ formatPercent(summary.coverage_percent) }} %
-        </p>
+        <!-- Couverture : UN bloc dépliable — une ligne de même forme que les lignes de
+             vérification (bouton pleine largeur, `aria-expanded`, chevron, clavier natif
+             Entrée/Espace) ; la liste par fichier n'existe dans le DOM que déplié.
+             Mesure absente : un avertissement, sans chevron ni dépliage (rien à montrer),
+             jamais « 0 % ». Le bloc ne remplace aucune vérification : la vérification de
+             couverture éventuelle de `report.checks` garde sa propre ligne. -->
+        <div
+          v-if="summary !== null && summary.coverage_percent != null"
+          data-test="health-coverage"
+          class="hw-coverage-block"
+        >
+          <button
+            type="button"
+            data-test="coverage-row"
+            class="hw-check__row"
+            :aria-expanded="coverageOpen ? 'true' : 'false'"
+            @click="toggleCoverage"
+          >
+            <span class="hw-check__chevron" aria-hidden="true">{{ coverageOpen ? '▾' : '▸' }}</span>
+            <span class="hw-check__name">Couverture</span>
+            <span class="hw-check__value">{{ formatPercent(summary.coverage_percent) }} %</span>
+          </button>
+          <!-- Couverture par fichier (summary.files), comme l'ancienne carte Santé. -->
+          <ul v-if="coverageOpen && summary.files.length > 0" class="hw-files">
+            <li v-for="f in summary.files" :key="f.path" data-test="file-coverage" class="hw-file">
+              <span class="hw-file__path" :title="f.path">{{ truncatePath(f.path) }}</span>
+              <span class="hw-file__pct">{{ formatPercent(f.percent) }} %</span>
+              <span v-if="(gapsByPath.get(f.path) ?? []).length > 0" class="hw-file__gaps">
+                non couvert : {{ gapText(gapsByPath.get(f.path) ?? []) }}
+              </span>
+            </li>
+          </ul>
+        </div>
         <p v-else data-test="health-coverage" class="hw-coverage hw-coverage--warn">
           Couverture : non mesurée
         </p>
-
-        <!-- Couverture par fichier (summary.files), comme l'ancienne carte Santé. -->
-        <ul v-if="summary !== null && summary.files.length > 0" class="hw-files">
-          <li v-for="f in summary.files" :key="f.path" data-test="file-coverage" class="hw-file">
-            <span class="hw-file__path" :title="f.path">{{ truncatePath(f.path) }}</span>
-            <span class="hw-file__pct">{{ formatPercent(f.percent) }} %</span>
-            <span v-if="(gapsByPath.get(f.path) ?? []).length > 0" class="hw-file__gaps">
-              non couvert : {{ gapText(gapsByPath.get(f.path) ?? []) }}
-            </span>
-          </li>
-        </ul>
 
         <ul class="hw-checks">
           <li
@@ -528,6 +559,14 @@ async function refresh(): Promise<void> {
 
 .hw-coverage--warn {
   color: var(--warn, #9a6700);
+}
+
+/* Couverture : UN bloc dépliable — la ligne (même forme que les lignes de vérification)
+   et, déplié dessous, la liste par fichier. */
+.hw-coverage-block {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
 }
 
 .hw-checks {

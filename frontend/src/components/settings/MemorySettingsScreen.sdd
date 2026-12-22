@@ -1,0 +1,51 @@
+Spec: MemorySettingsScreen — l'écran « Mémoire » des paramètres
+
+Platform: TypeScript/Vue 3
+
+Purpose:
+  L'écran des paramètres qui montre à l'utilisateur ce que ses agents ont retenu de lui (mémoire lymaille, niveau utilisateur, `dsd/app/memory.md#FR-6`) et lui laisse en supprimer.
+  Il lit le niveau `user` de la REST de la crate (`GET /api/v1/lymaille/memories?level=user`). Écran « Mémoire » du groupe « Compte » de `../SettingsView.sdd` (slot `memory` de ConfigShell), visible de tous.
+
+Owns:
+  ./MemorySettingsScreen.vue
+  ../../api/memoryClient.ts
+
+Can read:
+  ../SettingsView.sdd
+  ../../layout.sdd
+
+References:
+  /dsd/app/memory.md
+  ../dashboards/widgets/MemoryWidget.sdd
+
+Exposes:
+  MemorySettingsScreen — liste (titre, « Voir » qui déplie le corps en texte, « Supprimer » avec confirmation) ; état vide « Rien de retenu pour l'instant » ; recherche locale par titre.
+  memoryClient.ts — partagé avec le widget, REST de la crate (`dsd/app/memory.md#P-1`) : `listMemories(scope)` → `GET /api/v1/lymaille/memories?level=…[&reference=…]` (rend le tableau `items`), `getMemory(id, scope)`, `removeMemory(id, scope)` ; `scope` = `{ level: 'user' }` ou `{ level: 'shared', reference: <projet> }` (`reference` URL-encodée).
+
+Handles:
+  Corps en TEXTE (`white-space: pre-wrap`), jamais `v-html`. Erreur : `role="alert"` + « Réessayer » ; 503 : « La mémoire n'est pas disponible sur ce serveur », sans réessai.
+
+Must:
+  Tokens de `theme.css` ; utilisable à 360 px ; aucun `console.log` ; aucune requête hors de `memoryClient.ts`.
+
+Must not:
+  Supprimer sans confirmation ; afficher un corps avant « Voir » ; éditer une mémoire.
+
+Scenario: liste et corps à la demande
+  Given deux mémoires utilisateur
+  When l'écran s'affiche puis « Voir » sur la première
+  Then deux lignes ; le corps de la première seulement, en texte
+
+Scenario: suppression confirmée
+  Given une mémoire
+  When « Supprimer » puis confirmation
+  Then `removeMemory` est appelé et la ligne disparaît ; sans confirmation rien n'est appelé
+
+Scenario: indisponible
+  Given un 503
+  When l'écran s'affiche
+  Then le message dédié apparaît, sans réessai automatique
+
+Tasks:
+  [x] 2026-12-22 (miryad-core 0.7.0) : `memoryClient.ts` passe sur la REST de la crate (`listMemories/getMemory/removeMemory`, remplace `listUser/getUser/removeUser`), l'écran suit ; tests d'abord (requêtes `…/api/v1/lymaille/memories?level=user`, `…/{id}?level=user`) ; retrait de `app/src/api/memory.rs` et de son montage.
+  [x] alpha.21 : implémenter l'écran, le slot `memory` (ConfigShell, packages/ui) et son montage dans `SettingsView` et `memoryClient.ts` ; un test par Scenario d'abord.

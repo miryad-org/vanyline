@@ -17,13 +17,15 @@ use vanyline_crds::{Project, Sandbox, SandboxSpec};
 
 use crate::AppState;
 use crate::api::projects::{CreateProjectBody, create_project_for, list_projects_for};
-use crate::api::sandboxes::{create_sandbox_for, list_sandboxes_for, set_sandbox_suspended_for};
+use crate::api::sandboxes::{
+    create_sandbox_for, list_sandboxes_for, set_sandbox_suspended_for, set_sandbox_vscode_for,
+};
 use crate::error::AppError;
 
 /// Nom du module d'hôte (`./domain_module.sdd` `Exposes`).
 pub(crate) const DOMAIN_MODULE: &str = "domain";
 
-/// Le module d'hôte `domain` : les cinq fonctions du contrat, sous l'identité de l'appelant,
+/// Le module d'hôte `domain` : les six fonctions du contrat, sous l'identité de l'appelant,
 /// construites sur un `AppState` cloné. Aucune fonction de suppression (`Must not`).
 pub(crate) struct DomainModule {
     state: AppState,
@@ -95,6 +97,15 @@ impl HostModule for DomainModule {
                     pont(async move { suspendre(state, sujet, nom, suspendu).await })
                 }
             }),
+            fonction("set_vscode", {
+                let (state, sujet) = (state.clone(), sujet.clone());
+                move |args: &mut [Dynamic]| {
+                    let map = argument(&args[0])?;
+                    let (nom, enabled) = arguments_set_vscode(&map)?;
+                    let (state, sujet) = (state.clone(), sujet.clone());
+                    pont(async move { activer_vscode(state, sujet, nom, enabled).await })
+                }
+            }),
         ]
     }
 }
@@ -137,6 +148,11 @@ fn cluster_indisponible() -> HostCallError {
 /// La phase rendue quand le status ne la porte pas (ou que le type n'en a pas : le status
 /// d'un Project n'a pas de `phase`).
 const PHASE_INCONNUE: &str = "Unknown";
+
+/// La phase de la sandbox suspendue (nommage du controller, `crds/src/lib.rs` :
+/// `Provisioning | Running | Failed | Suspended`) — pas de Pod ; `restart_required`
+/// vaut `false` en cette phase (`./domain_module.sdd` `Must`).
+const PHASE_SUSPENDUE: &str = "Suspended";
 
 /// L'argument unique d'un appel : une map.
 fn argument(valeur: &Dynamic) -> Result<Map, HostCallError> {
@@ -186,6 +202,18 @@ fn booleen(map: &Map, cle: &str) -> Result<bool, HostCallError> {
         .ok_or_else(|| argument_inconnu(&format!("missing or non-boolean field: {cle}")))
 }
 
+/// Clé booléenne optionnelle (`vscode` de `create_sandbox`) : absente → `false` ;
+/// présente mais non booléenne → `VNL-APP-DOM-001` nommant le champ.
+fn option_booleen(map: &Map, cle: &str) -> Result<bool, HostCallError> {
+    match map.get(cle) {
+        None => Ok(false),
+        Some(valeur) => valeur
+            .clone()
+            .try_cast::<bool>()
+            .ok_or_else(|| argument_inconnu(&format!("field {cle} must be a boolean"))),
+    }
+}
+
 /// Arguments de `list_projects(#{})` : aucune clé n'est attendue.
 fn arguments_list_projects(map: &Map) -> Result<(), HostCallError> {
     verrouiller_cles(map, &[])
@@ -216,11 +244,11 @@ fn arguments_list_sandboxes(map: &Map) -> Result<Option<String>, HostCallError> 
     option_texte(map, "project")
 }
 
-/// Arguments de `create_sandbox(#{ name, project, branch })` : le `SandboxSpec` de la
+/// Arguments de `create_sandbox(#{ name, project, branch, vscode? })` : le `SandboxSpec` de la
 /// route, les autres champs à leur défaut (comme le fait le flatten de `CreateSandboxBody`
-/// avec les défauts serde du CRD).
+/// avec les défauts serde du CRD) ; `vscode` optionnel, défaut `false`.
 fn arguments_creer_sandbox(map: &Map) -> Result<(String, SandboxSpec), HostCallError> {
-    verrouiller_cles(map, &["name", "project", "branch"])?;
+    verrouiller_cles(map, &["name", "project", "branch", "vscode"])?;
     Ok((
         texte(map, "name")?,
         SandboxSpec {
@@ -231,7 +259,7 @@ fn arguments_creer_sandbox(map: &Map) -> Result<(String, SandboxSpec), HostCallE
             resources: None,
             egress: Vec::new(),
             suspended: false,
-            vscode: false,
+            vscode: option_booleen(map, "vscode")?,
         },
     ))
 }
@@ -240,6 +268,14 @@ fn arguments_creer_sandbox(map: &Map) -> Result<(String, SandboxSpec), HostCallE
 fn arguments_set_suspended(map: &Map) -> Result<(String, bool), HostCallError> {
     verrouiller_cles(map, &["name", "suspended"])?;
     Ok((texte(map, "name")?, booleen(map, "suspended")?))
+}
+
+/// Arguments de `set_vscode(#{ name, enabled })` : les deux clés sont obligatoires,
+/// `enabled` est un booléen — un champ manquant, inconnu ou mal typé nomme le champ
+/// fautif (`VNL-APP-DOM-001`).
+fn arguments_set_vscode(map: &Map) -> Result<(String, bool), HostCallError> {
+    verrouiller_cles(map, &["name", "enabled"])?;
+    Ok((texte(map, "name")?, booleen(map, "enabled")?))
 }
 
 /// Vrai quand l'erreur de l'apiserver portée par un `K8sApiError` est un rejet de nom :
@@ -288,14 +324,19 @@ fn projet_vers_map(projet: &Project) -> Map {
     map
 }
 
-/// Projection d'une Sandbox vers sa map de sortie : `#{ name, project, branch, phase }` et
-/// RIEN d'autre ; la phase vient du status s'il la porte, sinon `Unknown`.
-fn sandbox_vers_map(sandbox: &Sandbox) -> Map {
-    let phase = sandbox
+/// La phase du status d'une Sandbox, ou `Unknown` quand le status ne la porte pas.
+fn phase(sandbox: &Sandbox) -> String {
+    sandbox
         .status
         .as_ref()
         .and_then(|status| status.phase.clone())
-        .unwrap_or_else(|| PHASE_INCONNUE.to_string());
+        .unwrap_or_else(|| PHASE_INCONNUE.to_string())
+}
+
+/// Projection d'une Sandbox vers sa map de sortie : `#{ name, project, branch, phase, vscode }`
+/// et RIEN d'autre (`Must` : aucun jeton, aucun secret) ; la phase vient du status s'il la
+/// porte, sinon `Unknown` ; `vscode` vient de la spec.
+fn sandbox_vers_map(sandbox: &Sandbox) -> Map {
     let mut map = Map::new();
     map.insert(
         "name".into(),
@@ -306,7 +347,8 @@ fn sandbox_vers_map(sandbox: &Sandbox) -> Map {
         Dynamic::from(sandbox.spec.project.clone()),
     );
     map.insert("branch".into(), Dynamic::from(sandbox.spec.branch.clone()));
-    map.insert("phase".into(), Dynamic::from(phase));
+    map.insert("phase".into(), Dynamic::from(phase(sandbox)));
+    map.insert("vscode".into(), Dynamic::from(sandbox.spec.vscode));
     map
 }
 
@@ -352,7 +394,7 @@ async fn creer_projet(
 }
 
 /// `list_sandboxes(#{ project? })` : les sandboxes de l'appelant (restreintes au projet
-/// demandé), `#{ name, project, branch, phase }` par sandbox.
+/// demandé), `#{ name, project, branch, phase, vscode }` par sandbox.
 async fn lister_sandboxes(
     state: AppState,
     sujet: String,
@@ -366,8 +408,8 @@ async fn lister_sandboxes(
     Ok(Dynamic::from_array(lignes))
 }
 
-/// `create_sandbox(#{ name, project, branch })` : mêmes fonctions de service que la route,
-/// `#{ name, project, branch }` en sortie.
+/// `create_sandbox(#{ name, project, branch, vscode? })` : mêmes fonctions de service que la
+/// route, `#{ name, project, branch, vscode }` en sortie.
 async fn creer_sandbox(
     state: AppState,
     sujet: String,
@@ -376,11 +418,13 @@ async fn creer_sandbox(
 ) -> Result<Dynamic, AppError> {
     let projet = spec.project.clone();
     let branche = spec.branch.clone();
+    let vscode = spec.vscode;
     create_sandbox_for(&state, &sujet, None, &nom, spec).await?;
     let mut map = Map::new();
     map.insert("name".into(), Dynamic::from(nom));
     map.insert("project".into(), Dynamic::from(projet));
     map.insert("branch".into(), Dynamic::from(branche));
+    map.insert("vscode".into(), Dynamic::from(vscode));
     Ok(Dynamic::from(map))
 }
 
@@ -396,6 +440,36 @@ async fn suspendre(
     let mut map = Map::new();
     map.insert("name".into(), Dynamic::from(nom));
     map.insert("suspended".into(), Dynamic::from(suspendu));
+    Ok(Dynamic::from(map))
+}
+
+/// `set_vscode(#{ name, enabled })` : écrit `spec.vscode` via la fonction de service
+/// `set_sandbox_vscode_for` (`../api/sandboxes.rs`) SANS redémarrer le Pod — immuable,
+/// `vscode` est dans l'empreinte de dérive du controller. `restart_required` vaut `true`
+/// quand la valeur change ET que la phase avant patch (lue via `list_sandboxes_for` avant
+/// le patch, qui n'écrit que `spec`) n'est pas `Suspended` : le Pod en marche porte l'ancienne
+/// option, seul suspendre → reprendre le recrée. `#{ name, vscode, restart_required }`.
+async fn activer_vscode(
+    state: AppState,
+    sujet: String,
+    nom: String,
+    enabled: bool,
+) -> Result<Dynamic, AppError> {
+    // État avant patch : l'ancienne valeur (plus lisible qu'après) et la phase. La
+    // sandbox absente de la liste : le patch lui-même rendra `VNL-APP-DOM-002`
+    // (introuvable ou interdit, sans distinction).
+    let avant = list_sandboxes_for(&state, &sujet, None, None)
+        .await?
+        .into_iter()
+        .find(|sandbox| sandbox.metadata.name.as_deref() == Some(nom.as_str()));
+    set_sandbox_vscode_for(&state, &sujet, None, &nom, enabled).await?;
+    let restart_required = avant
+        .as_ref()
+        .is_some_and(|sandbox| sandbox.spec.vscode != enabled && phase(sandbox) != PHASE_SUSPENDUE);
+    let mut map = Map::new();
+    map.insert("name".into(), Dynamic::from(nom));
+    map.insert("vscode".into(), Dynamic::from(enabled));
+    map.insert("restart_required".into(), Dynamic::from(restart_required));
     Ok(Dynamic::from(map))
 }
 
@@ -491,7 +565,8 @@ mod tests {
     }
 
     /// Scenario « aucune suppression » — la liste des fonctions du module ne contient
-    /// AUCUNE fonction de suppression, et exactement les cinq du contrat.
+    /// AUCUNE fonction de suppression, et exactement les six du contrat (`set_vscode`
+    /// ajoutée en alpha.21).
     #[test]
     fn aucune_fonction_de_suppression() {
         let module = DomainModule::new(etat_test());
@@ -510,8 +585,9 @@ mod tests {
                 "list_projects",
                 "list_sandboxes",
                 "set_suspended",
+                "set_vscode",
             ],
-            "exactement les cinq fonctions du contrat, obtenus : {noms:?}"
+            "exactement les six fonctions du contrat, obtenus : {noms:?}"
         );
         for nom in &noms {
             let basse = nom.to_lowercase();
@@ -626,8 +702,8 @@ mod tests {
         );
     }
 
-    /// Projections — une Sandbox se projette en `#{ name, project, branch, phase }` ; la
-    /// phase vient du status s'il la porte, sinon `Unknown`.
+    /// Projections — une Sandbox se projette en `#{ name, project, branch, phase, vscode }` ; la
+    /// phase vient du status s'il la porte, sinon `Unknown` ; `vscode` vient de la spec.
     #[test]
     fn projection_sandbox_phase_du_status_ou_unknown() {
         let spec = SandboxSpec {
@@ -642,7 +718,7 @@ mod tests {
         };
         let mut sandbox = Sandbox::new("dev", spec.clone());
         let map = sandbox_vers_map(&sandbox);
-        assert_eq!(map.len(), 4, "exactement quatre champs : {map:?}");
+        assert_eq!(map.len(), 5, "exactement cinq champs : {map:?}");
         assert_eq!(champ(&map, "name"), Some("dev".to_string()));
         assert_eq!(champ(&map, "project"), Some("vynil".to_string()));
         assert_eq!(champ(&map, "branch"), Some("main".to_string()));
@@ -650,6 +726,11 @@ mod tests {
             champ(&map, "phase"),
             Some("Unknown".to_string()),
             "sans status, la phase est Unknown"
+        );
+        assert_eq!(
+            booleen_champ(&map, "vscode"),
+            Some(false),
+            "`vscode` vient de la spec"
         );
 
         sandbox.status = Some(SandboxStatus {
@@ -662,11 +743,123 @@ mod tests {
             Some("Running".to_string()),
             "la phase vient du status quand il la porte"
         );
+
+        let spec_vscode = SandboxSpec {
+            vscode: true,
+            ..spec
+        };
+        let sandbox = Sandbox::new("dev", spec_vscode);
+        let map = sandbox_vers_map(&sandbox);
+        assert_eq!(
+            booleen_champ(&map, "vscode"),
+            Some(true),
+            "une sandbox créée avec `vscode: true` le rend"
+        );
+    }
+
+    /// Scenario « créer avec VS Code » — `create_sandbox(#{ name, project, branch, vscode? })` :
+    /// `vscode` absent → défaut `false` ; `vscode: true` → lu ; `vscode: "oui"` →
+    /// `VNL-APP-DOM-001` nommant le champ.
+    #[test]
+    fn arguments_creer_sandbox_lit_vscode_optionnel() {
+        // Sans `vscode` : le défaut est false.
+        let mut map = Map::new();
+        map.insert("name".into(), Dynamic::from("s"));
+        map.insert("project".into(), Dynamic::from("p"));
+        map.insert("branch".into(), Dynamic::from("main"));
+        let (_, spec) = arguments_creer_sandbox(&map).expect("arguments valides");
+        assert!(!spec.vscode, "`vscode` absent vaut false");
+
+        // `vscode: true` : lu dans la spec.
+        let mut map = Map::new();
+        map.insert("name".into(), Dynamic::from("s"));
+        map.insert("project".into(), Dynamic::from("p"));
+        map.insert("branch".into(), Dynamic::from("main"));
+        map.insert("vscode".into(), Dynamic::from(true));
+        let (_, spec) = arguments_creer_sandbox(&map).expect("arguments valides");
+        assert!(spec.vscode, "`vscode: true` est lu");
+
+        // `vscode: "oui"` : mal typé — le message NOMME le champ fautif.
+        let mut map = Map::new();
+        map.insert("name".into(), Dynamic::from("s"));
+        map.insert("project".into(), Dynamic::from("p"));
+        map.insert("branch".into(), Dynamic::from("main"));
+        map.insert("vscode".into(), Dynamic::from("oui"));
+        let message = arguments_creer_sandbox(&map)
+            .expect_err("vscode non booléen")
+            .message()
+            .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-001"),
+            "code DOM-001 : {message}"
+        );
+        assert!(message.contains("vscode"), "champ nommé : {message}");
+    }
+
+    /// Scenario « argument de `set_vscode` » — `set_vscode(#{ name, enabled })` :
+    /// `enabled` manquant ou mal typé, ou champ inconnu → `VNL-APP-DOM-001` nommant
+    /// le champ fautif ; arguments valides → `(name, enabled)`.
+    #[test]
+    fn argument_de_set_vscode() {
+        // `enabled` manquant.
+        let mut map = Map::new();
+        map.insert("name".into(), Dynamic::from("dev"));
+        let message = arguments_set_vscode(&map)
+            .expect_err("enabled manquant")
+            .message()
+            .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-001"),
+            "code DOM-001 : {message}"
+        );
+        assert!(message.contains("enabled"), "champ nommé : {message}");
+
+        // `enabled` mal typé (chaîne).
+        let mut map = Map::new();
+        map.insert("name".into(), Dynamic::from("dev"));
+        map.insert("enabled".into(), Dynamic::from("oui"));
+        let message = arguments_set_vscode(&map)
+            .expect_err("enabled non booléen")
+            .message()
+            .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-001"),
+            "code DOM-001 : {message}"
+        );
+        assert!(message.contains("enabled"), "champ nommé : {message}");
+
+        // Champ inconnu à côté d'un `enabled` valide.
+        let mut map = Map::new();
+        map.insert("name".into(), Dynamic::from("dev"));
+        map.insert("enabled".into(), Dynamic::from(true));
+        map.insert("couleur".into(), Dynamic::from(1));
+        let message = arguments_set_vscode(&map)
+            .expect_err("champ inconnu")
+            .message()
+            .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-001"),
+            "code DOM-001 : {message}"
+        );
+        assert!(message.contains("couleur"), "champ nommé : {message}");
+
+        // Arguments valides : le nom et le booléen ressortent.
+        let mut map = Map::new();
+        map.insert("name".into(), Dynamic::from("dev"));
+        map.insert("enabled".into(), Dynamic::from(true));
+        let (nom, enabled) = arguments_set_vscode(&map).expect("arguments valides");
+        assert_eq!(nom, "dev");
+        assert!(enabled);
     }
 
     /// Valeur texte d'un champ de la map rendue au script.
     fn champ(map: &Map, cle: &str) -> Option<String> {
         map.get(cle).cloned().and_then(Dynamic::try_cast::<String>)
+    }
+
+    /// Valeur booléenne d'un champ de la map rendue au script.
+    fn booleen_champ(map: &Map, cle: &str) -> Option<bool> {
+        map.get(cle).cloned().and_then(Dynamic::try_cast::<bool>)
     }
 
     /// Erreur reqwest factice (builder invalide, aucune I/O) pour la traduction 004.
@@ -689,6 +882,7 @@ mod tests {
             auth: crate::auth::test_support::test_auth_state(),
             shared_sandbox_state: crate::ws::sandbox_state::SharedState::new(),
             workflow: None,
+            feeds: None,
             widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
         }
     }

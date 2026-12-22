@@ -5,8 +5,14 @@ import './style.css';
 import './assets/css/main.css';
 import App from './App.vue';
 import { router } from './router';
+import { codeHighlighter } from './components/codeHighlighter';
 
-createApp(App).use(router).use(ui).mount('#app');
+const app = createApp(App);
+// Le port de coloration est fourni à la RACINE (`ToolsetForm.sdd`, Must) : tous les
+// écrans (réglages, chat) reçoivent le même colorant que l'éditeur de l'IDE, pas
+// seulement le chat (le `provide` de `ContextChat.vue` reste en place).
+app.provide('vanyline.codeHighlighter', codeHighlighter);
+app.use(router).use(ui).mount('#app');
 
 // `@nuxt/ui/vue-plugin` pose son propre plugin de dark mode (`useDark()` de
 // `@vueuse/core`, cf. sa source), qui suit par défaut la préférence système/

@@ -15,3 +15,7 @@ pub const SANDBOX_TOOLSET_DESCRIPTION: &str =
 /// Source Rhai du toolset : une fonction `fn` par outil du `tools/list` de la
 /// sandbox, chacune documentée — `include_str!` de `./sandbox_toolset.rhai`.
 pub const SANDBOX_TOOLSET_SOURCE: &str = include_str!("./sandbox_toolset.rhai");
+/// Source du skill `vanyline-sandbox` : texte brut avec son en-tête `---`, que
+/// l'hôte passe à `lymaille::Skill::parse` — `include_str!` de
+/// `./sandbox_skill.md`. Ce module n'a aucune dépendance à `lymaille`.
+pub const SANDBOX_SKILL_SOURCE: &str = include_str!("./sandbox_skill.md");

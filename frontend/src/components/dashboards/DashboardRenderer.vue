@@ -8,9 +8,11 @@ import { MD_MIN_WIDTH, useViewportWidth } from './viewport';
 
 /** Moteur de rendu d'un tableau (`DashboardRenderer.sdd`) : place chaque widget sur la
  *  grille de 12 colonnes (ou en pile sous 768 px) et le monte dans un cadre qui isole ses
- *  erreurs. Aucune donnée n'est lue ici (les widgets prennent leurs données de
- *  `useDashboardData`) ; aucune requête, aucun secret, aucun script. Le moteur ne connaît
- *  que le registre — jamais un widget de domaine importé ou nommé. */
+ *  erreurs. Le moteur est LUI-MÊME la région de contenu qui défile en interne (une grille
+ *  plus haute que la zone doit pouvoir défiler) ; la page ne défile jamais. Aucune donnée
+ *  n'est lue ici (les widgets prennent leurs données de `useDashboardData`) ; aucune
+ *  requête, aucun secret, aucun script. Le moteur ne connaît que le registre — jamais un
+ *  widget de domaine importé ou nommé. */
 const props = defineProps<{
   dashboard: DashboardView;
   /** Contexte de l'écran (`{ project?, sandbox? }`), fourni par l'écran. */
@@ -60,22 +62,49 @@ const placed = computed(() =>
 const gridStyle = computed(() => ({
   display: 'grid',
   gridTemplateColumns: wide.value ? 'repeat(12, minmax(0, 1fr))' : 'minmax(0, 1fr)',
-  gridAutoRows: '96px',
+  // La pile ne porte PAS les lignes automatiques de 96 px : chaque cellule a la
+  // hauteur de son contenu, `h` n'étant qu'un minimum (Must « Pile »). La grille
+  // large garde ses lignes de 96 px (Must « Grille »).
+  gridAutoRows: wide.value ? '96px' : 'auto',
   gap: '12px',
   minWidth: '0',
 }));
 
+/** Hauteur minimale d'une cellule en pile : `h` lignes de 96 px espacées de 12 px,
+ *  soit `h` × 96 + (`h` − 1) × 12 px, avec `h` ≥ 1 — la cellule grandit ensuite
+ *  avec son contenu (Must « Pile »). */
+function stackMinHeight(widget: Widget): string {
+  const rows = Math.max(1, widget.h);
+  return `${rows * 96 + (rows - 1) * 12}px`;
+}
+
 function cellStyle(widget: Widget): Record<string, string> {
-  if (!wide.value) return { gridColumn: '1 / -1' };
+  if (!wide.value) {
+    return {
+      gridColumn: '1 / -1',
+      display: 'flex',
+      flexDirection: 'column',
+      minHeight: stackMinHeight(widget),
+    };
+  }
   return {
     gridColumn: `${widget.x + 1} / span ${widget.w}`,
     gridRow: `${widget.y + 1} / span ${widget.h}`,
   };
 }
+
+/** En pile, le cadre prend `flex: 1` dans sa cellule : il occupe au moins le
+ *  minimum `h`, puis prend la hauteur de son contenu — le `height: 100%` du cadre
+ *  ne résout rien sur une ligne automatique. En grille large, rien de plus : le
+ *  rendu existant ne change pas. */
+const frameStyle = computed(() => (wide.value ? {} : { flex: '1' }));
 </script>
 
 <template>
-  <div class="dashboard-renderer" style="height: 100%; min-width: 0; overflow: hidden">
+  <div
+    class="dashboard-renderer"
+    style="height: 100%; min-width: 0; overflow-y: auto; overflow-x: hidden; min-height: 0"
+  >
     <p v-if="dashboard.widgets.length === 0" data-test="dashboard-empty" class="dashboard-renderer__empty">
       Ce tableau ne contient aucun widget.
     </p>
@@ -93,6 +122,7 @@ function cellStyle(widget: Widget): Record<string, string> {
           :component="component"
           :dashboard-id="dashboard.id"
           :error="error"
+          :style="frameStyle"
         />
       </div>
     </div>

@@ -105,6 +105,44 @@ describe('SettingsView — SettingsView.sdd (lot C)', () => {
 
   // Test d'intégration : la VRAIE chaîne — ConfigShell réel, formulaire réel
   // (McpServerForm) et resourceClient réel ; seul `fetch` est mocké.
+  // Lot 12b — SettingsView.sdd `Exposes` « Mémoire (alpha.21) » : un écran « Mémoire »,
+  // visible de tous, dans le groupe « Compte » de ConfigShell (slot `memory`), monte
+  // `MemorySettingsScreen` ; le fil d'Ariane donne « Compte › Mémoire ».
+  it('memoire : écran « Mémoire » visible de tous, MemorySettingsScreen monté, fil d\'Ariane Compte › Mémoire', async () => {
+    setWidth(1280);
+
+    // Administrateur, puis utilisateur ordinaire : les deux voient l'écran.
+    for (const groups of [['admin'], []]) {
+      mockServer(
+        commonRoutes(groups, {
+          // `memoryClient.listMemories` : `GET /api/v1/lymaille/memories?level=user`
+          // (REST de la crate, `dsd/app/memory.md#P-1` — résumés sans corps).
+          'GET /api/v1/lymaille/memories': () =>
+            json({ items: [{ id: 'm1', title: 'Éditeur : espaces' }] }),
+        }),
+      );
+      const wrapper = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
+      await flush();
+
+      // Le groupe « Compte » liste le compte puis « Mémoire », juste après.
+      const items = wrapper.get('[data-group="account"]').findAll('.nav-item');
+      expect(items[0].attributes('data-screen')).toBe('account');
+      expect(items[1].attributes('data-screen')).toBe('memory');
+      expect(items[1].text()).toBe('Mémoire');
+
+      // Clic : le VRAI MemorySettingsScreen est monté (seul `fetch` est mocké).
+      await wrapper.get('[data-screen="memory"]').trigger('click');
+      await flush();
+      expect(wrapper.find('.mem').exists()).toBe(true);
+      expect(wrapper.get('[data-testid="mem-row"]').text()).toContain('Éditeur : espaces');
+
+      // Fil d'Ariane : `nav-change` porté par ConfigShell, écrit dans `activeNav`.
+      expect(activeNav.value).toEqual({ groupLabel: 'Compte', screenLabel: 'Mémoire' });
+      wrapper.unmount();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('configuration_par_l_assistant : la liste est rechargée à la fin du tour', async () => {
     setWidth(1280);
     const spy = mockServer(commonRoutes(['admin']));

@@ -1,0 +1,56 @@
+Spec: API feeds — sources et entrées d'un projet
+
+Platform: Rust/vanyline-app — axum
+
+Purpose:
+  Les routes REST des sources de veille d'un projet (`dsd/app/feeds.md#P-4`), sous le routeur `/api` : gestion de la liste et lecture des entrées. Chaque route résout l'Owner comme les routes de projet et appelle les
+  fonctions de service de `../feeds/sources.sdd` : aucune logique d'autorisation propre. Les routes de la crate (`/api/v1/feeds`, abonnements de l'utilisateur) existent en plus et sont étrangères à ce contrat.
+
+Owns:
+  ./feeds.rs
+
+References:
+  /dsd/app/feeds.md — `FR-1` à `FR-5`, `P-4`
+  ../feeds/sources.sdd — la logique de service
+  ./projects.sdd ./artifacts.sdd — résolution de l'Owner, même patron
+
+Exposes:
+  `GET /projects/{project}/feeds` — `[{ id, url, label, kind, created_at }]`.
+  `POST /projects/{project}/feeds` — corps `{ url, label, kind }` ; 201 `{ id, url, label, kind, created_at }`.
+  `DELETE /projects/{project}/feeds/{id}` — 204.
+  `GET /projects/{project}/feeds/entries` — paramètres `unread` (booléen, défaut faux) et `limit` (≤ 100, défaut 30) ; `[{ id, source_id, source_label, title, link, published_at, summary, read }]`.
+  `PUT /projects/{project}/feeds/entries/{entry}/state` — corps `{ read: bool }` ; 204.
+
+Raises:
+  401 sans cookie ; 404 (`VNL-APP-FDS-011`) projet introuvable ou d'autrui, source ou entrée hors du projet, sans distinction ; 400 (`VNL-APP-FDS-010`) valeur hors bornes ;
+  409 (`VNL-APP-FDS-013`) source déjà déclarée ; 422 (`VNL-APP-FDS-012`) abonnement refusé par la crate (cause lisible dans `message`) ; 503 (`VNL-APP-FDS-014`) flux éteints (moteur absent).
+
+Must:
+  `summary` et `title` sont rendus TELS QUELS (texte) : la route n'assainit rien et ne ressert jamais le contenu HTML brut d'une entrée ; le front les affiche en texte (`FR-5`).
+  Les corps inconnus sont refusés (`deny_unknown_fields`) ; aucune URL complète dans les messages d'erreur d'un refus de garde réseau.
+
+Must not:
+  Exposer `feed_id`, l'identifiant d'abonnement ou l'identifiant d'utilisateur de la crate ; lire hors du projet.
+
+Scenario: cycle d'une source
+  Given un projet de l'utilisateur
+  When POST puis GET puis DELETE sur `/projects/p/feeds`
+  Then 201, la liste contient la source, 204, la liste est vide
+
+Scenario: adresse refusée
+  Given le corps `{"url":"http://10.0.0.1/a","label":"x","kind":"autre"}`
+  When POST
+  Then 422, message lisible, GET rend une liste vide
+
+Scenario: autrui
+  Given un projet d'un autre utilisateur
+  When chaque route le vise
+  Then 404 partout
+
+Scenario: marquer lu
+  Given une entrée non lue
+  When PUT `…/state` `{"read":true}` puis GET `entries?unread=true`
+  Then 204 puis l'entrée n'y figure plus
+
+Tasks:
+  [x] Tests d'abord, puis `feeds.rs` et le montage dans `mod.rs` ; spec `mod.sdd` : routeur, comptage des routes. Pas de fragment OpenAPI : `../main.sdd` fige quatorze fragments `@resource_openapi` et les routes sœurs (artifacts, schedules, memory) n'en ont pas (décision 2026-12-20).

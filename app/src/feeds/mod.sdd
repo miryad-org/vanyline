@@ -1,0 +1,73 @@
+Spec: Feeds — activation des flux et des déclencheurs de miryad-core
+
+Platform: Rust/vanyline-app — miryad-core 0.6 (features `feeds`, `triggers`, `lymaille-feeds`)
+
+Purpose:
+  Active la veille de projet (`dsd/app/feeds.md#P-1`, `DEC-1`, `DEC-3`) : service de flux de la crate, liaison interne d'interrogation (déclencheur horaire de la crate, qui lance un DAG système),
+  déclaration du type d'événement `feeds.entry.created`, module d'hôte `feeds` de lymaille et routeur REST des abonnements. Ce fichier est le seul à connaître ce câblage ; les sources d'un projet
+  sont dans `./sources.sdd`, leur table dans `./entity.sdd`.
+
+Owns:
+  ./mod.rs
+
+Can modify:
+  ../../Cargo.toml — features `feeds`, `triggers`, `lymaille-feeds` de `miryad-core`
+  ../workflow/runtime.rs ../workflow/steps.rs — enregistrement du step `feeds_poll` et du job `TriggersJob`, armement après démarrage de l'endpoint
+  ../main.rs — un appel à @configurer_feeds avant `build_router` et le montage de @feeds_router
+
+References:
+  /dsd/app/feeds.md — `P-1`, `DEC-1`, `DEC-3`, `DEC-4`
+  ../notifications.sdd — configuration des événements (l'ordre : événements, puis triggers, puis flux)
+  ../workflow/runtime.sdd — la configuration du moteur Restate que réutilisent les déclencheurs
+
+Exposes:
+  @configurer_feeds(db: DatabaseConnection, workflow: Option<WorkflowConfig>, http: reqwest::Client) -> `Result<Option<FeedsService>, AppError>` — construit `FeedsService` (bornes par défaut de la crate : 900 s,
+    200 abonnements par utilisateur) et déclare `feeds.entry.created` sans consommateur de notification. Elle NE POSE PLUS la `TriggersConfig` (2026-12-22, DEC-5) : la configuration des déclencheurs, commune aux flux et aux liaisons de données, est posée une fois par `../workflow/runtime.sdd` (`brancher_planification`).
+  @liaison_interrogation() -> `Result<InternalBinding, AppError>` — la liaison interne d'interrogation (`feeds_poll_binding`, période du tick de poll par défaut), fournie à `brancher_planification` quand les flux sont activés.
+    Sans moteur de workflow (Restate non configuré) : `Ok(None)` en pratique — l'interrogation est éteinte, les routes d'abonnement ne sont pas montées, un journal explicite le dit.
+  @feeds_router<S>(service: FeedsService) -> `Router<S>` — le `feeds_router` de la crate, sous `/api/v1/feeds`.
+  @enregistrer_interrogation — l'interrogation périodique réellement armée (sans elle aucune entrée n'est jamais tirée) : `FeedsPollStep::new(service)` (kind `feeds_poll`) est enregistré dans le `StepRegistry` du moteur
+    (`../workflow/steps.rs` / `../workflow/runtime.rs`) (le job `TriggersJob` n'est plus propre aux flux : voir `../workflow/runtime.sdd`) ; après le démarrage de l'endpoint Restate,
+    `start_triggers` arme l'horloge (best-effort : un échec est journalisé sans charge utile, jamais fatal ; même patron que `../notifications.sdd`).
+  @FeedsService partagé dans `AppState` (champ ajouté, `None` quand éteint).
+
+Raises:
+  `VNL-APP-FDS-001` configuration des flux ou des déclencheurs refusée (cause de la crate) : l'app ne démarre pas ;
+  `VNL-APP-FDS-002` Restate requis pour l'interrogation périodique et absent : flux éteints, journal d'avertissement unique (pas d'échec de démarrage).
+
+Must:
+  Ne jamais exposer la garde réseau en configuration utilisateur : elle reste celle de la crate (refus des adresses non publiques), reconfigurable par l'installeur seulement (`MIRYAD_FEEDS_*`).
+  Configurer APRÈS les migrations et APRÈS `./notifications.rs` (les événements d'abord), AVANT le montage des routes et du MCP.
+
+Must not:
+  Écrire un déclencheur utilisateur dans `miryad_workflow_triggers` : seules les liaisons INTERNES de la crate sont posées ici (`dsd/app/workflows.md#DEC-4`, `miryad-core#145`).
+
+Depends on:
+  miryad-core (`feeds`, `triggers`, `events`, `workflow`).
+
+Scenario: configuration unique
+  Given un moteur configuré
+  When la `TriggersConfig` est posée deux fois dans le processus (`brancher_planification`, `../workflow/runtime.sdd`)
+  Then la première réussit, la seconde est refusée (`MRD-TRIGGERS-005`) ; @configurer_feeds, elle, ne pose plus rien et peut s'exécuter sans conflit
+
+Scenario: moteur absent
+  Given aucune variable `VNL_RESTATE_*`
+  When @configurer_feeds s'exécute
+  Then aucune erreur, `VNL-APP-FDS-002` journalisé une fois, le routeur de flux n'est pas monté
+
+Scenario: abonnements montés
+  Given le routeur de production avec le moteur configuré
+  When `GET /api/v1/feeds/subscriptions` est appelé sans cookie puis avec le cookie d'un utilisateur
+  Then 401 puis 200 avec une liste vide
+
+Scenario: interrogation armée
+  Given un moteur configuré et les flux activés
+  When les tâches récurrentes et le registre de steps du moteur sont construits
+  Then le `StepRegistry` contient le kind `feeds_poll` et `PeriodicJobs` contient `TriggersJob` sous un préfixe distinct de `events` et `notifications`, `events` et `notifications` ; l'armement après démarrage est best-effort journalisé (un refus ne fait pas échouer le démarrage)
+
+Tasks:
+  [x] 2026-12-22 (retour du lot 45, E1/E2) : @configurer_feeds ne pose plus `TriggersConfig` ; @liaison_interrogation est ajoutée ; tests d'abord (Scenario « configuration unique » ci-dessus, sans conflit pour @configurer_feeds).
+  [x] 2026-12-22 (DEC-5, retour du lot 44) : le témoin `tables_de_la_crate_posées_sans_migration_app` interdit qu'une migration de l'app CRÉE une table de la crate (`miryad_feeds*`, `miryad_workflow_triggers`), pas qu'elle la RÉFÉRENCE : `m20261222_000001_migrate_schedules_to_triggers` écrit dans `miryad_workflow_triggers` sans la créer. L'assertion statique cherche une création (`create_table` ciblant ces noms) au lieu de toute mention ; le contrôle d'existence des tables après `real_db()` reste ; tests d'abord.
+  [x] @enregistrer_interrogation : tests d'abord (Scenario « interrogation armée »), puis enregistrement du step et du job, armement `start_triggers` après démarrage (décision 2026-12-20).
+  [x] Tests d'abord (un par Scenario), puis `mod.rs`, les features de `Cargo.toml` et le montage dans `main.rs`.
+  [x] Vérifier que `TriggersConfig` accepte `with_internal` sans liaison de données (aucune table de liaisons à créer côté app) et que la migration de la crate (`miryad_workflow_triggers`, `miryad_feeds_*`) s'ajoute au `Migrator` de miryad-core sans migration `vanyline_*`. RÉPONDU 2026-12-20 : `with_internal` n'exige aucune table de liaisons ; les migrations de la crate s'ajoutent au `Migrator` de miryad-core sans migration `vanyline_*` (verrouillé par `tables_de_la_crate_posées_sans_migration_app`).

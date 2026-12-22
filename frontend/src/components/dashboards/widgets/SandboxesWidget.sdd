@@ -84,6 +84,12 @@ Scenario: noms réservés
   When on ouvre l'IDE puis la vue d'ensemble
   Then les URL d'API et de navigation sont encodées
 
+Scenario: toolchains_effectives
+  Given une sandbox dont `status.toolchains` vaut `[rust derived, node non derived]`
+  When la carte s'affiche
+  Then deux pastilles ; « auto » seulement sur `rust` ; sans statut, les pastilles viennent de `spec.toolchains`
+
 Tasks:
+  [x] alpha.21 (`dsd/workspaces/sandboxes.md#FR-15`) : la carte d'une sandbox affiche `status.toolchains` (pastilles) quand il est présent, avec la mention « auto » (`title` « déduite des langages du projet ») sur chaque pastille `derived` ; repli sur `spec.toolchains` si le statut est absent ; « aucune toolchain » si les deux sont vides. Test d'abord (Scenario `toolchains_effectives`).
   [x] `SandboxesWidget.vue` et ses tests (un test par Scenario) — G6.
   [ ] Relecture avant MR : action « Relire » par sandbox en cours d'exécution, vers la route `sandbox-review`.

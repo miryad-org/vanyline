@@ -2,10 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { useFavorites, type Favorite } from '../../composables/favorites';
+import NotificationsBell from './NotificationsBell.vue';
 
 // Contrat : ./shell.sdd. Présentationnel : aucune logique métier, aucune API — les listes
 // de projets et de sandboxes viennent d'`App.vue` (layout.sdd, « Rail ») et les favoris
-// sont mémorisés par `useFavorites` (clé localStorage `vanyline.nav.favorites`).
+// sont mémorisés par `useFavorites` (clé localStorage `vanyline.nav.favorites`). La cloche
+// des notifications (`./notifications.sdd`) est une entrée de la nav : son contrat
+// (compteur, interrogation) vit dans `NotificationsBell` et le store partagé.
 
 const props = withDefaults(
   defineProps<{
@@ -200,6 +203,11 @@ onBeforeUnmount(() => {
           <span class="app-nav-initials" aria-hidden="true">{{ initials(favorite.name) }}</span>
           <span class="app-nav-label">{{ favorite.name }}</span>
         </RouterLink>
+      </li>
+      <li>
+        <!-- Cloche des notifications (notifications.sdd) : même boîte que les entrées
+             du rail, dans le rail à partir de md et la barre d'onglets en dessous. -->
+        <NotificationsBell />
       </li>
     </ul>
     <ul class="app-nav-list app-nav-list--bottom">

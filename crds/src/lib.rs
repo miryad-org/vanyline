@@ -304,6 +304,23 @@ pub struct Toolchain {
     pub lsp: Option<LspSpec>,
 }
 
+/// Toolchain effective publiée dans [`SandboxStatus::toolchains`] (alpha.21,
+/// `dsd/workspaces/sandboxes.md#FR-15`) : une entrée par toolchain retenue par
+/// `effective_toolchains` du reconciler. Ce crate ne transporte que ces trois
+/// valeurs — le calcul (détection de langages du Project, presets par nom) vit
+/// dans `controller/src/sandbox.rs`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectiveToolchain {
+    /// Nom de la toolchain (montage `/toolchains/<name>` dans le pod).
+    pub name: String,
+    /// Image OCI effective de la toolchain.
+    pub image: Option<String>,
+    /// `true` si la liste vient de la détection de langages du Project, `false`
+    /// si `spec.toolchains` est non vide (décision 2026-12-19, FR-15).
+    pub derived: bool,
+}
+
 /// Status de la Sandbox, posé par son reconciler.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -316,6 +333,12 @@ pub struct SandboxStatus {
     /// Conditions K8s standard. Absent => vec vide.
     #[serde(default)]
     pub conditions: Vec<Condition>,
+    /// Toolchains effectives de la Sandbox, posées par le reconciler
+    /// (`effective_toolchains`, alpha.21 — `dsd/workspaces/sandboxes.md#FR-15`).
+    /// Absent => vec vide ; absentes tant que la Sandbox n'a pas été
+    /// réconciliée.
+    #[serde(default)]
+    pub toolchains: Vec<EffectiveToolchain>,
 }
 
 /// Spec de l'`Application` (instance déployée d'`app`) : les cinq refs
@@ -1372,6 +1395,10 @@ mod tests {
         let sandbox: SandboxStatus = serde_json::from_str("{}").expect("SandboxStatus depuis {}");
         assert!(sandbox.phase.is_none());
         assert!(sandbox.service.is_none());
+        assert!(
+            sandbox.toolchains.is_empty(),
+            "toolchains absent => vec vide (rétrocompatibilité alpha.21, FR-15)"
+        );
         assert_eq!(
             sandbox.conditions,
             Vec::<Condition>::new(),
@@ -1584,6 +1611,117 @@ mod tests {
             restate.required.clone().unwrap_or_default().is_empty(),
             "aucune sous-proprieté de restate ne doit etre requise (toutes Option), got: {:?}",
             restate.required
+        );
+    }
+
+    // ── alpha.21 : SandboxStatus.toolchains (`dsd/workspaces/sandboxes.md#FR-15`) ──
+    // Pas de Scenario nommé dans lib.sdd pour ce champ : les tests qui suivent
+    // dérivent du Must @SandboxStatus et de la ligne Tasks alpha.21 (aller-retour
+    // serde, absence du champ, champ présent, CRD généré porte le champ).
+
+    // Aller-retour serde : `toolchains` et ses `EffectiveToolchain` traversent le
+    // JSON à l'identique, clés camelCase, `derived` bool sérialisé.
+    #[test]
+    fn sandbox_status_toolchains_roundtrip() {
+        let status = SandboxStatus {
+            phase: Some("Running".to_string()),
+            service: Some("sandbox-web".to_string()),
+            conditions: Vec::new(),
+            toolchains: vec![
+                EffectiveToolchain {
+                    name: "rust".to_string(),
+                    image: Some("rust:slim-trixie".to_string()),
+                    derived: true,
+                },
+                EffectiveToolchain {
+                    name: "node".to_string(),
+                    image: None,
+                    derived: false,
+                },
+            ],
+        };
+        let json = serde_json::to_string(&status).unwrap();
+        assert!(
+            json.contains(r#""toolchains""#),
+            "la clé toolchains doit être émise, got: {json}"
+        );
+        assert!(
+            json.contains(r#""derived":true"#) && json.contains(r#""derived":false"#),
+            "derived (bool) doit être sérialisé dans les deux cas, got: {json}"
+        );
+        let back: SandboxStatus = serde_json::from_str(&json).expect("roundtrip SandboxStatus");
+        let json2 = serde_json::to_string(&back).unwrap();
+        assert_eq!(
+            json, json2,
+            "toolchains survivent au roundtrip à l'identique"
+        );
+        assert_eq!(back.toolchains.len(), 2);
+        assert_eq!(back.toolchains[0].name, "rust");
+        assert_eq!(
+            back.toolchains[0].image.as_deref(),
+            Some("rust:slim-trixie")
+        );
+        assert!(back.toolchains[0].derived);
+        assert_eq!(back.toolchains[1].name, "node");
+        assert!(back.toolchains[1].image.is_none());
+        assert!(!back.toolchains[1].derived);
+    }
+
+    // Absence du champ : un status sans `toolchains` se désérialise
+    // (rétrocompatibilité alpha.21 — statuses écrits avant le champ).
+    #[test]
+    fn sandbox_status_toolchains_absent_defaults_empty() {
+        let status: SandboxStatus =
+            serde_json::from_str(r#"{"phase":"Running","service":"sandbox-web"}"#)
+                .expect("un status sans toolchains doit se désérialiser");
+        assert!(
+            status.toolchains.is_empty(),
+            "toolchains absent => vec vide"
+        );
+        let vide: SandboxStatus =
+            serde_json::from_str("{}").expect("un status vide doit se désérialiser");
+        assert!(vide.toolchains.is_empty());
+    }
+
+    // Champ présent : les valeurs se désérialisent — `name` requis, `image`
+    // optionnelle (absente => `None`), `derived` bool.
+    #[test]
+    fn sandbox_status_toolchains_present() {
+        let status: SandboxStatus = serde_json::from_str(
+            r#"{"toolchains":[{"name":"rust","image":"img","derived":true},{"name":"node","derived":false}]}"#,
+        )
+        .expect("toolchains présentes doit se désérialiser");
+        assert_eq!(status.toolchains.len(), 2);
+        assert_eq!(status.toolchains[0].name, "rust");
+        assert_eq!(status.toolchains[0].image.as_deref(), Some("img"));
+        assert!(status.toolchains[0].derived);
+        assert_eq!(status.toolchains[1].name, "node");
+        assert!(
+            status.toolchains[1].image.is_none(),
+            "image absente => None"
+        );
+        assert!(!status.toolchains[1].derived);
+    }
+
+    // Le CRD généré porte le champ : `toolchains` est une propriété du schéma
+    // `status` de la CRD Sandbox.
+    #[test]
+    fn sandbox_schema_status_toolchains() {
+        let crd = Sandbox::crd();
+        let oas = &crd.spec.versions[0]
+            .schema
+            .as_ref()
+            .unwrap()
+            .open_api_v3_schema
+            .as_ref()
+            .unwrap();
+        let status_props = &oas.properties.as_ref().unwrap()["status"]
+            .properties
+            .as_ref()
+            .unwrap();
+        assert!(
+            status_props.contains_key("toolchains"),
+            "le schéma status du CRD Sandbox doit porter toolchains, got: {status_props:?}"
         );
     }
 }

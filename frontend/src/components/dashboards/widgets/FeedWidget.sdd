@@ -1,0 +1,78 @@
+Spec: FeedWidget — le widget `feed` d'un tableau de projet
+
+Platform: TypeScript/Vue 3
+
+Purpose:
+  Le widget `feed` (`dsd/app/feeds.md#FR-3`, `FR-5`, `P-6`) : les entrées récentes des sources de veille du projet (issues, releases de dépendances), les non lues d'abord, et la gestion des sources (ajout, retrait)
+  dans le même cadre. Exige un projet. Il lit `GET /api/projects/{p}/feeds/entries` et `…/feeds` (`../../../../../app/src/api/feeds.sdd`) ; aucune URL de flux n'est interrogée par le navigateur.
+
+Owns:
+  ./FeedWidget.vue
+  ../../../api/feedsClient.ts
+
+Can read:
+  ../widgetRegistry.sdd
+  ../WidgetFrame.vue
+  ../../../layout.sdd
+
+References:
+  /dsd/app/feeds.md — `FR-1`, `FR-3`, `FR-5`, `AC-3`, `AC-5`
+  ../DashboardRenderer.sdd — le cadre, les cellules à hauteur de contenu en pile
+
+Exposes:
+  FeedWidget — `config` `{ limit? }` (défaut 20, ≤ 50) ; besoin : un projet. Liste : titre (lien), libellé de la source, date relative ; les non lues en tête et en gras ; clic « Marquer lu » (bouton natif).
+    Pied : « Sources (N) » dépliable : liste des sources (libellé, type, URL tronquée) avec « Retirer », et un formulaire « Ajouter une source » (URL, libellé, type `issues`/`releases`/`autre`). État vide :
+    « Aucune source. Ajoutez le flux Atom des issues ou des releases du dépôt. »
+  feedsClient.ts — `listSources(project)`, `addSource(project, body)`, `removeSource(project, id)`, `listEntries(project, { unread?, limit? })`, `setEntryState(project, entryId, read)`.
+
+Handles:
+  Contenu tiers (`FR-5`) : titre et résumé rendus en TEXTE (interpolation, jamais `v-html`) ; seuls les liens `http:` et `https:` deviennent cliquables (`rel="noopener noreferrer" target="_blank"`) ; tout autre schéma
+    (`javascript:`, `data:`) est affiché en texte non cliquable.
+  Refus d'ajout (adresse non publique, plafond, doublon) : le message de l'API est affiché sous le formulaire, la liste inchangée.
+  Chargement et erreur : squelette puis message `role="alert"` avec « Réessayer » ; une erreur 503 (flux éteints) dit « La veille n'est pas disponible sur ce serveur » sans réessai automatique.
+
+Must:
+  Tokens de `theme.css` seulement ; utilisable à 360 px ; la liste défile dans le cadre (`WidgetFrame`) ; aucun `console.log`.
+  Aucune requête hors des cinq fonctions de `feedsClient.ts`.
+
+Must not:
+  Afficher une entrée d'un autre projet ; interpréter un résumé comme HTML ou markdown ; ouvrir un lien sans `noopener`.
+
+Scenario: entrées non lues d'abord
+  Given deux entrées lues et deux non lues
+  When le widget s'affiche
+  Then les non lues sont en tête, en gras ; chaque titre est un lien externe
+
+Scenario: contenu hostile
+  Given une entrée au titre `<img src=x onerror=alert(1)>` et au lien `javascript:alert(1)`
+  When le widget s'affiche
+  Then le titre est du texte visible, aucun élément `img` n'existe, le lien n'est pas cliquable
+
+Scenario: marquer lu
+  Given une entrée non lue
+  When « Marquer lu » est cliqué
+  Then `setEntryState(project, id, true)` est appelé et l'entrée perd son gras
+
+Scenario: ajouter une source
+  Given le formulaire rempli avec une URL valide
+  When « Ajouter » est cliqué
+  Then `addSource` est appelé, la liste des sources et des entrées est relue
+
+Scenario: ajout refusé
+  Given `addSource` qui rejette 422 « adresse non publique »
+  When « Ajouter » est cliqué
+  Then le message est affiché sous le formulaire, rien n'est ajouté
+
+Scenario: flux éteints
+  Given `listEntries` qui rend 503
+  When le widget s'affiche
+  Then « La veille n'est pas disponible sur ce serveur », pas de bouton « Réessayer » en boucle
+
+Scenario: sans projet
+  Given un écran d'accueil
+  When le widget `feed` est posé
+  Then l'emplacement d'erreur « widget non pris en charge » du moteur (le besoin d'un projet n'est pas rempli)
+
+Tasks:
+  [x] Tests d'abord (un par Scenario), puis `FeedWidget.vue`, `feedsClient.ts`, l'enregistrement dans `../widgetRegistry.ts` (type `feed`, besoin : un projet) et le widget dans le tableau de projet par défaut (`../../../../../app/src/dashboards/defaults.sdd`, Tasks alpha.21).
+  [x] Skill `vanyline-config` : ajouter `feed` à la liste « Types de widget » (le test de cohérence avec le registre le vérifie) ; `../../../../../app/src/sessions/toolsets.sdd`.

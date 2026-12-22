@@ -323,6 +323,42 @@ pub(crate) async fn set_sandbox_suspended_for(
     Ok(updated)
 }
 
+/// Bascule l'état VS Code d'une sandbox de l'utilisateur : même contrôle
+/// d'appartenance que la suspension (`resolve_user`, `resolve_owner_name`,
+/// sandbox et projet du même Owner), puis merge patch K8s de `spec.vscode`
+/// (`VnlK8sClient::set_sandbox_vscode`). NE REDÉMARTE RIEN : `vscode` est
+/// dans l'empreinte de dérive du controller, le Pod ne change qu'à la
+/// prochaine suspension suivie de reprise (`../../../lib/src/k8s.sdd`).
+/// SANS route REST : seul le module `domain` l'appelle
+/// (`./sandboxes.sdd` « Fonctions de service »).
+///
+/// # Errors
+/// `AppError::Forbidden` (aucun Owner, ou sandbox/projet d'un autre Owner),
+/// panne de base (`VNL-DB-006`), client K8s indisponible (`VNL-K8S-001` → 502)
+/// ou erreur de l'API Kubernetes.
+pub(crate) async fn set_sandbox_vscode_for(
+    state: &AppState,
+    subject: &str,
+    email: Option<&str>,
+    name: &str,
+    vscode: bool,
+) -> Result<Sandbox, AppError> {
+    let principal_user = resolve_user(&state.auth.db, subject, email)
+        .await
+        .map_err(AppError::from)?;
+    let Some(owner) = owners::resolve_owner_name(state, principal_user.id).await? else {
+        return Err(AppError::Forbidden);
+    };
+    let client = k8s::client(state).await?;
+    let sandbox = client.get_sandbox(&owner, name).await?;
+    let project = client.get_project(&owner, &sandbox.spec.project).await?;
+    if project.spec.owner != owner {
+        return Err(AppError::Forbidden);
+    }
+    let updated = client.set_sandbox_vscode(&owner, name, vscode).await?;
+    Ok(updated)
+}
+
 pub async fn set_sandbox_suspended(
     State(state): State<AppState>,
     user: AuthUser,
@@ -768,6 +804,7 @@ mod tests {
             auth: crate::auth::test_support::test_auth_state_with_db(db),
             shared_sandbox_state: crate::ws::sandbox_state::SharedState::new(),
             workflow: None,
+            feeds: None,
             widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
         }
     }
@@ -783,6 +820,7 @@ mod tests {
             auth: crate::auth::test_support::test_auth_state(),
             shared_sandbox_state: crate::ws::sandbox_state::SharedState::new(),
             workflow: None,
+            feeds: None,
             widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
         }
     }
@@ -795,6 +833,7 @@ mod tests {
             auth: crate::auth::test_support::test_auth_state(),
             shared_sandbox_state: crate::ws::sandbox_state::SharedState::new(),
             workflow: None,
+            feeds: None,
             widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
         };
 

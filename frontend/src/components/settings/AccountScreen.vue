@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { ApiError, createApiClient } from '../../api/client';
+import NotificationMutes from './NotificationMutes.vue';
 
 interface Me {
   email: string;
@@ -46,6 +47,9 @@ onMounted(async () => {
           </span>
         </label>
       </div>
+      <!-- Section « Notifications » (coupures) : contrat ../shell/notifications.sdd,
+           `Exposes` « NotificationMutes ». -->
+      <NotificationMutes />
     </template>
   </div>
 </template>

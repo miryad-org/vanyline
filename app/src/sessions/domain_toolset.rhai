@@ -20,14 +20,16 @@ fn create_project(args) {
 }
 
 /// Liste les sandboxes de l'utilisateur : `#{ project: "nom" }` restreint à un
-/// projet, `#{}` les liste toutes ; rend `[{ name, project, branch, phase }]`.
+/// projet, `#{}` les liste toutes ; rend
+/// `[{ name, project, branch, phase, vscode }]`.
 fn list_sandboxes(args) {
     d::list_sandboxes(args)
 }
 
-/// Crée une sandbox depuis `#{ name, project, branch }` et rend
-/// `#{ name, project, branch }` — le projet doit exister (sinon
-/// `VNL-APP-DOM-002`).
+/// Crée une sandbox depuis `#{ name, project, branch, vscode? }` et rend
+/// `#{ name, project, branch, vscode }` — le projet doit exister (sinon
+/// `VNL-APP-DOM-002`). `vscode` est optionnel (booléen, défaut `false`) :
+/// l'option VS Code de la sandbox.
 fn create_sandbox(args) {
     d::create_sandbox(args)
 }
@@ -36,4 +38,14 @@ fn create_sandbox(args) {
 /// `#{ name }` et rend `#{ name, suspended }`.
 fn set_suspended(args) {
     d::set_suspended(args)
+}
+
+/// Active (`enabled: true`) ou désactive (`enabled: false`) l'option VS Code
+/// d'une sandbox existante — `#{ name, enabled }` (les deux champs obligatoires,
+/// `enabled` est un booléen) — et rend `#{ name, vscode, restart_required }`.
+/// Le Pod n'est PAS redémarré : `restart_required` vaut `true` quand la valeur
+/// change et que la sandbox a un Pod (phase autre que `Suspended`) — l'option
+/// ne s'applique qu'à la prochaine suspension suivie de reprise.
+fn set_vscode(args) {
+    d::set_vscode(args)
 }

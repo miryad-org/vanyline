@@ -6,4 +6,3 @@ pub mod projects;
 pub mod sandboxes;
 pub mod screen_toolsets;
 pub mod workflow_runs;
-pub mod workflow_schedules;

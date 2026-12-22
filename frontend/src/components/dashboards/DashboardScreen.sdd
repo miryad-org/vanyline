@@ -43,6 +43,8 @@ Handles:
   Gestes d'en-tête (renommer, supprimer, rendre les défauts) : une erreur du serveur est affichée dans l'écran (message tel que rendu par l'API), jamais une promesse rejetée silencieuse.
   Fin de tour du chat : le `ChatWidget` monté par l'écran relaie `turn-finished` ; l'écran appelle `refreshAfterTurn()` de `useDashboardData` (relecture des workflows et des runs, sans squelette).
   Responsive : la page ne défile jamais, le défilement est dans les widgets (`layout.sdd`) ; sous 768 px les widgets s'empilent.
+  Défilement des widgets (alpha.21) : la zone des widgets (`.dashboard-screen__grid`, donc `DashboardRenderer`) défile verticalement quand la grille dépasse
+    l'écran ; le rail, la barre du haut (`ScreenContextBar`) et la colonne d'assistant restent fixes, aucune ne défile avec les widgets.
   Marges (retour du développeur principal, 2026-12-19) : la section de la grille (`.dashboard-screen__grid`) a une marge intérieure de 12 px (`padding: 12px`, la même valeur que l'espacement entre widgets) : les widgets ne touchent ni le rail, ni la barre de
     contexte, ni la colonne d'assistant. La colonne d'assistant, elle, reste collée au bord droit et occupe toute la hauteur (pas de marge à sa droite ni en haut/bas). Sous 768 px la marge reste de 12 px.
   Hauteur du chat : le conteneur du widget `chat` est une colonne flex bornée (`display: flex; flex-direction: column; min-height: 0`) — jamais un bloc (défaut vu au test du 2026-12-19 : `.chat-widget` en
@@ -116,6 +118,11 @@ Scenario: fin de tour de chat
   When le chat émet `turn-finished`
   Then les workflows et les runs sont relus, sans squelette entre-temps
 
+Scenario: widgets plus hauts que l'écran
+  Given un tableau dont la grille dépasse la hauteur de la fenêtre, assistant ouvert
+  When l'utilisateur fait défiler la zone des widgets
+  Then seuls les widgets bougent : le rail, la barre du haut et la colonne d'assistant gardent leur position
+
 Scenario: mobile
   Given une fenêtre de 360 px
   When l'écran s'affiche
@@ -123,6 +130,7 @@ Scenario: mobile
 
 Tasks:
   [x] `DashboardScreen.vue` et ses tests (G7) ; routes dans `../../router.sdd`.
+  [x] alpha.21 : défilement de la zone des widgets seule (Must `Défilement des widgets`, Scenario `widgets plus hauts que l'écran`) ; tests d'abord.
   [x] `OI-1` de `dsd/app/dashboards.md` (place du chat) : le chat reste un WIDGET du tableau (donnée), mais l'écran le MONTE dans `AssistantPanel` (présentation), décision du développeur
     principal du 2026-12-19 (colonne redimensionnable et plein largeur partout). Le widget reste dans la définition du tableau ; seul son emplacement visuel change.
   [x] Retirer l'en-tête et l'`aside` à largeur figée, monter `ContextActions` et `AssistantPanel`, corriger `ChatWidget.vue` (colonne flex bornée) : tests d'abord.

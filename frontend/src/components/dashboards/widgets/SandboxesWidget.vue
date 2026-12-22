@@ -33,6 +33,11 @@ interface SandboxCard extends SandboxView {
     /** Active VS Code dans la sandbox (dashboards.sdd, /dsd/sandbox/vscode.md FR-11). */
     vscode?: boolean;
   };
+  status?: {
+    phase?: string | null;
+    /** Toolchains effectives de la sandbox ; `derived` = déduite des langages du projet. */
+    toolchains?: { name: string; image?: string; derived: boolean }[];
+  } | null;
 }
 
 const props = defineProps<{
@@ -87,6 +92,13 @@ function phaseTone(s: SandboxCard): 'ok' | 'warn' | 'err' | 'muted' {
 
 function projectOf(s: SandboxCard): string {
   return s.spec.project;
+}
+
+/** Toolchains effectives : `status.toolchains` quand présent (chaque entrée portant son
+ *  drapeau `derived`), sinon repli sur `spec.toolchains`. (SandboxesWidget.sdd,
+ *  alpha.21.) */
+function toolchainsOf(s: SandboxCard): { name: string; derived?: boolean }[] {
+  return s.status?.toolchains ?? s.spec.toolchains ?? [];
 }
 
 /** IDE : seulement si la sandbox tourne ET que la fenêtre est assez large. */
@@ -288,8 +300,15 @@ async function createSandbox(): Promise<void> {
               {{ s.phase ?? '—' }}
             </p>
             <div class="sw-pills">
-              <span v-for="t in (s.spec.toolchains ?? [])" :key="t.name" class="sw-pill">{{ t.name }}</span>
-              <span v-if="(s.spec.toolchains ?? []).length === 0" class="sw-pill sw-pill--muted">
+              <span
+                v-for="t in toolchainsOf(s)"
+                :key="t.name"
+                class="sw-pill"
+                :title="t.derived === true ? 'déduite des langages du projet' : undefined"
+              >
+                {{ t.name }} <span v-if="t.derived === true" class="sw-pill__auto">auto</span>
+              </span>
+              <span v-if="toolchainsOf(s).length === 0" class="sw-pill sw-pill--muted">
                 aucune toolchain
               </span>
             </div>
@@ -615,6 +634,13 @@ async function createSandbox(): Promise<void> {
 
 .sw-pill--muted {
   font-style: italic;
+}
+
+/* Suffixe « auto » d'une toolchain dérivée : discret, sans couleur en dur. */
+.sw-pill__auto {
+  margin-left: 4px;
+  font-size: 9px;
+  opacity: 0.75;
 }
 
 .sw-card__actions {

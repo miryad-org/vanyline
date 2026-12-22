@@ -511,11 +511,23 @@ pub struct RunListQuery {
 }
 
 /// `@RunLaunch` (`Exposes`) — réponse 202 du lancement, commune à la route REST et au MCP de
-/// domaine.
+/// domaine. `already_accepted` (tâche #145, miryad-core 0.7.0) : vrai quand un tir sous une
+/// `run_key` FOURNIE (tir d'une liaison) a rejoué une clé déjà émise (`PreviouslyAccepted`) —
+/// faux pour un tir sans clé (UI, MCP) comme pour un premier tir sous clé.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct RunLaunch {
     pub run_id: String,
     pub invocation_id: String,
+    pub already_accepted: bool,
+}
+
+/// Référence d'un run portée par une notification de fin de run (`GET
+/// /runs/by-key/{run_key}`, `Exposes` alpha.21 — `dsd/app/notifications.md#P-4`) :
+/// `{ project, run_id }`, AUCUN autre champ.
+#[derive(Debug, Serialize)]
+pub struct RunRef {
+    pub project: String,
+    pub run_id: String,
 }
 
 /// Statut d'un run en vue de liste — SANS le détail des steps (`Exposes`). L'état est rendu
@@ -788,7 +800,10 @@ async fn sandbox_lookup(
 
 /// `@launch_workflow` (`Exposes`) — service de lancement, `triggered_by` = `"ui"` pour la
 /// route REST, valeur fournie par l'appelant pour le MCP de domaine. Séam sandbox résolu par
-/// le cluster ; les tests branchent [`launch_inner`] sur un séam injecté.
+/// le cluster ; les tests branchent [`launch_inner`] sur un séam injecté. `run_key` (tâche
+/// #145, miryad-core 0.7.0) : clé d'INGRESS fournie par l'appelant (tir d'une liaison),
+/// transmise telle quelle à `runtime.trigger_keyed` ; `None` (UI, MCP) conserve la clé
+/// aléatoire de `runtime.trigger`.
 pub async fn launch_workflow(
     state: &AppState,
     user: &AuthUser,
@@ -796,6 +811,7 @@ pub async fn launch_workflow(
     workflow_id: i32,
     sandbox: Option<String>,
     triggered_by: &str,
+    run_key: Option<String>,
 ) -> Result<RunLaunch, AppError> {
     launch_inner(
         state,
@@ -804,6 +820,7 @@ pub async fn launch_workflow(
         workflow_id,
         sandbox,
         triggered_by,
+        run_key,
         None,
     )
     .await
@@ -812,6 +829,7 @@ pub async fn launch_workflow(
 /// Cœur du lancement (`Handles` de `workflows.sdd`, séquence contractuelle) sur le séam
 /// sandbox en paramètre — jurisprudence `start_with`/`open_with` : hors cluster,
 /// [`VnlK8sClient`] n'est pas constructible (convention anti-mock `lib/src/k8s.sdd`).
+#[allow(clippy::too_many_arguments)] // signature contractuelle (workflows.sdd Exposes, tâche #145)
 pub(crate) async fn launch_inner(
     state: &AppState,
     user: &AuthUser,
@@ -819,6 +837,7 @@ pub(crate) async fn launch_inner(
     workflow_id: i32,
     sandbox: Option<String>,
     triggered_by: &str,
+    run_key: Option<String>,
     lookup: Option<Arc<dyn SandboxLookup>>,
 ) -> Result<RunLaunch, AppError> {
     let runtime = engine(state)?;
@@ -873,41 +892,76 @@ pub(crate) async fn launch_inner(
         Err(other) => return Err(engine_unavailable(&other)),
     };
     // (5) trigger sur l'ingress Restate — jamais bloquant sur la complétion.
-    let handle = runtime
-        .trigger(&dag)
-        .await
-        .map_err(|e| engine_unavailable(&e))?;
+    // Identité du déclencheur (alpha.21, `Exposes`) : `trigger` = le sujet de l'utilisateur
+    // qui lance ; `workflow` = le nom NU de la définition — dernier segment de
+    // `definition.name` après `/` (`alice/demo/ci` → `ci`), car `trigger_run_named` rejette
+    // tout nom contenant `/` (décision 2026-12-20). Projet du run (miryad-core 0.7.0, #148) :
+    // le projet de la définition est passé au trigger, qui le pose dans le `context` du run
+    // (`context.project` de la charge utile de `workflow.run.finished`).
+    // Tâche #145 (miryad-core 0.7.0) : une `run_key` FOURNIE (tir d'une liaison) voyage
+    // telle quelle dans `runtime.trigger_keyed` — jamais régénérée, l'exactement-un-run de
+    // la liaison repose sur elle ; absente (UI, MCP), `runtime.trigger` garde sa clé
+    // aléatoire. Le signal de rejeu `already_accepted` (ingress `PreviouslyAccepted`) est
+    // propagé dans la réponse.
+    let nom_nu = definition
+        .name
+        .rsplit_once('/')
+        .map_or(definition.name.as_str(), |(_, nu)| nu);
+    let (cle_ingress, invocation_id, already_accepted) = if let Some(cle) = run_key.as_deref() {
+        // `vars` vides : le service ne porte pas les vars d'une liaison — le lanceur
+        // (@VanylineLauncher, `../workflow/launcher.sdd`) résout la sandbox depuis les
+        // vars et la transmet par le paramètre `sandbox`.
+        let vars = serde_json::Map::new();
+        let run = runtime
+            .trigger_keyed(&dag, &user.subject, nom_nu, project, &vars, cle)
+            .await
+            .map_err(|e| engine_unavailable(&e))?;
+        (
+            run.handle.run_key,
+            run.handle.invocation_id,
+            run.already_accepted,
+        )
+    } else {
+        let run = runtime
+            .trigger(&dag, &user.subject, nom_nu, project)
+            .await
+            .map_err(|e| engine_unavailable(&e))?;
+        (run.run_key, run.invocation_id, false)
+    };
     // (6) ligne d'index ; si elle échoue, JAMAIS un run sans index : l'invocation qui
     // vient d'être déclenchée est annulée (best-effort, l'échec d'annulation est loggé) et
-    // la réponse est 500.
-    let index = crate::db::entities::workflow_runs::ActiveModel {
-        id: NotSet,
-        owner_id: Set(user_id),
-        project_name: Set(project.to_string()),
-        sandbox_name: Set(sandbox),
-        definition_id: Set(Some(attach.definition_id)),
-        definition_name: Set(definition.name.clone()),
-        run_id: Set(run_id.clone()),
-        run_key: Set(handle.run_key.clone()),
-        invocation_id: Set(handle.invocation_id.clone()),
-        scope: Set(attach.scope.clone()),
-        triggered_by: Set(triggered_by.to_string()),
-        started_at: Set(Utc::now()),
-    };
-    if let Err(erreur) = index.insert(&state.auth.db).await {
-        if let Err(annulation) = status::cancel(runtime, &handle.invocation_id).await {
-            tracing::warn!(
-                "VNL-WFA-018: échec d'indexation du run {run_id} ({erreur}) ET de l'annulation de l'invocation {}: {annulation}",
-                handle.invocation_id
-            );
+    // la réponse est 500. Un tir `already_accepted` (rejeu d'une clé déjà émise) N'ÉCRIT
+    // PAS de seconde ligne : le run existe déjà sous cette clé dans l'index.
+    if !already_accepted {
+        let index = crate::db::entities::workflow_runs::ActiveModel {
+            id: NotSet,
+            owner_id: Set(user_id),
+            project_name: Set(project.to_string()),
+            sandbox_name: Set(sandbox),
+            definition_id: Set(Some(attach.definition_id)),
+            definition_name: Set(definition.name.clone()),
+            run_id: Set(run_id.clone()),
+            run_key: Set(cle_ingress),
+            invocation_id: Set(invocation_id.clone()),
+            scope: Set(attach.scope.clone()),
+            triggered_by: Set(triggered_by.to_string()),
+            started_at: Set(Utc::now()),
+        };
+        if let Err(erreur) = index.insert(&state.auth.db).await {
+            if let Err(annulation) = status::cancel(runtime, &invocation_id).await {
+                tracing::warn!(
+                    "VNL-WFA-018: échec d'indexation du run {run_id} ({erreur}) ET de l'annulation de l'invocation {invocation_id}: {annulation}"
+                );
+            }
+            return Err(AppError::InternalError(format!(
+                "VNL-WFA-018: échec d'indexation du run {run_id}: {erreur}"
+            )));
         }
-        return Err(AppError::InternalError(format!(
-            "VNL-WFA-018: échec d'indexation du run {run_id}: {erreur}"
-        )));
     }
     Ok(RunLaunch {
         run_id,
-        invocation_id: handle.invocation_id,
+        invocation_id,
+        already_accepted,
     })
 }
 
@@ -983,6 +1037,23 @@ async fn find_run(
         .ok_or(AppError::WorkflowRunNotFound)
 }
 
+/// Ligne d'index d'un run POSÉDÉ par `user_id`, par `run_key` (clé d'ingress Restate — la
+/// référence que porte une notification de fin de run). Absente ou à un autre ⇒
+/// [`AppError::WorkflowRunNotFound`] — 404 identique, aucune fuite d'existence
+/// (`GET /runs/by-key/{run_key}`, `Exposes` alpha.21).
+async fn find_run_by_key(
+    db: &sea_orm::DatabaseConnection,
+    user_id: i32,
+    run_key: &str,
+) -> Result<WorkflowRunModel, AppError> {
+    WorkflowRun::find()
+        .filter(WorkflowRunColumn::RunKey.eq(run_key))
+        .filter(WorkflowRunColumn::OwnerId.eq(user_id))
+        .one(db)
+        .await?
+        .ok_or(AppError::WorkflowRunNotFound)
+}
+
 /// Cœur de l'annulation (`Handles`) sur le séam sandbox injectable : annulation de
 /// l'invocation (l'échec est propagé — 503), puis jobs shell best-effort si le run porte
 /// une sandbox (un échec est loggé, jamais un refus du 202).
@@ -1026,7 +1097,7 @@ pub async fn create_run(
     Path((project, id)): Path<(String, i32)>,
     Json(body): Json<CreateRunBody>,
 ) -> Result<(StatusCode, Json<RunLaunch>), AppError> {
-    let launch = launch_workflow(&state, &user, &project, id, body.sandbox, "ui").await?;
+    let launch = launch_workflow(&state, &user, &project, id, body.sandbox, "ui", None).await?;
     Ok((StatusCode::ACCEPTED, Json(launch)))
 }
 
@@ -1088,6 +1159,26 @@ pub async fn get_run(
         triggered_by: run.triggered_by,
         started_at: run.started_at,
         status: status_detail(&statut),
+    }))
+}
+
+/// `GET /runs/by-key/{run_key}` (`Exposes` alpha.21, `dsd/app/notifications.md#P-4`) —
+/// `{ project, run_id }` du run de l'utilisateur dont l'index porte cette `run_key` : la
+/// référence qu'une notification de fin de run porte. Un run d'un autre utilisateur ou une
+/// clé inconnue : 404 indistinct ([`find_run_by_key`], même scoping que [`get_run`]).
+pub async fn get_run_by_key(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(run_key): Path<String>,
+) -> Result<Json<RunRef>, AppError> {
+    engine(&state)?;
+    let (user_id, _owner) = owner_context(&state, &user)
+        .await?
+        .ok_or(AppError::WorkflowRunNotFound)?;
+    let run = find_run_by_key(&state.auth.db, user_id, &run_key).await?;
+    Ok(Json(RunRef {
+        project: run.project_name,
+        run_id: run.run_id,
     }))
 }
 
@@ -1157,6 +1248,7 @@ mod tests {
             auth: crate::auth::test_support::test_auth_state_with_db(db),
             shared_sandbox_state: crate::ws::sandbox_state::SharedState::new(),
             workflow: None,
+            feeds: None,
             widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
         }
     }
@@ -1171,6 +1263,7 @@ mod tests {
             auth: crate::auth::test_support::test_auth_state(),
             shared_sandbox_state: crate::ws::sandbox_state::SharedState::new(),
             workflow: None,
+            feeds: None,
             widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
         }
     }
@@ -1907,14 +2000,74 @@ mod tests {
     /// admin (`POST /query` avec compteur, `PATCH /invocations/{id}/cancel`) + ingress
     /// (`POST /DagInterpreter/{key}/run/send`, corps capturés, `invocationId` dans le corps,
     /// fixe si fourni — levier d'echec d'indexation) + `POST /deployments` (enregistrement
-    /// du moteur). Le `log` partagé est séquentiel avec le faux serveur sandbox (ordre
-    /// annulation → jobs).
+    /// du moteur). Les clés d'ingress sont capturées (tâche #145) et une clé DÉJÀ VUE répond
+    /// `PreviouslyAccepted` avec le même `invocationId` — le contrat mesuré de l'ingress
+    /// Restate (rejeu d'une clé). Le `log` partagé est séquentiel avec le faux serveur
+    /// sandbox (ordre annulation → jobs).
     #[derive(Clone)]
     struct FakeEngine {
         sends: Arc<Mutex<Vec<serde_json::Value>>>,
+        keys: Arc<Mutex<Vec<String>>>,
         queries: Arc<Mutex<Vec<String>>>,
         cancels: Arc<Mutex<Vec<String>>>,
         log: Arc<Mutex<Vec<String>>>,
+    }
+
+    /// Route d'ingress du faux Restate : capture le corps et la clé de chaque envoi ; une clé
+    /// DÉJÀ VUE répond `PreviouslyAccepted` avec le MÊME `invocationId` (contrat Restate,
+    /// mesuré 1.8.1 — cf. `runtime.sdd` #145). `fixed` (levier d'échec d'indexation des
+    /// tests existants) fige l'`invocationId` répondu.
+    fn send_route(
+        sends: Arc<Mutex<Vec<serde_json::Value>>>,
+        keys: Arc<Mutex<Vec<String>>>,
+        vues: Arc<Mutex<std::collections::HashMap<String, String>>>,
+        fixed: Arc<Option<String>>,
+        counter: Arc<AtomicUsize>,
+    ) -> axum::Router {
+        axum::Router::new().route(
+            "/DagInterpreter/{key}/run/send",
+            axum::routing::post(
+                move |axum::extract::Path(key): axum::extract::Path<String>, body: String| {
+                    let (sends, keys, vues, fixed, counter) = (
+                        sends.clone(),
+                        keys.clone(),
+                        vues.clone(),
+                        fixed.clone(),
+                        counter.clone(),
+                    );
+                    async move {
+                        let valeur: serde_json::Value =
+                            serde_json::from_str(&body).unwrap_or(serde_json::Value::String(body));
+                        sends.lock().unwrap().push(valeur);
+                        keys.lock().unwrap().push(key.clone());
+                        let deja_vue = vues.lock().unwrap().contains_key(&key);
+                        let id = match fixed.as_ref() {
+                            Some(id) => id.clone(),
+                            None => {
+                                if deja_vue {
+                                    vues.lock().unwrap()[&key].clone()
+                                } else {
+                                    let id =
+                                        format!("inv_{}", counter.fetch_add(1, Ordering::SeqCst));
+                                    vues.lock().unwrap().insert(key.clone(), id.clone());
+                                    id
+                                }
+                            }
+                        };
+                        let statut = if deja_vue {
+                            "PreviouslyAccepted"
+                        } else {
+                            "Accepted"
+                        };
+                        (
+                            axum::http::StatusCode::ACCEPTED,
+                            [(axum::http::header::CONTENT_TYPE, "application/json")],
+                            format!(r#"{{"invocationId":"{id}","status":"{statut}"}}"#),
+                        )
+                    }
+                },
+            ),
+        )
     }
 
     async fn spawn_fake_engine(
@@ -1925,12 +2078,14 @@ mod tests {
     ) -> (String, FakeEngine) {
         let fake = FakeEngine {
             sends: Arc::new(Mutex::new(Vec::new())),
+            keys: Arc::new(Mutex::new(Vec::new())),
             queries: Arc::new(Mutex::new(Vec::new())),
             cancels: Arc::new(Mutex::new(Vec::new())),
             log: log.clone(),
         };
-        let (sends, queries, cancels, log_cancel) = (
+        let (sends, keys, queries, cancels, log_cancel) = (
             fake.sends.clone(),
+            fake.keys.clone(),
             fake.queries.clone(),
             fake.cancels.clone(),
             log.clone(),
@@ -1939,6 +2094,11 @@ mod tests {
         let journal_rows = Arc::new(journal_rows.to_string());
         let fixed = Arc::new(fixed_invocation.map(str::to_string));
         let counter = Arc::new(AtomicUsize::new(0));
+        // clé d'ingress déjà émise → son invocationId : le rejeu répond `PreviouslyAccepted`
+        // avec le MÊME id (contrat Restate, mesuré 1.8.1 — cf. `runtime.sdd` #145).
+        let vues = Arc::new(Mutex::new(
+            std::collections::HashMap::<String, String>::new(),
+        ));
         let app = axum::Router::new()
             .route(
                 "/deployments",
@@ -1949,28 +2109,7 @@ mod tests {
                     )
                 }),
             )
-            .route(
-                "/DagInterpreter/{key}/run/send",
-                axum::routing::post(move |body: String| {
-                    let sends = sends.clone();
-                    let fixed = fixed.clone();
-                    let counter = counter.clone();
-                    async move {
-                        let valeur: serde_json::Value =
-                            serde_json::from_str(&body).unwrap_or(serde_json::Value::String(body));
-                        sends.lock().unwrap().push(valeur);
-                        let id = match fixed.as_ref() {
-                            Some(id) => id.clone(),
-                            None => format!("inv_{}", counter.fetch_add(1, Ordering::SeqCst)),
-                        };
-                        (
-                            axum::http::StatusCode::ACCEPTED,
-                            [(axum::http::header::CONTENT_TYPE, "application/json")],
-                            format!(r#"{{"invocationId":"{id}","status":"Accepted"}}"#),
-                        )
-                    }
-                }),
-            )
+            .merge(send_route(sends, keys, vues, fixed, counter))
             .route(
                 "/query",
                 axum::routing::post(move |body: String| {
@@ -2326,17 +2465,27 @@ mod tests {
 
         let sends = fake.sends.lock().unwrap();
         assert_eq!(sends.len(), 1, "un seul envoi à l'ingress");
-        // miryad-core 0.3.1 (client.sdd) : le corps POST est l'enveloppe `RunInput`
-        // `{ dag, vars, trigger }` — le DAG matérialisé est lu sous `dag` ; `vars` est l'objet
-        // vide et `trigger` `null` posés par `WorkflowRuntime::trigger` (runtime.sdd).
+        // miryad-core 0.6.0 (client.sdd) : le corps POST est l'enveloppe `RunInput`
+        // `{ dag, vars, trigger, workflow }` — le DAG matérialisé est lu sous `dag` ; `vars`
+        // reste l'objet vide posé par `WorkflowRuntime::trigger` (runtime.sdd).
+        // Identité du déclencheur (alpha.21, `workflows.sdd` `Exposes`) : `trigger` = le
+        // sujet de l'utilisateur qui lance et `workflow` = le nom NU de la définition
+        // (`alice/demo/ci` stocké → `ci` — `trigger_run_named` rejette tout nom contenant
+        // `/`, décision 2026-12-20).
         assert_eq!(
             sends[0]["vars"],
             serde_json::json!({}),
             "vars vides au déclenchement de l'app"
         );
-        assert!(
-            sends[0]["trigger"].is_null(),
-            "trigger None au déclenchement de l'app"
+        assert_eq!(
+            sends[0]["trigger"],
+            serde_json::json!("alice"),
+            "trigger = le sujet de l'utilisateur qui lance"
+        );
+        assert_eq!(
+            sends[0]["workflow"],
+            serde_json::json!("ci"),
+            "workflow = nom nu de la définition (alice/demo/ci → ci)"
         );
         let etapes = sends[0]["dag"]
             .as_array()
@@ -2350,6 +2499,184 @@ mod tests {
         );
         assert_eq!(run["owner"], serde_json::json!("alice"));
         assert_eq!(run["triggered_by"], serde_json::json!("ui"));
+    }
+
+    // ── Projet du run (miryad-core 0.7.0, #148 — `workflows.sdd` `Exposes`) ──
+    // `launch_workflow` transmet aussi le nom du projet à `runtime.trigger`, qui le pose
+    // dans le `context` du run : le faux ingress capture le corps et `context` porte
+    // `{"project": "demo"}` (la charge utile de `workflow.run.finished` porte alors
+    // `context.project`, jamais tracé ici).
+    #[tokio::test]
+    async fn projet_du_run_passe_au_context_du_run() {
+        let (state, _alice_id, _bob_id, fake) = seeded_state_runs(NO_ROWS, NO_ROWS, None).await;
+        let (_, created) = post_workflow(
+            &state,
+            "alice",
+            "demo",
+            body_json("ci", "project", serde_json::json!([subagent_step("a")])),
+        )
+        .await
+        .expect("workflow projet créé");
+
+        let (status, _launch) =
+            post_run(&state, "alice", "demo", created.id, serde_json::json!({}))
+                .await
+                .expect("lancement de projet ⇒ 202");
+        assert_eq!(status, StatusCode::ACCEPTED);
+
+        let sends = fake.sends.lock().unwrap();
+        assert_eq!(sends.len(), 1, "un seul envoi à l'ingress");
+        assert_eq!(
+            sends[0]["context"],
+            serde_json::json!({"project": "demo"}),
+            "le corps de l'ingress porte context.project (le projet du run)"
+        );
+    }
+
+    // ── Tâche #145 (`workflows.sdd` Tasks, miryad-core 0.7.0) : `run_key` optionnelle ──
+    // Clé FOURNIE (tir d'une liaison) : transmise TELLE QUELLE à `runtime.trigger_keyed`
+    // (elle voyage dans le chemin de l'ingress et la ligne d'index la porte, jamais
+    // régénérée) ; le rejeu de la même clé (faux ingress : `PreviouslyAccepted`) rend
+    // `already_accepted` vrai et n'écrit PAS de seconde ligne `workflow_runs`.
+    #[tokio::test]
+    async fn run_key_fournie_transmise_telle_quelle_et_rejouee_une_seule_ligne() {
+        let (state, _alice_id, _bob_id, fake) = seeded_state_runs(NO_ROWS, NO_ROWS, None).await;
+        let (_, created) = post_workflow(
+            &state,
+            "alice",
+            "demo",
+            body_json("ci", "project", serde_json::json!([subagent_step("a")])),
+        )
+        .await
+        .expect("workflow projet créé");
+
+        let premier = launch_inner(
+            &state,
+            &user("alice"),
+            "demo",
+            created.id,
+            None,
+            "schedule",
+            Some("trg-s7-42".to_string()),
+            None,
+        )
+        .await
+        .expect("premier tir sous clé donnée ⇒ 202");
+        assert!(
+            !premier.already_accepted,
+            "un premier tir sous cette clé n'est pas un rejeu"
+        );
+
+        let rejoue = launch_inner(
+            &state,
+            &user("alice"),
+            "demo",
+            created.id,
+            None,
+            "schedule",
+            Some("trg-s7-42".to_string()),
+            None,
+        )
+        .await
+        .expect("le rejeu sous la même clé répond aussi 202");
+        assert!(
+            rejoue.already_accepted,
+            "PreviouslyAccepted rend already_accepted vrai"
+        );
+        assert_eq!(
+            rejoue.invocation_id, premier.invocation_id,
+            "rejeu d'une clé : même invocationId (un seul run exécuté)"
+        );
+
+        // Un tir `already_accepted` n'écrit PAS de seconde ligne d'index.
+        assert_eq!(
+            run_row_count(&state).await,
+            1,
+            "aucune seconde ligne workflow_runs"
+        );
+        let row = workflow_runs::Entity::find()
+            .one(db_of(&state))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.run_key, "trg-s7-42",
+            "la clé donnée est indexée, jamais régénérée"
+        );
+        assert_eq!(row.triggered_by, "schedule");
+
+        // La clé transmise voyage telle quelle dans le chemin de l'ingress.
+        let keys = fake.keys.lock().unwrap();
+        assert_eq!(keys.len(), 2, "deux envois à l'ingress");
+        assert!(
+            keys.iter().all(|cle| cle == "trg-s7-42"),
+            "clé transmise telle quelle dans l'URI : {keys:?}"
+        );
+    }
+
+    // ── Tâche #145 : `run_key` ABSENTE (UI, MCP) — comportement inchangé ──
+    // Clé aléatoire par lancement (UUID), UNE ligne d'index par lancement,
+    // `already_accepted` faux. Test de non-régression : fige le chemin `trigger`
+    // existant malgré l'ajout du paramètre.
+    #[tokio::test]
+    async fn run_key_absente_comportement_inchange() {
+        let (state, _alice_id, _bob_id, fake) = seeded_state_runs(NO_ROWS, NO_ROWS, None).await;
+        let (_, created) = post_workflow(
+            &state,
+            "alice",
+            "demo",
+            body_json("ci", "project", serde_json::json!([subagent_step("a")])),
+        )
+        .await
+        .expect("workflow projet créé");
+
+        let premier = launch_inner(
+            &state,
+            &user("alice"),
+            "demo",
+            created.id,
+            None,
+            "ui",
+            None,
+            None,
+        )
+        .await
+        .expect("lancement sans clé ⇒ 202");
+        assert!(!premier.already_accepted, "pas de clé ⇒ jamais un rejeu");
+        let deuxieme = launch_inner(
+            &state,
+            &user("alice"),
+            "demo",
+            created.id,
+            None,
+            "ui",
+            None,
+            None,
+        )
+        .await
+        .expect("second lancement sans clé ⇒ 202");
+        assert!(!deuxieme.already_accepted);
+        assert_ne!(premier.run_id, deuxieme.run_id, "deux runs distincts");
+
+        assert_eq!(
+            run_row_count(&state).await,
+            2,
+            "une ligne d'index par lancement (inchangé)"
+        );
+        let rows = workflow_runs::Entity::find()
+            .all(db_of(&state))
+            .await
+            .unwrap();
+        for row in &rows {
+            assert!(
+                uuid::Uuid::parse_str(&row.run_key).is_ok(),
+                "clé aléatoire (UUID) comme avant : {}",
+                row.run_key
+            );
+        }
+        let keys = fake.keys.lock().unwrap();
+        assert_eq!(keys.len(), 2, "deux envois à l'ingress");
+        assert_ne!(keys[0], keys[1], "clés aléatoires distinctes par lancement");
     }
 
     // ── Scenario: lancement_de_sandbox ──────────────────────────────────────
@@ -2378,6 +2705,7 @@ mod tests {
             created.id,
             Some("s1".to_string()),
             "ui",
+            None,
             Some(lookup),
         )
         .await
@@ -2433,6 +2761,7 @@ mod tests {
             created.id,
             Some("s1".to_string()),
             "ui",
+            None,
             Some(lookup),
         )
         .await
@@ -2470,6 +2799,7 @@ mod tests {
             created.id,
             Some("s1".to_string()),
             "ui",
+            None,
             Some(lookup),
         )
         .await
@@ -2501,6 +2831,7 @@ mod tests {
             created.id,
             Some("fantome".to_string()),
             "ui",
+            None,
             Some(lookup.clone()),
         )
         .await
@@ -2515,6 +2846,7 @@ mod tests {
             created.id,
             Some("inexistante-aussi".to_string()),
             "ui",
+            None,
             Some(lookup),
         )
         .await
@@ -2798,6 +3130,85 @@ mod tests {
         assert_eq!(detail.status.steps[1].state, "Succeeded");
     }
 
+    // ── Exposes alpha.21 : `GET /runs/by-key/{run_key}` (dsd/app/notifications.md#P-4) ──
+    // La référence qu'une notification de fin de run porte : `{ project, run_id }` du run
+    // de l'UTILISATEUR dont l'index porte cette `run_key`, aucun autre champ.
+    #[tokio::test]
+    async fn run_par_cle_rend_le_projet_et_le_run_id() {
+        let (state, alice_id, _bob_id, _fake) = seeded_state_runs(NO_ROWS, NO_ROWS, None).await;
+        // `seed_run` pose `run_key = "key-{run_id}"` (forme de l'index, cf. lancement).
+        seed_run(
+            &state,
+            alice_id,
+            "demo",
+            None,
+            "r-par-cle",
+            "inv-par-cle",
+            chrono::Utc::now(),
+        )
+        .await;
+
+        let Json(référence) = get_run_by_key(
+            State(state.clone()),
+            user("alice"),
+            Path("key-r-par-cle".to_string()),
+        )
+        .await
+        .expect("le run de l'utilisateur rend 200");
+        assert_eq!(référence.project, "demo");
+        assert_eq!(référence.run_id, "r-par-cle");
+        let json = serde_json::to_value(&référence).expect("sérialisable");
+        assert_eq!(
+            json,
+            serde_json::json!({"project": "demo", "run_id": "r-par-cle"}),
+            "« Aucun autre champ » (Exposes)"
+        );
+    }
+
+    // Volet 404 du même Exposes : run d'un AUTRE utilisateur ou clé inconnue — 404
+    // INDISTINCT (statut et corps identiques), aucune fuite d'existence (`Must`).
+    #[tokio::test]
+    async fn run_par_cle_d_un_autre_ou_inconnu_rend_404_indistinct() {
+        let (state, _alice_id, bob_id, _fake) = seeded_state_runs(NO_ROWS, NO_ROWS, None).await;
+        seed_run(
+            &state,
+            bob_id,
+            "demo",
+            None,
+            "r-de-bob",
+            "inv-de-bob",
+            chrono::Utc::now(),
+        )
+        .await;
+
+        let (statut_bob, corps_bob) = render(
+            get_run_by_key(
+                State(state.clone()),
+                user("alice"),
+                Path("key-r-de-bob".to_string()),
+            )
+            .await
+            .expect_err("le run de bob est refusé à alice"),
+        )
+        .await;
+        let (statut_inconnu, corps_inconnu) = render(
+            get_run_by_key(
+                State(state.clone()),
+                user("alice"),
+                Path("cle-inconnue".to_string()),
+            )
+            .await
+            .expect_err("une clé inconnue est refusée"),
+        )
+        .await;
+        assert_eq!(statut_bob, StatusCode::NOT_FOUND);
+        assert_eq!(statut_inconnu, statut_bob, "404 indistinct");
+        assert_eq!(
+            corps_inconnu, corps_bob,
+            "404 indistinct : corps identique octet à octet"
+        );
+    }
+
     // ── Scenario: runs_d_une_sandbox ────────────────────────────────────────
     // `GET /sandboxes/s1/runs` ⇒ exactement les runs de `s1` (ni `s2`, ni les runs de
     // portée projet).
@@ -3029,10 +3440,10 @@ mod tests {
     }
 
     // ── Scenario: moteur_non_configure (volet runs) ─────────────────────────
-    // Les 5 routes runs répondent 503 AVANT toute lecture de base (base simulée sans
+    // Les 6 routes runs répondent 503 AVANT toute lecture de base (base simulée sans
     // résultats : une lecture produirait un 500).
     #[tokio::test]
-    async fn moteur_non_configure_rend_503_sur_les_cinq_routes_runs() {
+    async fn moteur_non_configure_rend_503_sur_les_six_routes_runs() {
         let state = test_state_mock_db();
         let cas: Vec<(&str, Result<StatusCode, AppError>)> = vec![
             (
@@ -3071,6 +3482,12 @@ mod tests {
             (
                 "GET /runs/{run_id}",
                 get_run(State(state.clone()), user("alice"), Path("r".to_string()))
+                    .await
+                    .map(|_| StatusCode::OK),
+            ),
+            (
+                "GET /runs/by-key/{run_key}",
+                get_run_by_key(State(state.clone()), user("alice"), Path("k".to_string()))
                     .await
                     .map(|_| StatusCode::OK),
             ),

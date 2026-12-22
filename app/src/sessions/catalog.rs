@@ -228,8 +228,8 @@ mod tests {
     use crate::db::test_support::real_db;
     use crate::sessions::host::{h_project_id, h_sandbox_id};
     use crate::sessions::toolsets::{
-        G_VANYLINE_ARTIFACTS, G_VANYLINE_DOMAIN, G_VANYLINE_RESOURCES, G_VANYLINE_SANDBOX,
-        G_VANYLINE_SPECDD, G_VANYLINE_UI, G_VANYLINE_WORKFLOWS,
+        G_VANYLINE_ARTIFACTS, G_VANYLINE_DOMAIN, G_VANYLINE_FEEDS, G_VANYLINE_RESOURCES,
+        G_VANYLINE_SANDBOX, G_VANYLINE_SPECDD, G_VANYLINE_UI, G_VANYLINE_WORKFLOWS,
     };
     use chrono::{DateTime, Utc};
     use lymaille::{AgentDefinition, AgentKind, ContextType, SessionKind, ToolsetContext};
@@ -351,8 +351,9 @@ mod tests {
                 G_VANYLINE_DOMAIN,
                 G_VANYLINE_SPECDD,
                 G_VANYLINE_WORKFLOWS,
+                G_VANYLINE_FEEDS,
             ]),
-            "exactement les sept toolsets du catalogue"
+            "exactement les huit toolsets du catalogue"
         );
     }
 

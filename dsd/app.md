@@ -255,6 +255,8 @@ et specs restent à relire.
   à confirmer : les exigences `FR-11` et `FR-12` n'avaient pas de Solution d'accueil.
 - `app/planning` : méthode SpecDD + DSD dans l'application (à articuler avec la sandbox).
 - `app/configuration` : écrans de configuration, éventuellement sous forme de tableaux de bord (`OI-2`).
+- `app/notifications` (écrite : `dsd/app/notifications.md`, 2026-12-20) : événements de fin de run, cloche, boîte de réception, coupures (features `events` et `notifications` de miryad-core).
+- `app/feeds` (écrite : `dsd/app/feeds.md`, 2026-12-20) : sources de veille d'un projet (flux Atom des issues, releases des dépendances), abonnement de l'Owner, widget `feed`.
 
 Relations : `dashboards` est consommé par `widgets`, `ui-actions` et `artifacts` ; `sessions` fournit le contexte et
 l'identité à tous.

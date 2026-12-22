@@ -16,6 +16,7 @@ const STEPS: ActivityStep[] = [
     body: '{"ok":true}',
     script: '',
     scriptTruncated: false,
+    hasDetail: true,
   },
   {
     label: 'rhai_pad',
@@ -25,6 +26,7 @@ const STEPS: ActivityStep[] = [
     body: 'erreur : pad introuvable',
     script: '',
     scriptTruncated: false,
+    hasDetail: true,
   },
 ];
 
@@ -78,7 +80,7 @@ describe('ChatActivity', () => {
 
   it('un pas sans échec : pas de pastille « ⚠ échec » au résumé', () => {
     const wrapper = mountActivity([
-      { label: 'Script', detail: '', durationMs: 5, failed: false, body: 'fin', script: '', scriptTruncated: false },
+      { label: 'Script', detail: '', durationMs: 5, failed: false, body: 'fin', script: '', scriptTruncated: false, hasDetail: true },
     ]);
     expect(wrapper.get('summary').text()).toBe('1 étape · 5 ms');
     expect(wrapper.get('summary').text()).not.toContain('⚠ échec');
@@ -94,6 +96,7 @@ describe('ChatActivity', () => {
         body: 'x'.repeat(5000),
         script: '',
         scriptTruncated: false,
+        hasDetail: true,
       },
     ]);
     await wrapper.get('summary').trigger('click');
@@ -120,6 +123,7 @@ describe('ChatActivity', () => {
         body: '[]',
         script: '',
         scriptTruncated: false,
+        hasDetail: true,
         ...over,
       };
     }
@@ -195,6 +199,60 @@ describe('ChatActivity', () => {
       expect(toggle.text()).toBe('Voir le détail');
       await toggle.trigger('click');
       expect(wrapper.findComponent(ChatCodeBlock).exists()).toBe(true);
+    });
+  });
+
+  // Scenario: pas_repris_sans_detail (`chatRender.sdd`, alpha.21) : à la
+  // reprise d'une session, la route d'historique ne rend QUE des
+  // `tool_call_summary` (DEC-30 : ni arguments d'outil ni contenu de
+  // ToolResult). Un tel pas n'a ni bouton « Voir le détail », ni étiquette
+  // « Résultat », ni `<pre>` vide : il dit « détail non conservé ».
+  describe('pas_repris_sans_detail', () => {
+    /** Pas tel que rendu à la reprise : `data-tool_call_summary`, sans
+     *  source ni résultat (`hasDetail` faux). */
+    const REPRIS: ActivityStep = {
+      label: 'rhai_pad',
+      detail: '',
+      durationMs: 0,
+      failed: false,
+      body: '',
+      script: '',
+      scriptTruncated: false,
+      hasDetail: false,
+    };
+
+    it('pas sans détail : « rhai_pad » et « détail non conservé », aucun bouton, aucune étiquette, aucun <pre>', async () => {
+      const wrapper = mountActivity([REPRIS]);
+      await wrapper.get('summary').trigger('click');
+
+      const row = wrapper.get('.chat-activity__step');
+      expect(row.get('.chat-activity__label').text()).toBe('rhai_pad');
+      expect(row.text()).toContain('détail non conservé');
+      // Ni bouton, ni étiquette « Résultat » / « Erreur », ni <pre>, ni bloc de code.
+      expect(row.find('.chat-activity__toggle').exists()).toBe(false);
+      expect(row.find('.chat-activity__body-label').exists()).toBe(false);
+      expect(row.find('pre').exists()).toBe(false);
+      expect(row.findComponent(ChatCodeBlock).exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('Voir le détail');
+      expect(wrapper.text()).not.toContain('Résultat');
+    });
+
+    it('pas avec script ou résultat : le bouton « Voir le détail » est conservé', async () => {
+      // Script présent.
+      const avecScript = mountActivity([{ ...REPRIS, hasDetail: true, script: 'let x = 1;\nx' }]);
+      await avecScript.get('summary').trigger('click');
+      expect(avecScript.get('.chat-activity__step').get('.chat-activity__toggle').text()).toBe(
+        'Voir le détail',
+      );
+      expect(avecScript.text()).not.toContain('détail non conservé');
+
+      // Résultat seul (script vide).
+      const avecResultat = mountActivity([{ ...REPRIS, hasDetail: true, body: '[]' }]);
+      await avecResultat.get('summary').trigger('click');
+      expect(
+        avecResultat.get('.chat-activity__step').get('.chat-activity__toggle').text(),
+      ).toBe('Voir le détail');
+      expect(avecResultat.text()).not.toContain('détail non conservé');
     });
   });
 });

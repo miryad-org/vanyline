@@ -41,7 +41,7 @@ Handles:
     (200 éléments : une absence ne prouve plus rien). Un stockage absent,
     refusé ou illisible vaut une mémoire vide (nouvelle session, aucune erreur). Conséquence assumée : sur un autre
     navigateur, l'écran ouvre une session neuve.
-  Historique → messages, dans l'ordre des événements : `user_message` → message `user` ; `turn_ended` → message
+  Historique → messages (`loadMessages` demande l'historique avec `scripts: true`, miryad-core 0.7.0 #144 : le script exécuté et son résultat, expurgés, reviennent donc avec les résumés d'appel) , dans l'ordre des événements : `user_message` → message `user` ; `turn_ended` → message
     `assistant` portant `response` (omis s'il est vide) ; identifiant `<rôle>-<turn>-<rang>` (le serveur rend un `turn_ended` par message d'assistant, donc plusieurs
     par tour : sebt3/miryad-core#122) ; les événements qui précèdent un `turn_ended` (script et ses `mcp_call`, notices,
     `tool_call_summary`) deviennent les parties de CE message d'assistant, par `historyToAssistantParts` (`packages/ui`,
@@ -94,6 +94,11 @@ Scenario: historique avec script
   When `loadMessages`
   Then le message `assistant` porte `parts` : une partie `data-script` (avec son appel), une `data-tool_call_summary`, puis le texte de la réponse
 
+Scenario: historique demandé avec les scripts
+  Given un client dont `history` est espionné
+  When `loadMessages`
+  Then `history` est appelé avec `{ scripts: true }` et le message `assistant` porte, pour chaque appel `rhai_pad`, une partie `data-script` portant source et résultat
+
 Scenario: aucun profil
   Given `GET /api/v1/lymaille_profiles` qui rend une page vide, toute autre route répondant la page HTML de l'application
   When `findOrOpenSession`, puis la création de `contextChatBackend`
@@ -120,6 +125,7 @@ Scenario: donnée de contexte invalide
   Then une erreur, aucune requête
 
 Tasks:
+  [x] `loadMessages` demande `history(id, { scripts: true })` : tests d'abord (Scenario « historique demandé avec les scripts »), puis `contextChatBackend.ts` (miryad-core#144, 2026-12-22 ; clôt le « détail non conservé » au rechargement).
   [?] Mémoire locale des sessions : à remplacer par un filtre serveur quand miryad-core rendra le contexte (et une date)
     dans `SessionItem`.
   [x] Réécriture de `contextChatBackend.ts` et tests (D2) ; retrait de `chatWs.ts`, `chatTransport.ts`, `httpChatBackend.ts` et

@@ -12,6 +12,7 @@ mod domain_module;
 // (`./events.sdd` `Tasks`) — le montage B9 branche l'hôte et le catalogue, pas les
 // événements — tooling.sdd
 mod events;
+mod feeds_module;
 mod host;
 mod toolsets;
 mod ui_module;
@@ -81,8 +82,9 @@ pub(crate) fn lymaille_shared_host_des(
 /// configuration (`registre_des_sessions`, `dsd/app/sessions.md#DEC-15`), secrets par le
 /// résolveur de l'app (`AppSecretResolver`, `../secrets.sdd`) et modules d'hôte des écrans
 /// (`ui`, `artifacts`) plus — quand l'`AppState` de l'app est fourni — les modules d'hôte
-/// `domain` (`./domain_module.sdd`, tâche « Domaine » de `mod.sdd`) et `workflows`
-/// (`./workflows_module.sdd`, tâche « Montage ») dans `host_modules` : sans
+/// `domain` (`./domain_module.sdd`, tâche « Domaine » de `mod.sdd`), `workflows`
+/// (`./workflows_module.sdd`, tâche « Montage ») et `project_feeds`
+/// (`./feeds_module.sdd`, tâche « Montage ») dans `host_modules` : sans
 /// eux l'assemblage omet `G_vanyline_ui` et `G_vanyline_artifacts`, que les contextes
 /// `H_` nomment (`host.sdd`), `G_vanyline_domain`, que `G_home` nomme
 /// (`catalog.sdd`), et `G_vanyline_workflows`, que les contextes `H_` nomment
@@ -168,15 +170,17 @@ pub(crate) fn lymaille_session_manager(
 
 /// Les modules d'hôte des écrans (`ui`, `artifacts`) enregistrés dans les `host_modules`
 /// des dépendances du `SessionManager` (tâches de `mod.sdd`), plus les modules d'hôte
-/// `domain` (`./domain_module.sdd`) et `workflows` (`./workflows_module.sdd`, tâche
-/// « Montage ») quand l'état de l'app est fourni — chemin de production (`../main.rs`) :
-/// sans eux l'assemblage omet `G_vanyline_domain`, que `G_home` nomme (`catalog.sdd`),
-/// et `G_vanyline_workflows`, que les contextes `H_` nomment (`host.sdd`). Sans
+/// `domain` (`./domain_module.sdd`), `workflows` (`./workflows_module.sdd`, tâche
+/// « Montage ») et `project_feeds` (`./feeds_module.sdd`, tâche « Montage ») quand
+/// l'état de l'app est fourni — chemin de production (`../main.rs`) : sans eux
+/// l'assemblage omet `G_vanyline_domain`, que `G_home` nomme (`catalog.sdd`), et
+/// `G_vanyline_workflows`, que les contextes `H_` nomment (`host.sdd`). Sans
 /// `AppState` (appelants sans domaine — registre vide exigé par leurs specs), seuls
 /// `ui` et `artifacts` sont montés. Les noms sont valides et non réservés
 /// (`./ui_module.sdd`, `./artifacts_module.sdd`, `./domain_module.sdd`,
-/// `./workflows_module.sdd`) : l'enregistrement ne peut échouer que d'un bug de
-/// construction — propagé quand même (fatalité de montage, échec fermé).
+/// `./workflows_module.sdd`, `./feeds_module.sdd`) : l'enregistrement ne peut
+/// échouer que d'un bug de construction — propagé quand même (fatalité de
+/// montage, échec fermé).
 fn modules_hote_des_ecrans(
     db: &DatabaseConnection,
     state: Option<AppState>,
@@ -191,6 +195,9 @@ fn modules_hote_des_ecrans(
     if let Some(state) = state {
         modules
             .register(Arc::new(domain_module::DomainModule::new(state.clone())))
+            .map_err(|cause| enregistrement_module_refuse(&cause))?;
+        modules
+            .register(Arc::new(feeds_module::FeedsModule::new(state.clone())))
             .map_err(|cause| enregistrement_module_refuse(&cause))?;
         modules
             .register(Arc::new(workflows_module::WorkflowsModule::new(state)))
@@ -307,6 +314,7 @@ mod tests {
                     Ok(HostEntity {
                         name: name.to_string(),
                         namespace: Some(format!("vanyline-{owner}")),
+                        project: None,
                     })
                 } else {
                     Err(HostGatewayError::Refused)
@@ -485,6 +493,7 @@ mod tests {
                 Ok(HostEntity {
                     name: "ma-sandbox".to_string(),
                     namespace: Some("vanyline-ana".to_string()),
+                    project: None,
                 })
             })
         }
@@ -498,6 +507,7 @@ mod tests {
                 Ok(HostEntity {
                     name: "mon-projet".to_string(),
                     namespace: Some("vanyline-ana".to_string()),
+                    project: None,
                 })
             })
         }
@@ -667,14 +677,15 @@ mod tests {
     /// Verrou du montage des modules d'hôte avec `AppState` : quand un `AppState`
     /// est fourni — le chemin de production, `../main.rs` —
     /// `deps_assemblage_des_sessions` monte `domain` (`./domain_module.sdd`, tâche
-    /// « Domaine ») ET `workflows` (`./workflows_module.sdd`, tâche « Montage » de
-    /// `mod.sdd`) à côté de `ui` et `artifacts` ; sans `AppState` (appelants sans
-    /// domaine — registre vide exigé par leurs specs), ces modules ne sont pas montés.
+    /// « Domaine »), `workflows` (`./workflows_module.sdd`, tâche « Montage » de
+    /// `mod.sdd`) ET `project_feeds` (`./feeds_module.sdd`, tâche « Montage ») à
+    /// côté de `ui` et `artifacts` ; sans `AppState` (appelants sans domaine —
+    /// registre vide exigé par leurs specs), ces modules ne sont pas montés.
     #[tokio::test]
     async fn les_deps_d_assemblage_portent_le_module_domain_avec_appstate() {
         let db = real_db().await;
 
-        // Avec un AppState : les modules d'hôte `domain` et `workflows`.
+        // Avec un AppState : les modules d'hôte `domain`, `workflows` et `project_feeds`.
         let deps = deps_assemblage_des_sessions(None, db.clone(), Some(etat_de_test(db.clone())))
             .expect("les dépendances d'assemblage se montent");
         let noms = deps.host_modules.names();
@@ -687,12 +698,16 @@ mod tests {
             "le module d'hôte `workflows` est monté avec un AppState, obtenus : {noms:?}"
         );
         assert!(
+            noms.contains(&"project_feeds"),
+            "le module d'hôte `project_feeds` est monté avec un AppState, obtenus : {noms:?}"
+        );
+        assert!(
             noms.contains(&"ui") && noms.contains(&"artifacts"),
             "`ui` et `artifacts` restent montés, obtenus : {noms:?}"
         );
 
         // Sans AppState : `ui` et `artifacts` seulement — ni le domaine, ni les
-        // workflows ne sont montés.
+        // workflows, ni les sources de veille ne sont montés.
         let deps = deps_assemblage_des_sessions(None, db, None)
             .expect("les dépendances d'assemblage se montent");
         let noms = deps.host_modules.names();
@@ -703,6 +718,10 @@ mod tests {
         assert!(
             !noms.contains(&"workflows"),
             "sans AppState le module `workflows` n'est pas monté, obtenus : {noms:?}"
+        );
+        assert!(
+            !noms.contains(&"project_feeds"),
+            "sans AppState le module `project_feeds` n'est pas monté, obtenus : {noms:?}"
         );
         assert!(
             noms.contains(&"ui") && noms.contains(&"artifacts"),
@@ -1135,6 +1154,7 @@ mod tests {
             auth: crate::auth::test_support::test_auth_state_with_db(db),
             shared_sandbox_state: crate::ws::sandbox_state::SharedState::new(),
             workflow: None,
+            feeds: None,
             widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
         }
     }

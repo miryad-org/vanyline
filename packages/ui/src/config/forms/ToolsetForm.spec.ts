@@ -1,3 +1,4 @@
+import { EditorView } from 'codemirror';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { RESOURCE_REPO_KEY } from '../resourceRepo';
@@ -68,11 +69,15 @@ function toolsetRow(active: Record<string, unknown>, draft: Record<string, unkno
 
 const montes: ReturnType<typeof mount>[] = [];
 
-function monter(repo: ResourceRepo, props: Record<string, unknown> = {}) {
+function monter(
+  repo: ResourceRepo,
+  props: Record<string, unknown> = {},
+  extraProvides: Record<string, unknown> = {},
+) {
   const wrapper = mount(ToolsetForm, {
     props,
     attachTo: document.body,
-    global: { provide: { [RESOURCE_REPO_KEY]: repo } },
+    global: { provide: { [RESOURCE_REPO_KEY]: repo, ...extraProvides } },
   });
   montes.push(wrapper);
   return wrapper;
@@ -113,6 +118,45 @@ describe('ToolsetForm', () => {
     const editor = wrapper.find('.cm-editor');
     expect(editor.exists(), 'la source est dans un éditeur CodeMirror').toBe(true);
     expect(wrapper.get('.cm-content').text()).toContain('let x = {{{');
+  });
+
+  // Scenario « source colorée et libellé » (ToolsetForm.sdd, alpha.21) : le libellé
+  // est exactement « Source » — pas de mention du langage ni de « jamais exécutée ».
+  it('source colorée et libellé : le libellé du champ est exactement « Source »', async () => {
+    const repo = fakeRepo();
+    const row = toolsetRow(toolset());
+
+    const wrapper = monter(repo, { row });
+    await flushPromises();
+
+    const label = wrapper
+      .get('[data-testid="source-editor"]')
+      .element.closest('label')
+      ?.querySelector('.field-label');
+    expect(label?.textContent?.trim(), 'le libellé du champ source').toBe('Source');
+    expect(label?.textContent ?? '').not.toContain('Rhai');
+    expect(label?.textContent ?? '').not.toContain('jamais exécutée');
+  });
+
+  // Scenario « source colorée et libellé » : avec le port `vanyline.codeHighlighter`
+  // fourni, il est interrogé avec la langue `rhai` et son thème est monté ; l'éditeur
+  // s'affiche. Sans port (test « éditeur de source » ci-dessus), l'éditeur existe aussi.
+  it('source colorée et libellé : le port vanyline.codeHighlighter est interrogé avec « rhai »', async () => {
+    const repo = fakeRepo();
+    const row = toolsetRow(toolset());
+    const languageExt = EditorView.theme({});
+    const themeExt = EditorView.theme({});
+    const language = vi.fn(() => languageExt);
+
+    const wrapper = monter(
+      repo,
+      { row },
+      { 'vanyline.codeHighlighter': { language, theme: themeExt } },
+    );
+    await flushPromises();
+
+    expect(language).toHaveBeenCalledWith('rhai');
+    expect(wrapper.find('.cm-editor').exists(), 'l\'éditeur s\'affiche avec le port fourni').toBe(true);
   });
 
   it('brouillon puis activation : la modification écrit le brouillon, puis POST …/activate', async () => {

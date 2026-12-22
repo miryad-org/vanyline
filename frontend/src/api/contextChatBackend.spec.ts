@@ -248,6 +248,87 @@ describe('contextChatBackend (lymaille)', () => {
     expect(text.text).toBe('voilà');
   });
 
+  // Scenario: historique demandé avec les scripts
+  it('historique demandé avec les scripts', async () => {
+    // miryad-core 0.7.0 #144 : l'historique doit être demandé avec les scripts
+    // pour que la reprise affiche source et résultat de chaque appel `rhai_pad`.
+    const events: lymaille.SessionEvent[] = [
+      { session: 's1', at: '2026-12-01T00:00:00Z', kind: { type: 'user_message', turn: 1, text: 'salut' } },
+      {
+        session: 's1',
+        at: '2026-12-01T00:00:01Z',
+        kind: { type: 'mcp_call', role: 'mcp', function: 'rhai_pad', status: 'ok', duration_ms: 22 },
+      },
+      {
+        session: 's1',
+        at: '2026-12-01T00:00:02Z',
+        kind: {
+          type: 'script',
+          agent: 'G_vanyline_home',
+          script: 'pad.lire("note.txt")',
+          script_truncated: false,
+          duration_ms: 30,
+          result: 'premier résultat expurgé',
+          truncated: false,
+          error: null,
+        },
+      },
+      {
+        session: 's1',
+        at: '2026-12-01T00:00:03Z',
+        kind: { type: 'mcp_call', role: 'mcp', function: 'rhai_pad', status: 'ok', duration_ms: 18 },
+      },
+      {
+        session: 's1',
+        at: '2026-12-01T00:00:04Z',
+        kind: {
+          type: 'script',
+          agent: 'G_vanyline_home',
+          script: 'pad.ecrire("note.txt", "v2")',
+          script_truncated: false,
+          duration_ms: 25,
+          result: 'second résultat expurgé',
+          truncated: false,
+          error: null,
+        },
+      },
+      {
+        session: 's1',
+        at: '2026-12-01T00:00:05Z',
+        kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'voilà' },
+      },
+    ];
+    const history = vi.fn(async () => ({ events }));
+    const client = fakeClient({ history });
+
+    const backend = contextChatBackend('home', {}, client);
+    const messages = await backend.loadMessages('s1');
+
+    // L'historique est demandé avec les scripts.
+    expect(history).toHaveBeenCalledWith('s1', { scripts: true });
+
+    // Chaque appel `rhai_pad` apporte une partie `data-script` portant le
+    // source et le résultat (expurgés par l'amont).
+    const assistant = messages[1];
+    expect(assistant?.content).toBe('voilà');
+    const scripts = (assistant?.parts ?? []).filter((part) => part.type === 'data-script');
+    expect(scripts).toHaveLength(2);
+    const [premier, second] = scripts as unknown as Array<{ data?: Record<string, unknown> }>;
+    expect(premier?.data).toMatchObject({
+      script: 'pad.lire("note.txt")',
+      result: 'premier résultat expurgé',
+      calls: [{ role: 'mcp', function: 'rhai_pad', status: 'ok', duration_ms: 22 }],
+    });
+    expect(second?.data).toMatchObject({
+      script: 'pad.ecrire("note.txt", "v2")',
+      result: 'second résultat expurgé',
+      calls: [{ role: 'mcp', function: 'rhai_pad', status: 'ok', duration_ms: 18 }],
+    });
+    // Le texte de la réponse reste en dernière partie.
+    const parts = assistant?.parts ?? [];
+    expect(parts[parts.length - 1]).toEqual({ type: 'text', text: 'voilà' });
+  });
+
   // Scenario: deux réponses dans un même tour
   it('deux réponses dans un même tour', async () => {
     // Le serveur rend un `turn_ended` par message d'assistant : plusieurs par

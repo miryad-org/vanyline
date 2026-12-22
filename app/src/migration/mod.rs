@@ -7,6 +7,8 @@ mod m20261023_000002_create_vanyline_sandboxes;
 mod m20261210_000001_create_vanyline_screen_toolsets;
 mod m20261210_000002_create_vanyline_artifacts;
 mod m20261210_000003_create_vanyline_workflow_schedules;
+mod m20261220_000001_create_vanyline_project_feeds;
+mod m20261222_000001_migrate_schedules_to_triggers;
 
 use sea_orm::sea_query::{Alias, DynIden, IntoIden};
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
@@ -27,12 +29,44 @@ impl MigratorTrait for Migrator {
             Box::new(m20261210_000001_create_vanyline_screen_toolsets::Migration),
             Box::new(m20261210_000002_create_vanyline_artifacts::Migration),
             Box::new(m20261210_000003_create_vanyline_workflow_schedules::Migration),
+            Box::new(m20261220_000001_create_vanyline_project_feeds::Migration),
+            // Dernière position : la migration de données lit `miryad_workflow_triggers`,
+            // posée par les migrations de miryad-core (appliquées avant toute la chaîne app),
+            // et supprime `vanyline_workflow_schedules` (`dsd/app/workflows.md#DEC-5`,
+            // destructive — son `down` est un no-op qui réussit avec un `warn`, les données
+            // de planification étant perdues).
+            Box::new(m20261222_000001_migrate_schedules_to_triggers::Migration),
         ]
     }
 
     fn migration_table_name() -> DynIden {
         Alias::new("seaql_migrations_app").into_iden()
     }
+}
+
+/// Chaîne miryad-core + app appliquée **toute sauf la migration de données**
+/// `m20261222_000001_migrate_schedules_to_triggers` (dernière position du vec) : dix pas,
+/// jusqu'à `m20261220_000001_create_vanyline_project_feeds`. La table
+/// `vanyline_workflow_schedules` y existe donc encore — les tests d'enregistrement des `down`
+/// et ceux qui manipulent les planifications doivent voir la chaîne d'avant la migration de
+/// données (dont l'`up` supprime la table ; son `down` est un no-op qui ne la restaure pas).
+/// Le nombre de pas suit la chaîne : il devra être réévalué à tout ajout après la migration
+/// de données.
+#[cfg(test)]
+async fn real_db_avant_migration_donnees() -> sea_orm::DatabaseConnection {
+    use sea_orm::Database;
+    use sea_orm_migration::MigratorTrait;
+
+    let db = Database::connect("sqlite::memory:")
+        .await
+        .expect("in-memory sqlite connects");
+    miryad_core::migration::Migrator::up(&db, None)
+        .await
+        .expect("miryad-core migrations apply cleanly");
+    crate::migration::Migrator::up(&db, Some(10))
+        .await
+        .expect("app migrations apply cleanly (hors migration de données)");
+    db
 }
 
 /// Régression Phase 3 (miryad-core-integration) : plusieurs migrations chaînaient un index
@@ -76,7 +110,12 @@ mod migrations_apply_cleanly {
     /// _toolsets` insérée AVANT `m20261210_000002` — ordre des timestamps, bases propres ;
     /// `./mod.sdd` doit être alignée par spec-dd). L'ordre est lu par `rowid` : la table de
     /// suivi est une table SQLite à clé `version` TEXT, le `rowid` implicite suit l'ordre
-    /// d'insertion = ordre d'application.
+    /// d'insertion = ordre d'application. Redimensionné « neuf »→« dix » le 2026-12-20
+    /// (`m20261220_000001_create_vanyline_project_feeds` ajoutée en fin de chaîne, passe
+    /// feeds — `./mod.sdd` doit être alignée par spec-dd). Redimensionné « dix »→« onze » le
+    /// 2026-12-22 (`m20261222_000001_migrate_schedules_to_triggers` inscrite en dernière
+    /// position, migration destructive des planifications — `dsd/app/workflows.md#DEC-5`,
+    /// tâche « Liaisons de données » de `./mod.sdd`).
     #[tokio::test]
     async fn les_migrations_sappliquent_dans_lordre_exact_enregistre() {
         use sea_orm::{ConnectionTrait, Statement};
@@ -116,8 +155,10 @@ mod migrations_apply_cleanly {
                 "m20261210_000001_create_vanyline_screen_toolsets",
                 "m20261210_000002_create_vanyline_artifacts",
                 "m20261210_000003_create_vanyline_workflow_schedules",
+                "m20261220_000001_create_vanyline_project_feeds",
+                "m20261222_000001_migrate_schedules_to_triggers",
             ],
-            "la table de suivi doit porter exactement neuf lignes dans l'ordre de `Must`"
+            "la table de suivi doit porter exactement onze lignes dans l'ordre de `Must`"
         );
         for withdrawn in [
             "m20260825_000001_create_vanyline_skills",
@@ -213,6 +254,8 @@ mod migrations_apply_cleanly {
             "m20261210_000001_create_vanyline_screen_toolsets",
             "m20261210_000002_create_vanyline_artifacts",
             "m20261210_000003_create_vanyline_workflow_schedules",
+            "m20261220_000001_create_vanyline_project_feeds",
+            "m20261222_000001_migrate_schedules_to_triggers",
         ] {
             assert!(
                 !versions.iter().any(|v| v == absent),
@@ -610,19 +653,23 @@ mod workflow_migrations {
     }
 
     /// Scenario: `down_supprime_la_table` (les deux specs) — appel de `down` annulant la fin
-    /// de chaîne : depuis la chaîne à NEUF migrations (`m20261210_000001_create_vanyline_screen
-    /// _toolsets` insérée avant `m20261210_000002_create_vanyline_artifacts` le 2026-12-17,
-    /// passe « toolsets personnels »), sept pas (planification, artefacts, toolsets personnels,
-    /// les deux d'identité `m20261023_*`, `000004` `app_settings`, puis `000002`) annulent
+    /// de chaîne : depuis la chaîne à DIX migrations (`m20261220_000001_create_vanyline_project
+    /// _feeds` ajoutée en fin de chaîne le 2026-12-20, passe feeds ; `m20261210_000001_create
+    /// _vanyline_screen_toolsets` insérée avant `m20261210_000002` le 2026-12-17), huit pas
+    /// (feeds, planification, artefacts, toolsets personnels, les deux d'identité
+    /// `m20261023_*`, `000004` `app_settings`, puis `000002`) annulent
     /// `vanyline_workflow_runs` (disparaît, `vanyline_project_workflows` reste) ; un pas de
-    /// plus annule la première.
+    /// plus annule la première. Harnais `real_db_avant_migration_donnees` (2026-12-22) : la
+    /// migration de données `m20261222_000001` (onzième) est exclue — son `up` supprime
+    /// `vanyline_workflow_schedules` et son `down` est un no-op qui ne la restaure pas ; ces
+    /// tests portent le schéma d'avant.
     #[tokio::test]
     async fn down_supprime_les_tables() {
-        let db = real_db().await;
+        let db = super::real_db_avant_migration_donnees().await;
         assert!(table_sql(&db, "vanyline_workflow_runs").await.is_some());
 
-        crate::migration::Migrator::down(&db, Some(7)).await.expect(
-            "seven-step down succeeds (schedules, artefacts, screen toolsets, sandboxes, projects, app_settings, 000002)",
+        crate::migration::Migrator::down(&db, Some(8)).await.expect(
+            "eight-step down succeeds (feeds, schedules, artefacts, screen toolsets, sandboxes, projects, app_settings, 000002)",
         );
         assert!(
             table_sql(&db, "vanyline_workflow_runs").await.is_none(),
@@ -720,18 +767,20 @@ mod system_migrations {
         assert!(dup.is_err(), "duplicate key must violate UNIQUE");
     }
 
-    /// Scenario: `down_supprime_la_table` (`m20261005_000004`) — six pas de `down` (la
-    /// planification `m20261210_000003`, la migration artefacts `m20261210_000002`, la
-    /// migration toolsets personnels `m20261210_000001` et les deux migrations d'identité
-    /// `m20261023_*` sont annulées d'abord, puis `000004`) DROP la table, la chaîne workflow
-    /// reste posée.
+    /// Scenario: `down_supprime_la_table` (`m20261005_000004`) — sept pas de `down` (la
+    /// migration feeds `m20261220_000001`, la planification `m20261210_000003`, la
+    /// migration artefacts `m20261210_000002`, la migration toolsets personnels
+    /// `m20261210_000001` et les deux migrations d'identité `m20261023_*` sont annulées
+    /// d'abord, puis `000004`) DROP la table, la chaîne workflow reste posée. Harnais
+    /// `real_db_avant_migration_donnees` (2026-12-22) : la migration de données
+    /// `m20261222_000001` (`down` no-op) est exclue d'un `down` de chaîne.
     #[tokio::test]
     async fn down_supprime_app_settings() {
-        let db = real_db().await;
+        let db = super::real_db_avant_migration_donnees().await;
         assert!(table_sql(&db, "vanyline_app_settings").await.is_some());
 
-        crate::migration::Migrator::down(&db, Some(6)).await.expect(
-            "six-step down succeeds (schedules, artefacts, screen toolsets, sandboxes, projects, then 000004)",
+        crate::migration::Migrator::down(&db, Some(7)).await.expect(
+            "seven-step down succeeds (feeds, schedules, artefacts, screen toolsets, sandboxes, projects, then 000004)",
         );
         assert!(
             table_sql(&db, "vanyline_app_settings").await.is_none(),
@@ -1412,18 +1461,18 @@ mod artefacts_migration {
 /// Tests de la migration `m20261210_000003_create_vanyline_workflow_schedules`
 /// (`./m20261210_000003_create_vanyline_workflow_schedules.sdd`), dérivés du `Must`
 /// (colonnes, index UNIQUE sur `project_workflow_id`, FK en cascade vers
-/// `vanyline_project_workflows`) et du Scenario (`aller-retour`), dans le harnais `real_db()`
-/// (chaîne complète miryad-core + app sur sqlite en mémoire, FK réellement actives).
-/// Insertions en SQL brut : ces tests visent le DDL seul, indépendamment de l'entité.
-/// Chaque assertion négative est précédée d'un témoin positif (sinon « table absente » ferait
-/// passer le test).
+/// `vanyline_project_workflows`) et du Scenario (`aller-retour`), dans le harnais
+/// `real_db_avant_migration_donnees` (chaîne miryad-core + app d'avant la migration de
+/// données du 2026-12-22, sqlite en mémoire, FK réellement actives) : la table
+/// `vanyline_workflow_schedules` est supprimée par `m20261222_000001`, ces tests portent
+/// donc le schéma d'avant. Insertions en SQL brut : ces tests visent le DDL seul,
+/// indépendamment de l'entité. Chaque assertion négative est précédée d'un témoin positif
+/// (sinon « table absente » ferait passer le test).
 #[cfg(test)]
 mod schedules_migration {
 
     use sea_orm::{ConnectionTrait, DbErr, Statement, Value};
     use sea_orm_migration::{MigrationTrait, SchemaManager};
-
-    use crate::db::test_support::real_db;
 
     /// Exécute une instruction SQL brute avec paramètres `?`.
     async fn exec(db: &impl ConnectionTrait, sql: &str, values: Vec<Value>) -> Result<u64, DbErr> {
@@ -1550,7 +1599,7 @@ mod schedules_migration {
     /// `project_workflow_id`.
     #[tokio::test]
     async fn schedules_ddl_applique_sur_une_vraie_base() {
-        let db = real_db().await;
+        let db = super::real_db_avant_migration_donnees().await;
         assert_eq!(
             table_columns(&db, "vanyline_workflow_schedules").await,
             vec![
@@ -1590,7 +1639,7 @@ mod schedules_migration {
     async fn schedules_aler_retour() {
         use super::m20261210_000003_create_vanyline_workflow_schedules::Migration;
 
-        let db = real_db().await;
+        let db = super::real_db_avant_migration_donnees().await;
         let alice = user(&db, "alice").await;
         let workflow = workflow(&db, alice).await;
         let planification = planification(&db, alice, workflow).await;
@@ -1739,10 +1788,13 @@ mod screen_toolsets_migration {
     }
 
     /// Scenario: `aller-retour` — deux insertions de même (`owner_id`, `screen`) : la
-    /// seconde échoue (index unique) ; après `down`, la table n'existe plus.
+    /// seconde échoue (index unique) ; après `down`, la table n'existe plus. Harnais
+    /// `real_db_avant_migration_donnees` (2026-12-22) : la migration de données
+    /// `m20261222_000001` (onzième, `down` no-op) est exclue — un `down` de chaîne
+    /// complet la rencontrerait en premier sans effet.
     #[tokio::test]
     async fn aller_retour() {
-        let db = real_db().await;
+        let db = super::real_db_avant_migration_donnees().await;
         let alice = user(&db, "alice").await;
         let insert = |owner: i32| {
             exec(
@@ -1763,10 +1815,10 @@ mod screen_toolsets_migration {
             "le refus doit venir de l'index unique, got: {refus}"
         );
 
-        // `down` de la chaîne app (neuf pas) : la table doit disparaître.
-        crate::migration::Migrator::down(&db, Some(9))
+        // `down` de la chaîne app (dix pas) : la table doit disparaître.
+        crate::migration::Migrator::down(&db, Some(10))
             .await
-            .expect("neuf pas de down sur la chaîne app");
+            .expect("dix pas de down sur la chaîne app");
         let presente = scalar(
             &db,
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' \
@@ -1775,5 +1827,433 @@ mod screen_toolsets_migration {
         )
         .await;
         assert_eq!(presente, 0, "la table doit disparaître après down");
+    }
+}
+
+/// Tests de la migration destructive `m20261222_000001_migrate_schedules_to_triggers`
+/// (`./m20261222_000001_migrate_schedules_to_triggers.sdd`), dérivés de ses six Scenarios,
+/// dans le harnais `real_db_avant_migration_donnees` (chaîne d'avant la migration de données :
+/// `vanyline_workflow_schedules` existe encore, `miryad_workflow_triggers` est posée par
+/// miryad-core). Insertions en SQL brut : la migration elle-même lit et écrit en SQL brut.
+#[cfg(test)]
+mod schedules_to_triggers_migration {
+
+    use sea_orm::{ConnectionTrait, DbErr, Statement, Value};
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+    use super::real_db_avant_migration_donnees;
+
+    // La migration sous test.
+    use super::m20261222_000001_migrate_schedules_to_triggers::Migration;
+
+    /// Exécute une instruction SQL brute avec paramètres `?`.
+    async fn exec(db: &impl ConnectionTrait, sql: &str, values: Vec<Value>) -> Result<u64, DbErr> {
+        let stmt = Statement::from_sql_and_values(db.get_database_backend(), sql, values);
+        db.execute_raw(stmt).await.map(|res| res.rows_affected())
+    }
+
+    /// Identifiant d'un utilisateur, via le chemin officiel miryad-core.
+    async fn user(db: &impl ConnectionTrait, subject: &str) -> i32 {
+        miryad_core::users::resolve_user(db, subject, None)
+            .await
+            .expect("user resolves")
+            .id
+    }
+
+    /// Pose une définition miryad-core et rend son identifiant.
+    async fn definition(db: &impl ConnectionTrait, owner: i32, name: &str) -> i64 {
+        exec(
+            db,
+            "INSERT INTO miryad_workflow_definitions (name, steps, owner_id, created_at) \
+             VALUES (?, '{}', ?, CURRENT_TIMESTAMP)",
+            vec![name.into(), owner.into()],
+        )
+        .await
+        .expect("definition seeds");
+        let stmt = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT id FROM miryad_workflow_definitions WHERE name = ?",
+            vec![name.into()],
+        );
+        db.query_one_raw(stmt)
+            .await
+            .expect("definition lookup runs")
+            .expect("definition was seeded")
+            .try_get_by_index::<i64>(0)
+            .expect("definition id decodes")
+    }
+
+    /// Pose un rattachement `vanyline_project_workflows` vers une définition et rend son
+    /// identifiant.
+    async fn rattachement(
+        db: &impl ConnectionTrait,
+        owner: i32,
+        definition: i64,
+        project: &str,
+    ) -> i64 {
+        exec(
+            db,
+            "INSERT INTO vanyline_project_workflows (owner_id, project_name, definition_id, scope) \
+             VALUES (?, ?, ?, 'project')",
+            vec![owner.into(), project.into(), definition.into()],
+        )
+        .await
+        .expect("attachment seeds");
+        let stmt = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT id FROM vanyline_project_workflows WHERE owner_id = ? AND project_name = ?",
+            vec![owner.into(), project.into()],
+        );
+        db.query_one_raw(stmt)
+            .await
+            .expect("attachment lookup runs")
+            .expect("attachment was seeded")
+            .try_get_by_index::<i64>(0)
+            .expect("attachment id decodes")
+    }
+
+    /// Pose une planification brute (colonnes portées par la migration) et rend son
+    /// identifiant.
+    async fn planification(
+        db: &impl ConnectionTrait,
+        owner: i32,
+        workflow: i64,
+        every_hours: Option<i64>,
+        daily_at: Option<&str>,
+        sandbox_name: Option<&str>,
+        enabled: bool,
+    ) -> i64 {
+        exec(
+            db,
+            "INSERT INTO vanyline_workflow_schedules \
+             (owner_id, project_workflow_id, sandbox_name, every_hours, daily_at, enabled, revision) \
+             VALUES (?, ?, ?, ?, ?, ?, 1)",
+            vec![
+                owner.into(),
+                workflow.into(),
+                sandbox_name.map_or(Value::String(None), |value| {
+                    Value::String(Some(value.to_owned()))
+                }),
+                every_hours.map_or(Value::BigInt(None), |value| {
+                    Value::BigInt(Some(value))
+                }),
+                daily_at.map_or(Value::String(None), |value| {
+                    Value::String(Some(value.to_owned()))
+                }),
+                Value::Bool(Some(enabled)),
+            ],
+        )
+        .await
+        .expect("schedule inserts");
+        let stmt = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT id FROM vanyline_workflow_schedules WHERE project_workflow_id = ?",
+            vec![workflow.into()],
+        );
+        db.query_one_raw(stmt)
+            .await
+            .expect("schedule lookup runs")
+            .expect("schedule was seeded")
+            .try_get_by_index::<i64>(0)
+            .expect("schedule id decodes")
+    }
+
+    /// Pose une ligne orpheline : `project_workflow_id` pointe vers un rattachement inexistant
+    /// (la définition a disparu). Les clés étrangères sont coupées le temps de l'insertion,
+    /// sinon la base refus la ligne — c'est précisément l'état qu'une migration héritée peut
+    /// trouver.
+    async fn planification_orpheline(db: &impl ConnectionTrait, owner: i32) {
+        db.execute_raw(Statement::from_string(
+            db.get_database_backend(),
+            "PRAGMA foreign_keys = OFF",
+        ))
+        .await
+        .expect("foreign keys disable");
+        exec(
+            db,
+            "INSERT INTO vanyline_workflow_schedules \
+             (owner_id, project_workflow_id, enabled, revision) VALUES (?, 999999, 1, 1)",
+            vec![owner.into()],
+        )
+        .await
+        .expect("orphan schedule inserts");
+        db.execute_raw(Statement::from_string(
+            db.get_database_backend(),
+            "PRAGMA foreign_keys = ON",
+        ))
+        .await
+        .expect("foreign keys re-enable");
+    }
+
+    /// Une liaison migrée, relue en SQL brut.
+    struct Liaison {
+        enabled: bool,
+        source_kind: String,
+        interval_secs: Option<i64>,
+        workflow_name: String,
+        vars: serde_json::Value,
+    }
+
+    /// Rend l'unique liaison de `owner` — panique s'il y en a zéro ou plusieurs.
+    async fn liaison(db: &impl ConnectionTrait, owner: i32) -> Liaison {
+        let stmt = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT enabled, source_kind, interval_secs, workflow_name, vars \
+             FROM miryad_workflow_triggers WHERE owner_id = ? ORDER BY id",
+            vec![owner.into()],
+        );
+        let rows = db
+            .query_all_raw(stmt)
+            .await
+            .expect("triggers are queryable");
+        assert_eq!(rows.len(), 1, "exactly one migrated liaison for the owner");
+        let row = &rows[0];
+        Liaison {
+            enabled: row.try_get_by_index::<bool>(0).expect("enabled decodes"),
+            source_kind: row
+                .try_get_by_index::<String>(1)
+                .expect("source_kind decodes"),
+            interval_secs: row
+                .try_get_by_index_nullable::<Option<i64>>(2)
+                .expect("interval_secs decodes"),
+            workflow_name: row
+                .try_get_by_index::<String>(3)
+                .expect("workflow_name decodes"),
+            vars: serde_json::from_str(
+                &row.try_get_by_index::<String>(4)
+                    .expect("vars decodes as text on sqlite"),
+            )
+            .expect("vars is valid JSON"),
+        }
+    }
+
+    /// Nombre de liaisons de `owner` dans `miryad_workflow_triggers`.
+    async fn nb_liaisons(db: &impl ConnectionTrait, owner: i32) -> i64 {
+        let stmt = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT COUNT(*) FROM miryad_workflow_triggers WHERE owner_id = ?",
+            vec![owner.into()],
+        );
+        db.query_one_raw(stmt)
+            .await
+            .expect("count runs")
+            .expect("count returns a row")
+            .try_get_by_index::<i64>(0)
+            .expect("count decodes")
+    }
+
+    /// La table existe-t-elle (`sqlite_master`) ?
+    async fn table_existe(db: &impl ConnectionTrait, table: &str) -> bool {
+        let stmt = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
+            vec![table.into()],
+        );
+        db.query_one_raw(stmt)
+            .await
+            .expect("sqlite_master is queryable")
+            .expect("sqlite_master returns a row")
+            .try_get_by_index::<i64>(0)
+            .expect("count decodes")
+            > 0
+    }
+
+    /// Scenario: `planification toutes les N heures` — ligne `every_hours = 6`, active, sans
+    /// sandbox, sur un rattachement de définition `alice/demo/ci`.
+    #[tokio::test]
+    async fn planification_toutes_les_n_heures() {
+        let db = real_db_avant_migration_donnees().await;
+        let alice = user(&db, "alice").await;
+        let definition = definition(&db, alice, "alice/demo/ci").await;
+        let rattachement = rattachement(&db, alice, definition, "web").await;
+        planification(&db, alice, rattachement, Some(6), None, None, true).await;
+
+        Migration
+            .up(&SchemaManager::new(&db))
+            .await
+            .expect("up succeeds");
+
+        let liaison = liaison(&db, alice).await;
+        assert_eq!(liaison.interval_secs, Some(21_600), "6 × 3600");
+        assert_eq!(liaison.workflow_name, "alice/demo/ci");
+        assert_eq!(liaison.vars, serde_json::json!({}), "pas de sandbox posée");
+        assert!(liaison.enabled, "la planification était active");
+        assert_eq!(liaison.source_kind, "schedule");
+        assert!(
+            !table_existe(&db, "vanyline_workflow_schedules").await,
+            "l'ancienne table doit être supprimée"
+        );
+    }
+
+    /// Scenario: `planification quotidienne devenue intervalle` — ligne `daily_at = "03:00"`,
+    /// l'heure fixe n'est plus exprimable : intervalle de 86400 s.
+    #[tokio::test]
+    async fn planification_quotidienne_devenue_intervalle() {
+        let db = real_db_avant_migration_donnees().await;
+        let alice = user(&db, "alice").await;
+        let definition = definition(&db, alice, "alice/demo/quotidien").await;
+        let rattachement = rattachement(&db, alice, definition, "web").await;
+        planification(&db, alice, rattachement, None, Some("03:00"), None, true).await;
+
+        Migration
+            .up(&SchemaManager::new(&db))
+            .await
+            .expect("up succeeds");
+
+        let liaison = liaison(&db, alice).await;
+        assert_eq!(liaison.interval_secs, Some(86_400), "daily_at → 86400 s");
+    }
+
+    /// Scenario: `sandbox conservée` — ligne de portée sandbox avec `sandbox_name = "web"` :
+    /// la liaison porte `vars = {"sandbox": "web"}`.
+    #[tokio::test]
+    async fn sandbox_conservee() {
+        let db = real_db_avant_migration_donnees().await;
+        let alice = user(&db, "alice").await;
+        let definition = definition(&db, alice, "alice/demo/sandbox").await;
+        let rattachement = rattachement(&db, alice, definition, "web").await;
+        planification(&db, alice, rattachement, Some(1), None, Some("web"), true).await;
+
+        Migration
+            .up(&SchemaManager::new(&db))
+            .await
+            .expect("up succeeds");
+
+        let liaison = liaison(&db, alice).await;
+        assert_eq!(liaison.vars, serde_json::json!({"sandbox": "web"}));
+    }
+
+    /// Scenario: `ligne orpheline` — une ligne dont la définition a disparu est ignorée, les
+    /// autres sont migrées, la migration réussit.
+    #[tokio::test]
+    async fn ligne_orpheline() {
+        let db = real_db_avant_migration_donnees().await;
+        let alice = user(&db, "alice").await;
+        let definition = definition(&db, alice, "alice/demo/orpheline").await;
+        let rattachement = rattachement(&db, alice, definition, "web").await;
+        planification(&db, alice, rattachement, Some(2), None, None, true).await;
+        planification_orpheline(&db, alice).await;
+
+        Migration
+            .up(&SchemaManager::new(&db))
+            .await
+            .expect("up succeeds despite the orphan row");
+
+        assert_eq!(
+            nb_liaisons(&db, alice).await,
+            1,
+            "seule la ligne valide est migrée"
+        );
+        assert!(
+            !table_existe(&db, "vanyline_workflow_schedules").await,
+            "l'ancienne table doit être supprimée"
+        );
+    }
+
+    /// Scenario: `désactivée reste désactivée` — ligne `enabled = false` : la liaison est
+    /// `enabled = false`.
+    #[tokio::test]
+    async fn desactivee_restee_desactivee() {
+        let db = real_db_avant_migration_donnees().await;
+        let alice = user(&db, "alice").await;
+        let definition = definition(&db, alice, "alice/demo/pausee").await;
+        let rattachement = rattachement(&db, alice, definition, "web").await;
+        planification(&db, alice, rattachement, Some(4), None, None, false).await;
+
+        Migration
+            .up(&SchemaManager::new(&db))
+            .await
+            .expect("up succeeds");
+
+        let liaison = liaison(&db, alice).await;
+        assert!(!liaison.enabled, "la planification était désactivée");
+    }
+
+    /// Writer de capture pour le journal du test (même patron que
+    /// `feeds::tests::CaptureJournal`) — le `warn` du `down` no-op est vérifié sur la sortie.
+    #[derive(Clone)]
+    struct CaptureJournal(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for CaptureJournal {
+        fn write(&mut self, octets: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend_from_slice(octets);
+            Ok(octets.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl tracing_subscriber::fmt::MakeWriter<'_> for CaptureJournal {
+        type Writer = CaptureJournal;
+
+        fn make_writer(&self) -> Self::Writer {
+            CaptureJournal(std::sync::Arc::clone(&self.0))
+        }
+    }
+
+    /// Scenario: `retour arrière sans effet` — migration appliquée, `down` réussit sans
+    /// toucher à la base : ni la table `vanyline_workflow_schedules` n'est recréée, ni la
+    /// liaison migrée n'est supprimée ; un `warn` (« données de planification non
+    /// restaurées ») est émis. Le `down` ne bloque PAS le retour arrière des migrations
+    /// précédentes (`Must`) : un `Migrator::down` de plusieurs pas le traverse — ce pas
+    /// est roulé par `feeds::entity::tests::migration_reversible` (`down(Some(2))`).
+    #[test]
+    fn retour_arriere_sans_effet() {
+        use tracing_subscriber::prelude::__tracing_subscriber_SubscriberExt as _;
+
+        // Runtime dédié, test synchrone : l'appel du `down` est entouré du subscriber de
+        // capture par `with_default` (closure synchrone) ; un `block_on` imbriqué dans un
+        // `#[tokio::test]` serait refusé par tokio.
+        let runtime = tokio::runtime::Runtime::new().expect("runtime de test créé");
+        let (db, alice) = runtime.block_on(async {
+            let db = real_db_avant_migration_donnees().await;
+            let alice = user(&db, "alice").await;
+            let definition = definition(&db, alice, "alice/demo/sans-retour").await;
+            let rattachement = rattachement(&db, alice, definition, "web").await;
+            planification(&db, alice, rattachement, Some(3), None, None, true).await;
+            Migration
+                .up(&SchemaManager::new(&db))
+                .await
+                .expect("up succeeds");
+            (db, alice)
+        });
+
+        let journal = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(CaptureJournal(std::sync::Arc::clone(&journal))),
+        );
+        let rendu = tracing::subscriber::with_default(subscriber, || {
+            runtime.block_on(Migration.down(&SchemaManager::new(&db)))
+        });
+        rendu.expect("le retour arrière réussit — le no-op ne rend pas d'erreur");
+
+        let texte = String::from_utf8(
+            journal
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        )
+        .expect("journal en UTF-8");
+        assert!(
+            texte.contains("données de planification non restaurées"),
+            "le no-op journalise un warn, journal : {texte}"
+        );
+
+        runtime.block_on(async {
+            // Base inchangée : la liaison migrée est toujours là, l'ancienne table
+            // toujours absente (supprimée par `up`, jamais recréée par `down`).
+            assert_eq!(nb_liaisons(&db, alice).await, 1);
+            assert!(
+                !table_existe(&db, "vanyline_workflow_schedules").await,
+                "down ne doit pas recréer l'ancienne table"
+            );
+        });
     }
 }

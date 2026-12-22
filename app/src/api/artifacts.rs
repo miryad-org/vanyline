@@ -44,7 +44,7 @@ pub struct ArtifactListItem {
 ///
 /// 404 identique pour « projet inexistant » et « projet d'un autre utilisateur » : le
 /// variant [`AppError::WorkflowNotFound`] est celui que réutilisent les routes de
-/// familles projet pour « pas là / pas à vous » (précédent `./schedules.rs::owner_id`),
+/// familles projet pour « pas là / pas à vous » (précédent des routes de workflows de projet),
 /// message fixe donc réponse identique par construction — à ratifier par une variante
 /// dédiée quand `./error.sdd` sera amendée.
 pub async fn list_artifacts(
@@ -128,6 +128,7 @@ mod tests {
             auth: crate::auth::test_support::test_auth_state_with_db(db),
             shared_sandbox_state: crate::ws::sandbox_state::SharedState::new(),
             workflow: None,
+            feeds: None,
             widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
         }
     }

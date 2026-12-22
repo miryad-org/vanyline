@@ -1,0 +1,52 @@
+Spec: MemoryWidget — le widget `memory` d'un tableau de projet
+
+Platform: TypeScript/Vue 3
+
+Purpose:
+  Le widget `memory` (`dsd/app/memory.md#FR-1`, `FR-2`, `FR-4`, `FR-5`) : ce que l'agent a retenu du projet et de l'utilisateur, en lecture, avec suppression. Exige un projet. Il lit
+  la REST de la crate (`GET /api/v1/lymaille/memories?level=shared&reference=<projet>` puis `?level=user`, `dsd/app/memory.md#P-1`).
+
+Owns:
+  ./MemoryWidget.vue
+  (utilise `../../../api/memoryClient.ts`, propriété de `../../settings/MemorySettingsScreen.sdd`)
+
+Can read:
+  ../widgetRegistry.sdd
+  ../WidgetFrame.vue
+
+References:
+  /dsd/app/memory.md
+  ../DashboardRenderer.sdd
+
+Exposes:
+  MemoryWidget — `config` `{}` ; besoin : un projet. Deux sections « Projet » et « Utilisateur » ; chaque ligne : titre ; « Voir » charge et déplie le corps (texte) ; « Supprimer » ouvre une confirmation.
+    Section vide : « Rien de retenu pour l'instant ».
+  memoryClient.ts — `listMemories(scope)`, `getMemory(id, scope)`, `removeMemory(id, scope)` (`../../settings/MemorySettingsScreen.sdd`) ; section « Projet » = `{ level: 'shared', reference: <projet> }`, « Utilisateur » = `{ level: 'user' }`.
+
+
+Handles:
+  Corps rendu en TEXTE (interpolation, `white-space: pre-wrap`), jamais `v-html`. Erreur : `role="alert"` avec « Réessayer » ; 503 : « La mémoire n'est pas disponible sur ce serveur », sans réessai automatique.
+
+Must:
+  Tokens de `theme.css` seulement ; utilisable à 360 px ; aucun `console.log` ; aucune requête hors des trois fonctions de `memoryClient.ts`.
+
+Must not:
+  Supprimer sans confirmation ; afficher un corps avant « Voir ».
+
+Scenario: sections et corps à la demande
+  Given une mémoire utilisateur et une de projet
+  When le widget s'affiche puis « Voir » sur la première
+  Then deux sections ; le corps n'apparaît qu'après le clic, en texte
+
+Scenario: suppression confirmée
+  Given une mémoire
+  When « Supprimer » puis confirmation
+  Then `remove` est appelé et la ligne disparaît ; sans confirmation, rien n'est appelé
+
+Scenario: une section en erreur
+  Given la section projet qui échoue et la section utilisateur qui répond
+  When le widget s'affiche
+  Then la section projet porte `role="alert"` avec « Réessayer » et la section utilisateur est servie
+
+Tasks:
+  [x] alpha.21 (débloqué par miryad-core 0.7.0, #146) : implémenter `MemoryWidget.vue` et `memoryClient.ts` ; un test par Scenario d'abord.

@@ -436,6 +436,36 @@ impl VnlK8sClient {
         .map_err(|e| kube_error(&e))
     }
 
+    /// Patch `spec.vscode` d'un Sandbox de l'Owner `owner` (merge patch JSON,
+    /// même patron que [`VnlK8sClient::set_sandbox_suspended`] : pas de
+    /// remplacement complet de la spec). Retourne l'objet patché. Pas de
+    /// vérification d'existence préalable. NE REDÉMARTE RIEN : `vscode` est
+    /// dans l'empreinte de dérive du controller (`RestartPending`), le Pod ne
+    /// change qu'à la prochaine suspension suivie de reprise.
+    ///
+    /// # Errors
+    ///
+    /// `VnyError::K8sApiError` (`VNL-K8S-002`) si le nom d'Owner produit un
+    /// namespace invalide ou si l'appel API échoue ; `VnyError::K8sNotFound`
+    /// (`VNL-K8S-003`) si la sandbox est absente (réponse 404 de l'apiserver).
+    pub async fn set_sandbox_vscode(
+        &self,
+        owner: &str,
+        name: &str,
+        vscode: bool,
+    ) -> Result<Sandbox, VnyError> {
+        let ns = self.owner_namespace(owner)?;
+        let api: kube::Api<Sandbox> = kube::Api::namespaced(self.client.clone(), &ns);
+        let patch = vscode_patch_body(vscode);
+        api.patch(
+            name,
+            &kube::api::PatchParams::default(),
+            &kube::api::Patch::Merge(&patch),
+        )
+        .await
+        .map_err(|e| kube_error(&e))
+    }
+
     /// URL MCP HTTP-streamable de la sandbox `name` de l'Owner `owner`, posée
     /// par le controller (`vanyline_crds::service_name`/`MCP_PORT`, namespace
     /// de l'Owner). Vérifie d'abord que la sandbox existe (`get_sandbox`) —
@@ -761,6 +791,16 @@ pub(crate) fn apply_body<S: serde::Serialize>(
     })
 }
 
+/// Corps du merge patch `spec.vscode` d'une Sandbox (`k8s.sdd`,
+/// `set_sandbox_vscode_patche_et_preserve_le_reste`) : exactement
+/// `{"spec":{"vscode":<bool>}}` — rien d'autre, le merge patch conserve le
+/// reste de la spec. Pure et testable seule ; l'appel API relève de
+/// l'intégration cluster.
+#[must_use]
+fn vscode_patch_body(vscode: bool) -> serde_json::Value {
+    serde_json::json!({ "spec": { "vscode": vscode } })
+}
+
 /// Server-side apply d'une CR dans `ns` (`Patch::Apply`, gestionnaire `vanyline-cli`, `force`).
 async fn ssa<K>(
     client: &kube::Client,
@@ -851,6 +891,26 @@ mod tests {
         assert_eq!(corps["metadata"]["name"], "depot");
         assert_eq!(corps["spec"]["owner"], "alice");
         assert_eq!(corps["spec"]["repoUrl"], "https://example.invalid/d.git");
+    }
+
+    // ── set_sandbox_vscode (alpha.21, k8s.sdd) ──
+
+    /// Scenario `set_sandbox_vscode_patche_et_preserve_le_reste` (portion pure
+    /// sans cluster — le patch réel et la préservation du reste de la spec
+    /// portent sur l'intégration cluster, convention projet : aucun mock kube).
+    /// Le corps du merge patch est exactement `{"spec":{"vscode":<bool>}}`.
+    #[test]
+    fn set_sandbox_vscode_patche_et_preserve_le_reste() {
+        assert_eq!(
+            vscode_patch_body(true),
+            serde_json::json!({ "spec": { "vscode": true } }),
+            "corps du patch vscode=true"
+        );
+        assert_eq!(
+            vscode_patch_body(false),
+            serde_json::json!({ "spec": { "vscode": false } }),
+            "corps du patch vscode=false"
+        );
     }
     use chrono::Duration;
 

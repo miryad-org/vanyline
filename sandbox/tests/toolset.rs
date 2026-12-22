@@ -28,7 +28,9 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
-use vanyline_lib::sandbox_toolset::{SANDBOX_DEPENDENCY, SANDBOX_TOOLSET_SOURCE};
+use vanyline_lib::sandbox_toolset::{
+    SANDBOX_DEPENDENCY, SANDBOX_SKILL_SOURCE, SANDBOX_TOOLSET_SOURCE,
+};
 use vanyline_sandbox::auth::test_support;
 use vanyline_sandbox::{AppState, build_app};
 
@@ -157,4 +159,66 @@ fn le_source_importe_la_dependance() {
         )],
         "exactement un import, sur la dépendance déclarée"
     );
+}
+
+/// Les noms de fonctions cités dans le skill par la forme `sandbox::<nom>` ou par
+/// une ligne d'usage `Usage: <nom>(` — les deux formes que le `Scenario` « le skill
+/// nomme chaque outil de la sandbox » soumet à l'inventaire `tools/list`.
+fn citations_d_outils(skill: &str) -> BTreeSet<String> {
+    // L'identifiant en tête d'un segment : jusqu'au premier caractère qui ne
+    // lui appartient pas.
+    let identifiant = |texte: &str| -> String {
+        texte
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect()
+    };
+    let mut noms = BTreeSet::new();
+    for ligne in skill.lines() {
+        // Formes `sandbox::<nom>` : le nom est l'identifiant en tête de chaque
+        // segment suivant le marqueur.
+        for segment in ligne.split("sandbox::").skip(1) {
+            let nom = identifiant(segment);
+            if !nom.is_empty() {
+                noms.insert(nom);
+            }
+        }
+        // Formes d'usage : `Usage: <nom>(`.
+        for segment in ligne.split("Usage: ").skip(1) {
+            let nom = identifiant(segment);
+            if !nom.is_empty() {
+                noms.insert(nom);
+            }
+        }
+    }
+    noms
+}
+
+/// Scenario « le skill nomme chaque outil de la sandbox »
+/// (`lib/src/sandbox_toolset.sdd`) : chaque nom du `tools/list` figure entre
+/// accents graves dans `SANDBOX_SKILL_SOURCE`, aucune fonction citée entre
+/// `sandbox::` ou en `Usage:` n'est absente de l'inventaire, et l'en-tête porte
+/// `name: vanyline-sandbox`.
+#[tokio::test]
+async fn le_skill_nomme_chaque_outil_de_la_sandbox() {
+    let outils = inventaire_tools_list().await;
+    let skill = SANDBOX_SKILL_SOURCE;
+
+    assert!(
+        skill.contains("name: vanyline-sandbox"),
+        "l'en-tête du skill porte `name: vanyline-sandbox`"
+    );
+    for outil in &outils {
+        assert!(
+            skill.contains(&format!("`{outil}`")),
+            "chaque nom d'outil figure entre accents graves dans le skill : `{outil}` absent"
+        );
+    }
+    for nom in citations_d_outils(skill) {
+        assert!(
+            outils.contains(&nom),
+            "aucune fonction citée entre `sandbox::` ou en `Usage:` n'est absente \
+             de `tools/list` : `{nom}`"
+        );
+    }
 }

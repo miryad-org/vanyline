@@ -150,15 +150,17 @@ describe('ContextChat', () => {
 
     // La session imposée est montrée telle quelle : aucune création.
     expect(calledWith('POST', '/api/v1/lymaille/conversations')).toHaveLength(0);
+    // L'historique est chargé par chemin : le client y joint sa query
+    // (`?scripts=true`, `contextChatBackend.sdd`).
     expect(
-      calls.filter((c) => c.url === '/api/v1/lymaille/conversations/sess-a/history'),
+      calls.filter((c) => c.url.split('?')[0] === '/api/v1/lymaille/conversations/sess-a/history'),
     ).toHaveLength(1);
 
     // La prop change : le composant suit vers la seconde session, sans créer.
     await wrapper.setProps({ session: 'sess-b' });
     await settle();
     expect(
-      calls.filter((c) => c.url === '/api/v1/lymaille/conversations/sess-b/history'),
+      calls.filter((c) => c.url.split('?')[0] === '/api/v1/lymaille/conversations/sess-b/history'),
     ).toHaveLength(1);
     expect(calledWith('POST', '/api/v1/lymaille/conversations')).toHaveLength(0);
   });
@@ -194,8 +196,9 @@ describe('ContextChat', () => {
 
     // Aucune création : la session mémorisée existe côté serveur.
     expect(calledWith('POST', '/api/v1/lymaille/conversations')).toHaveLength(0);
-    // L'historique de la session existante est chargé.
-    expect(calls.filter((c) => c.url === '/api/v1/lymaille/conversations/sess-7/history')).toHaveLength(1);
+    // L'historique de la session existante est chargé (par chemin : le client
+    // y joint sa query, cf. `contextChatBackend.sdd`).
+    expect(calls.filter((c) => c.url.split('?')[0] === '/api/v1/lymaille/conversations/sess-7/history')).toHaveLength(1);
   });
 
   // Scenario: aucun_selecteur

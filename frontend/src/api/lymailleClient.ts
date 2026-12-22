@@ -38,8 +38,10 @@ export interface LymailleClient {
   listConversations(filter?: ConversationFilter): Promise<lymaille.SessionItem[]>;
   /** Lance le tour sans l'attendre (`202`) ; `409` si un tour est déjà actif. */
   sendMessage(id: string, text: string): Promise<void>;
-  /** L'état persisté rendu sous les types du flux. */
-  history(id: string): Promise<lymaille.HistoryBody>;
+  /** L'état persisté rendu sous les types du flux. `scripts` vrai : le serveur
+   *  ajoute après chaque résumé d'appel `rhai_pad` l'événement `script` (source
+   *  et résultat expurgés — miryad-core 0.7.0, #144) ; sinon aucune query. */
+  history(id: string, options?: { scripts?: boolean }): Promise<lymaille.HistoryBody>;
   /** Annulation coopérative du tour actif. */
   cancel(id: string): Promise<lymaille.CancelledBody>;
   /** Reprise de l'état persisté avec les avis de provenance. */
@@ -254,8 +256,13 @@ export function createLymailleClient(client: ApiClient): LymailleClient {
       });
     },
 
-    history(id) {
-      return request<lymaille.HistoryBody>(`${CONVERSATIONS}/${encodeURIComponent(id)}/history`);
+    history(id, options) {
+      // `scripts` vrai : le serveur ajoute les événements `script` (expurgés)
+      // après chaque résumé d'appel `rhai_pad` (miryad-core 0.7.0, #144).
+      const query = options?.scripts ? '?scripts=true' : '';
+      return request<lymaille.HistoryBody>(
+        `${CONVERSATIONS}/${encodeURIComponent(id)}/history${query}`,
+      );
     },
 
     cancel(id) {

@@ -12,6 +12,7 @@ Purpose:
 Owns:
   ./sandbox_toolset.rs
   ./sandbox_toolset.rhai
+  ./sandbox_skill.md
 
 Can modify:
   ../../sandbox/Cargo.toml — dev-dependency `vanyline-lib`, pour le test de correspondance
@@ -28,6 +29,8 @@ Exposes:
   @SANDBOX_TOOLSET_VERSION: `&str` — semver du contrat des fonctions exposées, `"1.0.0"`.
   @SANDBOX_TOOLSET_DESCRIPTION: `&str`, non blanche.
   @SANDBOX_TOOLSET_SOURCE: `&str` — `include_str!` de ./sandbox_toolset.rhai.
+  @SANDBOX_SKILL_SOURCE: `&str` — `include_str!` de ./sandbox_skill.md : le skill `vanyline-sandbox` (texte brut avec son en-tête
+    `---`, que l'hôte passe à `lymaille::Skill::parse` : ce module n'a toujours aucune dépendance à `lymaille`).
 
 Must:
   Compiler sans la feature `k8s` (module non gardé).
@@ -43,6 +46,14 @@ Must:
     forme que l'introspection de `lymaille` reconnaît) : le LLM ne voit plus le schéma d'entrée du serveur MCP à
     travers l'enrobage.
 
+  Le skill `vanyline-sandbox` (alpha.21, demande du développeur principal : le modèle ne doit pas avoir à chercher comment manipuler les fichiers) :
+    en-tête `name: vanyline-sandbox` et `description` non blanche ; dit que toutes les fonctions prennent UNE map et que la sandbox valide ;
+    couvre, par famille, `read_file` / `write_file` / `edit_file` / `delete_file` / `list_directory` / `find_files` / `search` (quoi utiliser pour
+    lire, créer, modifier, retrouver ; modifier par `edit_file` ou `edit_and_check` plutôt que réécrire un fichier entier ; relire avant d'éditer),
+    `execute_command` (commandes courtes, jamais interactives, sortie bornée ; les toolchains sont sur le `PATH`), `lsp_*` / `inspect_symbol` /
+    `edit_and_check` et `code_health` ; chemins RELATIFS à la racine du workspace ; une courte liste des erreurs courantes et de leur remède.
+    Il NOMME chacun des outils de `tools/list` (aucun oublié, aucun inventé) et ne recopie pas les commentaires `///` du toolset (il les complète).
+
 Must not:
   Ajouter une fonction composite, un défaut d'argument ou une validation : la sandbox valide.
   Porter un nom de toolset : il appartient à l'hôte (`G_vanyline_sandbox` dans `app`, `sandbox` dans la CLI).
@@ -52,6 +63,12 @@ Scenario: chaque outil de la sandbox est enrobé (`AC-10`)
   When ses noms sont comparés aux fonctions déclarées par @SANDBOX_TOOLSET_SOURCE
   Then les deux ensembles sont égaux (test dans `sandbox/tests/toolset.rs`)
 
+Scenario: le skill nomme chaque outil de la sandbox
+  Given le résultat de `tools/list` du serveur MCP de la sandbox et @SANDBOX_SKILL_SOURCE
+  When le skill est lu
+  Then chaque nom d'outil y figure (backticks), aucune fonction citée entre `sandbox::` ou en `Usage:` n'est absente de `tools/list`, l'en-tête porte `name: vanyline-sandbox` ;
+    test dans `sandbox/tests/toolset.rs` (rouge démontré en retirant un outil du texte)
+
 Scenario: le source s'assemble sur la dépendance
   Given un module factice enregistré sous `sandbox` qui rend le nom et l'argument de chaque appel
   When le source est évalué avec ce module et `read_file(#{path: "a"})` appelée
@@ -60,5 +77,7 @@ Scenario: le source s'assemble sur la dépendance
 
 Tasks:
   [x] Tests d'abord, puis `sandbox_toolset.{rs,rhai}` et le test de correspondance.
+  [x] alpha.21 : le skill `./sandbox_skill.md` et @SANDBOX_SKILL_SOURCE (Scenario `le skill nomme chaque outil de la sandbox`) ; tests d'abord. L'hôte `app` le rattache à
+      `G_vanyline_sandbox` (`../../app/src/sessions/toolsets.sdd`) ; la CLI pourra faire de même (hors de cette tâche).
   [x] Les commentaires `///` d'une fonction de script sont-ils rendus par l'introspection d'un toolset assemblé par
       `lymaille` 0.7 ? Oui (2026-12-11, test dans `app/src/sessions/toolsets.rs`) : aucun skill nécessaire.

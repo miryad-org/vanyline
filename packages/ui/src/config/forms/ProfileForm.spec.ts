@@ -179,4 +179,56 @@ describe('ProfileForm', () => {
     expect(nom.attributes('readonly')).toBeUndefined();
     expect(nom.attributes('disabled')).toBeUndefined();
   });
+
+  // Scenarios « Champ reasoning_events » (miryad-core 0.7.0) : plafond en caractères du texte
+  // de raisonnement — champ vide ⇒ null (réglage par défaut de l'amont), 0 accepté.
+  it('plafond de raisonnement saisi : la requête porte reasoning_events { cap_chars: 4000 }', async () => {
+    const repo = fakeRepo();
+    vi.mocked(repo.update).mockResolvedValue({});
+    updateMock = vi.mocked(repo.update);
+    const row = profileRow(); // sans reasoning_events
+
+    const wrapper = monter(repo, { row });
+    await flushPromises();
+
+    // VRAIE valeur saisie dans le champ numérique réel (pas une affectation de modèle).
+    await wrapper.get('#profile-reasoning-cap').setValue('4000');
+    await wrapper.get('form').trigger('submit');
+
+    const patch = updateMock.mock.calls[0][2] as { profile?: Record<string, unknown> };
+    expect(patch.profile?.reasoning_events).toEqual({ cap_chars: 4000 });
+  });
+
+  it('plafond de raisonnement à zéro : 0 est accepté et n\'est pas « vide »', async () => {
+    const repo = fakeRepo();
+    vi.mocked(repo.update).mockResolvedValue({});
+    updateMock = vi.mocked(repo.update);
+    const row = profileRow();
+
+    const wrapper = monter(repo, { row });
+    await flushPromises();
+
+    await wrapper.get('#profile-reasoning-cap').setValue('0');
+    await wrapper.get('form').trigger('submit');
+
+    const patch = updateMock.mock.calls[0][2] as { profile?: Record<string, unknown> };
+    expect(patch.profile?.reasoning_events).toEqual({ cap_chars: 0 });
+  });
+
+  it('plafond de raisonnement vidé : la requête porte reasoning_events null (clé présente)', async () => {
+    const repo = fakeRepo();
+    vi.mocked(repo.update).mockResolvedValue({});
+    updateMock = vi.mocked(repo.update);
+    const row = profileRow({ reasoning_events: { cap_chars: 4000 } });
+
+    const wrapper = monter(repo, { row });
+    await flushPromises();
+
+    await wrapper.get('#profile-reasoning-cap').setValue('');
+    await wrapper.get('form').trigger('submit');
+
+    const patch = updateMock.mock.calls[0][2] as { profile?: Record<string, unknown> };
+    expect(patch.profile).toHaveProperty('reasoning_events', null);
+    expect('reasoning_events' in (patch.profile as object)).toBe(true);
+  });
 });

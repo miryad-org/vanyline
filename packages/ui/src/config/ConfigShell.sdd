@@ -17,7 +17,7 @@ Can read:
   /frontend/src/layout.sdd
 
 Exposes:
-  ConfigShell — props `isAdmin`, slots `account` et `global` (fournis par le frontend : `AccountScreen`, `GlobalSettingsScreen`) ; navigation
+  ConfigShell — props `isAdmin`, slots `account`, `memory` et `global` (fournis par le frontend : `AccountScreen`, `MemorySettingsScreen`, `GlobalSettingsScreen`) ; l'écran « Mémoire » suit « Compte » dans le groupe `account` ; navigation
     par groupes visibles (`visibleGroups`), un écran à la fois ; sous `md`, la navigation est un menu repliable. `reload()` recharge l'écran
     ouvert (fin de tour de l'agent de configuration, `FR-7`). `open(name)` affiche l'écran d'une ressource visible (sans
     effet sinon). Émet `nav-change { groupLabel, screenLabel }` au montage et à chaque changement d'écran (libellés de

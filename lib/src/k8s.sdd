@@ -59,6 +59,9 @@ Must:
     sans force ni field manager explicite) ; ne pas vérifier l'existence de la sandbox au
     préalable ; retourner l'objet patché (contrairement aux delete_X) pour que l'appelant
     voie le nouveau statut immédiatement.
+  Patcher @VnlK8sClient::set_sandbox_vscode (alpha.21) sur le même patron que `set_sandbox_suspended` : merge patch JSON `{"spec": {"vscode": <bool>}}`, sans
+    vérification d'existence préalable, objet patché retourné ; ne redémarre rien (`vscode` est dans l'empreinte de dérive du controller : `RestartPending` passe à
+    `True`, le Pod ne change qu'à la prochaine suspension suivie de reprise).
   Former les trois URL internes de sandbox sur le même patron
     `http://{service_name(name)}.{namespace}.svc:{MCP_PORT}/{chemin}` avec
     @vanyline_crds::service_name (`sandbox-{name}`) et @vanyline_crds::MCP_PORT (`3000`)
@@ -185,6 +188,7 @@ Exposes:
     unitaires ; l'appel API relève de l'intégration cluster. Un 404 de namespace ⇒ `K8sNotFound`.
   @VnlK8sClient::set_sandbox_suspended — `pub` : `set_sandbox_suspended(owner, name, suspended)`
     — merge patch de `spec.suspended`, retourne le @Sandbox patché.
+  @VnlK8sClient::set_sandbox_vscode — `pub` : `set_sandbox_vscode(owner, name, vscode)` — merge patch de `spec.vscode`, retourne le @Sandbox patché.
   @VnlK8sClient::sandbox_mcp_url — `pub` : `sandbox_mcp_url(owner, name)` — URL MCP
     HTTP-streamable interne (`…/mcp`).
   @VnlK8sClient::sandbox_ws_ticket_url — `pub` : `sandbox_ws_ticket_url(owner, name)` — URL
@@ -210,6 +214,7 @@ Accepts:
   @VnlK8sClient::watch_sandboxes : un `owner: &str` — le namespace et le client viennent du
     @VnlK8sClient.
   @VnlK8sClient::set_sandbox_suspended : un `name: &str` et un booléen `suspended`.
+  @VnlK8sClient::set_sandbox_vscode : un `name: &str` et un booléen `vscode`.
   @VnlK8sClient::sandbox_mcp_url / @VnlK8sClient::sandbox_ws_ticket_url : un `name: &str` de sandbox.
   @VnlK8sClient::sandbox_git_url : un `name: &str` de sandbox et un `raw_path: &str` déjà
     percent-encodé, sans segment `.`/`..`, validation à la charge de l'appelant.
@@ -222,6 +227,7 @@ Returns:
   get_X / create_X : l'objet lu ou créé (création : réponse de l'API, pas l'objet envoyé).
   delete_X : unité.
   @VnlK8sClient::set_sandbox_suspended : le @Sandbox retourné par l'API après patch.
+  @VnlK8sClient::set_sandbox_vscode : le @Sandbox retourné par l'API après patch.
   @VnlK8sClient::sandbox_mcp_url : `http://sandbox-{name}.{app_namespace}-{owner}.svc:3000/mcp`.
   @VnlK8sClient::sandbox_ws_ticket_url : `http://sandbox-{name}.{app_namespace}-{owner}.svc:3000/ws/ticket`.
   @VnlK8sClient::sandbox_git_url : `http://sandbox-{name}.{app_namespace}-{owner}.svc:3000/git/{raw_path}`
@@ -240,8 +246,8 @@ Raises:
     @kube::Config::infer ou @kube::Client::try_from échoue (ni cluster in-cluster, ni
     kubeconfig joignable) — y compris quand un namespace override est fourni.
   @VnyError::K8sNotFound (marqueur `"VNL-K8S-003"`) quand l'apiserver répond 404 (objet de
-    l'appel absent) sur les list/get/create/delete des CRD et sur le patch de
-    @VnlK8sClient::set_sandbox_suspended : c'est le typage, pas le texte du message, qui porte
+    l'appel absent) sur les list/get/create/delete des CRD et sur les patchs de
+    @VnlK8sClient::set_sandbox_suspended et @VnlK8sClient::set_sandbox_vscode : c'est le typage, pas le texte du message, qui porte
     « introuvable » vers `app`.
   @VnyError::K8sApiError (marqueur `"VNL-K8S-002"`) sur tout autre appel API en échec :
     list/get/create/delete des trois CRD, @VnlK8sClient::get_application, patch de
@@ -288,6 +294,7 @@ Handles:
   Namespace sans aucune ressource : list_X retourne le vecteur vide — pas d'erreur.
 
 Tasks:
+  [x] alpha.21 : @VnlK8sClient::set_sandbox_vscode (Must, Scenario `set_sandbox_vscode_patche_et_preserve_le_reste`) ; tests d'abord (corps du patch pur).
   [ ] Cache `owner_tokens` (revue 2026-10-14) : aucune invalidation à la suppression ou à la
     recréation d'un Owner — un jeton orphelin est réutilisé jusqu'à 15 min. Invalider sur
     l'événement de suppression, ou garder l'UID du SA dans la clé de cache.
@@ -426,6 +433,12 @@ Scenario: set_sandbox_suspended_preserve_reste_spec
   When @VnlK8sClient::set_sandbox_suspended `"s1"` à `true` s'exécute
   Then l'objet retourné conserve inchangés la branche, le projet et les toolchains
   And seuls `spec.suspended` et le resourceVersion ont bougé
+
+Scenario: set_sandbox_vscode_patche_et_preserve_le_reste
+  Given une sandbox `"s1"` dont la spec porte branche, projet, toolchains et `suspended: false` (test d'intégration cluster)
+  When @VnlK8sClient::set_sandbox_vscode `"s1"` à `true` s'exécute
+  Then l'objet retourné porte `spec.vscode` à `true` et conserve inchangés branche, projet, toolchains et `suspended` ; le second appel à `false` retourne `false`
+  And le corps du patch est exactement `{"spec":{"vscode":<bool>}}` (fonction pure couverte par un test unitaire)
 
 Scenario: set_sandbox_suspended_inexistante_vnl_k8s_002
   Given un client sur un namespace d'essai sans sandbox nommée `"ghost"` (test d'intégration cluster)

@@ -22,9 +22,10 @@ Exposes:
   @DomainModule — `HostModule`, accès `Authenticated`, fonctions à un argument map (aucun argument : `#{}`) :
     `list_projects(#{})` -> `[#{ name, repo_url, phase }]` ;
     `create_project(#{ name, repo_url, default_branch? })` -> `#{ name, repo_url }` ;
-    `list_sandboxes(#{ project? })` -> `[#{ name, project, branch, phase }]` ;
-    `create_sandbox(#{ name, project, branch })` -> `#{ name, project, branch }` ;
-    `set_suspended(#{ name, suspended })` -> `#{ name, suspended }`.
+    `list_sandboxes(#{ project? })` -> `[#{ name, project, branch, phase, vscode }]` ;
+    `create_sandbox(#{ name, project, branch, vscode? })` -> `#{ name, project, branch, vscode }` (`vscode` : booléen, défaut `false`) ;
+    `set_suspended(#{ name, suspended })` -> `#{ name, suspended }` ;
+    `set_vscode(#{ name, enabled })` -> `#{ name, vscode, restart_required }` (alpha.21 : le modèle pilote l'option VS Code, `/dsd/sandbox/vscode.md`).
 
 Raises:
   Erreur rendue au script : `VNL-APP-DOM-001` argument manquant, inconnu ou mal typé ; `VNL-APP-DOM-002` projet ou sandbox
@@ -40,6 +41,10 @@ Must:
     dernier. Pour un utilisateur SANS Owner, l'Owner créé par l'agent est donc nommé d'après le sujet, là où la route
     `POST /api/projects` l'aurait nommé d'après `preferred_username` (`../api/owners.sdd`) : le nom, donc le namespace, peut
     différer. Sans effet pour un utilisateur qui a déjà un Owner (le lien est réutilisé).
+
+  `set_vscode` écrit `spec.vscode` (@set_sandbox_vscode_for, `../api/sandboxes.sdd`) sans redémarrer le Pod, qui est immuable (`workspaces/sandboxes#FR-11`) : `restart_required`
+    vaut `true` quand la sandbox a un Pod (phase autre que suspendue) et que la valeur change, `false` sinon. Le skill `vanyline-domain` dit comment appliquer : `set_suspended`
+    à `true` puis à `false` recrée le Pod avec l'option (le bouton « VS Code » de l'écran n'apparaît qu'ensuite). Une sandbox d'un autre Owner : `VNL-APP-DOM-002`.
 
 Must not:
   Supprimer un projet ou une sandbox (geste de l'utilisateur, comme `artifacts`) ; accepter un champ d'un autre Owner ;
@@ -76,6 +81,21 @@ Scenario: suspendre puis reprendre
   When `set_suspended(#{name, suspended: true})` puis `false`
   Then `spec.suspended` suit, et la liste rend la phase correspondante
 
+Scenario: activer VS Code
+  Given (intégration cluster, smoke test) une sandbox de l'utilisateur créée sans `vscode`
+  When `set_vscode(#{name, enabled: true})` puis `list_sandboxes`
+  Then `spec.vscode` vaut `true`, la liste rend `vscode: true`, `restart_required` vaut `true` tant que le Pod tourne ; le Pod n'est pas recréé
+
+Scenario: créer avec VS Code
+  Given un appel `create_sandbox(#{name: "dev", project: "vynil", branch: "main", vscode: true})` puis le même sans `vscode`
+  When les arguments sont lus (test unitaire d'`arguments_creer_sandbox`)
+  Then `spec.vscode` vaut `true` puis `false` ; `vscode: "oui"` donne `VNL-APP-DOM-001` nommant le champ
+
+Scenario: argument de set_vscode
+  Given `set_vscode(#{name: "dev"})`, puis `set_vscode(#{name: "dev", enabled: "oui", couleur: 1})`
+  When les arguments sont lus
+  Then `VNL-APP-DOM-001` nomme `enabled` manquant, puis le champ inconnu ou mal typé
+
 Scenario: aucune suppression
   Given la liste des fonctions du module
   When elle est lue
@@ -89,5 +109,8 @@ Tasks:
     arguments manquants ou mal typés ; les autres sont d'intégration), puis `domain_module.rs`, `domain_toolset.rhai`, le skill
     `./skills/vanyline-domain.md` et la publication de `G_vanyline_domain` (`./toolsets.sdd`).
   [x] Montage : @deps_assemblage_des_sessions reçoit l'accès Kubernetes de l'app (`./mod.sdd`).
+  [x] alpha.21 : `vscode?` à `create_sandbox`, `vscode` dans la liste, `set_vscode` (+ `set_sandbox_vscode_for`, `VnlK8sClient::set_sandbox_vscode`), `domain_toolset.rhai` documenté,
+    skill `vanyline-domain` (section VS Code : créer avec, activer sur l'existante, appliquer par suspendre/reprendre, ne pas redémarrer sans l'accord de l'utilisateur) ;
+    adapter `aucune_fonction_de_suppression` (six fonctions) ; tests d'abord.
   [?] Nom de l'Owner créé par l'agent pour un utilisateur sans Owner (limite ci-dessus) : porter `preferred_username` dans le
     contexte d'hôte (miryad-core), le mémoriser à la connexion, ou exiger un premier projet créé depuis l'interface ?

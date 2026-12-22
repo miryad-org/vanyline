@@ -1,15 +1,15 @@
 pub mod artifacts;
+pub mod feeds;
 pub mod me;
 pub mod owners;
 pub mod probes;
 pub mod projects;
 pub mod sandboxes;
-pub mod schedules;
 pub mod workflows;
 
 use axum::{
     Router,
-    routing::{any, get, post},
+    routing::{any, delete, get, post, put},
 };
 
 use crate::AppState;
@@ -31,6 +31,22 @@ pub fn api_router() -> Router<AppState> {
             "/projects/{project}/artifacts",
             get(artifacts::list_artifacts),
         )
+        // Sources de veille d'un projet (api/feeds.sdd — `dsd/app/feeds.md#P-4`). Le
+        // segment littéral `entries` est déclaré AVANT `/feeds/{id}` (même patron que
+        // `/runs/by-key/{run_key}` déclaré avant `/runs/{run_id}`).
+        .route(
+            "/projects/{project}/feeds",
+            get(feeds::list_feeds).post(feeds::create_feed),
+        )
+        .route(
+            "/projects/{project}/feeds/entries",
+            get(feeds::list_feed_entries),
+        )
+        .route(
+            "/projects/{project}/feeds/entries/{entry}/state",
+            put(feeds::put_entry_state),
+        )
+        .route("/projects/{project}/feeds/{id}", delete(feeds::delete_feed))
         // Workflows (OIDC) — mêmes chemins non versionnés sous `/api` que projects/sandboxes
         // (api/workflows.sdd ; montée ratifiée W4 2026-10-10).
         .route(
@@ -43,14 +59,6 @@ pub fn api_router() -> Router<AppState> {
                 .put(workflows::update_workflow)
                 .delete(workflows::delete_workflow),
         )
-        // Planification d'un workflow de projet (api/schedules.sdd — montée ratifiée
-        // 2026-12-17, passe « planification »).
-        .route(
-            "/projects/{project}/workflows/{id}/schedule",
-            get(schedules::get_schedule)
-                .put(schedules::put_schedule)
-                .delete(schedules::delete_schedule),
-        )
         // Runs de workflows (api/workflows.sdd, lot W4b — montées seules).
         .route(
             "/projects/{project}/workflows/{id}/runs",
@@ -60,6 +68,9 @@ pub fn api_router() -> Router<AppState> {
             "/projects/{project}/runs",
             get(workflows::list_project_runs),
         )
+        // Référence de run par clé (api/workflows.sdd, alpha.21 —
+        // `dsd/app/notifications.md#P-4`) : segment littéral déclaré AVANT `/runs/{run_id}`.
+        .route("/runs/by-key/{run_key}", get(workflows::get_run_by_key))
         .route("/runs/{run_id}", get(workflows::get_run))
         .route("/runs/{run_id}/cancel", post(workflows::cancel_run))
         // Sandboxes (OIDC)
@@ -153,6 +164,7 @@ mod tests {
             auth: crate::auth::test_support::test_auth_state(),
             shared_sandbox_state: crate::ws::sandbox_state::SharedState::new(),
             workflow: None,
+            feeds: None,
             widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
         }
     }
@@ -264,20 +276,57 @@ mod tests {
         }
     }
 
-    /// Chemins de planification (./schedules.sdd) montés sur le workflow : les trois routes
-    /// branchées ; le refus d'authentification (et la garde moteur) en aval sont le contrat de
-    /// `./schedules.rs`, pas de CE fichier.
+    /// Chemin de la référence de run par clé (`GET /runs/by-key/{run_key}`,
+    /// ./workflows.sdd alpha.21 — `dsd/app/notifications.md#P-4`) monté sur le router,
+    /// segment littéral `by-key` déclaré AVANT `/runs/{run_id}` ; la résolution (et le 404
+    /// indistinct) en aval sont le contrat de `./workflows.rs`, pas de CE fichier.
     #[tokio::test]
-    async fn api_router_expose_les_chemins_planification() {
+    async fn api_router_expose_le_chemin_runs_par_cle() {
+        assert_ne!(
+            ask("GET", "/api/runs/by-key/cle-1").await,
+            StatusCode::NOT_FOUND,
+            "GET /api/runs/by-key/{{run_key}} doit être monté"
+        );
+    }
+
+    /// Retrait de la planification (lot 46 — `dsd/app/workflows.md#DEC-5`, Tasks RETRAIT de
+    /// `./schedules.sdd`) : les trois routes `…/schedule` de l'ancienne API sont retirées,
+    /// remplacées par la ressource `workflow_triggers` de miryad-core (montée par
+    /// `../main.rs`). Aucune de ces routes ne subsiste sur CE router.
+    #[tokio::test]
+    async fn routes_planification_retirees_repondent_404() {
         for (method, uri) in [
             ("GET", "/api/projects/demo/workflows/7/schedule"),
             ("PUT", "/api/projects/demo/workflows/7/schedule"),
             ("DELETE", "/api/projects/demo/workflows/7/schedule"),
         ] {
-            assert_ne!(
+            assert_eq!(
                 ask(method, uri).await,
                 StatusCode::NOT_FOUND,
-                "{method} {uri} doit être monté"
+                "{method} {uri} : la route de planification retirée ne doit plus être montée"
+            );
+        }
+    }
+
+    /// Chemins des sources de veille d'un projet (./feeds.sdd — `dsd/app/feeds.md#P-4`)
+    /// montés sur le router : les quatre enregistrements branchés (collection GET/POST,
+    /// retrait DELETE, entrées GET, état PUT) ; la résolution de l'Owner et la sémantique
+    /// des service en aval sont le contrat de `./feeds.rs`, pas de CE fichier. Le segment
+    /// littéral `entries` cohabite avec `/feeds/{id}` (même patron que
+    /// `/runs/by-key/{run_key}` déclaré avant `/runs/{run_id}`).
+    #[tokio::test]
+    async fn api_router_expose_les_chemins_feeds() {
+        for (methode, uri) in [
+            ("GET", "/api/projects/demo/feeds"),
+            ("POST", "/api/projects/demo/feeds"),
+            ("GET", "/api/projects/demo/feeds/entries"),
+            ("PUT", "/api/projects/demo/feeds/entries/9/state"),
+            ("DELETE", "/api/projects/demo/feeds/9"),
+        ] {
+            assert_ne!(
+                ask(methode, uri).await,
+                StatusCode::NOT_FOUND,
+                "{methode} {uri} doit être monté"
             );
         }
     }

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { installRouteGuards, routes } from './router';
 import DashboardScreen from './components/dashboards/DashboardScreen.vue';
 import ArtifactView from './components/artifacts/ArtifactView.vue';
+import NotificationsScreen from './components/shell/NotificationsScreen.vue';
 
 function createTestRouter(): Router {
   return createRouter({
@@ -143,5 +144,19 @@ describe('router', () => {
     await router.push('/p/foo/a/abc');
     await router.isReady();
     expect(router.currentRoute.value.name).toBe('not-found');
+  });
+
+  // Route `/notifications` (`router.sdd`, `Exposes` : nom `notifications`, boîte de
+  // réception, ./components/shell/notifications.sdd, alpha.21 — montée au lot 16).
+  it('route notifications — /notifications porte le nom `notifications` et monte NotificationsScreen', async () => {
+    const router = createTestRouter();
+    await router.push('/notifications');
+    await router.isReady();
+    const route = router.currentRoute.value;
+    expect(route.name).toBe('notifications');
+    const record = route.matched.at(-1)!;
+    expect(record.components?.default).toBe(NotificationsScreen);
+    // Ce n'est pas un écran de tableau : jamais remonté par un changement de requête.
+    expect(record.meta.dashboardScreen).toBeUndefined();
   });
 });

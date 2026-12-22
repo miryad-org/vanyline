@@ -119,20 +119,6 @@ pub enum AppError {
     /// `./error.sdd` ratifié.
     #[error("VNL-APP-PRB-005: probe target not found")]
     ProbeResourceNotFound,
-    /// Planification absente (404, `./api/schedules.sdd` `Raises`) — aucune distinction
-    /// entre inexistante et celle d'un autre utilisateur, comme les 404 de workflow.
-    #[error("VNL-APP-SCH-001: schedule not found")]
-    ScheduleNotFound,
-    /// Forme de planification refusée (422, `./api/schedules.sdd` `Raises`) : ni ou les
-    /// deux de `every_hours` et `daily_at`, `every_hours` hors de 1 à 168, `daily_at`
-    /// qui n'est pas `HH:MM`. Message fixe, sans valeur de la requête.
-    #[error("VNL-APP-SCH-002: invalid schedule form")]
-    ScheduleFormInvalid,
-    /// Sandbox incohérente avec la portée du workflow (422, `./api/schedules.sdd`
-    /// `Raises`) : portée sandbox sans sandbox du projet, ou sandbox sur une portée
-    /// projet. Message fixe, sans nom de la sandbox.
-    #[error("VNL-APP-SCH-003: sandbox does not match the workflow scope")]
-    ScheduleSandboxMismatch,
 }
 
 /// Tout `DbErr` devient une `InternalError` au marqueur `VNL-DB-006` (un seul seau, voir
@@ -167,15 +153,14 @@ impl IntoResponse for AppError {
             | Self::WorkflowRunNotFound
             | Self::WidgetNotFound
             | Self::ProbeResourceNotFound
-            | Self::ScheduleNotFound
             | Self::WorkflowNotFound => (StatusCode::NOT_FOUND, self.to_string()),
             Self::SandboxBranchEmpty
             | Self::WorkflowKindForbidden(_)
             | Self::WidgetContextUnsupported
             | Self::ProbeKindUnsupported(_)
-            | Self::ProbeSecretUnresolved(_)
-            | Self::ScheduleFormInvalid
-            | Self::ScheduleSandboxMismatch => (StatusCode::UNPROCESSABLE_ENTITY, self.to_string()),
+            | Self::ProbeSecretUnresolved(_) => {
+                (StatusCode::UNPROCESSABLE_ENTITY, self.to_string())
+            }
             Self::ProbeTimedOut => (StatusCode::GATEWAY_TIMEOUT, self.to_string()),
             Self::InternalError(_) | Self::K8sApiError(_) => {
                 (StatusCode::INTERNAL_SERVER_ERROR, self.to_string())
@@ -279,7 +264,6 @@ mod tests {
     fn fixtures() -> Vec<(AppError, String, StatusCode)> {
         let mut all = fixtures_app();
         all.extend(fixtures_workflow());
-        all.extend(fixtures_schedules());
         all
     }
 
@@ -460,30 +444,10 @@ mod tests {
         ]
     }
 
-    fn fixtures_schedules() -> Vec<(AppError, String, StatusCode)> {
-        vec![
-            (
-                AppError::ScheduleNotFound,
-                "VNL-APP-SCH-001: schedule not found".into(),
-                StatusCode::NOT_FOUND,
-            ),
-            (
-                AppError::ScheduleFormInvalid,
-                "VNL-APP-SCH-002: invalid schedule form".into(),
-                StatusCode::UNPROCESSABLE_ENTITY,
-            ),
-            (
-                AppError::ScheduleSandboxMismatch,
-                "VNL-APP-SCH-003: sandbox does not match the workflow scope".into(),
-                StatusCode::UNPROCESSABLE_ENTITY,
-            ),
-        ]
-    }
-
-    /// Garde : une variante ajoutée à `AppError` impose sa ligne de fixture (36 variantes).
+    /// Garde : une variante ajoutée à `AppError` impose sa ligne de fixture (33 variantes).
     #[test]
     fn une_fixture_par_variante() {
-        assert_eq!(fixtures().len(), 36);
+        assert_eq!(fixtures().len(), 33);
     }
 
     #[test]
@@ -598,7 +562,7 @@ mod tests {
             .split("#[cfg(test)]")
             .next()
             .expect("production part precedes tests");
-        let expected: [(&str, usize); 34] = [
+        let expected: [(&str, usize); 31] = [
             ("VNL-AUTH-004", 1),
             ("VNL-MCP-001", 1),
             ("VNL-REQ-001", 1),
@@ -630,9 +594,6 @@ mod tests {
             ("VNL-APP-PRB-003", 1),
             ("VNL-APP-PRB-004", 1),
             ("VNL-APP-PRB-005", 1),
-            ("VNL-APP-SCH-001", 1),
-            ("VNL-APP-SCH-002", 1),
-            ("VNL-APP-SCH-003", 1),
         ];
         for (marker, count) in expected {
             assert_eq!(

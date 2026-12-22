@@ -43,8 +43,10 @@ pub(crate) enum HostGatewayError {
     Internal,
 }
 
-/// Ce que l'hôte relit de l'entité réelle (Project/Sandbox) : son nom porté par l'objet et
-/// le namespace où il vit — rien de plus (`FR-3`, parcimonie des paramètres).
+/// Ce que l'hôte relit de l'entité réelle (Project/Sandbox) : son nom porté par l'objet,
+/// le namespace où il vit et, pour une Sandbox, le projet dont elle dépend (`spec.project`)
+/// — rien de plus (`FR-3`, parcimonie des paramètres ; `project` sert à
+/// `shared_memory_reference`, amendement #146).
 #[derive(Clone, Debug)]
 pub(crate) struct HostEntity {
     /// Nom porté par l'objet (DNS-1123) — champ contractuel de la relecture (`host.sdd`,
@@ -54,6 +56,9 @@ pub(crate) struct HostEntity {
     pub name: String,
     /// `metadata.namespace` de l'objet (peut être absent hors cluster).
     pub namespace: Option<String>,
+    /// Projet dont la Sandbox dépend (`spec.project`, requis par la CRD) ; `None` pour une
+    /// entité Project (un projet ne dépend pas d'un projet).
+    pub project: Option<String>,
 }
 
 /// Seam injectable des accès K8s de l'hôte (jurisprudence des seams de
@@ -175,6 +180,8 @@ impl HostGateway for K8sHostGateway {
                     // optionnel n'apporte rien de plus
                     name: name.to_string(),
                     namespace: sandbox.metadata.namespace,
+                    // la CRD rend `spec.project` requis : la relecture le porte toujours
+                    project: Some(sandbox.spec.project),
                 })
         })
     }
@@ -194,6 +201,7 @@ impl HostGateway for K8sHostGateway {
                 .map(|project| HostEntity {
                     name: name.to_string(),
                     namespace: project.metadata.namespace,
+                    project: None,
                 })
         })
     }
@@ -367,8 +375,9 @@ pub(crate) fn parse_sandbox_id(id: &str) -> Option<(String, String)> {
 /// level partagé, aucun rôle MCP, et les toolsets nommés dans l'ordre de `host.sdd`
 /// (`FR-13`, `DEC-12`, `./toolsets.sdd`) : `G_vanyline_resources`, puis `G_vanyline_ui`
 /// (`dsd/app/ui-actions.md#P-2`), `G_vanyline_artifacts` (`dsd/app/artifacts.md#FR-3`),
-/// `G_vanyline_specdd` (`dsd/app/planning.md#P-2`) et `G_vanyline_workflows`
-/// (`./workflows_module.sdd`).
+/// `G_vanyline_specdd` (`dsd/app/planning.md#P-2`), `G_vanyline_workflows`
+/// (`./workflows_module.sdd`) et `G_vanyline_feeds` (`./feeds_module.sdd` : les flux
+/// sont portés par le projet, pas par la sandbox).
 fn project_context(
     id: &str,
     owner: &str,
@@ -383,6 +392,7 @@ fn project_context(
         .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_ARTIFACTS.to_string()))
         .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_SPECDD.to_string()))
         .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_WORKFLOWS.to_string()))
+        .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_FEEDS.to_string()))
         .and_then(|c| with_namespace(c, entity));
     built.map_err(|e| {
         tracing::warn!("VNL-APP-SES-105: hôte lymaille — contexte projet {id} refusé par la crate toolsets: {e}");
@@ -574,6 +584,54 @@ impl LymailleHost for VnlLymailleHost {
         Ok(Some(ctx))
     }
 
+    /// Référence du niveau partagé des `Memory` (amendement #146, `dsd/app/memory.md#P-1`) :
+    /// même résolution et même portée que `resolve_context` — contexte projet ⇒ le nom du
+    /// projet ; contexte sandbox ⇒ le projet dont elle dépend (`spec.project`) ; hors portée,
+    /// inconnu ou vide ⇒ `None` sans distinction. Erreurs sans contenu (`HostError`).
+    async fn shared_memory_reference(
+        &self,
+        context: &str,
+        caller: &CallerPrincipal,
+    ) -> Result<Option<String>, HostError> {
+        if let Some(name) = parse_project_id(context) {
+            let Some(owner) = self.linked_owner(caller.user_id).await? else {
+                return Ok(None);
+            };
+            // Relecture du Project dans le namespace de l'Owner de l'appelant : absent du
+            // namespace, absent ou interdit — `None` sans distinction (même portée que
+            // `resolve_context`).
+            match self.gateway.project(&owner, &name).await {
+                Ok(_) => Ok(Some(name)),
+                Err(HostGatewayError::Refused) => Ok(None),
+                Err(HostGatewayError::Internal) => {
+                    tracing::warn!(
+                        "VNL-APP-SES-106: hôte lymaille — panne interne sur la relecture du projet {owner}/{name}"
+                    );
+                    Err(HostError)
+                }
+            }
+        } else if let Some((owner, name)) = parse_sandbox_id(context) {
+            let Some(linked) = self.linked_owner(caller.user_id).await? else {
+                return Ok(None);
+            };
+            if owner != linked {
+                return Ok(None);
+            }
+            match self.gateway.sandbox(&owner, &name).await {
+                Ok(entity) => Ok(entity.project),
+                Err(HostGatewayError::Refused) => Ok(None),
+                Err(HostGatewayError::Internal) => {
+                    tracing::warn!(
+                        "VNL-APP-SES-106: hôte lymaille — panne interne sur la relecture de la sandbox {owner}/{name}"
+                    );
+                    Err(HostError)
+                }
+            }
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Droits de script des écrans projet et sandbox (`FR-2`, ticket #70) : ceux de la version
     /// active du type de catalogue `G_project` / `G_sandbox`, relus à chaque appel. Tout autre
     /// identifiant, type absent ou sans version active ⇒ `None` (échec fermé de miryad-core).
@@ -660,8 +718,8 @@ mod tests {
         token: Result<OwnerToken, HostGatewayError>,
         /// (owner, nom) des Projects existants.
         projects: HashSet<(String, String)>,
-        /// (owner, nom) des Sandboxes existantes.
-        sandboxes: HashSet<(String, String)>,
+        /// (owner, nom) des Sandboxes existantes → nom du projet dont elles dépendent.
+        sandboxes: HashMap<(String, String), String>,
         /// (owner, nom) de chaque appel reçu — preuve de l'absence de cache de l'hôte.
         mcp_calls: Vec<(String, String)>,
         token_calls: usize,
@@ -678,7 +736,7 @@ mod tests {
                     expires_at: Utc.with_ymd_and_hms(2026, 11, 12, 12, 0, 0).unwrap(),
                 }),
                 projects: HashSet::new(),
-                sandboxes: HashSet::new(),
+                sandboxes: HashMap::new(),
                 mcp_calls: Vec::new(),
                 token_calls: 0,
                 sandbox_calls: Vec::new(),
@@ -726,13 +784,13 @@ mod tests {
                 let key = (owner.to_string(), name.to_string());
                 let mut g = self.0.lock().unwrap();
                 g.sandbox_calls.push(key.clone());
-                if g.sandboxes.contains(&key) {
-                    Ok(HostEntity {
+                match g.sandboxes.get(&key) {
+                    Some(project) => Ok(HostEntity {
                         name: name.to_string(),
                         namespace: Some(format!("vanyline-{owner}")),
-                    })
-                } else {
-                    Err(HostGatewayError::Refused)
+                        project: Some(project.clone()),
+                    }),
+                    None => Err(HostGatewayError::Refused),
                 }
             })
         }
@@ -751,6 +809,7 @@ mod tests {
                     Ok(HostEntity {
                         name: name.to_string(),
                         namespace: Some(format!("vanyline-{owner}")),
+                        project: None,
                     })
                 } else {
                     Err(HostGatewayError::Refused)
@@ -1106,7 +1165,10 @@ mod tests {
     #[tokio::test]
     async fn resolve_context_sandbox_rend_le_role_sandbox() {
         let (host, _state, ids, _) = host_with(&[("sub-ana", "ana")], |g| {
-            g.sandboxes.insert(("ana".to_string(), "web".to_string()));
+            g.sandboxes.insert(
+                ("ana".to_string(), "web".to_string()),
+                "mon-projet".to_string(),
+            );
         })
         .await;
         let id = h_sandbox_id("ana", "web");
@@ -1123,16 +1185,20 @@ mod tests {
 
     /// Scenario « les contextes d'écran nomment leurs toolsets » (`host.sdd`) — le contexte
     /// du Project nomme exactement `G_vanyline_resources`, `G_vanyline_ui`,
-    /// `G_vanyline_artifacts`, `G_vanyline_specdd` et `G_vanyline_workflows` ; celui de la
-    /// Sandbox nomme ces cinq et `G_vanyline_sandbox` (`FR-13`, `DEC-12`,
-    /// `dsd/app/ui-actions.md#P-2`, `dsd/app/artifacts.md#FR-3`, `dsd/app/planning.md#P-2`,
-    /// `./workflows_module.sdd`).
+    /// `G_vanyline_artifacts`, `G_vanyline_specdd`, `G_vanyline_workflows` et
+    /// `G_vanyline_feeds` ; celui de la Sandbox nomme ces cinq et `G_vanyline_sandbox`,
+    /// JAMAIS `G_vanyline_feeds` (`FR-13`, `DEC-12`, `dsd/app/ui-actions.md#P-2`,
+    /// `dsd/app/artifacts.md#FR-3`, `dsd/app/planning.md#P-2`, `./workflows_module.sdd`,
+    /// `./feeds_module.sdd` : les flux sont portés par le projet, pas par la sandbox).
     #[tokio::test]
     async fn les_contextes_d_ecran_nomment_leurs_toolsets() {
         let (host, _state, ids, _) = host_with(&[("sub-ana", "ana")], |g| {
             g.projects
                 .insert(("ana".to_string(), "mon-projet".to_string()));
-            g.sandboxes.insert(("ana".to_string(), "web".to_string()));
+            g.sandboxes.insert(
+                ("ana".to_string(), "web".to_string()),
+                "mon-projet".to_string(),
+            );
         })
         .await;
         let projet = host
@@ -1148,8 +1214,9 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_FEEDS,
             ],
-            "le contexte du projet nomme exactement les cinq toolsets de la spec"
+            "le contexte du projet nomme exactement les six toolsets de la spec"
         );
         let sandbox = host
             .resolve_context(&h_sandbox_id("ana", "web"), &caller_for(&ids, "sub-ana"))
@@ -1166,7 +1233,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
             ],
-            "le contexte de la sandbox nomme ces cinq et G_vanyline_sandbox"
+            "le contexte de la sandbox nomme ces cinq et G_vanyline_sandbox — jamais G_vanyline_feeds"
         );
     }
 
@@ -1174,7 +1241,10 @@ mod tests {
     #[tokio::test]
     async fn resolve_context_sandbox_hors_portee_none() {
         let (host, _state, ids, _) = host_with(&[("sub-bob", "bob")], |g| {
-            g.sandboxes.insert(("ana".to_string(), "web".to_string()));
+            g.sandboxes.insert(
+                ("ana".to_string(), "web".to_string()),
+                "mon-projet".to_string(),
+            );
         })
         .await;
         let ctx = host
@@ -1224,6 +1294,69 @@ mod tests {
             .await
             .expect("la résolution réussit");
         assert!(ctx.is_none(), "attendu None, obtenu : {ctx:?}");
+    }
+
+    /// Scenario « référence de mémoire partagée » (amendement #146) : le contexte projet
+    /// rend le nom du projet ; le contexte sandbox rend le projet dont elle dépend ; un
+    /// projet hors portée, un contexte inconnu et un contexte vide rendent `None` — hors
+    /// portée et inconnu indiscernables (même portée que `resolve_context`).
+    #[tokio::test]
+    async fn reference_de_memoire_partagee() {
+        let (host, _state, ids, _) = host_with(&[("sub-ana", "ana"), ("sub-bob", "bob")], |g| {
+            g.projects
+                .insert(("ana".to_string(), "mon-projet".to_string()));
+            g.projects
+                .insert(("bob".to_string(), "secret-proj".to_string()));
+            g.sandboxes.insert(
+                ("ana".to_string(), "web".to_string()),
+                "mon-projet".to_string(),
+            );
+        })
+        .await;
+        let ana = caller_for(&ids, "sub-ana");
+
+        // Contexte projet : le nom du projet.
+        assert_eq!(
+            host.shared_memory_reference(&h_project_id("mon-projet"), &ana)
+                .await
+                .expect("la résolution réussit"),
+            Some("mon-projet".to_string()),
+            "contexte projet : le nom du projet"
+        );
+        // Contexte sandbox : le projet dont la sandbox dépend.
+        assert_eq!(
+            host.shared_memory_reference(&h_sandbox_id("ana", "web"), &ana)
+                .await
+                .expect("la résolution réussit"),
+            Some("mon-projet".to_string()),
+            "contexte sandbox : le projet de la sandbox"
+        );
+
+        // Projet hors portée (celui de bob, lu par ana), contexte inconnu et contexte
+        // vide : `None` — hors portée et inconnu indiscernables.
+        let hors_portee = host
+            .shared_memory_reference(&h_project_id("secret-proj"), &ana)
+            .await
+            .expect("la résolution réussit");
+        let inconnu = host
+            .shared_memory_reference("H_inconnu", &ana)
+            .await
+            .expect("la résolution réussit");
+        let vide = host
+            .shared_memory_reference("", &ana)
+            .await
+            .expect("la résolution réussit");
+        assert!(
+            hors_portee.is_none(),
+            "projet hors portée : {hors_portee:?}"
+        );
+        assert!(inconnu.is_none(), "contexte inconnu : {inconnu:?}");
+        assert!(vide.is_none(), "contexte vide : {vide:?}");
+        assert_eq!(
+            format!("{hors_portee:?}"),
+            format!("{inconnu:?}"),
+            "hors portée et inconnu doivent être indiscernables"
+        );
     }
 
     // ── Scenario « H_ jamais écrit » ──
@@ -1333,10 +1466,14 @@ mod tests {
         let (host, state, ids, _) = host_with(
             &[("sub-jean-marc", "jean-marc"), ("sub-jean", "jean")],
             |g| {
-                g.sandboxes
-                    .insert(("jean-marc".to_string(), "web".to_string()));
-                g.sandboxes
-                    .insert(("jean".to_string(), "marc-web".to_string()));
+                g.sandboxes.insert(
+                    ("jean-marc".to_string(), "web".to_string()),
+                    "mon-projet".to_string(),
+                );
+                g.sandboxes.insert(
+                    ("jean".to_string(), "marc-web".to_string()),
+                    "mon-projet".to_string(),
+                );
             },
         )
         .await;
@@ -1368,8 +1505,10 @@ mod tests {
     #[tokio::test]
     async fn owner_proche_par_le_nom_denie() {
         let (host, _state, ids, _) = host_with(&[("sub-jean", "jean")], |g| {
-            g.sandboxes
-                .insert(("jean-marc".to_string(), "web".to_string()));
+            g.sandboxes.insert(
+                ("jean-marc".to_string(), "web".to_string()),
+                "mon-projet".to_string(),
+            );
         })
         .await;
         let decision = host
@@ -1572,8 +1711,14 @@ mod tests {
     #[tokio::test]
     async fn toolsets_personnels_ajoutes_pour_leur_seul_auteur() {
         let (host, _state, ids, db) = host_with(&[("sub-ana", "ana"), ("sub-bob", "bob")], |g| {
-            g.sandboxes.insert(("ana".to_string(), "web".to_string()));
-            g.sandboxes.insert(("bob".to_string(), "web".to_string()));
+            g.sandboxes.insert(
+                ("ana".to_string(), "web".to_string()),
+                "mon-projet".to_string(),
+            );
+            g.sandboxes.insert(
+                ("bob".to_string(), "web".to_string()),
+                "mon-projet".to_string(),
+            );
         })
         .await;
         let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
@@ -1631,7 +1776,10 @@ mod tests {
     #[tokio::test]
     async fn nom_personnel_introuvable_ignore() {
         let (host, _state, ids, db) = host_with(&[("sub-ana", "ana"), ("sub-bob", "bob")], |g| {
-            g.sandboxes.insert(("ana".to_string(), "web".to_string()));
+            g.sandboxes.insert(
+                ("ana".to_string(), "web".to_string()),
+                "mon-projet".to_string(),
+            );
         })
         .await;
         let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
@@ -1686,8 +1834,8 @@ mod tests {
             .expect("le contexte du projet se résout");
         assert_eq!(
             sans.toolset_names().len(),
-            5,
-            "aucune préférence posée : les cinq toolsets de l'application"
+            6,
+            "aucune préférence posée : les six toolsets de l'application"
         );
 
         poser_preference(
@@ -1710,6 +1858,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_FEEDS,
                 "mes_outils",
             ],
             "la ligne posée entre deux résolutions est lue"

@@ -3,6 +3,7 @@ import { createRouter, createWebHistory, type Router, type RouteRecordRaw } from
 import IdeShell from './components/IdeShell.vue';
 import SettingsView from './components/SettingsView.vue';
 import DashboardScreen from './components/dashboards/DashboardScreen.vue';
+import NotificationsScreen from './components/shell/NotificationsScreen.vue';
 import RunDetail from './components/workflows/RunDetail.vue';
 import ArtifactView from './components/artifacts/ArtifactView.vue';
 import { LG_MIN_WIDTH } from './components/dashboards/viewport';
@@ -98,6 +99,14 @@ export const routes: RouteRecordRaw[] = [
     name: 'run',
     component: RunDetail,
     props: (route) => ({ runId: String(route.params.runId) }),
+  },
+  {
+    // Boîte de réception des notifications de fin de run (router.sdd, `Exposes` ;
+    // ./components/shell/notifications.sdd, alpha.21). Pas d'écran de tableau : pas de
+    // `meta.dashboardScreen`.
+    path: '/notifications',
+    name: 'notifications',
+    component: NotificationsScreen,
   },
   { path: '/settings', name: 'settings', component: SettingsView },
   // Attrape-tout : toute URL non déclarée rend la page introuvable.

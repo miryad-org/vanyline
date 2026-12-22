@@ -21,7 +21,7 @@ Exposes:
     écriture du catalogue réservée à l'administrateur).
     Administration (`adminOnly`) : `lymaille_providers` (« Fournisseurs »), `lymaille_profiles` (« Profils de modèle »), `lymaille_mcp_servers`
     (« Serveurs MCP »), `lymaille_catalog_context_types` (« Types de contexte »), `app-settings` (« Global »).
-    Compte : l'écran du compte (hors ressource).
+    Compte : l'écran du compte (hors ressource) et, à sa suite dans le MÊME groupe, l'écran « Mémoire » (hors ressource, slot `memory`, alpha.21, `dsd/app/memory.md#FR-6`) : aucun groupe ajouté.
     Configuration, en dernier : « Mes outils » (hors ressource, écran
     `frontend/src/components/settings/ScreenToolsetsScreen.sdd`), pour tout utilisateur.
   `GROUPS` : `account`, `configuration`, `administration` avec leur libellé et leur ordre.

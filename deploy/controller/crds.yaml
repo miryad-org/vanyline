@@ -834,6 +834,38 @@ spec:
                 description: Nom du `Service` K8s exposant la sandbox (`sandbox-<name>`).
                 nullable: true
                 type: string
+              toolchains:
+                default: []
+                description: |-
+                  Toolchains effectives de la Sandbox, posées par le reconciler
+                  (`effective_toolchains`, alpha.21 — `dsd/workspaces/sandboxes.md#FR-15`).
+                  Absent => vec vide ; absentes tant que la Sandbox n'a pas été
+                  réconciliée.
+                items:
+                  description: |-
+                    Toolchain effective publiée dans [`SandboxStatus::toolchains`] (alpha.21,
+                    `dsd/workspaces/sandboxes.md#FR-15`) : une entrée par toolchain retenue par
+                    `effective_toolchains` du reconciler. Ce crate ne transporte que ces trois
+                    valeurs — le calcul (détection de langages du Project, presets par nom) vit
+                    dans `controller/src/sandbox.rs`.
+                  properties:
+                    derived:
+                      description: |-
+                        `true` si la liste vient de la détection de langages du Project, `false`
+                        si `spec.toolchains` est non vide (décision 2026-12-19, FR-15).
+                      type: boolean
+                    image:
+                      description: Image OCI effective de la toolchain.
+                      nullable: true
+                      type: string
+                    name:
+                      description: Nom de la toolchain (montage `/toolchains/<name>` dans le pod).
+                      type: string
+                  required:
+                  - derived
+                  - name
+                  type: object
+                type: array
             type: object
         required:
         - spec

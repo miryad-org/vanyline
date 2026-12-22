@@ -1,0 +1,99 @@
+Spec: Launcher — lanceur de runs des liaisons de données
+
+Platform: Rust/vanyline-app — miryad-core 0.7 (feature `triggers`, couture `RunLauncher`)
+
+Purpose:
+  La couture par laquelle miryad-core lance les runs des liaisons de données (`workflow_triggers` : planifications et
+  déclencheurs d'événements, `dsd/app/workflows.md#DEC-5`, miryad-core#145). Elle remplace `schedule.rs` (`vnl-wf`) : le
+  tir d'une liaison passe par @launch_workflow, donc par les MÊMES contrôles qu'un lancement manuel (propriété du projet,
+  lien avec l'Owner, portée), le contexte de run et l'index `workflow_runs`. Aucun utilisateur n'est présent : le run agit
+  sous l'identité du PROPRIÉTAIRE de la liaison. Fichier qui touche aux droits.
+
+Owns:
+  ./launcher.rs
+
+References:
+  /dsd/app/workflows.md — `FR-6`, `FR-7`, `DEC-2`, `DEC-5`
+  ../api/workflows.sdd — @launch_workflow
+  ./runtime.sdd — @trigger_keyed
+  miryad-core `src/triggers/launcher.sdd`, `src/triggers/entity.sdd`
+
+Exposes:
+  @VanylineLauncher — `RunLauncher` (objet-sûr, `Arc<dyn RunLauncher>`) tenant l'`AppState` ; posé sur la
+    `TriggersConfig` au démarrage du moteur (`./runtime.sdd`, `brancher_planification`).
+  @VanylineLauncher::new(state) — état COMPLET (moteur posé) : le lanceur est construit dans `brancher_planification` (`./runtime.sdd`), jamais avant que `state.workflow` existe ; il ne tient pas un état antérieur au démarrage du moteur.
+  @resoudre(state, request) — lit la ligne de liaison (`binding_id`) puis en tire le rattachement du workflow du
+    propriétaire (définition nommée par `workflow_name`, même propriétaire), le projet et la sandbox éventuelle
+    (`vars.sandbox`, chaîne) ; erreur permanente si la liaison, la définition ou le rattachement n'existent plus.
+
+Handles:
+  `launch(request)` :
+    (1) l'utilisateur propriétaire est chargé par `owner_subject` ; absent ⇒ erreur PERMANENTE (la liaison est en plus
+      désactivée : `enabled = false`, comme l'ancienne planification d'un utilisateur supprimé) ;
+    (2) @resoudre ; la sandbox ne vient que de `vars.sandbox` — jamais d'un champ d'événement ;
+    (3) appel de @launch_workflow avec l'identité `AuthUser { subject, email, id_token: "" }` (jamais un jeton ni une
+      session réutilisés), `triggered_by` = `"schedule"` pour `LaunchTrigger::Slot`, `"event"` pour `LaunchTrigger::Event`,
+      et la clé `request.run_key` transmise TELLE QUELLE jusqu'à l'ingress (@trigger_keyed) : l'exactement-un-run repose sur
+      elle, jamais régénérée ;
+    (4) l'issue rendue est `LaunchOutcome::new(handle, already_accepted)` : `already_accepted` vrai quand le run existait
+      déjà sous cette clé (aucun second run, aucune seconde ligne `workflow_runs`).
+  Classement des échecs de @launch_workflow : base ou moteur indisponible (ingress injoignable, base) ⇒ RETENTABLE ;
+    refus de droit, projet/sandbox/rattachement disparus, workflow invalide ⇒ PERMANENT. Le texte de l'erreur porte
+    l'identifiant d'erreur (`VNL-APP-…`) sans secret ni `vars`, et n'est jamais journalisé au-dessus de `debug` ; la trace
+    `warn` ne porte que l'identifiant de la liaison et le code.
+
+Must:
+  Revérifier les droits à CHAQUE tir, jamais à partir d'une décision mise en cache.
+  Ne jamais lancer sous l'identité d'un autre que le propriétaire de la liaison.
+  Ne rien journaliser des `vars`, du `subject` ni du contenu d'un événement.
+
+Must not:
+  Rattraper en rafale ni dédoubler un tir : la crate porte le créneau et la clé déterministe ; le lanceur n'a ni horloge ni
+  état propre.
+
+Depends on:
+  miryad-core (`triggers`), @sea_orm, ../api/workflows.rs.
+
+Scenario: tir d'une planification
+  Given une liaison `schedule` active d'un utilisateur propriétaire d'un workflow de projet
+  When la crate appelle `launch` avec un `LaunchTrigger::Slot` et la clé `trg-s7-42`
+  Then un run est lancé sous l'identité du propriétaire, la ligne `workflow_runs` porte `triggered_by = "schedule"`, et
+    l'ingress a reçu la clé `trg-s7-42`
+
+Scenario: tir d'un événement
+  Given une liaison `event` active
+  When `launch` est appelé avec un `LaunchTrigger::Event`
+  Then le run est lancé avec `triggered_by = "event"` et la clé `trg-e…` donnée
+
+Scenario: même clé rejouée
+  Given un tir déjà accepté sous la clé `trg-s7-42`
+  When `launch` est rappelé avec la même clé
+  Then l'issue porte `already_accepted` vrai, et aucune seconde ligne `workflow_runs` n'est créée
+
+Scenario: sandbox de la liaison
+  Given une liaison dont `vars` vaut `{"sandbox": "web"}` sur un workflow de portée sandbox
+  When `launch`
+  Then @launch_workflow reçoit la sandbox `web` ; sans `vars.sandbox` sur un workflow de portée sandbox, l'erreur est PERMANENTE
+
+Scenario: droits retirés
+  Given un propriétaire dont le lien avec l'Owner du projet a été retiré
+  When `launch`
+  Then erreur PERMANENTE (le refus de @launch_workflow), aucun run lancé
+
+Scenario: utilisateur supprimé
+  Given une liaison dont le propriétaire n'existe plus
+  When `launch`
+  Then erreur PERMANENTE et la liaison passe `enabled = false`
+
+Scenario: moteur injoignable
+  Given un ingress Restate injoignable
+  When `launch`
+  Then erreur RETENTABLE, aucune ligne `workflow_runs` orpheline
+
+Scenario: définition disparue
+  Given une liaison dont `workflow_name` ne désigne plus aucun rattachement du propriétaire
+  When `launch`
+  Then erreur PERMANENTE sans panique
+
+Tasks:
+  [x] Tests d'abord (Scenarios ci-dessus), puis `launcher.rs` ; pose du lanceur sur la `TriggersConfig` (`./runtime.sdd`).

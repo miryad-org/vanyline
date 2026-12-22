@@ -59,10 +59,10 @@ Exposes:
     dans la surface de miryad-core au plus proche de « config invalide », même famille
     que `VNL-WF-002`, cause `MRD-WORKFLOW-007` imbriquée ; rendu `VNL-WF-001` + exit(1)
     par ./../main.rs).
-  @WorkflowRuntime — handle `Clone` dans @AppState : `trigger(dag) -> RunHandle` (délègue à
-    `miryad_core::workflow::client::trigger_run` — signature 0.3.1 : la délégation passe
-    en plus `vars` objet vide et un `trigger` valant toujours `Some("app")` pour les runs lancés
-    depuis l'API de l'app — les déclencheurs futurs prendront `session` ou `scheduler` ;
+  @WorkflowRuntime — handle `Clone` dans @AppState : `trigger(dag, subject, workflow) -> RunHandle` (délègue à
+    `miryad_core::workflow::client::trigger_run_named` : `vars` objet vide, `trigger` = `Some(subject)` — le `subject` de l'UTILISATEUR qui lance (route REST, MCP de domaine, agent) ou celui du
+    propriétaire du workflow pour une planification —, et `workflow` = le nom de la définition ; la valeur littérale `"app"` envisagée avant le 2026-12-20 est ABANDONNÉE : l'audience de
+    `workflow.run.finished` est l'utilisateur du `subject` (`dsd/app/notifications.md#FR-1`, `P-2`), un sujet inconnu n'a aucune audience ;
     @RunHandle porte `invocation_id`, la
     liaison persistée par ./../db/entities/workflow_runs.sdd), l'URL d'admin et d'ingress
     (pour ./status.sdd), le client HTTP partagé (accesseurs `admin_url()` et `http()`). @WorkflowRuntime IMPLÉMENTE
@@ -118,11 +118,15 @@ Raises:
   ./../../main.rs (exit(1)) — cf. ./main.sdd `Raises`.
 
 Tasks:
+  [x] `runtime.rs` (miryad-core 0.7.0, #145, 2026-12-22) : @trigger_keyed(dag, subject, workflow, project, vars, run_key) -> `KeyedRun` appelle `trigger_run_keyed_with_context` avec la `run_key` DONNÉE (jamais régénérée), le `subject`, le nom nu du workflow, les `vars` de la liaison et le `context` `{"project": …}` ; sert @VanylineLauncher (`./launcher.sdd`). @trigger conserve sa clé aléatoire. Tests d'abord (faux ingress) : le chemin de la requête porte la clé donnée, `trigger` et `context` sont dans le corps, la réponse `PreviouslyAccepted` rend `already_accepted` vrai.
+  [x] `runtime.rs` (#145, corrigé 2026-12-22 après validation du lot 45, écarts E1/E2) : `brancher_planification` (qui dispose de l'état complet `etat_avec_moteur`, moteur posé) construit ET pose la `TriggersConfig` UNE fois par processus (`miryad_core::triggers::configure`), QUEL QUE SOIT l'état des flux : `TriggersConfig::new(workflow, http).with_launcher(Arc::new(VanylineLauncher::new(etat_avec_moteur.clone())))`, plus `.with_internal(feeds::liaison_interrogation()?)` seulement quand `etat.feeds` est posé ; une seconde pose est refusée (`MRD-TRIGGERS-005`, erreur d'assemblage). `enregistrer_taches_horloge` enregistre `TriggersJob` (préfixe `triggers`) dès que le moteur est configuré (plus de condition sur `etat.feeds` : les liaisons de données existent sans flux) et `armer_declencheurs` (ex-`armer_interrogation`) arme `start_triggers` après le démarrage de l'endpoint, toujours (best-effort journalisé). `ScheduleJob`/`vnl-wf` n'est plus enregistré (préfixe libéré). Tests d'abord : (a) `PeriodicJobs` contient `events`, `notifications` et `triggers`, jamais `vnl-wf`, y compris `feeds: None` ; (b) la pose de la config réussit avec et sans flux, une seconde pose est refusée ; (c) `main.rs` n'appelle plus `triggers::configure` hors de ce chemin (`rg "triggers::configure" app/src` ne trouve que ce site, hors tests) ; (d) le lanceur posé tient l'état AVEC moteur (un tir lance bien un run sur un faux ingress).
+  [x] `runtime.rs` (miryad-core 0.7.0, #148, 2026-12-22) : @WorkflowRuntime::trigger prend en plus `project: &str` et appelle `trigger_run_named_with_context(…, Some(json!({"project": project})))` ; la charge utile de `workflow.run.finished` porte alors `context.project` (jamais tracé). Les appelants (`api/workflows.rs` @launch_inner, `workflow/schedule.rs`) passent le projet de la définition ; tests d'abord : le corps de requête vers le faux ingress porte `context` = `{"project": …}`.
   [x] Montée 0.5.0 (2026-12-10) : champ `upstream` de `SubagentDeps` à sa valeur par défaut (aucun client amont :
     ni `prometheus`, ni `loki`, ni `feeds`) ; les littéraux de test de `StepDefinition` ici
     et dans `./run_context.rs` gagnent `when`, `run_if_skipped`, `exports`, `on_failure` à leur valeur par défaut.
-  [ ] `runtime.rs` : @WorkflowRuntime::trigger passe `Some("app")` à `trigger_run` (`None`
-    jusqu'ici) ; un test vérifie la valeur transmise.
+  [x] `runtime.rs` (alpha.21, remplace la tâche « `Some("app")` » qui ne produisait aucune audience) : @WorkflowRuntime::trigger prend `subject: &str` et `workflow: &str` et appelle `trigger_run_named(…, Some(subject), workflow)`
+    (`None` jusqu'ici) ; les appelants (`api/workflows.rs` @launch_inner, `workflow/schedule.rs`) passent le sujet de l'utilisateur ou du propriétaire et le **nom nu** de la définition (dernier segment de `definition.name` après `/` : `trigger_run_named` rejette tout nom contenant `/`, décision 2026-12-20) ; tests d'abord : la valeur transmise
+    (corps de requête vers un faux ingress) porte `trigger` et `workflow`.
   [x] DÉCIDÉ 2026-10-14 (revue + arbitrage Sébastien) : FAIL-FAST (exit 1, `VNL-WF-001`) quand la config d'engagement est partielle ou non dérivable ; silence seulement si AUCUNE variable n'est posée.
     — FAIT 2026-10-14 (P3, validator PASS : `from_config -> @Result<@Option, @WorkflowError>`
     (`InvalidConfig`, `MRD-WORKFLOW-007` imbriqué), trois Scenarios

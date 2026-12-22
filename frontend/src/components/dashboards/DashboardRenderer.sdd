@@ -30,7 +30,15 @@ Handles:
   Un tableau sans widget : message d'état vide explicite.
 
 Must:
-  La page ne défile jamais ; le défilement est dans les widgets (`layout.sdd`, `FR-8`).
+  La page ne défile jamais (`layout.sdd`, `FR-8`) ; le défilement est dans la zone des widgets et dans chaque widget (alpha.21, retour du
+    développeur principal : une grille plus haute que l'écran doit pouvoir défiler). Le moteur est LUI-MÊME la région de contenu qui défile
+    en interne : `overflow-y: auto`, `overflow-x: hidden`, `min-height: 0` ; jamais `overflow: hidden` sur la grille. La coquille, le bandeau de
+    contexte et la colonne d'assistant, hors du moteur, restent fixes à l'écran.
+  Grille (à partir de 768 px) : lignes de 96 px (`gridAutoRows`), chaque widget occupe `h` lignes à partir de la ligne `y` — le contrat des
+    tableaux existants ne change pas.
+  Pile (sous 768 px) : chaque widget a la hauteur de SON CONTENU, jamais tronquée ; `h` n'est plus qu'un minimum (`h` × 96 px + (`h` − 1) × 12 px).
+    Les lignes automatiques de 96 px de la grille ne s'appliquent PAS en pile (défaut vu au test alpha.20 : chaque widget faisait 96 px, quel que
+    soit son contenu ou son `h`, et les cartes étaient coupées).
   N'interpréter aucune valeur de `config` comme du HTML ou du code (`CON-1`).
   Être utilisable à 360 px sans défilement horizontal.
 
@@ -61,6 +69,17 @@ Scenario: erreur d'un widget
   When le rendu s'affiche
   Then l'erreur est confinée à son cadre
 
+Scenario: grille plus haute que la zone
+  Given des widgets dont les lignes dépassent la hauteur disponible, à 1200 px
+  When le rendu s'affiche
+  Then le moteur défile verticalement (`overflow-y` auto) et ne masque rien ; son style n'est jamais `overflow: hidden`
+
+Scenario: pile à la hauteur du contenu
+  Given trois widgets de `h` 1, 2 et 4, à 360 px
+  When le rendu s'affiche
+  Then aucune ligne automatique de 96 px n'est imposée (`gridAutoRows` ≠ `96px`), chaque cellule porte au moins `h` × 96 px + (`h` − 1) × 12 px
+    de hauteur minimale, et grandit avec son contenu
+
 Scenario: tableau vide
   Given un tableau sans widget
   When le rendu s'affiche
@@ -68,3 +87,5 @@ Scenario: tableau vide
 
 Tasks:
   [x] `DashboardRenderer.vue`, `WidgetFrame.vue` et leurs tests (G6).
+  [x] alpha.21 : défilement de la zone des widgets et pile à hauteur de contenu (Must, Scenarios `grille plus haute que la zone` et `pile à la
+    hauteur du contenu`) ; tests d'abord. `DashboardScreen.vue` : la section `.dashboard-screen__grid` ne coupe plus le moteur (`./DashboardScreen.sdd`).

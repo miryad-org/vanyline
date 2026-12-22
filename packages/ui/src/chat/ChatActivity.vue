@@ -10,7 +10,9 @@ import ChatCodeBlock from './ChatCodeBlock.vue';
  *  envoyé (`ChatCodeBlock` de langage `rhai`, « … source tronqué » si
  *  `scriptTruncated`), puis le résultat ou l'erreur dans un `<pre>` de hauteur
  *  bornée, précédé de l'étiquette « Résultat » / « Erreur ». Un pas sans
- *  source n'affiche que son corps. Aucune couleur en dur : uniquement les
+ *  source n'affiche que son corps. Un pas SANS détail (`hasDetail` faux —
+ *  reprise d'une session) affiche « détail non conservé » en `--muted`, sans
+ *  bouton ni étiquette ni `<pre>`. Aucune couleur en dur : uniquement les
  *  jetons de `frontend/src/theme.css` (Must `chatRender.sdd`). Rien n'est
  *  journalisé. */
 const props = defineProps<{
@@ -98,10 +100,20 @@ function bodyOf(step: ActivityStep) {
           <span class="chat-activity__duration">{{ formatDuration(step.durationMs) }}</span>
           <span v-if="step.failed" class="chat-activity__step-fail">⚠</span>
         </div>
-        <button type="button" class="chat-activity__toggle" @click="toggleBody(index)">
+        <button
+          v-if="step.hasDetail"
+          type="button"
+          class="chat-activity__toggle"
+          @click="toggleBody(index)"
+        >
           {{ isBodyOpen(index) ? 'Masquer le détail' : 'Voir le détail' }}
         </button>
-        <div v-if="isBodyOpen(index)" class="chat-activity__detail-body">
+        <!-- Pas SANS détail (reprise d'une session : la route d'historique ne
+             rend que des `tool_call_summary`, DEC-30) : ni bouton, ni étiquette,
+             ni `<pre>` vide — « détail non conservé » (`chatRender.sdd`,
+             Scenario `pas_repris_sans_detail`). -->
+        <span v-else class="chat-activity__no-detail">détail non conservé</span>
+        <div v-if="step.hasDetail && isBodyOpen(index)" class="chat-activity__detail-body">
           <!-- Le source envoyé par le modèle, en lecture seule et colorisé comme
                le reste du chat (`chatRender.sdd`, Exposes `ChatActivity`), avant
                le résultat. Le source n'est jamais interprété comme HTML. -->
@@ -210,6 +222,16 @@ function bodyOf(step: ActivityStep) {
 
 .chat-activity__toggle:hover {
   color: var(--text);
+}
+
+/* Pas sans détail : « détail non conservé » à la place du bouton
+   (`chatRender.sdd`, Scenario `pas_repris_sans_detail`) — même position et
+   même taille que le bouton, en `--muted`. */
+.chat-activity__no-detail {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 /* Conteneur du source : hauteur bornée à 240 px avec défilement —

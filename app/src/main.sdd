@@ -471,6 +471,7 @@ Scenario: purge_au_demarrage_puis_quotidienne
   Then une première purge est exécutée IMMÉDIATEMENT, puis une par période de 24 h ; un échec est journalisé en `warn` avec `VNL-WF-007` sans arrêter la tâche, un succès en `info` avec `VNL-WF-008`
 
 Tasks:
+  [x] Déclencheurs de workflow (miryad-core 0.7.0, #145, 2026-12-22, `dsd/app/workflows.md#DEC-5`) : monter la ressource `workflow_triggers` (`miryad_core::triggers::entity::Entity`) dans `resources_router` (REST `/api/v1/workflow_triggers`), dans le registre de `mcp_config_router` (QUATORZE entités) et dans `openapi_spec` (QUINZE fragments, schémas dédoublonnés comme les autres) ; renommer les tests `…fourteen…` en `…fifteen…` et `mcp_config_registre_expose_treize_entites_de_configuration` en `…quatorze…`. Tests d'abord (Scenarios « workflow_triggers monté et authentifié » ci-dessous et le Scenario OpenAPI à quinze).
   [x] Montée 0.5.0, tableaux de bord (2026-12-10) : appeler `dashboards::configurer()` avant le montage des routes et
     du MCP (échec fatal, une ligne `tracing::error!` `VNL-APP-DSH-013`) ; la ressource `dashboards` (REST, MCP, OpenAPI) devient
     `miryad_core::dashboards::entity::Entity`, même nom de ressource et mêmes chemins ; construire
@@ -659,6 +660,11 @@ Scenario: openapi_spec fusionne quatorze ressources avec un seul schéma de séc
     And `info.title` vaut `"vanyline"` et `info.version` la version du crate
     And `components.security_schemes` compte exactement 1 entrée (Bearer dédoublonné)
     And la sécurité globale du document compte exactement 1 entrée
+
+Scenario: workflow_triggers monté et authentifié
+  Given le routeur de production assemblé par `resources_router` et `mcp_config_router`
+  When `GET /api/v1/workflow_triggers` sans cookie, puis avec le cookie d'un utilisateur ordinaire, et un `tools/list` MCP authentifié
+  Then 401 sans cookie ; 200 avec cookie et la liste ne contient que les liaisons de cet utilisateur (jamais celles d'autrui) ; le MCP expose les outils CRUD de `workflow_triggers` ; `openapi_spec` compte `/api/v1/workflow_triggers` et `/api/v1/workflow_triggers/{id}` parmi ses chemins (quinze ressources)
 
 Scenario: Chemin frontend inconnu reçoit le shell SPA
   Given un dossier temporaire servant de `STATIC_DIR` contenant `index.html` (contenu

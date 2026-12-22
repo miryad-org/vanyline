@@ -121,6 +121,8 @@ function noticeForKind(kind: lymaille.SessionEventKind): DataPart | null {
       return notice('Tour abandonné.');
     case 'run_interrupted':
       return notice('Un sous-agent a été interrompu.');
+    case 'context_compacted':
+      return notice(`Contexte compacté (${kind.before} → ${kind.after} jetons).`);
     default:
       return null;
   }
@@ -155,6 +157,10 @@ export function sessionEventsToUIStream(
   let closed = false;
   let started = false;
   let textId: string | null = null;
+  /** Plage de raisonnement en cours (0.7.0) : `reasoning-start` émis une fois
+   *  par tour et par plage consécutive, close avant le premier `text_delta`,
+   *  avant tout autre morceau visible et à la fin du tour. */
+  let reasoningId: string | null = null;
   /** Appels MCP reçus depuis le dernier `script` : les `mcp_call` précèdent le
    *  script qui les a provoqués, ils sont joints à la prochaine partie
    *  `data-script` (ou vidés en fin de tour, sans résultat). */
@@ -181,6 +187,16 @@ export function sessionEventsToUIStream(
         }
       };
 
+      /** Close la plage de raisonnement en cours, s'il y en a une : avant le
+       *  premier `text_delta`, avant tout autre morceau visible et à la fin du
+       *  tour (`lymailleTransport.sdd`). Idempotent. */
+      const closeReasoning = () => {
+        if (reasoningId) {
+          enqueue(ctrl, { type: 'reasoning-end', id: reasoningId });
+          reasoningId = null;
+        }
+      };
+
       /** Les appels MCP restants (jamais joints à un script) forment une partie
        *  « script » sans résultat. */
       const flushPendingCalls = () => {
@@ -191,6 +207,7 @@ export function sessionEventsToUIStream(
       const close = () => {
         if (closed) return;
         closed = true;
+        closeReasoning();
         closeText();
         try {
           ctrl.close();
@@ -212,12 +229,24 @@ export function sessionEventsToUIStream(
       }
 
       const handle = (kind: lymaille.SessionEventKind) => {
+        // La plage de raisonnement est close avant tout autre événement :
+        // avant le premier `text_delta`, avant tout autre morceau visible et à
+        // la fin du tour — donc une nouvelle plage (ou la fin) referme la
+        // plage consécutive en cours.
+        if (kind.type !== 'reasoning_delta') closeReasoning();
         switch (kind.type) {
           case 'turn_started':
             if (!started) {
               started = true;
               enqueue(ctrl, { type: 'start' });
             }
+            break;
+          case 'reasoning_delta':
+            if (!reasoningId) {
+              reasoningId = crypto.randomUUID();
+              enqueue(ctrl, { type: 'reasoning-start', id: reasoningId });
+            }
+            enqueue(ctrl, { type: 'reasoning-delta', id: reasoningId, delta: kind.text });
             break;
           case 'text_delta':
             if (!textId) {
@@ -285,7 +314,8 @@ export function sessionEventsToUIStream(
           case 'empty_response':
           case 'response_truncated':
           case 'turn_lease_lost':
-          case 'run_interrupted': {
+          case 'run_interrupted':
+          case 'context_compacted': {
             // Libellés partagés avec la rejoue d'historique (aucun dupliqué).
             const shared = noticeForKind(kind);
             if (shared !== null) enqueue(ctrl, shared);
@@ -316,7 +346,8 @@ export function sessionEventsToUIStream(
             break;
           default:
             // `user_message` (déjà affiché), `other`, `auto_turn_started`,
-            // `watcher_disarmed`, `run_ended`, `review_requested` et toute autre
+            // `watcher_disarmed`, `run_ended`, `review_requested`, `turn_stats`
+            // et `context_usage` (0.7.0, aucun affichage prévu) et toute autre
             // variante : ignorée sans erreur.
             break;
         }
@@ -345,10 +376,12 @@ export function sessionEventsToUIStream(
         }
         const item = result.value;
         if ('lagged' in item) {
+          closeReasoning();
           enqueue(ctrl, notice(`Des événements ont été perdus (${item.lagged}).`, { missed: item.lagged }));
           continue;
         }
         if ('failed' in item) {
+          closeReasoning();
           enqueue(ctrl, notice('Le flux a signalé une erreur de lecture.'));
           continue;
         }
@@ -366,24 +399,43 @@ export function sessionEventsToUIStream(
 
 /** Rejoue les événements d'UN message d'assistant — les événements d'un tour
  *  jusqu'à son `turn_ended` — en parties aux MÊMES formes et MÊMES libellés
- *  que le direct (`lymailleTransport.sdd`) : `data-script` joint aux
- *  `mcp_call` qui le précèdent, `data-notice`, `data-tool_call_summary`, les
- *  appels MCP restants vidés en partie « script » sans résultat, puis le texte
- *  de `turn_ended.response` ; un tour en échec devient une notice lisible
- *  (jamais de partie texte). `user_message` et les autres événements sont
- *  ignorés. Total : toute séquence, même inattendue, rend un tableau valide
- *  et ne lève jamais d'exception. */
+ *  que le direct (`lymailleTransport.sdd`) : les `reasoning_delta`
+ *  consécutifs forment une partie `reasoning` (terminée), `data-script` joint
+ *  aux `mcp_call` qui le précèdent, `data-notice` (dont `context_compacted`),
+ *  `data-tool_call_summary`, les appels MCP restants vidés en partie « script »
+ *  sans résultat, puis le texte de `turn_ended.response` ; un tour en échec
+ *  devient une notice lisible (jamais de partie texte). `user_message` et les
+ *  autres événements sont ignorés. Total : toute séquence, même inattendue,
+ *  rend un tableau valide et ne lève jamais d'exception. */
 export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMessage['parts'] {
   const parts: UIMessage['parts'] = [];
   /** Appels MCP reçus depuis le dernier `script` : ils précèdent le script qui
    *  les a provoqués, ils sont joints à la prochaine partie `data-script`. */
   const pendingCalls: ScriptCall[] = [];
+  /** Texte de raisonnement des `reasoning_delta` consécutifs en cours : ils
+   *  forment UNE seule partie `reasoning` (terminée), dans l'ordre des
+   *  événements (`lymailleTransport.sdd`). */
+  let reasoningText: string | null = null;
   let ended = false;
+
+  /** Vide le raisonnement en cours en une partie `reasoning` terminée — avant
+   *  la partie qui suit, dans l'ordre des événements. */
+  const flushReasoning = () => {
+    if (reasoningText === null) return;
+    parts.push({ type: 'reasoning', id: crypto.randomUUID(), text: reasoningText, state: 'done' });
+    reasoningText = null;
+  };
 
   for (const { kind } of events) {
     // Un message d'assistant s'arrête à son premier `turn_ended`.
     if (ended) break;
+    // Les `reasoning_delta` consécutifs se regroupent ; tout autre événement
+    // referme la partie `reasoning` en cours.
+    if (kind.type !== 'reasoning_delta') flushReasoning();
     switch (kind.type) {
+      case 'reasoning_delta':
+        reasoningText = (reasoningText ?? '') + kind.text;
+        break;
       case 'mcp_call':
         // Retenu : joint à la partie « script » du prochain `script`, ou vidé
         // en fin de tour sans résultat.
@@ -438,8 +490,9 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
     }
   }
 
-  // Total : sans `turn_ended`, les appels restants forment quand même une
-  // partie « script » sans résultat.
+  // Total : sans `turn_ended`, le raisonnement en cours forme quand même sa
+  // partie, puis les appels restants une partie « script » sans résultat.
+  flushReasoning();
   if (pendingCalls.length > 0) {
     parts.push(resultlessScriptPart(pendingCalls.splice(0, pendingCalls.length)));
   }

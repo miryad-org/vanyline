@@ -1,0 +1,82 @@
+Spec: Feeds — sources d'un projet et abonnement de l'Owner
+
+Platform: Rust/vanyline-app — miryad-core 0.6 (`feeds`)
+
+Purpose:
+  La logique de service des sources de veille d'un projet (`dsd/app/feeds.md#FR-1` à `FR-4`, `P-3`, `DEC-1`) : ajouter une source abonne l'Owner au flux par `subscribe` de la crate, la retirer
+  le désabonne s'il n'est plus référencé, supprimer un projet retire ses sources. Fonctions de service SANS extracteur axum (sujet en paramètre), appelées par les routes (`../api/feeds.sdd`) ET par le
+  module d'hôte (`../sessions/feeds_module.sdd`) : aucune seconde logique d'autorisation. Un réconciliateur corrige la dérive entre la table et les abonnements.
+
+Owns:
+  ./sources.rs
+
+References:
+  /dsd/app/feeds.md — `FR-1` à `FR-5`, `P-3`, `DEC-1`, `DEC-2`
+  ./entity.sdd — la table
+  ../api/projects.sdd ../api/owners.sdd — résolution de l'Owner et contrôle d'appartenance du projet
+  ../identity.sdd — le réconciliateur d'identité, même patron de tâche de fond
+
+Exposes:
+  @lister_sources(state, subject, project) -> `Result<Vec<Source>, AppError>` — les sources du projet de l'utilisateur, par date de création.
+  @ajouter_source(state, subject, project, nouvelle: NouvelleSource { url, label, kind }) -> `Result<Source, AppError>` (async) — valide (`./entity.sdd`), vérifie que le projet est à l'Owner, appelle `subscribe`
+    de la crate (qui applique la garde réseau et le plafond), puis écrit la ligne avec le `feed_id` rendu. Ordre : abonnement d'abord, ligne ensuite.
+  @retirer_source(state, subject, project, id) -> `Result<(), AppError>` (async) — supprime la ligne puis désabonne SI aucune autre ligne de l'Owner ne référence ce `feed_id`.
+  @retirer_sources_du_projet(state, owner_id, project) -> `Result<(), AppError>` (async) — appelée à la suppression du projet (`../api/projects.sdd`), même règle de désabonnement.
+  @lister_entrees(state, subject, project, non_lues_seulement: bool, limite: u64) -> `Result<Vec<Entree>, AppError>` — les entrées des flux des sources DU PROJET seulement (filtre par `feed_id`),
+    de la plus récente à la plus ancienne, avec l'état lu de l'utilisateur ; `limite` bornée à 100.
+  @definir_etat_entree(state, subject, project, entree, lu: bool) -> `Result<(), AppError>` — état de l'utilisateur sur une entrée d'une source de ce projet.
+  @reconcilier(state) -> `Result<(), AppError>` — pour chaque Owner : réabonne une source sans abonnement ; désabonne un flux sans ligne qui l'appelle, créé par cette app (jamais un abonnement posé par l'utilisateur
+    par la route de la crate : voir `Must`). Tâche de fond (toutes les 10 minutes), un passage en erreur est journalisé et réessayé.
+
+Raises:
+  `VNL-APP-FDS-010` valeur hors bornes (`./entity.sdd`) ; `VNL-APP-FDS-011` projet introuvable ou d'un autre Owner (indistinct) ; `VNL-APP-FDS-012` l'abonnement est refusé par la crate : la cause lisible
+  (adresse non publique, plafond d'abonnements, URL invalide) suit le code, jamais l'URL complète ; `VNL-APP-FDS-013` source déjà déclarée pour ce projet ; `VNL-APP-FDS-014` flux indisponible (crate non montée).
+
+  Seam : l'abonnement et le désabonnement de la crate passent par un trait (ou une fermeture) injectable, pour tester sans réseau (convention `../k8s.sdd`) ; la production injecte la crate.
+
+Must:
+  Agir sous l'identité de l'appelant : un projet d'un autre Owner est introuvable (`VNL-APP-FDS-011`) ; une entrée d'un autre projet ou d'un flux hors des sources du projet est introuvable.
+  Ne désabonner un flux QUE s'il n'est référencé par aucune autre ligne de l'Owner (`dsd/app/feeds.md#FR-4`, `AC-4`).
+  Le réconciliateur ne touche qu'aux abonnements dont un flux a été créé par une source de l'app : un abonnement posé directement par l'utilisateur (REST de la crate) lui est étranger et n'est jamais retiré. Il les repère
+    par l'absence de ligne ET la présence d'une trace (colonne `origin` de l'abonnement si la crate la porte ; sinon aucune suppression automatique, journal seulement — `Tasks`).
+  Ne journaliser ni le contenu des entrées ni une URL portant une requête.
+
+Must not:
+  Lire une entrée d'un flux non rattaché au projet ; écrire dans les tables de la crate autrement que par ses fonctions publiques ; interpréter le contenu d'une entrée.
+
+Depends on:
+  miryad-core (`feeds::subscriptions::{subscribe, unsubscribe, list_subscriptions}`, `feeds::entries`), ./entity.rs, ../api/owners.rs.
+
+Scenario: ajouter puis lister
+  Given un projet de l'utilisateur
+  When @ajouter_source (URL `https://example.org/releases.atom`, kind `releases`) puis @lister_sources
+  Then la source est listée, l'Owner est abonné au flux (`list_subscriptions`) et la ligne porte son `feed_id`
+
+Scenario: adresse non publique
+  Given une URL `http://127.0.0.1/atom`
+  When @ajouter_source s'exécute
+  Then `VNL-APP-FDS-012` avec la cause lisible, aucune ligne n'est écrite, aucun abonnement n'existe
+
+Scenario: flux partagé par deux projets
+  Given deux projets de l'Owner déclarant la même URL
+  When @retirer_source retire la première puis la seconde
+  Then l'abonnement subsiste après la première et disparaît après la seconde
+
+Scenario: projet d'autrui
+  Given un projet d'un autre utilisateur
+  When @lister_sources, @ajouter_source et @lister_entrees le visent
+  Then `VNL-APP-FDS-011` partout, rien n'est écrit
+
+Scenario: entrées du projet seulement
+  Given deux projets ayant chacun une source, des entrées dans les deux flux
+  When @lister_entrees vise le premier
+  Then seules les entrées de son flux sont rendues ; viser une entrée de l'autre flux est introuvable
+
+Scenario: dérive corrigée
+  Given une ligne sans abonnement (panne entre les deux écritures)
+  When @reconcilier s'exécute
+  Then l'abonnement est recréé ; un second passage ne change rien
+
+Tasks:
+  [x] Tests d'abord (scénarios sur base de test ; `subscribe` réel sur le banc PostgreSQL de la crate ou séam injecté, convention `../k8s.sdd`), puis `sources.rs` et le réconciliateur lancé après `identity` dans `../main.rs`.
+  [x] Marquer l'origine d'un abonnement : la crate expose-t-elle un champ d'origine ou de métadonnée sur `miryad_feeds_subscriptions` ? Sinon, le réconciliateur ne supprime jamais (réabonne seulement) et un abonnement orphelin est toléré. RÉPONDU 2026-12-20 : la table d'abonnements de la crate n'a pas d'origine ; le réconciliateur réabonne et ne supprime jamais.

@@ -1,0 +1,73 @@
+Spec: Notifications — activation des événements et des notifications de miryad-core
+
+Platform: Rust/vanyline-app — miryad-core 0.6 (features `events`, `notifications`)
+
+Purpose:
+  Rend l'utilisateur prévenu de la fin de ses runs (`dsd/app/notifications.md#FR-1` à `FR-7`, `P-1`, `P-3`). `app` n'ajoute aucune table ni route de notification :
+  elle active les deux features, pose UNE fois la configuration des événements avant le montage des routes, démarre le job de purge et monte le routeur et les outils MCP
+  de la crate. Le fichier est le seul endroit qui connaît ces câblages.
+
+Owns:
+  ./notifications.rs
+
+Can modify:
+  ../Cargo.toml — features `events` et `notifications` de `miryad-core`
+  ./main.rs — un appel à @configurer_notifications avant `build_router`, et le montage de @notifications_router
+
+References:
+  /dsd/app/notifications.md — `FR-1` à `FR-7`, `P-1`, `P-3`, `DEC-1`, `DEC-3`
+  ./workflow/runtime.sdd — l'identité du déclencheur (`P-2`)
+  ./main.sdd — ordre de démarrage (configuration avant montage)
+  ./mcp_domain.sdd — le MCP où s'enregistrent les outils de la crate
+
+Exposes:
+  @configurer_notifications(db: DatabaseConnection) -> `Result<(), AppError>` — pose `EventsConfig` (types déclarés : `workflow.run.finished` par `with_run_events(db)` et `feeds.entry.created` (`./feeds/mod.sdd`, @declarer_evenement_nouvelle_entree — la crate n'accepte qu'UNE configuration d'événements) ; consommateur
+    `NotificationsConsumer`), puis `events::configure`. Appelée UNE fois ; une seconde configuration est refusée par la crate et propagée.
+  @demarrer_purge(db: DatabaseConnection) -> `Result<NotificationsJob, AppError>` — `start_notifications` avec `NotificationsLimits::default()` (30 jours lues, 90 non lues) ; le job est RENDU à l'appelant, qui l'enregistre dans les `PeriodicJobs` de l'endpoint Restate (avec `EventsDispatcher::new(db)`) et arme `start_notifications` et `start_dispatcher` après le démarrage de l'endpoint (best-effort, journalisé), comme `ScheduleJob` (`workflow/runtime.rs`)
+  @notifications_router<S>() -> `Router<S>` — le `notifications_router` de la crate, monté sous `/api/v1/notifications` (liste, `items`, `count`, `read-group`, `read-all`, `kinds`, `mutes`, `{id}/read`).
+  @enregistrer_outils_mcp — enregistre `register_notification_tools` dans le MCP de configuration, mêmes opérations que le REST.
+
+Raises:
+  `VNL-APP-NTF-001` configuration des événements refusée (message de la crate, sans donnée) : l'app ne démarre pas ;
+  `VNL-APP-NTF-002` purge impossible à démarrer : l'app ne démarre pas.
+
+Must:
+  Configurer les événements AVANT le montage des routes et du MCP (une émission avant configuration est refusée par la crate), et après les migrations (les tables `miryad_events*` et `miryad_notifications*` existent).
+  Ne déclarer que `workflow.run.finished` en v1 : aucun autre type n'est notifiable (`dsd/app/notifications.md#DEC-1`) ; le type `feeds.entry.created` est déclaré par `./feeds/mod.sdd`, SANS consommateur de notification.
+  Rendre des erreurs sans charge utile d'événement ni identifiant d'utilisateur dans le journal.
+  Un utilisateur ne lit que ses notifications : aucune route d'administration, aucune lecture croisée (garanti par la crate, vérifié par un test d'intégration de montage).
+
+Must not:
+  Créer une notification depuis le code de l'app ; écrire dans les tables de la crate ; ajouter une table de notification.
+
+Depends on:
+  miryad-core (`events`, `notifications`).
+
+Scenario: configuration unique
+  Given une base migrée
+  When @configurer_notifications s'exécute deux fois
+  Then la première réussit, la seconde rend `VNL-APP-NTF-001`, et le type `workflow.run.finished` est déclaré
+
+Scenario: purge démarrée
+  Given une base migrée
+  When @demarrer_purge s'exécute
+  Then un `NotificationsJob` est rendu et aucune erreur ; les bornes sont celles de `NotificationsLimits::default()`
+
+Scenario: routes montées
+  Given le routeur de production
+  When `GET /api/v1/notifications/count` est appelé sans cookie puis avec le cookie d'un utilisateur
+  Then 401 puis 200 avec des compteurs à zéro
+
+Scenario: notification de fin de run
+  Given un run lancé par un utilisateur (identité du déclencheur posée, `./workflow/runtime.sdd`) et terminé en échec
+  When le dispatcher remet l'événement `workflow.run.finished`
+  Then une notification non lue existe pour cet utilisateur et pour aucun autre
+
+Scenario: jobs périodiques enregistrés
+  Given le démarrage du moteur de workflow
+  When les tâches récurrentes sont enregistrées
+  Then `PeriodicJobs` contient les planifications, le dispatcher d'événements et la purge des notifications, sous des préfixes distincts ; l'armement après démarrage de l'endpoint est best-effort (un échec est journalisé, jamais fatal, sans charge utile)
+
+Tasks:
+  [x] Tests d'abord (un par Scenario ; « notification de fin de run » en intégration PostgreSQL : test `#[ignore]` activé par `MIRYAD_TEST_PG_URL`, comme `tests/events_dispatch.rs` de la crate — sqlite ne peut pas le prouver, `SQLITE_BUSY_SNAPSHOT`), puis `notifications.rs`, la feature dans `Cargo.toml` et le montage dans `main.rs`.
+  [x] `main.sdd` : ordre de démarrage (migrations → @configurer_notifications → purge → routes) et Scenario du routeur de production.

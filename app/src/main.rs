@@ -17,10 +17,12 @@ mod config;
 mod dashboards;
 mod db;
 mod error;
+mod feeds;
 mod identity;
 mod k8s;
 mod mcp_domain;
 mod migration;
+mod notifications;
 mod secrets;
 mod sessions;
 mod widgets;
@@ -67,6 +69,10 @@ pub struct AppState {
     /// pas configurée pour un moteur (aucune `VNL_RESTATE_*`) : aucun port d'endpoint
     /// ouvert, les routes de workflow répondent `503` (W4, `api/workflows.sdd`).
     pub workflow: Option<workflow::WorkflowRuntime>,
+    /// Service des flux de veille (`feeds/mod.sdd`, lot 18) — `None` quand aucun moteur de
+    /// workflow n'est configuré : l'interrogation est éteinte et les routes d'abonnement
+    /// ne sont pas montées (`VNL-APP-FDS-002`, le démarrage ne dépend jamais de Restate).
+    pub feeds: Option<miryad_core::feeds::FeedsService>,
 }
 
 impl FromRef<AppState> for MiryadAuthState {
@@ -195,17 +201,58 @@ async fn main() {
         shared_sandbox_state: ws::sandbox_state::SharedState::new(),
         widgets,
         workflow: None,
+        feeds: None,
     };
 
-    // Moteur de workflow (workflow/runtime.sdd, FAIL-FAST revu 2026-10-14) —
-    // `from_config` : Ok(None) silencieux seulement si AUCUNE variable `VNL_RESTATE_*`
-    // n'est posée (moteur éteint voulu, aucun port ouvert, aucune requête Restate) ;
-    // Ok(Some) ⇒ start_runtime (l'échec d'ENREGISTREMENT du déploiement ne remonte
-    // jamais ici : réessayé en arrière-plan par runtime.sdd) ; Err (config partielle ou
-    // deployment non dérivable) ⇒ fail-fast exit(1) comme l'échec de start_runtime.
-    match workflow::WorkflowConfigApp::from_config(&state.config) {
-        Ok(None) => {}
-        Ok(Some(wf_config)) => {
+    // Journal d'événements et notifications de fin de run (`notifications.sdd`, lot 14,
+    // recâblé lot 25) : configuration posée UNE fois APRÈS les migrations (les tables
+    // `miryad_events*` et `miryad_notifications*` existent) et AVANT le moteur de workflow
+    // (le moteur émet `workflow.run.finished` — une émission avant configuration est
+    // refusée par la crate) comme avant le montage des routes et du MCP. Panne = refus
+    // fermé, l'app ne démarre pas : l'identifiant `VNL-APP-NTF-001` est porté par l'erreur
+    // elle-même. La purge de rétention n'est PLUS détachée ici (décision 2026-12-20) :
+    // `start_runtime` enregistre le `NotificationsJob` dans les `PeriodicJobs` de
+    // l'endpoint Restate et arme les chaînes de dispatch et de purge.
+    notifications::configurer_notifications(state.auth.db.clone()).unwrap_or_else(|e| {
+        tracing::error!("{}", e);
+        std::process::exit(1);
+    });
+
+    // Configuration du moteur lue UNE fois (`workflow/runtime.sdd`, FAIL-FAST revu
+    // 2026-10-14) — `Ok(None)` silencieux seulement si AUCUNE variable `VNL_RESTATE_*` n'est
+    // posée (moteur éteint voulu, aucun port ouvert, aucune requête Restate) ; `Err` (config
+    // partielle ou deployment non dérivable) ⇒ fail-fast exit(1).
+    let wf_config = match workflow::WorkflowConfigApp::from_config(&state.config) {
+        Ok(valeur) => valeur,
+        Err(e) => {
+            tracing::error!("VNL-WF-001: moteur de workflow incapable de démarrer: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    // Flux de veille (`feeds/mod.sdd`, lot 18) : APRÈS les migrations et APRÈS
+    // `@configurer_notifications` (les événements d'abord — `feeds.entry.created` est déclaré
+    // par sa configuration), AVANT le montage des routes et du MCP. Moteur absent :
+    // `Ok(None)` — flux éteints, `VNL-APP-FDS-002` journalisé une fois par
+    // `configurer_feeds`, routes d'abonnement non montées ; le démarrage ne dépend jamais de
+    // Restate. Panne de configuration : `VNL-APP-FDS-001`, l'app ne démarre pas.
+    match feeds::configurer_feeds(
+        state.auth.db.clone(),
+        wf_config
+            .as_ref()
+            .map(workflow::WorkflowConfigApp::miryad_config),
+        reqwest::Client::new(),
+    ) {
+        Ok(service) => state.feeds = service,
+        Err(e) => {
+            tracing::error!("{}", e);
+            std::process::exit(1);
+        }
+    }
+
+    match wf_config {
+        None => {}
+        Some(wf_config) => {
             state.workflow = Some(
                 workflow::runtime::start_runtime(&state, &wf_config)
                     .await
@@ -219,10 +266,6 @@ async fn main() {
             // Purge quotidienne des runs (une seule tâche, moteur configuré seulement) ;
             // le handle est détaché : la tâche vit avec le processus.
             let _purge_runs = workflow::runtime::demarrer_purge_quotidienne(state.auth.db.clone());
-        }
-        Err(e) => {
-            tracing::error!("VNL-WF-001: moteur de workflow incapable de démarrer: {e}");
-            std::process::exit(1);
         }
     }
 
@@ -242,6 +285,12 @@ async fn main() {
     // Lancé APRÈS les migrations (les tables d'identité doivent exister) et avant
     // l'assemblage du router racine.
     let _identity_reconciler = identity::spawn_identity_reconciler(&state);
+
+    // Réconciliateur des sources de flux (`feeds/sources.sdd`, lot 19) — tâche de fond,
+    // même patron : passage immédiat puis toutes les 10 minutes ; un passage en erreur est
+    // journalisé et réessayé au tour suivant. Lancé APRÈS le réconciliateur d'identité,
+    // aucune fatalité : flux éteints (moteur absent), les passages sont écartés.
+    let _feeds_reconciler = feeds::sources::spawn_reconcileur(&state);
 
     let app = build_router(state, &static_dir).unwrap_or_else(|e| {
         tracing::error!("VNL-APP-SES-109: assemblage du routeur refusé: {e}");
@@ -274,11 +323,24 @@ fn build_router(state: AppState, static_dir: &str) -> Result<Router, AppError> {
     // (`./domain_module.sdd`) ne se monte que sur ce chemin de production.
     let lymaille =
         sessions::lymaille_router(Some(hote), state.auth.db.clone(), Some(state.clone()))?;
+    // Flux de veille (`feeds/mod.sdd`, lot 18) : les routes d'abonnement de la crate sous
+    // `/api/v1/feeds`, montées SEULEMENT si le service est posé (moteur configuré au
+    // démarrage) — sinon aucune route de flux (`VNL-APP-FDS-002` : flux éteints, démarrage
+    // intact). Chemins complets portés par la crate, mergés à la racine comme `me_router`.
+    let feeds: Router<AppState> = state
+        .feeds
+        .clone()
+        .map(feeds::feeds_router)
+        .unwrap_or_default();
     Ok(Router::new()
         .route("/health", get(health))
         .merge(miryad_core::auth::auth_router())
         .merge(resources_router())
         .merge(miryad_core::rest::me::me_router::<AppState>())
+        // Notifications de miryad-core (`notifications.sdd`, lot 14) — chemins complets
+        // `/api/v1/notifications/…` portés par la crate, mergés à la racine comme `me_router`.
+        .merge(notifications::notifications_router())
+        .merge(feeds)
         .merge(swagger_ui_router::<AppState>(openapi_spec()))
         .merge(mcp_config_router())
         .merge(mcp_domain::mcp_domain_router())
@@ -300,8 +362,8 @@ fn build_router(state: AppState, static_dir: &str) -> Result<Router, AppError> {
 
 /// Les ressources CRUD `resource_router` de miryad-core, montées en chemins complets
 /// `/api/v1/{resource}` (`main.sdd`, Exposes : ordre de merge — les dix définitions lymaille
-/// de miryad-core puis `app-settings`, `dashboards`, `artifacts` et `screen-toolsets`, depuis
-/// le retrait C3 des six entités de config maison).
+/// de miryad-core puis `app-settings`, `dashboards`, `artifacts`, `screen-toolsets` et
+/// `workflow_triggers`, depuis le retrait C3 des six entités de config maison).
 fn resources_router() -> Router<AppState> {
     use miryad_core::lymaille::definitions;
     Router::new()
@@ -340,12 +402,20 @@ fn resources_router() -> Router<AppState> {
             db::entities::screen_toolsets::Entity,
             AppState,
         >())
+        // Déclencheurs de workflow (miryad-core 0.7.0 / #145, `dsd/app/workflows.md#DEC-5`) :
+        // ressource `workflow_triggers` de la crate (liaisons `schedule`/`event` vers une
+        // définition du même propriétaire, `AccessPolicy::OwnerOnly` des deux côtés).
+        .merge(resource_router::<
+            miryad_core::triggers::entity::Entity,
+            AppState,
+        >())
 }
 
-/// `POST /mcp` : CRUD de la configuration (les TREIZE entités de configuration) par le
+/// `POST /mcp` : CRUD de la configuration (les QUATORZE entités de configuration) par le
 /// serveur MCP générique de miryad-core, avec l'identité de l'appelant (`main.sdd`) : les
-/// dix définitions lymaille, `app-settings`, `dashboards` et `screen-toolsets`
-/// (`../db/entities/screen_toolsets.sdd`, monté « comme `app-settings` ») ; `artifacts`
+/// dix définitions lymaille, `app-settings`, `dashboards`, `screen-toolsets`
+/// (`../db/entities/screen_toolsets.sdd`, monté « comme `app-settings` ») et
+/// `workflow_triggers` (miryad-core 0.7.0 / #145) ; `artifacts`
 /// jamais ici — REST + `OpenAPI` seuls.
 pub(crate) fn mcp_config_router() -> Router<AppState> {
     use miryad_core::lymaille::definitions;
@@ -364,7 +434,13 @@ pub(crate) fn mcp_config_router() -> Router<AppState> {
         .register::<definitions::mcp_server::Entity>()
         .register::<db::entities::app_settings::Entity>()
         .register::<miryad_core::dashboards::entity::Entity>()
-        .register::<db::entities::screen_toolsets::Entity>();
+        .register::<db::entities::screen_toolsets::Entity>()
+        // Déclencheurs de workflow (miryad-core 0.7.0 / #145, `dsd/app/workflows.md#DEC-5`) :
+        // quatorzième entité de configuration du registre.
+        .register::<miryad_core::triggers::entity::Entity>();
+    // Outils MCP des notifications (`notifications.sdd`, lot 14) — mêmes opérations que le
+    // REST de la crate, avec l'identité de l'appelant ; aucune création (`FR-7`).
+    notifications::enregistrer_outils_mcp(&mut registry);
     mcp_router(registry)
 }
 
@@ -732,13 +808,178 @@ mod tests {
         }
     }
 
-    /// Scenario: le registre MCP de configuration expose les TREIZE entités de
+    /// Scenario: `workflow_triggers monté et authentifié` (`main.sdd`, miryad-core 0.7.0 /
+    /// #145, `dsd/app/workflows.md#DEC-5`) — la ressource `workflow_triggers` est montée par
+    /// `resources_router` : 401 sans cookie ; avec le cookie d'un utilisateur ordinaire, 200 et
+    /// la liste ne contient que SES liaisons (`AccessPolicy::OwnerOnly`, jamais celles d'autrui) ;
+    /// le registre MCP expose les outils CRUD de `workflow_triggers`. Le fragment `OpenAPI` de la
+    /// ressource est BLOQUÉ en amont : le `Model` de `miryad_core::triggers::entity` ne dérive
+    /// pas `ToSchema` en 0.7.0 (borne exigée par `resource_openapi`) — l'assertion d'`openapi_spec`
+    /// sera ajoutée quand miryad-core le dérive.
+    #[tokio::test]
+    async fn workflow_triggers_monte_et_authentifier() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let db = crate::db::test_support::real_db().await;
+        fixture_liaisons_triggers(&db).await;
+        let state = state_sur(db);
+        let app = resources_router().with_state(state.clone());
+
+        // 401 sans cookie.
+        let anonyme = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/workflow_triggers")
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur ne échoue pas");
+        assert_eq!(
+            anonyme.status(),
+            StatusCode::UNAUTHORIZED,
+            "GET /api/v1/workflow_triggers sans cookie ⇒ 401"
+        );
+
+        // 200 avec le cookie d'Ana : la liste ne contient que sa liaison.
+        let cookie_ana = session_cookie(&state, "sub-ana", false).await;
+        let liste = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/workflow_triggers")
+                    .header("Cookie", cookie_ana.as_str())
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur ne échoue pas");
+        assert_eq!(liste.status(), StatusCode::OK, "la liste d'Ana répond");
+        let corps: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(liste.into_body(), 1_048_576)
+                .await
+                .expect("corps lu"),
+        )
+        .expect("JSON valide");
+        let items = corps["items"].as_array().expect("items est un tableau");
+        assert_eq!(
+            items.len(),
+            1,
+            "la liste d'Ana ne contient que sa liaison : {corps}"
+        );
+        assert_eq!(items[0]["name"], serde_json::json!("liaison-ana"));
+
+        // Jamais celles d'autrui : Bob ne voit pas la liaison d'Ana (`OwnerOnly`).
+        let cookie_bob = session_cookie(&state, "sub-bob", false).await;
+        let liste_bob = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/workflow_triggers")
+                    .header("Cookie", cookie_bob.as_str())
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur ne échoue pas");
+        assert_eq!(liste_bob.status(), StatusCode::OK);
+        let corps_bob: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(liste_bob.into_body(), 1_048_576)
+                .await
+                .expect("corps lu"),
+        )
+        .expect("JSON valide");
+        assert_eq!(
+            corps_bob["items"].as_array().map(Vec::len),
+            Some(0),
+            "la liste de Bob est vide : {corps_bob}"
+        );
+
+        // Le MCP expose les outils CRUD de `workflow_triggers`.
+        let noms = noms_outils_mcp(crate::mcp_config_router().with_state(state), &cookie_ana).await;
+        for suffix in ["list", "get", "create", "update", "delete"] {
+            assert!(
+                noms.contains(&format!("workflow_triggers_{suffix}")),
+                "l'outil workflow_triggers_{suffix} doit être exposé par le registre : {noms:?}"
+            );
+        }
+    }
+
+    /// Fixture du Scenario `workflow_triggers monté et authentifié` : Ana possède une liaison
+    /// de données, Bob existe — lignes insérées directement (les hooks de la crate ne courent
+    /// que par le `resource_router` / le MCP, même patron que `artifacts_invisibles_d_autrui`).
+    async fn fixture_liaisons_triggers(db: &sea_orm::DatabaseConnection) {
+        use sea_orm::{ActiveValue::NotSet, EntityTrait, Set};
+        let ana = miryad_core::users::resolve_user(db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé");
+        miryad_core::triggers::entity::Entity::insert(miryad_core::triggers::entity::ActiveModel {
+            id: NotSet,
+            owner_id: Set(ana.id),
+            name: Set("liaison-ana".to_string()),
+            enabled: Set(true),
+            source_kind: Set("schedule".to_string()),
+            interval_secs: Set(Some(3600)),
+            event_kind: Set(None),
+            scope_prefix: Set(None),
+            workflow_name: Set("quelque-part".to_string()),
+            vars: Set(serde_json::json!({})),
+            created_at: Set(chrono::Utc::now()),
+            updated_at: Set(chrono::Utc::now()),
+        })
+        .exec(db)
+        .await
+        .expect("liaison d'Ana posée");
+        miryad_core::users::resolve_user(db, "sub-bob", None)
+            .await
+            .expect("compte de Bob créé");
+    }
+
+    /// `tools/list` authentifié sur un serveur MCP monté (`POST /mcp`) : noms des outils exposés.
+    async fn noms_outils_mcp(app: Router<()>, cookie: &str) -> Vec<String> {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/mcp")
+                    .header("content-type", "application/json")
+                    .header("Cookie", cookie)
+                    .body(Body::from(
+                        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+                    ))
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur ne échoue pas");
+        assert_eq!(res.status(), StatusCode::OK, "POST /mcp avec session");
+        let json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(res.into_body(), usize::MAX)
+                .await
+                .expect("corps lisible"),
+        )
+        .expect("JSON valide");
+        json["result"]["tools"]
+            .as_array()
+            .expect("result.tools est un tableau")
+            .iter()
+            .filter_map(|outil| outil["name"].as_str().map(String::from))
+            .collect()
+    }
+
+    /// Scenario: le registre MCP de configuration expose les QUATORZE entités de
     /// configuration — `POST /mcp` (serveur générique miryad-core, `main.sdd` Exposes) :
     /// 401 sans session (jamais 404) ; avec une session, `tools/list` rend 200 avec les
-    /// cinq outils `screen-toolsets` (`../db/entities/screen_toolsets.sdd`, monté « comme
+    /// cinq outils `workflow_triggers` (miryad-core 0.7.0 / #145, `dsd/app/workflows.md#DEC-5`)
+    /// et les cinq outils `screen-toolsets` (`../db/entities/screen_toolsets.sdd`, monté « comme
     /// `app-settings` » — jamais dans le registre de ressources des sessions).
     #[tokio::test]
-    async fn mcp_config_registre_expose_treize_entites_de_configuration() {
+    async fn mcp_config_registre_expose_quatorze_entites_de_configuration() {
         use axum::body::Body;
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt;
@@ -791,20 +1032,31 @@ mod tests {
             .filter_map(|outil| outil["name"].as_str().map(String::from))
             .collect();
 
-        // Treize entités × cinq outils (`{resource}_list/_get/_create/_update/_delete`) :
-        // les dix définitions lymaille, `app-settings`, `dashboards` et `screen-toolsets`
-        // (`artifacts` n'est jamais au registre — REST + OpenAPI seuls).
+        // Quatorze entités × cinq outils (`{resource}_list/_get/_create/_update/_delete`) :
+        // les dix définitions lymaille, `app-settings`, `dashboards`, `screen-toolsets` et
+        // `workflow_triggers` (miryad-core 0.7.0 / #145) — `artifacts` n'est jamais au registre
+        // (REST + OpenAPI seuls). S'y ajoutent les dix outils des notifications de miryad-core
+        // (`notifications.sdd`, lot 14 : `register_notification_tools` — inbox, marquage,
+        // préférences/coupures).
         assert_eq!(
             noms.len(),
-            65,
-            "treize entités de configuration × cinq outils attendus : {noms:?}"
+            80,
+            "quatorze entités × cinq outils + dix outils de notifications attendus : {noms:?}"
         );
         for suffix in ["list", "get", "create", "update", "delete"] {
             assert!(
                 noms.contains(&format!("screen-toolsets_{suffix}")),
                 "l'outil screen-toolsets_{suffix} doit être exposé par le registre : {noms:?}"
             );
+            assert!(
+                noms.contains(&format!("workflow_triggers_{suffix}")),
+                "l'outil workflow_triggers_{suffix} doit être exposé par le registre : {noms:?}"
+            );
         }
+        assert!(
+            noms.contains(&"notifications_list".to_string()),
+            "les outils de notifications doivent être exposés par le registre : {noms:?}"
+        );
     }
 
     /// `AppState` de test sur la base fournie (même forme que `api/projects.rs`).
@@ -843,6 +1095,7 @@ mod tests {
             auth: crate::auth::test_support::test_auth_state_with_db(db),
             shared_sandbox_state: ws::sandbox_state::SharedState::new(),
             workflow: None,
+            feeds: None,
             widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
         }
     }
@@ -971,6 +1224,7 @@ mod tests {
         for (method, uri) in [
             ("GET", "/api/v1/me"),
             ("GET", "/api/v1/app-settings"),
+            ("GET", "/api/v1/notifications/count"),
             ("POST", "/mcp"),
             ("POST", "/mcp/domain"),
         ] {
@@ -1051,6 +1305,54 @@ mod tests {
             anonyme.status(),
             StatusCode::UNAUTHORIZED,
             "sans session ⇒ 401"
+        );
+    }
+
+    /// Lot 34 (`dsd/app/memory.md#P-1`, miryad-core 0.7.0 / #146) : les mémoires se lisent
+    /// par la REST de la crate sous `/api/v1/lymaille/memories` — les routes `/api/memory`
+    /// de l'app sont retirées. Une requête authentifiée sur le niveau utilisateur répond
+    /// 200 ; sans cookie, 401 (jamais 404 — la route est montée par le routeur de
+    /// production).
+    #[tokio::test]
+    async fn lymaille_memories_montees_et_authentifiees() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let state = test_state().await;
+        let cookie = session_cookie(&state, "alice", false).await;
+        let app = build_router(state, "./static").expect("le routeur complet s'assemble");
+
+        let anonyme = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/lymaille/memories?level=user")
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur répond");
+        assert_eq!(
+            anonyme.status(),
+            StatusCode::UNAUTHORIZED,
+            "GET /api/v1/lymaille/memories sans cookie ⇒ 401"
+        );
+
+        let liste = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/lymaille/memories?level=user")
+                    .header("Cookie", cookie.as_str())
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur répond");
+        assert_eq!(
+            liste.status(),
+            StatusCode::OK,
+            "authentifiée, GET /api/v1/lymaille/memories?level=user répond 200"
         );
     }
 

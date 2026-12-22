@@ -72,7 +72,9 @@ fn defaut_projet() -> &'static miryad_core::dashboards::DashboardDef {
                 { "id": "w-runs",       "type": "runs",       "config": {}, "x": 0, "y": 8, "w": 6,  "h": 6 },
                 { "id": "w-dashboards", "type": "dashboards", "config": {}, "x": 6, "y": 8, "w": 6,  "h": 6 },
                 { "id": "w-artifacts",  "type": "artifacts",  "config": {}, "x": 0, "y": 14, "w": 12, "h": 8 },
-                { "id": "w-chat",       "type": "chat",       "config": {}, "x": 0, "y": 22, "w": 12, "h": 10 }
+                { "id": "w-feed",       "type": "feed",       "config": {}, "x": 0, "y": 22, "w": 12, "h": 6 },
+                { "id": "w-memory",     "type": "memory",     "config": {}, "x": 0, "y": 28, "w": 12, "h": 5 },
+                { "id": "w-chat",       "type": "chat",       "config": {}, "x": 0, "y": 33, "w": 12, "h": 10 }
             ]
         }))
     })
@@ -104,8 +106,8 @@ mod trait_tests {
     use miryad_core::dashboards::DashboardDefaults as _;
 
     /// Scenario: `les trois écrans ont un défaut` — chaque forme d'écran rend un défaut, la
-    /// grille est 12 colonnes, les widgets du tableau Structure (noms et ordre), et une chaîne
-    /// illisible rend `None`.
+    /// grille est 12 colonnes, les widgets du tableau Structure (noms et ordre), le comptage de
+    /// widgets de chaque écran, et une chaîne illisible rend `None`.
     #[test]
     fn les_trois_ecrans_ont_un_defaut() {
         let defauts = DefaultDashboards;
@@ -119,6 +121,8 @@ mod trait_tests {
                     "runs",
                     "dashboards",
                     "artifacts",
+                    "feed",
+                    "memory",
                     "chat",
                 ],
             ),
@@ -135,7 +139,48 @@ mod trait_tests {
                 widgets.to_vec(),
                 "widgets de {ecran} (noms et ordre du tableau Structure)"
             );
+            assert_eq!(
+                def.widgets.len(),
+                widgets.len(),
+                "comptage de widgets de {ecran}"
+            );
         }
+        // `feed` (alpha.21, `./defaults.sdd` Tasks) : pleine largeur (`w=12`, `h=6`), sous
+        // `artifacts` du défaut projet.
+        let projet = defauts
+            .default_for("project/4")
+            .unwrap_or_else(|| panic!("project/4 doit avoir un défaut"));
+        let artifacts = projet
+            .widgets
+            .iter()
+            .find(|w| w.widget_type == "artifacts")
+            .unwrap_or_else(|| panic!("le défaut projet porte artifacts"));
+        let feed = projet
+            .widgets
+            .iter()
+            .find(|w| w.widget_type == "feed")
+            .unwrap_or_else(|| panic!("le défaut projet porte feed"));
+        assert_eq!(feed.id, "w-feed", "l'identifiant du widget feed");
+        assert_eq!((feed.x, feed.w, feed.h), (0, 12, 6), "feed pleine largeur");
+        assert_eq!(
+            artifacts.y + artifacts.h,
+            feed.y,
+            "feed est posé sous artifacts"
+        );
+        // `memory` (alpha.21, `./defaults.sdd` Tasks, `dsd/app/memory.md#P-2`) : pleine
+        // largeur (`w=12`, `h=5`), sous `feed` du défaut projet.
+        let memory = projet
+            .widgets
+            .iter()
+            .find(|w| w.widget_type == "memory")
+            .unwrap_or_else(|| panic!("le défaut projet porte memory"));
+        assert_eq!(memory.id, "w-memory", "l'identifiant du widget memory");
+        assert_eq!(
+            (memory.x, memory.w, memory.h),
+            (0, 12, 5),
+            "memory pleine largeur"
+        );
+        assert_eq!(feed.y + feed.h, memory.y, "memory est posé sous feed");
         for illisible in ["", "Home", "project", "project/007", "sandbox/abc"] {
             assert_eq!(
                 defauts.default_for(illisible),

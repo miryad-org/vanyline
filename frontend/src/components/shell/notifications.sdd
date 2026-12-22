@@ -1,0 +1,105 @@
+Spec: Notifications — cloche du shell, boîte de réception et coupures
+
+Platform: TypeScript/Vue 3/CSS
+
+Purpose:
+  La face visible des notifications de fin de run (`dsd/app/notifications.md#FR-3` à `FR-5`, `P-5`) : une cloche avec le compteur de non lues dans le shell, l'écran `/notifications` qui liste et marque lu, et la
+  section « Notifications » de l'écran Compte pour les coupures. Le regroupement tient à un seul contrat (même client, même état de compteur). Tout vient des routes de la crate (`/api/v1/notifications`, `../../api/client.sdd`)
+  et de `GET /api/runs/by-key/{run_key}` ; aucune logique de notification n'est propre au frontend.
+
+Owns:
+  ./NotificationsBell.vue
+  ./NotificationsScreen.vue
+  ../settings/NotificationMutes.vue
+  ../../composables/notifications.ts
+  ../../api/notificationsClient.ts
+
+Can read:
+  ./shell.sdd
+  ../../layout.sdd
+  ../../router.sdd
+  ../../api/client.sdd
+
+References:
+  /dsd/app/notifications.md — `FR-3`, `FR-4`, `FR-5`, `FR-6`, `OI-1`, `OI-2`
+  ../../../../app/src/notifications.sdd — les routes
+  ../../../../app/src/api/workflows.sdd — `GET /runs/by-key/{run_key}`
+
+Exposes:
+  notificationsClient.ts — `getCounts() -> { unread: number, groups: number }`, `listGroups({ includeRead? })`, `listItems({ group, includeRead? })`, `markRead(id)`, `markGroupRead(group)`, `markAllRead(upTo)` (`upTo` = plus grand id de notification affiché ; envoyé comme `up_to` à la crate), `listKinds()`,
+    `listMutes()`, `addMute({ kind, scope? })`, `removeMute(id)`, `resolveRun(runKey) -> { project, run_id }` ; formes celles de la crate, via `client.ts` (cookie, erreurs typées).
+  useNotifications() — `{ unread, refresh(), start(), stop() }` : état réactif PARTAGÉ (un seul compteur pour toute l'application) ; `start()` interroge toutes les 30 s tant que l'onglet est visible (`document.visibilityState`)
+    et à chaque retour au premier plan ; `stop()` arrête ; un échec d'interrogation garde la dernière valeur et recule (jamais d'erreur à l'écran).
+  NotificationsBell — bouton à badge dans le rail (à partir de `md`) et la barre d'onglets (dessous) ; `aria-label` « Notifications » (+ nombre de non lues) ; ouvre `/notifications` ; badge masqué à zéro, « 99+ » au-delà.
+  NotificationsScreen — écran `/notifications` : en-tête « Notifications », bascule « Non lues / Toutes », bouton « Tout marquer lu », liste groupée (libellé, nombre, date relative) ; un clic ouvre le run (`resolveRun` puis
+    `/p/:project/runs/:run_id`) et marque la notification lue ; un run introuvable (supprimé, purgé) dit « Run indisponible » sans erreur et marque quand même lue. État vide : « Aucune notification ».
+  NotificationMutes — section de l'écran Compte : types notifiables (`listKinds`) avec un interrupteur « Recevoir », coupures par projet listées avec « Rétablir ».
+
+Handles:
+  Libellé d'une notification : composé depuis `workflow`, `outcome` et le projet (« Le workflow X du projet Y a échoué / s'est terminé ») ; le projet vient de `payload.context.project` (miryad-core 0.7.0, #148) ; sans `context.project` (run antérieur), le libellé omet « du projet Y » ; sans champ lisible, le résumé de la crate tel quel (`dsd/app/notifications.md#OI-1`).
+  Texte brut partout (jamais de HTML).
+
+Must:
+  Tokens de `theme.css` seulement ; aucune couleur en dur ; l'échec (`failed`) en `--err`, le succès en `--ok` (états, pas décoration).
+  Utilisable à 360 px ; la boîte de réception défile en interne (`../../layout.sdd`), la page ne défile jamais.
+  La cloche ne déclenche aucune interrogation avant la connexion (pas de 401 en boucle sur l'écran de connexion) ; `stop()` à la déconnexion.
+  Clavier : la cloche et chaque ligne sont des boutons natifs (Entrée/Espace).
+
+Must not:
+  Interpréter le contenu d'une notification comme du HTML ; appeler une route autre que celles listées ; journaliser le contenu des notifications.
+
+Scenario: compteur de la cloche
+  Given 3 non lues renvoyées par `getCounts`
+  When la cloche s'affiche
+  Then le badge dit 3 et `aria-label` contient « 3 » ; à 0 aucun badge ; à 120, « 99+ »
+
+Scenario: interrogation tant que visible
+  Given `start()` appelé et l'onglet visible puis masqué puis visible
+  When 30 s passent hors de la visibilité, puis le retour au premier plan
+  Then aucune interrogation pendant le masquage, une immédiate au retour, puis toutes les 30 s ; `stop()` les arrête
+
+Scenario: échec silencieux
+  Given `getCounts` qui rejette
+  When l'interrogation s'exécute
+  Then le badge garde sa dernière valeur, aucune erreur n'est affichée
+
+Scenario: ouvrir un run
+  Given une notification de fin de run avec `run_key` `k1`
+  When l'utilisateur la clique
+  Then `resolveRun('k1')` est appelé, la navigation va à `/p/<projet>/runs/<run_id>` et la notification est marquée lue
+
+Scenario: run indisponible
+  Given `resolveRun` qui rend 404
+  When l'utilisateur clique la notification
+  Then « Run indisponible » est affiché, la notification est marquée lue, aucune navigation
+
+Scenario: libellé avec projet
+  Given une notification `workflow.run.finished` dont la charge utile porte `workflow: "ci"`, `outcome: "failed"` et `context: { project: "p1" }`
+  When la liste est affichée
+  Then le libellé est « Le workflow ci du projet p1 a échoué » ; sans `context.project`, « Le workflow ci a échoué »
+
+Scenario: tout marquer lu
+  Given trois non lues
+  When « Tout marquer lu » est cliqué
+  Then `markAllRead` est appelé puis le compteur passe à zéro
+
+Scenario: tout marquer lu ne touche que le vu
+  Given une liste dont le plus grand id affiché est 42
+  When « Tout marquer lu » est cliqué
+  Then le corps envoyé porte `up_to` = 42 (une notification d'id supérieur arrivée après l'affichage reste non lue)
+
+Scenario: couper un type
+  Given le type `workflow.run.finished` reçu
+  When l'utilisateur coupe l'interrupteur puis le rétablit
+  Then `addMute` puis `removeMute` sont appelés avec les bons arguments
+
+Scenario: mobile
+  Given une fenêtre de 360 px
+  When l'écran `/notifications` s'affiche
+  Then aucun défilement horizontal, aucun défilement de la page, la liste défile en interne
+
+Tasks:
+  [x] Libellé avec le projet (`payload.context.project`) : tests d'abord (Scenario « libellé avec projet »), puis `NotificationsScreen.vue` (miryad-core#148, 2026-12-22).
+  [x] `markAllRead(upTo)` : client + écran passent le plus grand id affiché ; test d'abord (Scenario « tout marquer lu ne touche que le vu ») — décision 2026-12-20
+  [x] Specs d'abord relues ; tests d'abord (un par Scenario), puis `notificationsClient.ts`, `notifications.ts`, `NotificationsBell.vue` (montée dans `AppNav.vue`, `shell.sdd` amendée), `NotificationsScreen.vue`, `NotificationMutes.vue` (montée dans `AccountScreen.vue`) et la route (`../../router.sdd`).
+  [x] `shell.sdd` : la cloche dans le rail et la barre d'onglets ; test de garde (rail aligné, `shell.sdd` Tasks « rail aligné »).

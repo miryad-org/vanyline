@@ -329,7 +329,13 @@ Scenario: suppression_retire_la_ligne
   When `DELETE /api/projects/p3`
   Then la CR puis la ligne sont supprimées ; un second appel idempotent ne plante pas
 
+Scenario: suppression_retire_les_sources_de_flux
+  Given un projet `p4` portant deux sources de flux dont une partagée avec un autre projet de l'Owner
+  When `DELETE /api/projects/p4`
+  Then les lignes `project_feeds` de `p4` sont supprimées, l'abonnement de la source non partagée est retiré (`../feeds/sources.sdd` @retirer_sources_du_projet), celui de la source partagée est conservé ; un échec de désabonnement est journalisé et ne bloque pas la suppression
+
 Tasks:
+  [x] @delete_project appelle `../feeds/sources.sdd` @retirer_sources_du_projet après la suppression de la CR et de la ligne d'identité ; tests d'abord (Scenario `suppression_retire_les_sources_de_flux`, décision 2026-12-20).
   [x] Écriture immédiate de l'identité (création avant la CR, retrait si la CR échoue, suppression CR puis ligne) : helpers
     testables sans cluster (insertion idempotente, retrait conditionnel) ; le câblage cluster des routes est couvert par la
     validation et le déploiement.

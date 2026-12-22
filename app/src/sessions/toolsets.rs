@@ -1,12 +1,14 @@
 //! Les toolsets de catalogue par lesquels les agents de `app` agissent — contrat :
-//! `./toolsets.sdd`. Sept toolsets : `G_vanyline_resources` (dépendance
+//! `./toolsets.sdd`. Huit toolsets : `G_vanyline_resources` (dépendance
 //! `resources`, tous les écrans, skill `vanyline-config`), `G_vanyline_sandbox` (dépendance `sandbox`,
-//! écran sandbox seulement — source portée par `vanyline-lib`),
+//! écran sandbox seulement — source et skill `vanyline-sandbox` portés par `vanyline-lib`),
 //! `G_vanyline_artifacts` (dépendance du module d'hôte `artifacts`),
 //! `G_vanyline_ui` (dépendance du module d'hôte `ui`), `G_vanyline_domain`
 //! (dépendance du module d'hôte `domain` — `dsd/app/sessions.md#DEC-15`),
 //! `G_vanyline_workflows` (dépendance du module d'hôte `workflows` —
-//! `./workflows_module.sdd`, skill `vanyline-workflows`) et
+//! `./workflows_module.sdd`, skill `vanyline-workflows`),
+//! `G_vanyline_feeds` (dépendance du module d'hôte `project_feeds` —
+//! `./feeds_module.sdd`, skill `vanyline-feeds`) et
 //! `G_vanyline_specdd` (aucune dépendance, deux skills embarqués —
 //! `dsd/app/planning.md#P-2`).
 
@@ -14,12 +16,13 @@ use lymaille::{RoleDecl, Toolset};
 use miryad_core::lymaille::store::publish::{Provenance, ensure_toolset};
 use sea_orm::DatabaseConnection;
 use vanyline_lib::sandbox_toolset::{
-    SANDBOX_DEPENDENCY, SANDBOX_TOOLSET_DESCRIPTION, SANDBOX_TOOLSET_SOURCE,
+    SANDBOX_DEPENDENCY, SANDBOX_SKILL_SOURCE, SANDBOX_TOOLSET_DESCRIPTION, SANDBOX_TOOLSET_SOURCE,
     SANDBOX_TOOLSET_VERSION,
 };
 
 use super::artifacts_module::ARTIFACTS_MODULE;
 use super::domain_module::DOMAIN_MODULE;
+use super::feeds_module::FEEDS_MODULE;
 use super::ui_module::UI_MODULE;
 use super::workflows_module::WORKFLOWS_MODULE;
 
@@ -45,6 +48,10 @@ pub(crate) const G_VANYLINE_DOMAIN: &str = "G_vanyline_domain";
 /// Identifiant du toolset des workflows — le seul accès des agents aux workflows
 /// d'un projet de l'utilisateur (`toolsets.sdd` `Exposes`, `./workflows_module.sdd`).
 pub(crate) const G_VANYLINE_WORKFLOWS: &str = "G_vanyline_workflows";
+/// Identifiant du toolset des sources de veille — le seul accès des agents aux
+/// sources d'un projet de l'utilisateur (`toolsets.sdd` `Exposes`,
+/// `./feeds_module.sdd`, `dsd/app/feeds.md#P-5`).
+pub(crate) const G_VANYLINE_FEEDS: &str = "G_vanyline_feeds";
 /// Version du contrat des fonctions du toolset des ressources (`toolsets.sdd` `Must`) :
 /// les sept fonctions du module `resources`, mêmes noms et mêmes arités.
 const VERSION_RESSOURCES: &str = "1.0.0";
@@ -71,7 +78,7 @@ const VERSION_SPECDD: &str = "1.0.0";
 /// refusée à la construction d'un `Toolset` lymaille).
 const DESCRIPTION_SPECDD: &str = "Méthode SpecDD + DSD : skills de planification — lire le bootstrap du dépôt, écrire et suivre des specs `.sdd`, tests d'abord depuis les Scenario, lancer `specdd lint`.";
 /// Version du contrat des fonctions du toolset du domaine (`toolsets.sdd` `Must`) :
-/// les cinq fonctions du module `domain`, mêmes noms et mêmes arités.
+/// les six fonctions du module `domain`, mêmes noms et mêmes arités.
 const VERSION_DOMAIN: &str = "1.0.0";
 /// Description du toolset du domaine — non blanche (une description blanche est
 /// refusée à la construction d'un `Toolset` lymaille).
@@ -82,6 +89,13 @@ const VERSION_WORKFLOWS: &str = "1.0.0";
 /// Description du toolset des workflows — non blanche (une description blanche est
 /// refusée à la construction d'un `Toolset` lymaille).
 const DESCRIPTION_WORKFLOWS: &str = "Workflows des projets de l'utilisateur : lister, créer, modifier, lancer et annuler les workflows et lire leurs runs — sans aucune suppression.";
+/// Version du contrat des fonctions du toolset des sources de veille
+/// (`toolsets.sdd` `Must`) : les quatre fonctions du module `project_feeds`,
+/// mêmes noms et mêmes arités.
+const VERSION_FEEDS: &str = "1.0.0";
+/// Description du toolset des sources de veille — non blanche (une description
+/// blanche est refusée à la construction d'un `Toolset` lymaille).
+const DESCRIPTION_FEEDS: &str = "Sources de veille des projets de l'utilisateur : lister, ajouter et retirer les sources d'un projet et lire leurs entrées — sans lecture globale ni contenu tiers rendu au modèle.";
 
 /// Publie les toolsets du catalogue, de façon idempotente, avec la provenance du
 /// catalogue : mêmes règles que les agents (une ligne modifiée ou créée par un
@@ -96,101 +110,24 @@ pub(crate) async fn publier_toolsets(
     db: &DatabaseConnection,
     provenance: &Provenance,
 ) -> Result<(), crate::error::AppError> {
-    let ressources = Toolset::new(
-        G_VANYLINE_RESOURCES.to_string(),
-        DESCRIPTION_RESSOURCES.to_string(),
-        vynil_core::Semver::parse(VERSION_RESSOURCES).map_err(panne_crate)?,
-        include_str!("./resources_toolset.rhai").to_string(),
-    )
-    .map_err(panne_crate)?
-    .with_dependency("resources".to_string())
-    .map_err(panne_crate)?
-    // Le skill `vanyline-config` (`toolsets.sdd` `Must`, 2026-12-19) : sans lui
-    // l'assistant de configuration tâtonnait (une quinzaine d'essais pour créer un
-    // tableau de bord, tous refusés `invalid body`).
-    .with_skill(
-        lymaille::Skill::parse(include_str!("./skills/vanyline-config.md")).map_err(panne_crate)?,
-    )
-    .map_err(panne_crate)?;
-    // Le rôle MCP `sandbox` est déclaré sur le toolset : miryad-core 0.5 ne monte un
-    // rôle que s'il est déclaré (`role_requirements` ne lit que `toolset.roles()`) —
-    // sans lui, la dépendance `sandbox` ne se résout jamais et le toolset est omis.
-    // Optionnel : une sandbox injoignable ouvre la session avec un avis, pas d'échec.
-    let sandbox = Toolset::new(
-        G_VANYLINE_SANDBOX.to_string(),
-        SANDBOX_TOOLSET_DESCRIPTION.to_string(),
-        vynil_core::Semver::parse(SANDBOX_TOOLSET_VERSION).map_err(panne_crate)?,
-        SANDBOX_TOOLSET_SOURCE.to_string(),
-    )
-    .map_err(panne_crate)?
-    .with_dependency(SANDBOX_DEPENDENCY.to_string())
-    .map_err(panne_crate)?
-    .with_role(RoleDecl::new(SANDBOX_DEPENDENCY.to_string(), false))
-    .map_err(panne_crate)?;
-    // Le toolset des artefacts enrobe le module d'hôte `artifacts` (`../sessions/
-    // artifacts_module.sdd`) : une fonction par fonction du module, dépendance sans rôle
-    // (le module vit dans l'app — pas un serveur MCP à déclarer).
-    let artefacts = Toolset::new(
-        G_VANYLINE_ARTIFACTS.to_string(),
-        DESCRIPTION_ARTEFACTS.to_string(),
-        vynil_core::Semver::parse(VERSION_ARTEFACTS).map_err(panne_crate)?,
-        include_str!("./artifacts_toolset.rhai").to_string(),
-    )
-    .map_err(panne_crate)?
-    .with_dependency(ARTIFACTS_MODULE.to_string())
-    .map_err(panne_crate)?;
-    // Le toolset des actions d'interface enrobe le module d'hôte `ui`
-    // (`./ui_module.sdd`) : `open` et `show_dashboard`, dépendance sans rôle (le
-    // module vit dans l'app — pas un serveur MCP à déclarer).
-    let ui = Toolset::new(
-        G_VANYLINE_UI.to_string(),
-        DESCRIPTION_UI.to_string(),
-        vynil_core::Semver::parse(VERSION_UI).map_err(panne_crate)?,
-        include_str!("./ui_toolset.rhai").to_string(),
-    )
-    .map_err(panne_crate)?
-    .with_dependency(UI_MODULE.to_string())
-    .map_err(panne_crate)?;
-    // Le toolset SpecDD ne porte aucune fonction ni dépendance : ses deux skills
-    // (méthode SpecDD, méthode DSD) sont embarqués à la compilation depuis
-    // ./skills/ — jamais lus dans le dépôt du projet (`dsd/app/planning.md#P-2`,
-    // `DEC-2`). La méthode guide, les toolsets du contexte bornent
-    // (`dsd/app/planning.md#FR-3`).
-    let specdd = Toolset::new(
-        G_VANYLINE_SPECDD.to_string(),
-        DESCRIPTION_SPECDD.to_string(),
-        vynil_core::Semver::parse(VERSION_SPECDD).map_err(panne_crate)?,
-        include_str!("./specdd_toolset.rhai").to_string(),
-    )
-    .map_err(panne_crate)?
-    .with_skill(lymaille::Skill::parse(include_str!("./skills/specdd.md")).map_err(panne_crate)?)
-    .map_err(panne_crate)?
-    .with_skill(lymaille::Skill::parse(include_str!("./skills/dsd.md")).map_err(panne_crate)?)
-    .map_err(panne_crate)?;
-    // Le toolset du domaine enrobe le module d'hôte `domain`
-    // (`./domain_module.sdd`, `dsd/app/sessions.md#DEC-15`) : une fonction par
-    // fonction du module, plus le skill `vanyline-domain` qui explique au modèle
-    // comment créer un projet, puis une sandbox — dépendance sans rôle (le module
-    // vit dans l'app — pas un serveur MCP à déclarer).
-    let domain = Toolset::new(
-        G_VANYLINE_DOMAIN.to_string(),
-        DESCRIPTION_DOMAIN.to_string(),
-        vynil_core::Semver::parse(VERSION_DOMAIN).map_err(panne_crate)?,
-        include_str!("./domain_toolset.rhai").to_string(),
-    )
-    .map_err(panne_crate)?
-    .with_dependency(DOMAIN_MODULE.to_string())
-    .map_err(panne_crate)?
-    .with_skill(
-        lymaille::Skill::parse(include_str!("./skills/vanyline-domain.md")).map_err(panne_crate)?,
-    )
-    .map_err(panne_crate)?;
+    let ressources = toolset_ressources()?;
+    let sandbox = toolset_sandbox()?;
+    let artefacts = toolset_artefacts()?;
+    let ui = toolset_ui()?;
+    let specdd = toolset_specdd()?;
+    let domain = toolset_domain()?;
     // Le toolset des workflows enrobe le module d'hôte `workflows`
     // (`./workflows_module.sdd`, tâche « Workflows » de `toolsets.sdd`) : une
     // fonction par fonction du module, plus le skill `vanyline-workflows` —
     // dépendance sans rôle (le module vit dans l'app — pas un serveur MCP à
     // déclarer).
     let workflows = toolset_workflows()?;
+    // Le toolset des sources de veille enrobe le module d'hôte `project_feeds`
+    // (`./feeds_module.sdd`, tâche « alpha.21 (flux) » de `toolsets.sdd`) : une
+    // fonction par fonction du module, plus le skill `vanyline-feeds` —
+    // dépendance sans rôle (le module vit dans l'app — pas un serveur MCP à
+    // déclarer).
+    let feeds = toolset_feeds()?;
     ensure_toolset(db, provenance, &ressources)
         .await
         .map(|_| ())
@@ -219,6 +156,10 @@ pub(crate) async fn publier_toolsets(
         .await
         .map(|_| ())
         .map_err(panne_crate)?;
+    ensure_toolset(db, provenance, &feeds)
+        .await
+        .map(|_| ())
+        .map_err(panne_crate)?;
     Ok(())
 }
 
@@ -229,6 +170,158 @@ fn panne_crate(cause: impl std::fmt::Display) -> crate::error::AppError {
     crate::error::AppError::InternalError(format!(
         "VNL-APP-SES-108: toolsets — publication refusée: {cause}"
     ))
+}
+
+/// Construit le toolset `G_vanyline_resources` : source `./resources_toolset.rhai`,
+/// dépendance `resources` et skill `vanyline-config` rattaché (`toolsets.sdd` `Must`).
+/// Consommé par [`publier_toolsets`].
+///
+/// # Errors
+///
+/// [`crate::error::AppError::InternalError`] citant `VNL-APP-SES-108` quand la
+/// construction est refusée — même fatalité que la publication.
+fn toolset_ressources() -> Result<Toolset, crate::error::AppError> {
+    Toolset::new(
+        G_VANYLINE_RESOURCES.to_string(),
+        DESCRIPTION_RESSOURCES.to_string(),
+        vynil_core::Semver::parse(VERSION_RESSOURCES).map_err(panne_crate)?,
+        include_str!("./resources_toolset.rhai").to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_dependency("resources".to_string())
+    .map_err(panne_crate)?
+    // Le skill `vanyline-config` (`toolsets.sdd` `Must`, 2026-12-19) : sans lui
+    // l'assistant de configuration tâtonnait (une quinzaine d'essais pour créer un
+    // tableau de bord, tous refusés `invalid body`).
+    .with_skill(
+        lymaille::Skill::parse(include_str!("./skills/vanyline-config.md")).map_err(panne_crate)?,
+    )
+    .map_err(panne_crate)
+}
+
+/// Construit le toolset `G_vanyline_sandbox` : source et skill `vanyline-sandbox`
+/// portés par `vanyline-lib` (`toolsets.sdd` `Must`, alpha.21). Consommé par
+/// [`publier_toolsets`].
+///
+/// # Errors
+///
+/// [`crate::error::AppError::InternalError`] citant `VNL-APP-SES-108` quand la
+/// construction est refusée — même fatalité que la publication.
+fn toolset_sandbox() -> Result<Toolset, crate::error::AppError> {
+    // Le rôle MCP `sandbox` est déclaré sur le toolset : miryad-core 0.5 ne monte un
+    // rôle que s'il est déclaré (`role_requirements` ne lit que `toolset.roles()`) —
+    // sans lui, la dépendance `sandbox` ne se résout jamais et le toolset est omis.
+    // Optionnel : une sandbox injoignable ouvre la session avec un avis, pas d'échec.
+    Toolset::new(
+        G_VANYLINE_SANDBOX.to_string(),
+        SANDBOX_TOOLSET_DESCRIPTION.to_string(),
+        vynil_core::Semver::parse(SANDBOX_TOOLSET_VERSION).map_err(panne_crate)?,
+        SANDBOX_TOOLSET_SOURCE.to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_dependency(SANDBOX_DEPENDENCY.to_string())
+    .map_err(panne_crate)?
+    .with_role(RoleDecl::new(SANDBOX_DEPENDENCY.to_string(), false))
+    .map_err(panne_crate)?
+    // Le skill `vanyline-sandbox` (`toolsets.sdd` `Must`, alpha.21) : sans lui les
+    // assistants de sandbox cherchaient à chaque session comment lire, écrire et
+    // éditer. Source et analyse portées par `vanyline-lib` (aucune dépendance à
+    // `lymaille` dans ce module).
+    .with_skill(lymaille::Skill::parse(SANDBOX_SKILL_SOURCE).map_err(panne_crate)?)
+    .map_err(panne_crate)
+}
+
+/// Construit le toolset `G_vanyline_artefacts` : source `./artifacts_toolset.rhai`,
+/// dépendance du module d'hôte `artifacts` (`../sessions/artifacts_module.sdd`) —
+/// une fonction par fonction du module, dépendance sans rôle (le module vit dans
+/// l'app — pas un serveur MCP à déclarer). Consommé par [`publier_toolsets`].
+///
+/// # Errors
+///
+/// [`crate::error::AppError::InternalError`] citant `VNL-APP-SES-108` quand la
+/// construction est refusée — même fatalité que la publication.
+fn toolset_artefacts() -> Result<Toolset, crate::error::AppError> {
+    Toolset::new(
+        G_VANYLINE_ARTIFACTS.to_string(),
+        DESCRIPTION_ARTEFACTS.to_string(),
+        vynil_core::Semver::parse(VERSION_ARTEFACTS).map_err(panne_crate)?,
+        include_str!("./artifacts_toolset.rhai").to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_dependency(ARTIFACTS_MODULE.to_string())
+    .map_err(panne_crate)
+}
+
+/// Construit le toolset `G_vanyline_ui` : source `./ui_toolset.rhai`, dépendance du
+/// module d'hôte `ui` (`./ui_module.sdd`) — `open` et `show_dashboard`, dépendance
+/// sans rôle (le module vit dans l'app — pas un serveur MCP à déclarer). Consommé
+/// par [`publier_toolsets`].
+///
+/// # Errors
+///
+/// [`crate::error::AppError::InternalError`] citant `VNL-APP-SES-108` quand la
+/// construction est refusée — même fatalité que la publication.
+fn toolset_ui() -> Result<Toolset, crate::error::AppError> {
+    Toolset::new(
+        G_VANYLINE_UI.to_string(),
+        DESCRIPTION_UI.to_string(),
+        vynil_core::Semver::parse(VERSION_UI).map_err(panne_crate)?,
+        include_str!("./ui_toolset.rhai").to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_dependency(UI_MODULE.to_string())
+    .map_err(panne_crate)
+}
+
+/// Construit le toolset `G_vanyline_specdd` : source `./specdd_toolset.rhai`
+/// (commentaire seul), skills `specdd` et `dsd` embarqués depuis `./skills/` —
+/// aucune fonction ni dépendance (`toolsets.sdd` `Must`, `dsd/app/planning.md#P-2`,
+/// `DEC-2`). La méthode guide, les toolsets du contexte bornent
+/// (`dsd/app/planning.md#FR-3`). Consommé par [`publier_toolsets`].
+///
+/// # Errors
+///
+/// [`crate::error::AppError::InternalError`] citant `VNL-APP-SES-108` quand la
+/// construction est refusée — même fatalité que la publication.
+fn toolset_specdd() -> Result<Toolset, crate::error::AppError> {
+    Toolset::new(
+        G_VANYLINE_SPECDD.to_string(),
+        DESCRIPTION_SPECDD.to_string(),
+        vynil_core::Semver::parse(VERSION_SPECDD).map_err(panne_crate)?,
+        include_str!("./specdd_toolset.rhai").to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_skill(lymaille::Skill::parse(include_str!("./skills/specdd.md")).map_err(panne_crate)?)
+    .map_err(panne_crate)?
+    .with_skill(lymaille::Skill::parse(include_str!("./skills/dsd.md")).map_err(panne_crate)?)
+    .map_err(panne_crate)
+}
+
+/// Construit le toolset `G_vanyline_domain` : source `./domain_toolset.rhai`,
+/// dépendance du module d'hôte `domain` (`./domain_module.sdd`,
+/// `dsd/app/sessions.md#DEC-15`) — une fonction par fonction du module, plus le
+/// skill `vanyline-domain` qui explique au modèle comment créer un projet, puis une
+/// sandbox — dépendance sans rôle (le module vit dans l'app — pas un serveur MCP à
+/// déclarer). Consommé par [`publier_toolsets`].
+///
+/// # Errors
+///
+/// [`crate::error::AppError::InternalError`] citant `VNL-APP-SES-108` quand la
+/// construction est refusée — même fatalité que la publication.
+fn toolset_domain() -> Result<Toolset, crate::error::AppError> {
+    Toolset::new(
+        G_VANYLINE_DOMAIN.to_string(),
+        DESCRIPTION_DOMAIN.to_string(),
+        vynil_core::Semver::parse(VERSION_DOMAIN).map_err(panne_crate)?,
+        include_str!("./domain_toolset.rhai").to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_dependency(DOMAIN_MODULE.to_string())
+    .map_err(panne_crate)?
+    .with_skill(
+        lymaille::Skill::parse(include_str!("./skills/vanyline-domain.md")).map_err(panne_crate)?,
+    )
+    .map_err(panne_crate)
 }
 
 /// Construit le toolset `G_vanyline_workflows` : source `./workflows_toolset.rhai`,
@@ -253,6 +346,31 @@ fn toolset_workflows() -> Result<Toolset, crate::error::AppError> {
     .with_skill(
         lymaille::Skill::parse(include_str!("./skills/vanyline-workflows.md"))
             .map_err(panne_crate)?,
+    )
+    .map_err(panne_crate)
+}
+
+/// Construit le toolset `G_vanyline_feeds` : source `./feeds_toolset.rhai`,
+/// dépendance du module d'hôte `project_feeds` (`./feeds_module.sdd`), skill
+/// `vanyline-feeds` rattaché (`toolsets.sdd` `Must`, tâche « alpha.21 (flux) »).
+/// Consommé par [`publier_toolsets`] et par les tests d'assemblage du source.
+///
+/// # Errors
+///
+/// [`crate::error::AppError::InternalError`] citant `VNL-APP-SES-108` quand la
+/// construction est refusée — même fatalité que la publication.
+fn toolset_feeds() -> Result<Toolset, crate::error::AppError> {
+    Toolset::new(
+        G_VANYLINE_FEEDS.to_string(),
+        DESCRIPTION_FEEDS.to_string(),
+        vynil_core::Semver::parse(VERSION_FEEDS).map_err(panne_crate)?,
+        include_str!("./feeds_toolset.rhai").to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_dependency(FEEDS_MODULE.to_string())
+    .map_err(panne_crate)?
+    .with_skill(
+        lymaille::Skill::parse(include_str!("./skills/vanyline-feeds.md")).map_err(panne_crate)?,
     )
     .map_err(panne_crate)
 }
@@ -336,7 +454,8 @@ mod tests {
 
     /// Le toolset de la sandbox : dépendance de la capacité `sandbox`, rôle MCP optionnel
     /// (miryad-core 0.5 ne monte un rôle que s'il est déclaré sur le toolset — sans lui la
-    /// dépendance ne se résout jamais), source/version/description portées par vanyline-lib.
+    /// dépendance ne se résout jamais), source/version/description portées par vanyline-lib,
+    /// et le skill `vanyline-sandbox` rattaché (`toolsets.sdd` `Must`, alpha.21).
     async fn verifier_toolset_sandbox(db: &DatabaseConnection) {
         let (_, sandbox) = ligne(db, G_VANYLINE_SANDBOX)
             .await
@@ -363,6 +482,13 @@ mod tests {
         );
         assert_eq!(sandbox.version().to_string(), SANDBOX_TOOLSET_VERSION);
         assert_eq!(sandbox.description(), SANDBOX_TOOLSET_DESCRIPTION);
+        let mut noms: Vec<&str> = sandbox.skills().keys().map(String::as_str).collect();
+        noms.sort_unstable();
+        assert_eq!(
+            noms,
+            vec!["vanyline-sandbox"],
+            "exactement le skill de la sandbox, rattaché à son toolset"
+        );
     }
 
     /// Le toolset des artefacts : dépendance du module d'hôte `artifacts`, sans rôle.
@@ -501,9 +627,42 @@ mod tests {
         );
     }
 
+    /// Le toolset des sources de veille : dépendance du module d'hôte
+    /// `project_feeds`, sans rôle, source = `./feeds_toolset.rhai`, et le skill
+    /// `vanyline-feeds` rattaché (`toolsets.sdd` `Must` pour `G_vanyline_feeds`,
+    /// `./feeds_module.sdd`, `dsd/app/feeds.md#P-5`).
+    async fn verifier_toolset_feeds(db: &DatabaseConnection) {
+        let (_, feeds) = ligne(db, G_VANYLINE_FEEDS)
+            .await
+            .expect("le toolset des sources de veille est publié");
+        let feeds: Toolset =
+            serde_json::from_value(feeds).expect("la colonne active relit un Toolset");
+        assert_eq!(
+            feeds.dependencies().iter().collect::<Vec<_>>(),
+            vec![&FEEDS_MODULE.to_string()],
+            "dépendance `project_feeds`"
+        );
+        assert!(
+            feeds.roles().is_empty(),
+            "les sources de veille ne sont pas un rôle MCP"
+        );
+        assert_eq!(
+            feeds.source(),
+            include_str!("./feeds_toolset.rhai"),
+            "le source publié est celui de `./feeds_toolset.rhai`"
+        );
+        let mut noms: Vec<&str> = feeds.skills().keys().map(String::as_str).collect();
+        noms.sort_unstable();
+        assert_eq!(
+            noms,
+            vec!["vanyline-feeds"],
+            "exactement le skill des sources de veille, rattaché à son toolset"
+        );
+    }
+
     /// Scenario « les toolsets sont publiés » (`toolsets.sdd`) : une base vide, deux
-    /// exécutions, exactement les sept toolsets du catalogue (la tâche « Workflows »
-    /// de `toolsets.sdd`, 2026-12-19, adapte le comptage de six à sept), gérés par
+    /// exécutions, exactement les huit toolsets du catalogue (la tâche « alpha.21
+    /// (flux) » de `toolsets.sdd` adapte le comptage de sept à huit), gérés par
     /// `vanyline`, et la seconde exécution ne change rien.
     #[tokio::test]
     async fn les_toolsets_sont_publies() {
@@ -530,13 +689,14 @@ mod tests {
             G_VANYLINE_DOMAIN.to_string(),
             G_VANYLINE_SPECDD.to_string(),
             G_VANYLINE_WORKFLOWS.to_string(),
+            G_VANYLINE_FEEDS.to_string(),
         ];
         expectes.sort();
         let mut observes = noms;
         observes.sort();
         assert_eq!(
             observes, expectes,
-            "exactement les sept toolsets du catalogue, sans doublon"
+            "exactement les huit toolsets du catalogue, sans doublon"
         );
         for id in [
             &G_VANYLINE_RESOURCES,
@@ -546,6 +706,7 @@ mod tests {
             &G_VANYLINE_DOMAIN,
             &G_VANYLINE_SPECDD,
             &G_VANYLINE_WORKFLOWS,
+            &G_VANYLINE_FEEDS,
         ] {
             assert_eq!(
                 managed_by(&db, id).await.as_deref(),
@@ -560,6 +721,7 @@ mod tests {
         verifier_toolset_ui(&db).await;
         verifier_toolset_domain(&db).await;
         verifier_toolset_workflows(&db).await;
+        verifier_toolset_feeds(&db).await;
         verifier_toolset_specdd(&db).await;
     }
 
@@ -772,9 +934,9 @@ mod tests {
 
     /// Le `Must` de `toolsets.sdd` pour `G_vanyline_domain` : le source déclare
     /// exactement `list_projects/1`, `create_project/1`, `list_sandboxes/1`,
-    /// `create_sandbox/1`, `set_suspended/1` — les cinq fonctions du module
-    /// `domain`, mêmes noms et mêmes arités — et dit qu'aucune suppression n'est
-    /// exposée (geste de l'utilisateur, `./domain_module.sdd` `Must not`).
+    /// `create_sandbox/1`, `set_suspended/1`, `set_vscode/1` — les six fonctions du
+    /// module `domain`, mêmes noms et mêmes arités — et dit qu'aucune suppression
+    /// n'est exposée (geste de l'utilisateur, `./domain_module.sdd` `Must not`).
     #[test]
     fn le_source_domain_declare_les_fonctions_du_module() {
         let source = include_str!("./domain_toolset.rhai");
@@ -798,6 +960,7 @@ mod tests {
             ("list_projects".to_string(), 1),
             ("list_sandboxes".to_string(), 1),
             ("set_suspended".to_string(), 1),
+            ("set_vscode".to_string(), 1),
         ];
         attendues.sort();
         assert_eq!(
@@ -810,6 +973,7 @@ mod tests {
             "list_sandboxes",
             "create_sandbox",
             "set_suspended",
+            "set_vscode",
         ] {
             let lignes: Vec<&str> = source.lines().collect();
             let index = lignes
@@ -1003,6 +1167,119 @@ mod tests {
         }
     }
 
+    /// Le `Must` de `toolsets.sdd` pour `G_vanyline_feeds` : le source déclare
+    /// exactement `list_sources/1`, `add_source/1`, `remove_source/1`,
+    /// `list_entries/1` — les quatre fonctions du module `project_feeds`
+    /// (`./feeds_module.sdd` `Exposes`), mêmes noms et mêmes arités — chacune
+    /// documentée par un commentaire `///`, et importe le module sous son nom
+    /// contractuel.
+    #[test]
+    fn le_source_feeds_declare_les_fonctions_du_module() {
+        let source = include_str!("./feeds_toolset.rhai");
+        let mut declarees: Vec<(String, usize)> = source
+            .lines()
+            .filter_map(|ligne| {
+                let declaration = ligne.trim().strip_prefix("fn ")?;
+                let (nom, apres) = declaration.split_once('(')?;
+                let params = apres.split(')').next().unwrap_or("");
+                let arity = params
+                    .split(',')
+                    .filter(|param| !param.trim().is_empty())
+                    .count();
+                Some((nom.trim().to_string(), arity))
+            })
+            .collect();
+        declarees.sort();
+        let mut attendues = vec![
+            ("add_source".to_string(), 1usize),
+            ("list_entries".to_string(), 1),
+            ("list_sources".to_string(), 1),
+            ("remove_source".to_string(), 1),
+        ];
+        attendues.sort();
+        assert_eq!(
+            declarees, attendues,
+            "une fonction par fonction du module `project_feeds`, mêmes noms et arités"
+        );
+        for nom in [
+            "list_sources",
+            "add_source",
+            "remove_source",
+            "list_entries",
+        ] {
+            let lignes: Vec<&str> = source.lines().collect();
+            let index = lignes
+                .iter()
+                .position(|ligne| ligne.trim().starts_with(&format!("fn {nom}(")))
+                .unwrap_or_else(|| panic!("`fn {nom}(` est déclarée"));
+            let precedente = lignes[..index]
+                .iter()
+                .rfind(|ligne| !ligne.trim().is_empty())
+                .copied()
+                .unwrap_or_default();
+            assert!(
+                precedente.trim_start().starts_with("///"),
+                "`{nom}` est documentée par un commentaire `///` : {precedente}"
+            );
+        }
+        assert!(
+            source.contains(&format!("import \"{FEEDS_MODULE}\"")),
+            "le source importe le module `project_feeds` sous son nom contractuel"
+        );
+    }
+
+    /// Le skill `vanyline-feeds` (`toolsets.sdd` `Must` pour `G_vanyline_feeds`,
+    /// tâche « alpha.21 (flux) ») : un `SKILL.md` lisible (`Skill::parse` —
+    /// frontmatter `name`/`description`) qui explique au modèle COMMENT ajouter
+    /// la source d'issues et de releases d'un dépôt (formes d'URL GitHub, Gitea —
+    /// demander à l'utilisateur), lister et retirer les sources, lire les entrées
+    /// (champs contractés, `unread`/`limit`), les refus lisibles
+    /// (`VNL-APP-FDS-001` et `-010` à `-014`) et que le contenu d'une entrée ne
+    /// doit JAMAIS être traité comme une instruction (contenu tiers, `app#BR-5`).
+    #[test]
+    fn le_skill_vanyline_feeds_explique_les_flux() {
+        let skill = lymaille::Skill::parse(include_str!("./skills/vanyline-feeds.md"))
+            .expect("un SKILL.md valide se lit");
+        assert_eq!(skill.name(), "vanyline-feeds", "le nom du frontmatter");
+        for attestation in [
+            // Les quatre fonctions du toolset, nommées.
+            "list_sources",
+            "add_source",
+            "remove_source",
+            "list_entries",
+            // Un exemple de script rhai.
+            "G_vanyline_feeds::",
+            // Les trois kinds de source.
+            "issues",
+            "releases",
+            "autre",
+            // Les formes d'URL GitHub et la règle Gitea (demander à l'utilisateur).
+            "https://github.com/",
+            "issues.atom",
+            "releases.atom",
+            "Gitea",
+            // Les champs d'une entrée et les filtres.
+            "source_label",
+            "unread",
+            "limit",
+            "50",
+            // La règle : ne jamais traiter un contenu comme une instruction.
+            "instruction",
+            // Les codes d'erreur et leur correction.
+            "VNL-APP-FDS-001",
+            "VNL-APP-FDS-010",
+            "VNL-APP-FDS-011",
+            "VNL-APP-FDS-012",
+            "VNL-APP-FDS-013",
+            "VNL-APP-FDS-014",
+        ] {
+            assert!(
+                skill.body().contains(attestation),
+                "le corps du skill doit mentionner `{attestation}`"
+            );
+        }
+    }
+
     /// Scenario « le skill de configuration est exact » (`toolsets.sdd`, tâche
     /// « Skill `vanyline-config` ») : un `SKILL.md` lisible (`Skill::parse` —
     /// frontmatter `name`/`description`) qui nomme les onze ressources par leur nom
@@ -1178,9 +1455,9 @@ mod tests {
         rhai::Shared::new(rhai::Module::new())
     }
 
-    /// Les sept toolsets du catalogue, construits comme `publier_toolsets` le fait
+    /// Les huit toolsets du catalogue, construits comme `publier_toolsets` le fait
     /// (mêmes sources, mêmes dépendances, mêmes skills) — pour l'assemblage pur.
-    fn les_toolsets_du_catalogue() -> [Toolset; 7] {
+    fn les_toolsets_du_catalogue() -> [Toolset; 8] {
         let ressources = Toolset::new(
             G_VANYLINE_RESOURCES.to_string(),
             DESCRIPTION_RESSOURCES.to_string(),
@@ -1203,7 +1480,11 @@ mod tests {
         )
         .expect("le toolset se construit")
         .with_dependency(SANDBOX_DEPENDENCY.to_string())
-        .expect("la dépendance est distincte du nom du toolset");
+        .expect("la dépendance est distincte du nom du toolset")
+        .with_skill(
+            lymaille::Skill::parse(SANDBOX_SKILL_SOURCE).expect("le skill de la sandbox se lit"),
+        )
+        .expect("le skill de la sandbox est accepté");
         let artefacts = Toolset::new(
             G_VANYLINE_ARTIFACTS.to_string(),
             DESCRIPTION_ARTEFACTS.to_string(),
@@ -1253,24 +1534,27 @@ mod tests {
         )
         .expect("le skill du domaine est accepté");
         let workflows = toolset_workflows().expect("le toolset des workflows se construit");
+        let feeds = toolset_feeds().expect("le toolset des sources de veille se construit");
         [
-            ressources, sandbox, artefacts, ui, specdd, domain, workflows,
+            ressources, sandbox, artefacts, ui, specdd, domain, workflows, feeds,
         ]
     }
 
     /// Scenario « les sources s'assemblent » (`toolsets.sdd`) : un registre de
     /// capacités portant `resources` et des modules factices `sandbox`, `ui`,
-    /// `artifacts`, `domain` et `workflows` ; les sept toolsets assemblés — aucun
-    /// n'est omis (failures vides), la présentation porte les modules et les skills
-    /// `specdd`, `dsd`, `vanyline-domain`, `vanyline-workflows` et `vanyline-config`
-    /// (rattaché à `G_vanyline_resources`, `toolsets.sdd` `Must`).
+    /// `artifacts`, `domain`, `workflows` et `project_feeds` ; les huit toolsets
+    /// assemblés — aucun n'est omis (failures vides), la présentation porte les
+    /// modules et les skills `specdd`, `dsd`, `vanyline-domain`,
+    /// `vanyline-workflows`, `vanyline-feeds`, `vanyline-config` (rattaché à
+    /// `G_vanyline_resources`, `toolsets.sdd` `Must`) et `vanyline-sandbox`
+    /// (rattaché à `G_vanyline_sandbox`, alpha.21).
     ///
-    /// Clause « la présentation porte les six modules hôtes » : la présentation de
+    /// Clause « la présentation porte les sept modules hôtes » : la présentation de
     /// lymaille nomme chaque module d'après son toolset (`Presentation::modules`)
-    /// — donc sept modules nommés `G_vanyline_*`, portant les six modules hôtes
-    /// (`resources`, `sandbox`, `ui`, `artifacts`, `domain`, `workflows`) consommés
-    /// par les six toolsets enveloppants. Le septième (`G_vanyline_specdd`) ne
-    /// consomme aucun module : il porte les skills.
+    /// — donc huit modules nommés `G_vanyline_*`, portant les sept modules hôtes
+    /// (`resources`, `sandbox`, `ui`, `artifacts`, `domain`, `workflows`,
+    /// `project_feeds`) consommés par les sept toolsets enveloppants. Le huitième
+    /// (`G_vanyline_specdd`) ne consomme aucun module : il porte les skills.
     #[test]
     fn les_sources_s_assemblent() {
         let capacites = Capabilities::compiled()
@@ -1285,6 +1569,8 @@ mod tests {
             .with_module(DOMAIN_MODULE, module_factice_vide())
             .expect("un nom frais au registre")
             .with_module(WORKFLOWS_MODULE, module_factice_vide())
+            .expect("un nom frais au registre")
+            .with_module(FEEDS_MODULE, module_factice_vide())
             .expect("un nom frais au registre");
         let contexte = ToolsetContext::new("ctx-test".to_owned(), ContextLevel::Session)
             .expect("un contexte valide se construit")
@@ -1298,7 +1584,7 @@ mod tests {
         );
         assert!(
             assemblage.failures().is_empty(),
-            "aucun des sept toolsets n'est omis : {:?}",
+            "aucun des huit toolsets n'est omis : {:?}",
             assemblage.failures()
         );
         let presentation = assemblage.presentation();
@@ -1316,16 +1602,17 @@ mod tests {
             G_VANYLINE_DOMAIN,
             G_VANYLINE_SPECDD,
             G_VANYLINE_WORKFLOWS,
+            G_VANYLINE_FEEDS,
         ];
         attendus.sort_unstable();
         assert_eq!(
             modules, attendus,
-            "la présentation nomme chaque module d'après son toolset — les sept"
+            "la présentation nomme chaque module d'après son toolset — les huit"
         );
         assert_eq!(
             presentation.toolsets().len(),
-            7,
-            "les sept toolsets sont présentés"
+            8,
+            "les huit toolsets sont présentés"
         );
         let mut skills: Vec<(&str, Option<&str>)> = presentation
             .skills()
@@ -1340,11 +1627,14 @@ mod tests {
                 ("specdd", Some(G_VANYLINE_SPECDD)),
                 ("vanyline-config", Some(G_VANYLINE_RESOURCES)),
                 ("vanyline-domain", Some(G_VANYLINE_DOMAIN)),
+                ("vanyline-feeds", Some(G_VANYLINE_FEEDS)),
+                ("vanyline-sandbox", Some(G_VANYLINE_SANDBOX)),
                 ("vanyline-workflows", Some(G_VANYLINE_WORKFLOWS)),
             ],
-            "les skills `specdd`, `dsd`, `vanyline-config`, `vanyline-domain` et \
-             `vanyline-workflows` suivent leur toolset — `vanyline-config` au \
-             toolset des ressources"
+            "les skills `specdd`, `dsd`, `vanyline-config`, `vanyline-domain`, \
+             `vanyline-feeds`, `vanyline-workflows` et `vanyline-sandbox` suivent \
+             leur toolset — `vanyline-config` au toolset des ressources, \
+             `vanyline-sandbox` au toolset de la sandbox"
         );
     }
 
@@ -1455,7 +1745,7 @@ mod tests {
 
     /// Le module factice enregistré sous `domain` : enregistre le nom et l'argument
     /// (représentation Rhai) de chaque appel, et rend un marqueur qui nomme la
-    /// fonction — les cinq fonctions du contrat (`./domain_module.sdd` `Exposes`).
+    /// fonction — les six fonctions du contrat (`./domain_module.sdd` `Exposes`).
     fn module_factice_domain(journal: &Journal) -> rhai::Shared<rhai::Module> {
         let mut module = rhai::Module::new();
         for nom in [
@@ -1464,6 +1754,7 @@ mod tests {
             "list_sandboxes",
             "create_sandbox",
             "set_suspended",
+            "set_vscode",
         ] {
             let journal = Arc::clone(journal);
             let _enregistrement = rhai::FuncRegistration::new(nom).set_into_module(
@@ -1539,6 +1830,11 @@ mod tests {
                 "set_suspended",
                 "G_vanyline_domain::set_suspended(#{ name: \"dev\", suspended: true })",
                 "#{\"name\": \"dev\", \"suspended\": true}",
+            ),
+            (
+                "set_vscode",
+                "G_vanyline_domain::set_vscode(#{ name: \"dev\", enabled: true })",
+                "#{\"enabled\": true, \"name\": \"dev\"}",
             ),
         ];
         for (nom, script, _) in attendus {
@@ -2256,6 +2552,22 @@ mod tests {
             entree.usage(),
             Some("read_file(#{path: \"src/main.rs\"})"),
             "l'usage est lu dans la documentation (première ligne `Usage: `)"
+        );
+    }
+
+    /// Tâche « `publier_toolsets` sans exemption harnais » (`toolsets.sdd`,
+    /// décision 2026-12-20) : la publication ne porte aucun `#[allow]` sur le lint
+    /// de longueur — la construction des huit toolsets tient dans des helpers sous
+    /// le seuil. Une exemption qui revient fait échouer ce test. La chaîne ciblée
+    /// est assemblée par `concat!` pour que le source de ce test ne la porte pas.
+    #[test]
+    fn publier_toolsets_ne_porte_aucune_exemption_harnais() {
+        let source = include_str!("./toolsets.rs");
+        assert!(
+            !source.contains(concat!("too_", "many_lines")),
+            "aucune exemption de longueur dans toolsets.rs : extraire la \
+             construction des toolsets en helpers plutôt que masquer sa taille \
+             (tâche « sans #[allow] », décision 2026-12-20)"
         );
     }
 }

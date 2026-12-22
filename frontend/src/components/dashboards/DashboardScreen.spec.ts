@@ -465,6 +465,58 @@ describe('DashboardScreen', () => {
     expect(grid.attributes('style')).toContain('grid-template-columns: minmax(0, 1fr)');
   });
 
+  // alpha.21 (Must « Défilement des widgets ») : quand la grille dépasse l'écran,
+  // seule la zone des widgets défile — le rail, la barre du haut et la colonne
+  // d'assistant restent fixes. jsdom ne calcule pas le défilement : le contrat
+  // vérifié est celui des styles et de la structure qui imposent « seuls les
+  // widgets bougent » (le rail, `AppNav`, vit dans la coquille — hors de cet écran).
+  it('Scenario: widgets plus hauts que l\'écran — seule la zone des widgets défile, le rail, la barre du haut et l\'assistant restent fixes', async () => {
+    setViewportWidth(1280);
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/dashboards/resolve?scope=home') {
+        return json({
+          origin: 'default',
+          dashboard: view({
+            screen: 'home',
+            title: 'Accueil',
+            widgets: [widget('m', 'markdown', 'note haute'), widget('chat', 'chat')],
+          }),
+        } satisfies Resolved);
+      }
+      return undefined;
+    });
+    const { wrapper } = await mountScreen({ scope: 'home' });
+
+    // La section de la grille laisse le moteur défiler : min-height: 0, jamais
+    // overflow: hidden — elle ne découpe pas la zone qui défile.
+    const section = wrapper.get('section.dashboard-screen__grid');
+    const sectionStyle = section.attributes('style') ?? '';
+    expect(sectionStyle).toContain('min-height: 0');
+    expect(sectionStyle, 'la section ne masque pas le moteur').not.toContain('overflow');
+    // La règle scoped ne lui donne pas davantage de débordement masqué.
+    const rule = dashboardSource.match(/\.dashboard-screen__grid\s*\{([^}]*)\}/);
+    expect(rule, 'la règle .dashboard-screen__grid existe dans le <style scoped>').not.toBeNull();
+    expect(rule?.[1] ?? '', 'la règle .dashboard-screen__grid ne porte pas overflow').not.toMatch(/overflow/);
+
+    // Le moteur est LUI-MÊME la région de contenu qui défile (DashboardRenderer.sdd).
+    const moteur = wrapper.get('.dashboard-renderer');
+    expect(moteur.attributes('style'), 'le moteur défile verticalement').toContain('overflow-y: auto');
+
+    // La barre du haut (ScreenContextBar) et la colonne d'assistant sont hors de la
+    // zone qui défile : la section ne contient que le moteur.
+    expect(section.findComponent(ScreenContextBar).exists()).toBe(false);
+    expect(section.find('[role="complementary"]').exists()).toBe(false);
+    // La colonne d'assistant est une sœur de la section dans `main` : elle ne défile
+    // pas avec les widgets.
+    const body = wrapper.get('[data-test="screen-body"]');
+    expect(body.find('section.dashboard-screen__grid').exists()).toBe(true);
+    expect(body.find('[role="complementary"]').exists(), 'colonne d\'assistant montée').toBe(true);
+
+    // La page ne défile jamais : la racine de l'écran non plus.
+    const racine = wrapper.get('[data-test="dashboard-screen"]');
+    expect(racine.attributes('style')).toContain('overflow: hidden');
+  });
+
   // jsdom ne calcule pas les feuilles de style scoped : la marge intérieure est lue
   // dans la source du composant (règle `.dashboard-screen__grid` du <style scoped>).
   it('Scenario: marge_du_corps — la grille a une marge intérieure de 12 px, la colonne d\'assistant reste collée au bord droit', () => {

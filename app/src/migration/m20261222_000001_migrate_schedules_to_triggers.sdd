@@ -1,0 +1,87 @@
+Spec: Migration — planifications vers les liaisons de données de miryad-core
+
+Platform: Rust/vanyline-app — sea-orm-migration
+
+Purpose:
+  Reprend les lignes de `vanyline_workflow_schedules` (`../db/entities/workflow_schedules.sdd`) dans la table
+  `miryad_workflow_triggers` de miryad-core (feature `triggers`), puis supprime l'ancienne table
+  (`dsd/app/workflows.md#DEC-5`, décision du développeur 2026-12-22 : migration destructive, sans retour arrière).
+
+Owns:
+  ./m20261222_000001_migrate_schedules_to_triggers.rs
+
+References:
+  /dsd/app/workflows.md — `DEC-5`
+  ./mod.sdd — ordre de la chaîne (APRÈS les migrations de miryad-core qui créent `miryad_workflow_triggers`)
+
+Must:
+  `up`, pour chaque ligne de `vanyline_workflow_schedules`, dans la même transaction que la suppression de la table :
+    insère une liaison `source_kind = 'schedule'` appartenant au même `owner_id`, `name` = `"wf-<project_workflow_id>"`
+    (unique par propriétaire), `workflow_name` = le `name` complet de la définition du rattachement
+    (`vanyline_project_workflows.definition_id`), `interval_secs` = `every_hours × 3600` ou `86400` pour une ligne
+    `daily_at` (l'heure fixe n'est plus exprimable), `enabled` repris, `vars` = `{"sandbox": "<sandbox_name>"}` quand
+    `sandbox_name` est posé, `{}` sinon ; `created_at`/`updated_at` à l'instant de la migration. Une ligne dont le
+    rattachement ou la définition n'existe plus est ignorée (journal `warn` avec l'identifiant de la ligne, sans autre
+    contenu). Une ligne dont le nom entrerait en collision avec une liaison existante du même propriétaire est ignorée de
+    même (idempotence si la migration est rejouée après un échec partiel).
+  `up` supprime ensuite `vanyline_workflow_schedules` ; `last_run_id`, `last_error`, `last_due_ms`, `revision` sont perdus
+    (la crate porte l'état de remise).
+  `up` est un no-op qui réussit quand `vanyline_workflow_schedules` n'existe pas (base neuve, ou migration rejouée après un
+    `down` qui ne restaure rien) : aucune liaison n'est créée ni modifiée.
+  `down` ne restaure rien (les données de planification sont perdues, la table d'origine n'est pas recréée) : c'est un
+    no-op qui réussit et journalise un `warn` (« données de planification non restaurées »), sans toucher à la base. Il
+    NE BLOQUE PAS le retour arrière des migrations précédentes (feeds, …) : un `Migrator::down` de plusieurs pas la traverse.
+
+  PORTABLE SQLite et PostgreSQL (production) : aucune requête n'écrit de placeholder littéral (`?`, `$1`) ; les lectures et
+    insertions passent par les builders de sea-query/sea-orm (`Query::select`/`Query::insert`, `Entity::find`, `ActiveModel`)
+    ou par `Statement::from_sql_and_values` avec le placeholder du `DatabaseBackend` de la connexion. Un test construit les
+    requêtes pour les DEUX backends (`DatabaseBackend::Sqlite` et `::Postgres`) et vérifie qu'aucune ne porte `?` pour
+    Postgres ni `$n` pour SQLite.
+
+Must not:
+  Perdre une planification active sans la tracer ; migrer un utilisateur vers le compte d'un autre.
+
+Scenario: planification toutes les N heures
+  Given une ligne `every_hours = 6`, active, sans sandbox, sur un rattachement de définition `alice/demo/ci`
+  When `up`
+  Then une liaison `schedule` d'`interval_secs = 21600`, `workflow_name = "alice/demo/ci"`, `vars = {}`, `enabled` vrai, et la table `vanyline_workflow_schedules` n'existe plus
+
+Scenario: planification quotidienne devenue intervalle
+  Given une ligne `daily_at = "03:00"`
+  When `up`
+  Then une liaison d'`interval_secs = 86400`
+
+Scenario: sandbox conservée
+  Given une ligne de portée sandbox avec `sandbox_name = "web"`
+  When `up`
+  Then la liaison porte `vars = {"sandbox": "web"}`
+
+Scenario: ligne orpheline
+  Given une ligne dont la définition a disparu
+  When `up`
+  Then aucune liaison n'est créée pour elle, les autres sont migrées, la migration réussit
+
+Scenario: désactivée reste désactivée
+  Given une ligne `enabled = false`
+  When `up`
+  Then la liaison est `enabled = false`
+
+Scenario: table source absente
+  Given une base où `vanyline_workflow_schedules` n'existe pas
+  When `up`
+  Then la migration réussit et aucune liaison n'est créée
+
+Scenario: retour arrière sans effet
+  Given la migration appliquée
+  When `down`
+  Then le retour arrière réussit, la base est inchangée (ni table recréée, ni liaison supprimée) et un `warn` est émis
+
+Scenario: migration sur PostgreSQL réel
+  Given une base PostgreSQL vide (`MIRYAD_TEST_PG_URL`, test `#[ignore]` comme `../notifications.sdd`), les migrateurs de miryad-core puis de l'app appliqués jusqu'à `m20261220_000001`, et trois lignes de `vanyline_workflow_schedules` (`every_hours`, `daily_at`, une avec sandbox) sur leurs rattachements et définitions
+  When `m20261222_000001` est appliquée
+  Then trois liaisons existent dans `miryad_workflow_triggers` avec les intervalles et `vars` attendus, la table source n'existe plus, et la chaîne complète rejouée à vide (`up` de bout en bout sur une seconde base vide) réussit
+
+Tasks:
+  [x] 2026-12-22 : test `#[ignore]` du Scenario « migration sur PostgreSQL réel » (activé par `MIRYAD_TEST_PG_URL`, base jetable), tests d'abord ; exécuté par le primary sur le Postgres de test du cluster local.  [ ] 2026-12-22 (retour de validation, E3/E4) : tests d'abord pour le Scenario « table source absente » et pour la portabilité des requêtes (SQLite et Postgres), puis corriger la migration.
+  [x] 2026-12-22 (retour du lot 44) : `down` devient un no-op qui réussit avec un `warn` (Scenario « retour arrière sans effet »), tests d'abord, puis `.rs`.
+  [x] Tests d'abord (Scenarios ci-dessus), puis la migration ; l'inscrire en dernière position de `./mod.sdd` (après la chaîne de miryad-core).

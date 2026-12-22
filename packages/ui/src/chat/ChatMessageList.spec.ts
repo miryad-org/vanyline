@@ -249,7 +249,7 @@ describe('ChatMessageList — rendu des messages', () => {
     const activity = wrapper.findComponent(ChatActivity);
     expect(activity.exists()).toBe(true);
     expect(activity.props('steps')).toEqual([
-      { label: 'skill', detail: 'G_test', durationMs: 120, failed: false, body: 'ok', script: '', scriptTruncated: false },
+      { label: 'skill', detail: 'G_test', durationMs: 120, failed: false, body: 'ok', script: '', scriptTruncated: false, hasDetail: true },
     ]);
   });
 
@@ -301,7 +301,7 @@ describe('ChatMessageList — parties_malformees (rendu)', () => {
     const activity = wrapper!.findComponent(ChatActivity);
     expect(activity.exists()).toBe(true);
     expect(activity.props('steps')).toEqual([
-      { label: 'Script', detail: '', durationMs: 0, failed: false, body: '', script: '', scriptTruncated: false },
+      { label: 'Script', detail: '', durationMs: 0, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false },
     ]);
     const notices = wrapper!.findAllComponents(ChatNotice);
     expect(notices).toHaveLength(1);

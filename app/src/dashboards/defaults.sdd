@@ -31,7 +31,7 @@ Structure:
   | écran   | widgets (ordre de rendu)                                        |
   |---------|-----------------------------------------------------------------|
   | home    | projects, sandboxes, runs, chat                                 |
-  | project | sandboxes, workflows, runs, dashboards, artifacts, chat         |
+  | project | sandboxes, workflows, runs, dashboards, artifacts, feed, memory, chat |
   | sandbox | code-health, workflows, runs, chat                              |
 
   Grille 12 colonnes, sans chevauchement : les widgets de contenu par paires de largeur 6
@@ -84,6 +84,8 @@ Depends on:
   miryad-core (`dashboards`), ./screen.sdd, ./registry.sdd.
 
 Tasks:
+  [x] alpha.21 : ajouter à l'écran projet le widget `memory` (`id` `"w-memory"`, `dsd/app/memory.md#P-2`), `w=12`, `h=5`, sous `feed` ; tests d'abord.
+  [x] alpha.21 : ajouter à l'écran projet le widget `feed` (`id` `"w-feed"`, `dsd/app/feeds.md#P-6`), pleine largeur (`w=12`, `h=6`) sous `artifacts` ; tests d'abord (le test de forme du tableau par défaut et le comptage de widgets).
   [x] Artefacts : ajouter à l'écran projet le widget `artifacts` (`id` `"w-artifacts"`, `dsd/app/artifacts.md#P-4`).
   [x] Test : chaque widget d'un défaut a pour `id` `w-<type>`.
   [x] Montée 0.5.0 (2026-12-10) : tests, puis passer `defaults.rs` sur le trait et les types de la crate ; la

@@ -28,6 +28,7 @@ Exposes:
     l'administrateur : créer un fournisseur puis un profil, puis régler `default_profile` (écran « Global »).
   Réglages globaux : un groupe « Global » n'apparaît QUE pour les administrateurs (`GlobalSettingsScreen`, `./settings/GlobalSettingsScreen.sdd`) ; il édite
     `default_profile`.
+  Mémoire (alpha.21) : un écran « Mémoire », visible de tous, dans le groupe « Compte » de ConfigShell (slot `memory`), monte `MemorySettingsScreen` (`./settings/MemorySettingsScreen.sdd`, `dsd/app/memory.md#FR-6`).
   Cohérence : une configuration modifiée par l'agent (outil MCP) rafraîchit les écrans de
     configuration affichés (les listes sont rechargées à la fin du tour).
 

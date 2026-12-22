@@ -15,9 +15,9 @@ Can read:
   /app/src/dashboards/registry.sdd
 
 Exposes:
-  `WIDGET_TYPES` : `artifacts`, `bar`, `chat`, `code-health`, `dashboards`, `markdown`, `mermaid`, `pie`, `projects`, `runs`, `sandboxes`, `scripted`, `timeseries`,
+  `WIDGET_TYPES` : `artifacts`, `bar`, `chat`, `code-health`, `dashboards`, `feed`, `markdown`, `memory`, `mermaid`, `pie`, `projects`, `runs`, `sandboxes`, `scripted`, `timeseries`,
     `workflows` avec `{ component, needs: { project, sandbox }, source }`. Besoins : `code-health` une sandbox ;
-    `artifacts`, `dashboards` et `workflows` un projet ; les autres aucun (`runs` et `sandboxes` s'affichent sur l'accueil).
+    `artifacts`, `dashboards`, `feed`, `memory` et `workflows` un projet ; les autres aucun (`runs` et `sandboxes` s'affichent sur l'accueil).
   `lookup(type)` -> entrée ou `undefined` ; `canMount(type, ctx)` : faux quand le contexte exigé (projet, sandbox) manque.
 
 Must:

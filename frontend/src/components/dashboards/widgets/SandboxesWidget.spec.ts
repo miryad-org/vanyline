@@ -412,6 +412,66 @@ describe('SandboxesWidget', () => {
     expect(router.currentRoute.value.path).toBe('/p/a%3Fb/s/sb%20c/overview');
   });
 
+  it('Scenario: toolchains_effectives — les pastilles viennent de status.toolchains avec « auto » sur les dérivées ; sans statut, repli sur spec.toolchains', async () => {
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes'
+        ? json([
+            {
+              metadata: { name: 'sb-avec-statut' },
+              spec: { project: 'demo', branch: 'main', toolchains: [{ name: 'spec-only' }] },
+              status: {
+                phase: 'Running',
+                toolchains: [
+                  { name: 'rust', derived: true },
+                  { name: 'node', derived: false },
+                ],
+              },
+            },
+            {
+              metadata: { name: 'sb-sans-statut' },
+              spec: { project: 'demo', branch: 'main', toolchains: [{ name: 'python' }] },
+              status: { phase: 'Suspended' },
+            },
+            {
+              metadata: { name: 'sb-vides' },
+              spec: { project: 'demo', branch: 'main' },
+              status: { phase: 'Suspended' },
+            },
+          ])
+        : undefined,
+    );
+
+    const { wrapper } = mountWidget({ project: 'demo' });
+    await settle();
+
+    const cartes = wrapper.findAll('[data-test="sandbox-card"]');
+    const avec = cartes.find((c) => c.text().includes('sb-avec-statut'))!;
+    const sans = cartes.find((c) => c.text().includes('sb-sans-statut'))!;
+    const vides = cartes.find((c) => c.text().includes('sb-vides'))!;
+
+    // Deux pastilles : `status.toolchains` prime sur `spec.toolchains`.
+    const pastilles = avec.findAll('.sw-pill');
+    expect(pastilles).toHaveLength(2);
+    expect(avec.text()).toContain('rust');
+    expect(avec.text()).toContain('node');
+    expect(avec.text()).not.toContain('spec-only');
+
+    // « auto » seulement sur la toolchain dérivée, avec son explication.
+    const rust = pastilles.find((p) => p.text().includes('rust'))!;
+    expect(rust.text()).toContain('auto');
+    expect(rust.attributes('title')).toBe('déduite des langages du projet');
+    const node = pastilles.find((p) => p.text().includes('node'))!;
+    expect(node.text()).not.toContain('auto');
+    expect(node.attributes('title')).toBeUndefined();
+
+    // Repli : sans `status.toolchains`, les pastilles viennent de `spec.toolchains`.
+    expect(sans.text()).toContain('python');
+    expect(sans.findAll('.sw-pill')).toHaveLength(1);
+
+    // Les deux vides : « aucune toolchain ».
+    expect(vides.text()).toContain('aucune toolchain');
+  });
+
   it('case « VS Code » à la création : décochée à chaque ouverture, cochée → vscode: true, sinon absent', async () => {
     const corps: Array<Record<string, unknown>> = [];
     setupFetch((method, url, init) => {

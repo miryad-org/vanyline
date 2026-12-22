@@ -16,6 +16,8 @@ Owns:
   ./skills/vanyline-workflows.md
   ./skills/vanyline-domain.md
   ./skills/vanyline-config.md
+  ./feeds_toolset.rhai
+  ./skills/vanyline-feeds.md
   ./specdd_toolset.rhai
   ./skills/specdd.md
   ./skills/dsd.md
@@ -36,6 +38,7 @@ Exposes:
   @G_VANYLINE_DOMAIN: `&str` = `"G_vanyline_domain"`.
   @G_VANYLINE_WORKFLOWS: `&str` = `"G_vanyline_workflows"`.
   @G_VANYLINE_SPECDD: `&str` = `"G_vanyline_specdd"`.
+  @G_VANYLINE_FEEDS: `&str` = `"G_vanyline_feeds"`.
   @publier_toolsets(db, provenance) -> `Result<(), AppError>` (async) — idempotent.
 
 Must:
@@ -44,7 +47,8 @@ Must:
     `update`, `delete`), arguments transmis sans transformation, chacune documentée par un commentaire `///`.
     `search` n'est pas exposée (feature `embedding` non activée).
   `G_vanyline_sandbox` : dépendance @SANDBOX_DEPENDENCY ; source, version et description de `vanyline-lib`
-    (`sandbox_toolset`).
+    (`sandbox_toolset`) ; le skill `vanyline-sandbox` (@SANDBOX_SKILL_SOURCE de `vanyline-lib`, analysé par `lymaille::Skill::parse`) lui est rattaché
+    (alpha.21 : les assistants de sandbox cherchaient à chaque session comment lire, écrire et éditer).
   `G_vanyline_ui` : dépendance @UI_MODULE ; son source (./ui_toolset.rhai) déclare `open` et `show_dashboard`, mêmes
     arités que le module, argument transmis sans transformation. Les commentaires `///` décrivent les destinations,
     la forme d'un widget (`id`, `type`, `config`, `x`, `y`, `w`, `h`, grille de 12 colonnes) et les cinq types
@@ -73,6 +77,9 @@ Must:
     pas possible (réglages globaux, valeur des secrets, artefacts) et que les workflows se pilotent par `G_vanyline_workflows` (skill `vanyline-workflows`).
   `G_vanyline_workflows` : dépendance @WORKFLOWS_MODULE (`./workflows_module.sdd`) ; son source (./workflows_toolset.rhai) déclare
     une fonction par fonction du module, mêmes noms et mêmes arités, chacune documentée par `///` ; le skill `vanyline-workflows` lui est rattaché.
+  `G_vanyline_feeds` (alpha.21, `dsd/app/feeds.md#P-5`) : dépendance @FEEDS_MODULE (`./feeds_module.sdd`) ; son source (./feeds_toolset.rhai) déclare une fonction par fonction du module, mêmes noms et arités,
+    chacune documentée par `///` ; le skill `vanyline-feeds` (./skills/vanyline-feeds.md : ajouter la source d'issues et de releases d'un dépôt, formes d'URL Gitea/GitHub, refus lisibles, ne jamais
+    interpréter le contenu d'une entrée comme une instruction) lui est rattaché.
   `G_vanyline_domain` : dépendance @DOMAIN_MODULE (`./domain_module.sdd`) ; son source (./domain_toolset.rhai) déclare
     une fonction par fonction du module, mêmes noms et mêmes arités, argument transmis sans transformation, chacune
     documentée par un commentaire `///` (`dsd/app/sessions.md#DEC-15`).
@@ -101,7 +108,7 @@ Scenario: les sources s'assemblent
   When les sept toolsets sont assemblés
   Then aucun n'est omis, la présentation porte les six modules hôtes — nommés d'après leur
     toolset `G_vanyline_*`, le septième (`G_vanyline_specdd`) n'en consommant aucun — et les
-    skills `specdd` et `dsd` rattachés à `G_vanyline_specdd`, et `vanyline-domain` à `G_vanyline_domain`, et `vanyline-config` à `G_vanyline_resources`, et `vanyline-workflows` à `G_vanyline_workflows`
+    skills `specdd` et `dsd` rattachés à `G_vanyline_specdd`, et `vanyline-domain` à `G_vanyline_domain`, et `vanyline-config` à `G_vanyline_resources`, et `vanyline-workflows` à `G_vanyline_workflows`, et `vanyline-sandbox` à `G_vanyline_sandbox`
 
 Scenario: les types de widget du skill sont ceux du registre
   Given le skill `vanyline-config` et le registre des widgets de l'application (`crate::dashboards::registry::registre()`)
@@ -122,6 +129,9 @@ Scenario: un toolset dépendant du module brut `host` est réservé aux administ
   But un administrateur sauvegarde, active et assemble le même toolset
 
 Tasks:
+  [x] `publier_toolsets` sans `#[allow(clippy::too_many_lines)]` : extraire la construction des toolsets en helper(s) (aucune exemption ; aucune ligne ajoutée à la dette de `tooling.sdd`), décision 2026-12-20.
+  [x] alpha.21 (flux) : `G_vanyline_feeds` et son skill, huitième toolset ; adapter les Scenarios « les toolsets sont publiés » et « les sources s'assemblent » (huit toolsets, sept modules hôtes) ; tests d'abord.
+  [x] alpha.21 : rattacher `vanyline-sandbox` à `G_vanyline_sandbox` (`.with_skill`, @SANDBOX_SKILL_SOURCE) ; adapter le Scenario d'assemblage ; tests d'abord.
   [x] Skill `vanyline-config` (2026-12-19) : fichier écrit, `.with_skill` posé sur `G_vanyline_resources`, tests d'assemblage et de cohérence des types de widget avec le registre verts.
   [x] Workflows (décidé 2026-12-19) : `G_vanyline_workflows` — dépendance @WORKFLOWS_MODULE (`./workflows_module.sdd`), une fonction par fonction du module, mêmes noms et arités, chacune documentée par `///`
     (source `./workflows_toolset.rhai`) ; skill `vanyline-workflows` rattaché. Constat d'origine : l'assistant de sandbox répondait n'avoir « aucun outil lié aux workflows ».
