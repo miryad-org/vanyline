@@ -86,17 +86,44 @@ pub(crate) async fn ensure_catalog_version(
         (
             G_VANYLINE_CONFIG,
             AgentKind::Config,
-            "Agent de configuration par défaut de vanyline.",
+            concat!(
+                "Agent de configuration par défaut de vanyline. ",
+                "Conserve les préférences durables que l'utilisateur exprime : ",
+                "écris-les avec `memory_user::create` — ce contexte de configuration ",
+                "autorise l'écriture dans la mémoire utilisateur."
+            ),
         ),
         (
             G_VANYLINE_PROJECT,
             AgentKind::Work,
-            "Agent productif par défaut des projets de vanyline.",
+            concat!(
+                "Agent productif par défaut des projets de vanyline. ",
+                "En début de tâche, consulte la mémoire du projet avec ",
+                "`memory_shared::list()`. ",
+                "Note sans attendre qu'on te le demande tout fait durable du projet ",
+                "appris en travaillant — décision, convention, piège, commande — avec ",
+                "`memory_shared::create(id, titre, corps)`, ou avec ",
+                "`memory_shared::update` si `memory_shared::list()` porte déjà le sujet. ",
+                "N'y consigne jamais de secret. ",
+                "La mémoire utilisateur est en lecture seule : `memory_user::list()` ",
+                "et `memory_user::read` seulement."
+            ),
         ),
         (
             G_VANYLINE_SANDBOX,
             AgentKind::Work,
-            "Agent productif par défaut des sandboxes de vanyline.",
+            concat!(
+                "Agent productif par défaut des sandboxes de vanyline. ",
+                "En début de tâche, consulte la mémoire du projet avec ",
+                "`memory_shared::list()`. ",
+                "Note sans attendre qu'on te le demande tout fait durable du projet ",
+                "appris en travaillant — décision, convention, piège, commande — avec ",
+                "`memory_shared::create(id, titre, corps)`, ou avec ",
+                "`memory_shared::update` si `memory_shared::list()` porte déjà le sujet. ",
+                "N'y consigne jamais de secret. ",
+                "La mémoire utilisateur est en lecture seule : `memory_user::list()` ",
+                "et `memory_user::read` seulement."
+            ),
         ),
     ] {
         publier_agent(db, &provenance, id, nature, prompt).await?;
@@ -180,8 +207,9 @@ async fn publier_contexte(
         .map_err(panne_crate)
 }
 
-/// Publie l'agent `id` : définition minimale — nom, nature, prompt d'une phrase, **sans
-/// profil** (le profil vient de `default_profile` de l'hôte, `host.sdd`).
+/// Publie l'agent `id` : définition minimale — nom, nature, prompt de consignes (mémoire :
+/// `catalog.sdd` `Must` du 2026-12-23), **sans profil** (le profil vient de `default_profile`
+/// de l'hôte, `host.sdd`).
 async fn publier_agent(
     db: &DatabaseConnection,
     provenance: &Provenance,
@@ -677,6 +705,58 @@ mod tests {
             .unwrap();
         assert_eq!(projet.definition, definition, "ligne modifiée : intacte");
         assert_eq!(projet.managed_version.as_deref(), Some("0.0.1"));
+    }
+
+    /// Scenario « les agents savent mémoriser » (`catalog.sdd`, 2026-12-23,
+    /// `dsd/app/memory.md#P-3`) : les prompts des agents projet et sandbox nomment
+    /// `memory_shared::create`, celui de configuration nomme `memory_user::create`, et celui
+    /// d'accueil ne nomme aucun des deux. Renfort du `Must` : les agents de travail ne
+    /// nomment jamais `memory_user::create` — la mémoire utilisateur y est en lecture seule.
+    #[tokio::test]
+    async fn les_agents_savent_memoriser() {
+        let db = real_db().await;
+        ensure_catalog(&db).await.expect("démarrage");
+
+        let prompts: Vec<(String, String)> = agent::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|ligne| {
+                let definition = serde_json::from_value::<AgentDefinition>(ligne.definition)
+                    .expect("la colonne definition relit un `AgentDefinition`");
+                (ligne.agent_id, definition.prompt().to_string())
+            })
+            .collect();
+        let prompt_de = |id: &str| {
+            prompts
+                .iter()
+                .find(|(agent_id, _)| agent_id == id)
+                .unwrap_or_else(|| panic!("l'agent {id} est publié au catalogue"))
+                .1
+                .clone()
+        };
+
+        for id in [G_VANYLINE_PROJECT, G_VANYLINE_SANDBOX] {
+            let prompt = prompt_de(id);
+            assert!(
+                prompt.contains("memory_shared::create"),
+                "le prompt de {id} nomme `memory_shared::create` : {prompt}"
+            );
+            assert!(
+                !prompt.contains("memory_user::create"),
+                "la mémoire utilisateur est en lecture seule pour {id} : {prompt}"
+            );
+        }
+        assert!(
+            prompt_de(G_VANYLINE_CONFIG).contains("memory_user::create"),
+            "le prompt de configuration nomme `memory_user::create`"
+        );
+        let accueil = prompt_de(G_VANYLINE_HOME);
+        assert!(
+            !accueil.contains("memory_shared::create") && !accueil.contains("memory_user::create"),
+            "le prompt d'accueil ne nomme aucun des deux : {accueil}"
+        );
     }
 
     /// Vérifie le contexte stocké `nom` : sa référence de type, la nature et l'agent par défaut

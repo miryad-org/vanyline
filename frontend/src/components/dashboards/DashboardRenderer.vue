@@ -48,55 +48,81 @@ const ordered = computed<Widget[]>(() => {
 });
 
 /** Ce que le moteur place pour un widget : le composant du registre, ou un message
- *  d'emplacement d'erreur (type inconnu du registre ou contexte manquant, `FR-4`). */
+ *  d'emplacement d'erreur (type inconnu du registre ou contexte manquant, `FR-4`).
+ *  `fill` vient du registre (`widgetRegistry.sdd`, `Exposes`) : les types sans
+ *  hauteur propre reçoivent une hauteur fixe (Must « Grille » et « Pile »). */
 const placed = computed(() =>
   ordered.value.map((widget) => {
     const entry = lookup(widget.type);
     if (entry === undefined || !canMount(widget.type, props.context)) {
-      return { widget, component: null, error: `widget non pris en charge : ${widget.type}` };
+      return { widget, component: null, error: `widget non pris en charge : ${widget.type}`, fill: false };
     }
-    return { widget, component: entry.component, error: undefined };
+    return { widget, component: entry.component, error: undefined, fill: entry.fill };
   }),
 );
 
 const gridStyle = computed(() => ({
   display: 'grid',
   gridTemplateColumns: wide.value ? 'repeat(12, minmax(0, 1fr))' : 'minmax(0, 1fr)',
-  // La pile ne porte PAS les lignes automatiques de 96 px : chaque cellule a la
-  // hauteur de son contenu, `h` n'étant qu'un minimum (Must « Pile »). La grille
-  // large garde ses lignes de 96 px (Must « Grille »).
-  gridAutoRows: wide.value ? '96px' : 'auto',
+  // Hauteur au contenu (Must « Grille » et « Pile », 2026-12-23) : les lignes ont la
+  // hauteur de leur CONTENU — jamais de lignes automatiques de 96 px, en grille comme
+  // en pile. En grille large, les widgets sont alignés en haut.
+  gridAutoRows: 'auto',
   gap: '12px',
   minWidth: '0',
+  ...(wide.value ? { alignItems: 'start' } : {}),
 }));
 
-/** Hauteur minimale d'une cellule en pile : `h` lignes de 96 px espacées de 12 px,
- *  soit `h` × 96 + (`h` − 1) × 12 px, avec `h` ≥ 1 — la cellule grandit ensuite
- *  avec son contenu (Must « Pile »). */
-function stackMinHeight(widget: Widget): string {
+/** Hauteur fixe d'un type `fill` (`widgetRegistry.sdd`, `Exposes`) : `h` × 96 +
+ *  (`h` − 1) × 12 px, avec `h` ≥ 1 (Must « Grille » et « Pile »). */
+function fixedHeight(widget: Widget): string {
   const rows = Math.max(1, widget.h);
   return `${rows * 96 + (rows - 1) * 12}px`;
 }
 
-function cellStyle(widget: Widget): Record<string, string> {
+/** Rangs des `y` distincts : les lignes de grille sont ces rangs — aucune ligne
+ *  vide, donc aucun vide (Must « Grille », 2026-12-23). */
+const rowRanks = computed<number[]>(() =>
+  [...new Set(props.dashboard.widgets.map((w) => w.y))].sort((a, b) => a - b),
+);
+
+/** Ligne d'un widget : rang de son `y`, portant les rangs dont le `y` tombe dans
+ *  `[y, y+h)` (Must « Grille », 2026-12-23 — `y` et `h` ne servent qu'à l'ordre et
+ *  au chevauchement vertical). */
+function gridRowFor(widget: Widget): string {
+  const ranks = rowRanks.value;
+  const start = ranks.indexOf(widget.y);
+  let end = start;
+  for (let i = start; i < ranks.length; i++) {
+    const rank = ranks[i];
+    if (rank !== undefined && rank < widget.y + widget.h) end = i;
+  }
+  return `${start + 1} / span ${end - start + 1}`;
+}
+
+/** Style d'une cellule : `x`, `w` placent les colonnes ; en grille large, `y` et `h`
+ *  donnent le rang et l'étendue. Aucun type non `fill` n'a de hauteur imposée ni de
+ *  minimum (hauteur au contenu) ; un type `fill` a la hauteur fixe `fixedHeight`. */
+function cellStyle(widget: Widget, fill: boolean): Record<string, string> {
+  const height: Record<string, string> = fill ? { height: fixedHeight(widget) } : {};
   if (!wide.value) {
     return {
       gridColumn: '1 / -1',
       display: 'flex',
       flexDirection: 'column',
-      minHeight: stackMinHeight(widget),
+      ...height,
     };
   }
   return {
     gridColumn: `${widget.x + 1} / span ${widget.w}`,
-    gridRow: `${widget.y + 1} / span ${widget.h}`,
+    gridRow: gridRowFor(widget),
+    ...height,
   };
 }
 
-/** En pile, le cadre prend `flex: 1` dans sa cellule : il occupe au moins le
- *  minimum `h`, puis prend la hauteur de son contenu — le `height: 100%` du cadre
- *  ne résout rien sur une ligne automatique. En grille large, rien de plus : le
- *  rendu existant ne change pas. */
+/** En pile, le cadre prend `flex: 1` dans sa cellule : il prend la hauteur de son
+ *  contenu (ou la hauteur fixe d'un type `fill`) — le `height: 100%` du cadre ne
+ *  résout rien sur une ligne automatique. En grille large, rien de plus. */
 const frameStyle = computed(() => (wide.value ? {} : { flex: '1' }));
 </script>
 
@@ -110,11 +136,11 @@ const frameStyle = computed(() => (wide.value ? {} : { flex: '1' }));
     </p>
     <div v-else data-test="dashboard-grid" :style="gridStyle">
       <div
-        v-for="{ widget, component, error } in placed"
+        v-for="{ widget, component, error, fill } in placed"
         :key="widget.id"
         data-test="widget-cell"
         :data-widget-id="widget.id"
-        :style="cellStyle(widget)"
+        :style="cellStyle(widget, fill)"
       >
         <WidgetFrame
           :widget="widget"

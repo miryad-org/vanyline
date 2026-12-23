@@ -3,7 +3,7 @@ Spec: MemoryWidget — le widget `memory` d'un tableau de projet
 Platform: TypeScript/Vue 3
 
 Purpose:
-  Le widget `memory` (`dsd/app/memory.md#FR-1`, `FR-2`, `FR-4`, `FR-5`) : ce que l'agent a retenu du projet et de l'utilisateur, en lecture, avec suppression. Exige un projet. Il lit
+  Le widget `memory` (`dsd/app/memory.md#FR-1`, `FR-2`, `FR-4`, `FR-5`) : ce que l'agent a retenu du projet et de l'utilisateur, avec création, modification et suppression. Exige un projet. Il lit
   la REST de la crate (`GET /api/v1/lymaille/memories?level=shared&reference=<projet>` puis `?level=user`, `dsd/app/memory.md#P-1`).
 
 Owns:
@@ -19,16 +19,17 @@ References:
   ../DashboardRenderer.sdd
 
 Exposes:
-  MemoryWidget — `config` `{}` ; besoin : un projet. Deux sections « Projet » et « Utilisateur » ; chaque ligne : titre ; « Voir » charge et déplie le corps (texte) ; « Supprimer » ouvre une confirmation.
+  MemoryWidget — `config` `{}` ; besoin : un projet. Deux sections « Projet » et « Utilisateur » ; chaque ligne : titre ; « Voir » charge et déplie le corps (texte) ; « Modifier » ouvre le formulaire prérempli (titre, corps) ; « Supprimer » ouvre une confirmation.
+    Chaque section a « Ajouter » : formulaire `../../common/MemoryFormDialog.vue` (titre requis, corps), partagé avec l'écran des paramètres (`../../settings/MemorySettingsScreen.sdd`, propriétaire) ; la ligne apparaît ou se met à jour après succès ; erreur (`409`, `422`) affichée dans le formulaire, saisie conservée.
     Section vide : « Rien de retenu pour l'instant ».
-  memoryClient.ts — `listMemories(scope)`, `getMemory(id, scope)`, `removeMemory(id, scope)` (`../../settings/MemorySettingsScreen.sdd`) ; section « Projet » = `{ level: 'shared', reference: <projet> }`, « Utilisateur » = `{ level: 'user' }`.
+  memoryClient.ts — `listMemories(scope)`, `getMemory(id, scope)`, `removeMemory(id, scope)`, `createMemory`, `updateMemory` (`../../settings/MemorySettingsScreen.sdd`) ; section « Projet » = `{ level: 'shared', reference: <projet> }`, « Utilisateur » = `{ level: 'user' }`.
 
 
 Handles:
   Corps rendu en TEXTE (interpolation, `white-space: pre-wrap`), jamais `v-html`. Erreur : `role="alert"` avec « Réessayer » ; 503 : « La mémoire n'est pas disponible sur ce serveur », sans réessai automatique.
 
 Must:
-  Tokens de `theme.css` seulement ; utilisable à 360 px ; aucun `console.log` ; aucune requête hors des trois fonctions de `memoryClient.ts`.
+  Tokens de `theme.css` seulement ; utilisable à 360 px ; aucun `console.log` ; aucune requête hors des fonctions de `memoryClient.ts`.
 
 Must not:
   Supprimer sans confirmation ; afficher un corps avant « Voir ».
@@ -43,6 +44,11 @@ Scenario: suppression confirmée
   When « Supprimer » puis confirmation
   Then `remove` est appelé et la ligne disparaît ; sans confirmation, rien n'est appelé
 
+Scenario: ajout et modification
+  Given la section projet
+  When « Ajouter » avec un titre et un corps, puis « Modifier » le titre
+  Then `createMemory` puis `updateMemory` sont appelés au niveau projet et la ligne suit
+
 Scenario: une section en erreur
   Given la section projet qui échoue et la section utilisateur qui répond
   When le widget s'affiche
@@ -50,3 +56,6 @@ Scenario: une section en erreur
 
 Tasks:
   [x] alpha.21 (débloqué par miryad-core 0.7.0, #146) : implémenter `MemoryWidget.vue` et `memoryClient.ts` ; un test par Scenario d'abord.
+  [x] Création et modification (2026-12-23) : test d'abord (Scenario « ajout et modification »), puis `MemoryWidget.vue`. Après miryad-core 0.8.0 (tests sur client simulé : écriture possible avant sa publication). — Validé 2026-12-23 (validator Sonnet PASS : batterie complète ; REST 0.8.0 sur client simulé, pas encore publiée).
+  [x] Contenu frais à l'édition (2026-12-23, validation) : « Modifier » relit toujours la mémoire (`getMemory`) avant d'ouvrir le formulaire, même si elle vient d'être affichée : un agent a pu l'écrire entre-temps. Test d'abord. — Validé 2026-12-23 (validator Sonnet PASS : build, test, check frontend, mutations tuées).
+  [x] Dernière demande seule (2026-12-23, validation) : une réponse de lecture tardive ne change rien. Seule la réponse à la DERNIÈRE demande « Modifier » ouvre ou remplit le formulaire ; « Modifier » sur une autre mémoire, ou « Ajouter », périme les lectures précédentes (compteur). Cas à tester : « Modifier » A (réponse retenue), « Modifier » B, réponse de A, « Enregistrer » → `updateMemory` vise B avec le contenu de B ; « Modifier » A puis « Ajouter » avant la réponse → création, A intacte. Tests d'abord. — Validé 2026-12-23 (validator Sonnet PASS : course reproduite puis fermée, mutations tuées sauf la garde sur une lecture en erreur, non testée).

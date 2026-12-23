@@ -1,23 +1,26 @@
 <script setup lang="ts">
 // Contrat : MemoryWidget.sdd — widget `memory` d'un tableau de projet
 // (`dsd/app/memory.md#FR-1`, `FR-2`, `FR-4`, `FR-5`) : ce que l'agent a retenu du
-// projet et de l'utilisateur, en lecture, avec suppression. Exige un projet
-// (`widgetRegistry.sdd`, `needs.project`) : le moteur refuse le montage sans lui ;
-// monté hors contexte projet, le widget l'annonce et ne lit rien (même garde que
-// FeedWidget). Il lit UNIQUEMENT par les trois fonctions de `memoryClient.ts`
-// (Must) : niveau partagé `?level=shared&reference=<projet>` pour « Projet »,
-// niveau utilisateur `?level=user` pour « Utilisateur ».
-// Contenu produit par un modèle (`FR-5`) : titre et corps rendus en TEXTE
-// (interpolation, `white-space: pre-wrap`, jamais de HTML brut). Le corps n'apparaît
-// qu'après « Voir » ; la suppression exige une confirmation explicite. Erreur :
-// `role="alert"` avec « Réessayer » ; 503 : « La mémoire n'est pas disponible sur
-// ce serveur », sans réessai automatique.
+// projet et de l'utilisateur, avec création, modification et suppression. Exige un
+// projet (`widgetRegistry.sdd`, `needs.project`) : le moteur refuse le montage sans
+// lui ; monté hors contexte projet, le widget l'annonce et ne lit rien (même garde que
+// FeedWidget). Il lit UNIQUEMENT par les fonctions de `memoryClient.ts` (Must) :
+// niveau partagé `?level=shared&reference=<projet>` pour « Projet », niveau
+// utilisateur `?level=user` pour « Utilisateur ». La création et la modification
+// passent par le formulaire partagé `MemoryFormDialog.vue` (titre requis, corps),
+// qui appelle `createMemory`/`updateMemory` ; la ligne apparaît ou se met à jour
+// après succès. Contenu produit par un modèle (`FR-5`) : titre et corps rendus en
+// TEXTE (interpolation, `white-space: pre-wrap`, jamais de HTML brut). Le corps
+// n'apparaît qu'après « Voir » ; la suppression exige une confirmation explicite.
+// Erreur : `role="alert"` avec « Réessayer » ; 503 : « La mémoire n'est pas
+// disponible sur ce serveur », sans réessai automatique.
 
 import { computed, onMounted, ref } from 'vue';
 import { ApiError } from '../../../api/client';
 import { getMemory, listMemories, removeMemory } from '../../../api/memoryClient';
 import type { MemoryEntry, MemoryScope, MemorySummary } from '../../../api/memoryClient';
 import DialogShell from '../../common/DialogShell.vue';
+import MemoryFormDialog from '../../common/MemoryFormDialog.vue';
 
 const props = defineProps<{
   /** `config` `{}` (MemoryWidget.sdd, `Exposes`). */
@@ -163,6 +166,68 @@ async function confirmDelete(): Promise<void> {
     deleteError.value = messageOf(err);
   }
 }
+
+// --- Création et modification : formulaire partagé MemoryFormDialog -----------------
+
+const formOpen = ref(false);
+const formMode = ref<'create' | 'edit'>('create');
+const formSection = ref<SectionId>('project');
+/** Mémoire visée en modification (mode `edit`) ; `null` en création. */
+const formTarget = ref<{ id: string; title: string; body: string } | null>(null);
+
+/** « Ajouter » : formulaire vide sur la portée de la section. Ouvre aussi le
+ *  formulaire : les lectures « Modifier » en vol sont périées (compteur). */
+function askCreate(section: SectionId): void {
+  editSeq += 1;
+  formMode.value = 'create';
+  formSection.value = section;
+  formTarget.value = null;
+  formOpen.value = true;
+}
+
+/** Compteur des demandes d'édition : seule la réponse à la DERNIÈRE demande
+ *  « Modifier » ouvre ou remplit le formulaire ; « Modifier » sur une autre
+ *  mémoire, ou « Ajouter », périme les lectures précédentes (une réponse de
+ *  lecture tardive ne change rien — tâche « Dernière demande seule »). */
+let editSeq = 0;
+
+/** « Modifier » : formulaire prérempli du contenu FRAIS — la mémoire est toujours
+ *  relue (`getMemory`) avant d'ouvrir le formulaire, même si son corps est déjà en
+ *  cache : un agent a pu l'écrire entre-temps (tâche « Contenu frais à l'édition »).
+ *  La relecture rafraîchit le cache (le corps déplié reste fidèle au store). Si une
+ *  autre demande est arrivée entre-temps, la réponse est tardive : elle ne change
+ *  rien (tâche « Dernière demande seule »). */
+async function askEdit(section: SectionId, entry: MemorySummary): Promise<void> {
+  const seq = ++editSeq;
+  let complet: MemoryEntry;
+  try {
+    complet = await getMemory(entry.id, scopeOf(section));
+  } catch (err) {
+    if (seq !== editSeq) return;
+    actionError.value = messageOf(err);
+    return;
+  }
+  if (seq !== editSeq) return;
+  bodies.value[keyOf(section, entry.id)] = complet;
+  formMode.value = 'edit';
+  formSection.value = section;
+  formTarget.value = { id: entry.id, title: complet.title, body: complet.body };
+  formOpen.value = true;
+}
+
+/** Succès du formulaire (`saved`) : la ligne apparaît (création, triée par id) ou se
+ *  met à jour (modification) ; le corps est mis en cache. */
+function onSaved(section: SectionId, entry: MemoryEntry): void {
+  const etat = section === 'project' ? projet : utilisateur;
+  bodies.value[keyOf(section, entry.id)] = entry;
+  const items = etat.value.items.map((item) =>
+    item.id === entry.id ? { id: item.id, title: entry.title } : item,
+  );
+  if (!items.some((item) => item.id === entry.id)) {
+    items.push({ id: entry.id, title: entry.title });
+  }
+  etat.value = { ...etat.value, items: triParId(items) };
+}
 </script>
 
 <template>
@@ -182,7 +247,18 @@ async function confirmDelete(): Promise<void> {
         :data-section="s.id"
         class="mw-section"
       >
-        <h3 class="mw-section__title">{{ s.label }}</h3>
+        <div class="mw-section-head">
+          <h3 class="mw-section__title">{{ s.label }}</h3>
+          <button
+            v-if="s.status === 'ready'"
+            type="button"
+            class="mw-btn"
+            data-test="memory-add"
+            @click="askCreate(s.id)"
+          >
+            Ajouter
+          </button>
+        </div>
         <p v-if="s.status === 'unavailable'" class="mw-state" role="alert">
           La mémoire n'est pas disponible sur ce serveur
         </p>
@@ -209,6 +285,14 @@ async function confirmDelete(): Promise<void> {
                     @click="toggleView(s.id, entry)"
                   >
                     Voir
+                  </button>
+                  <button
+                    type="button"
+                    class="mw-btn"
+                    data-test="memory-edit"
+                    @click="askEdit(s.id, entry)"
+                  >
+                    Modifier
                   </button>
                   <button
                     type="button"
@@ -257,6 +341,18 @@ async function confirmDelete(): Promise<void> {
         </button>
       </template>
     </DialogShell>
+
+    <!-- Création et modification : formulaire partagé (titre requis, corps) ; les
+         requêtes passent par `memoryClient.ts` côté formulaire (Must). -->
+    <MemoryFormDialog
+      v-model:open="formOpen"
+      :mode="formMode"
+      :scope="scopeOf(formSection)"
+      :id="formTarget?.id"
+      :title="formTarget?.title"
+      :body="formTarget?.body"
+      @saved="onSaved(formSection, $event)"
+    />
   </div>
 </template>
 
@@ -290,6 +386,15 @@ async function confirmDelete(): Promise<void> {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+/* En-tête de section : titre à gauche, « Ajouter » à droite ; repliable à 360 px. */
+.mw-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .mw-guard,

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
-import { inject, nextTick } from 'vue';
+import { h, inject, nextTick } from 'vue';
 import DashboardRenderer from './DashboardRenderer.vue';
 import WidgetFrame, { dashboardEventsKey } from './WidgetFrame.vue';
 import type { DashboardView, Widget } from '@vanyline/protocol';
@@ -29,21 +29,35 @@ const Recorder = {
   render: () => null,
 };
 
+/** Sonde d'un type `fill` (`DashboardRenderer.sdd`, Scenario `type sans hauteur
+ *  propre`) : une longue liste à la place des messages d'un chat — le test verrouille
+ *  la hauteur fixe imposée par le moteur et le défilement à l'intérieur du cadre, pas
+ *  le widget lui-même (`ChatWidget.sdd`). */
+const FillProbe = {
+  render: () =>
+    h('div', { class: 'messages' }, Array.from({ length: 40 }, (_, i) => h('p', `message ${i}`))),
+};
+
 vi.mock('./widgetRegistry', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./widgetRegistry')>();
   return {
     ...actual,
     lookup: (type: string) => {
       if (type === 'boom') {
-        return { component: BoomComponent, needs: { project: false, sandbox: false }, source: 'config' as const };
+        return { component: BoomComponent, needs: { project: false, sandbox: false }, source: 'config' as const, fill: false };
       }
       if (type === 'relay') {
-        return { component: RelayProbe, needs: { project: false, sandbox: false }, source: 'config' as const };
+        return { component: RelayProbe, needs: { project: false, sandbox: false }, source: 'config' as const, fill: false };
       }
       // `bar` monté par un enregistreur : le test de câblage vérifie le `kind` transmis
       // sans monter ECharts.
       if (type === 'bar') {
-        return { component: Recorder, needs: { project: false, sandbox: false }, source: 'config' as const };
+        return { component: Recorder, needs: { project: false, sandbox: false }, source: 'config' as const, fill: false };
+      }
+      // `chat` est un type `fill` du registre (`widgetRegistry.sdd`, `Exposes`) :
+      // sonde légère à la place du vrai ChatWidget, même `fill`.
+      if (type === 'chat') {
+        return { component: FillProbe, needs: { project: false, sandbox: false }, source: 'shared' as const, fill: true };
       }
       return actual.lookup(type);
     },
@@ -98,15 +112,77 @@ describe('DashboardRenderer', () => {
     const cellules = wrapper.findAll('[data-test="widget-cell"]');
     expect(cellules).toHaveLength(3);
     expect(cellules[0]!.attributes('style')).toContain('grid-column: 1 / span 6');
-    expect(cellules[0]!.attributes('style')).toContain('grid-row: 1 / span 4');
+    // Hauteur au contenu (2026-12-23) : les lignes sont les rangs des `y` distincts
+    // {0, 4} — a et b partagent le rang 0, c le rang 1 ; aucun rang vide.
+    expect(cellules[0]!.attributes('style')).toContain('grid-row: 1 / span 1');
     expect(cellules[1]!.attributes('style')).toContain('grid-column: 7 / span 6');
     expect(cellules[2]!.attributes('style')).toContain('grid-column: 2 / span 3');
-    expect(cellules[2]!.attributes('style')).toContain('grid-row: 5 / span 2');
-    // alpha.21 : la grille large est INCHANGÉE — lignes de 96 px (`gridAutoRows`) et
-    // aucune hauteur minimale sur les cellules (le défilement et le minimum `h` ne
-    // concernent que la racine du moteur et la pile).
-    expect(grille.attributes('style')).toContain('grid-auto-rows: 96px');
+    expect(cellules[2]!.attributes('style')).toContain('grid-row: 2 / span 1');
+    // Hauteur au contenu (Must « Grille » 2026-12-23) : les lignes ont la hauteur de
+    // leur CONTENU — jamais de lignes automatiques de 96 px ; widgets alignés en haut.
+    expect(grille.attributes('style')).toContain('grid-auto-rows: auto');
+    expect(grille.attributes('style'), 'pas de lignes de 96 px').not.toContain('grid-auto-rows: 96px');
+    expect(grille.attributes('style'), 'widgets alignés en haut').toContain('align-items: start');
     expect(cellules[0]!.attributes('style'), 'aucune hauteur minimale en grille large').not.toContain('min-height');
+  });
+
+  // Hauteur au contenu (DashboardRenderer.sdd, Must « Grille » 2026-12-23, Scenario
+  // `hauteur au contenu`) : aucune hauteur de 96 px ni minimum n'est imposé aux
+  // cellules ; le second widget suit le premier sans ligne vide.
+  it('Scenario: hauteur au contenu — aucun 96 px ni minimum imposé, le second suit le premier sans ligne vide', () => {
+    setViewportWidth(1200);
+    const wrapper = mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([
+          widget('vide', 'markdown', { x: 0, y: 0, w: 12, h: 8 }),
+          widget('suit', 'markdown', { x: 0, y: 8, w: 12, h: 2 }),
+        ]),
+        context: {},
+      },
+    });
+
+    const grille = wrapper.get('[data-test="dashboard-grid"]');
+    expect(grille.attributes('style'), 'aucune ligne automatique de 96 px').not.toContain('grid-auto-rows: 96px');
+    const cellules = wrapper.findAll('[data-test="widget-cell"]');
+    expect(cellules).toHaveLength(2);
+    for (const cellule of cellules) {
+      const style = cellule.attributes('style') ?? '';
+      expect(style, 'aucun minimum de hauteur').not.toContain('min-height');
+      expect(style, 'aucune hauteur imposée').not.toContain('height:');
+    }
+    // Rangs des `y` distincts {0, 8} : le second widget occupe le rang 1 (ligne 2),
+    // sans ligne vide entre les deux.
+    expect(cellules[1]!.attributes('style')).toContain('grid-row: 2 / span 1');
+  });
+
+  // Scenario `type sans hauteur propre` : un type `fill` du registre (`chat`) n'a pas
+  // de hauteur propre — le moteur lui impose h × 96 + (h − 1) × 12 px (636 px pour
+  // h 6) et la liste des messages défile à l'intérieur du cadre.
+  it('Scenario: type sans hauteur propre — la cellule d\'un widget chat h=6 fait 636 px et défile à l\'intérieur', () => {
+    setViewportWidth(1200);
+    const wrapper = mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([widget('c', 'chat', { x: 0, y: 0, w: 12, h: 6 })]),
+        context: {},
+      },
+    });
+
+    const cellule = wrapper.get('[data-test="widget-cell"]');
+    expect(cellule.attributes('style'), 'hauteur fixe 6 × 96 + 5 × 12 = 636 px').toContain('height: 636px');
+    // Le défilement est À L'INTÉRIEUR du cadre : la zone de contenu défile.
+    expect(wrapper.get('[data-test="widget-content"]').attributes('style')).toContain('overflow: auto');
+  });
+
+  it('type fill en pile : même hauteur fixe qu\'en grille (Must « Pile »)', () => {
+    setViewportWidth(360);
+    const wrapper = mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([widget('c', 'chat', { x: 0, y: 0, w: 12, h: 6 })]),
+        context: {},
+      },
+    });
+
+    expect(wrapper.get('[data-test="widget-cell"]').attributes('style')).toContain('height: 636px');
   });
 
   it('Scenario: pile sous 768 px — une colonne, dans l\'ordre y puis x, sans défilement horizontal', () => {
@@ -154,10 +230,11 @@ describe('DashboardRenderer', () => {
     expect(style, 'le style du moteur n\'est jamais overflow: hidden').not.toContain('overflow: hidden');
   });
 
-  // alpha.21 (Must « Pile ») : sous 768 px, chaque widget a la hauteur de SON
-  // CONTENU, jamais tronquée ; `h` n'est qu'un minimum (h×96 + (h−1)×12 px). Les
-  // lignes automatiques de 96 px ne s'appliquent pas en pile.
-  it('Scenario: pile à la hauteur du contenu — aucune ligne automatique de 96 px, chaque cellule porte h×96+(h−1)×12 px de minimum', () => {
+  // Hauteur au contenu (Must « Pile » 2026-12-23) : sous 768 px, chaque widget a la
+  // hauteur de SON CONTENU, jamais tronquée ; `h` est sans effet pour un type non
+  // `fill` (aucun minimum de hauteur), et les lignes automatiques de 96 px ne
+  // s'appliquent pas en pile (défaut alpha.20).
+  it('Scenario: pile à la hauteur du contenu — aucune ligne automatique de 96 px, aucun minimum de hauteur, la cellule grandit avec son contenu', () => {
     setViewportWidth(360);
     const wrapper = mount(DashboardRenderer, {
       props: {
@@ -178,17 +255,16 @@ describe('DashboardRenderer', () => {
 
     const cellules = wrapper.findAll('[data-test="widget-cell"]');
     expect(cellules).toHaveLength(3);
-    // h×96 + (h−1)×12 : h 1 → 96 px, h 2 → 204 px, h 4 → 420 px.
-    expect(cellules[0]!.attributes('style')).toContain('min-height: 96px');
-    expect(cellules[1]!.attributes('style')).toContain('min-height: 204px');
-    expect(cellules[2]!.attributes('style')).toContain('min-height: 420px');
     for (const cellule of cellules) {
       const style = cellule.attributes('style') ?? '';
+      // `h` est sans effet pour un type non `fill` : aucun minimum, aucun hauteur
+      // imposée — la cellule prend la hauteur de son contenu.
+      expect(style, 'aucun minimum de hauteur').not.toContain('min-height');
+      expect(style, 'aucune hauteur imposée').not.toContain('height:');
       expect(style, 'la cellule est une colonne').toContain('display: flex');
       expect(style).toContain('flex-direction: column');
-      // Le cadre prend flex: 1 dans sa cellule : il occupe au moins le minimum `h`
-      // puis prend la hauteur de son contenu (`height: 100%` ne résout rien sur une
-      // ligne automatique).
+      // Le cadre prend flex: 1 dans sa cellule : il prend la hauteur de son contenu
+      // (`height: 100%` ne résout rien sur une ligne automatique).
       expect(cellule.get('.widget-frame').attributes('style'), 'le cadre prend flex: 1').toContain('flex: 1');
     }
   });

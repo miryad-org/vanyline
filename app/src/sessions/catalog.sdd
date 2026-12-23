@@ -39,6 +39,12 @@ Must:
       d'une session échoue avec l'erreur de lymaille nommant le profil manquant ;
       un contexte publié référence son type par la forme que l'ouverture de session résout
       (`G_home`, `G_config`).
+  Consigne de mémoire dans le prompt (2026-12-23, `dsd/app/memory.md#P-3`) : `G_vanyline_project` et `G_vanyline_sandbox` disent d'écrire
+    avec `memory_shared::create(id, titre, corps)` (ou `update` si `memory_shared::list()` porte déjà le sujet) tout fait durable du projet
+    appris en travaillant (décision, convention, piège, commande), sans attendre qu'on le demande, et de consulter `memory_shared::list()` en
+    début de tâche ; jamais de secret. La mémoire utilisateur y est en lecture seule (`memory_user::list()`, `read`). `G_vanyline_config`
+    (nature `Config`, écriture permise) dit d'écrire avec `memory_user::create` les préférences durables que l'utilisateur exprime.
+
   Publier aussi les types de contexte `G_project` et `G_sandbox` (nature `Work`, agent par défaut
     `G_vanyline_project` / `G_vanyline_sandbox`) SANS contexte stocké : ils ne servent qu'à porter
     les `script_grants` des écrans projet et sandbox, que l'hôte rend pour les contextes `H_…`
@@ -129,6 +135,11 @@ Scenario: ouverture selon l'écran (`AC-4`)
     `G_config` (nature `Config`, agent `G_vanyline_config`), projet et sandbox ouvrent sur leur
     `H_` avec `G_vanyline_project` / `G_vanyline_sandbox`
 
+Scenario: les agents savent mémoriser
+  Given le catalogue publié
+  When on lit les prompts des quatre agents
+  Then ceux de projet et de sandbox nomment `memory_shared::create`, celui de configuration `memory_user::create`, et celui d'accueil aucun des deux
+
 Tasks:
   [x] Montée 0.5.0 (2026-12-10) : tests des deux Scenario de toolsets, puis publication des toolsets et
     `with_toolset` sur les contextes publiés.
@@ -141,3 +152,4 @@ Tasks:
     `[?]` sur le profil par défaut (pas de semis ; le suivi du réglage est assuré par l'hôte).
   [x] B7 du chantier lymaille : code catalogue — publié, idempotent, `AC-4` vert, batterie
     validator verte 2026-11-12.
+  [x] Consigne de mémoire (2026-12-23) : test du Scenario d'abord, puis les prompts de `catalog.rs`. — Validé 2026-12-23 (validator Sonnet PASS : batterie complète ; REST 0.8.0 sur client simulé, pas encore publiée).

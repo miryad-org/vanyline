@@ -34,9 +34,12 @@ Must:
     développeur principal : une grille plus haute que l'écran doit pouvoir défiler). Le moteur est LUI-MÊME la région de contenu qui défile
     en interne : `overflow-y: auto`, `overflow-x: hidden`, `min-height: 0` ; jamais `overflow: hidden` sur la grille. La coquille, le bandeau de
     contexte et la colonne d'assistant, hors du moteur, restent fixes à l'écran.
-  Grille (à partir de 768 px) : lignes de 96 px (`gridAutoRows`), chaque widget occupe `h` lignes à partir de la ligne `y` — le contrat des
-    tableaux existants ne change pas.
-  Pile (sous 768 px) : chaque widget a la hauteur de SON CONTENU, jamais tronquée ; `h` n'est plus qu'un minimum (`h` × 96 px + (`h` − 1) × 12 px).
+  Grille (à partir de 768 px, 2026-12-23) : les lignes ont la hauteur de leur CONTENU ; un widget n'a ni hauteur imposée ni défilement vertical
+    propre. `x`, `w` placent les colonnes ; `y` et `h` ne servent qu'à l'ordre et au chevauchement vertical : les lignes de grille sont les rangs
+    des `y` distincts (aucune ligne vide, donc aucun vide), un widget couvre les rangs dont le `y` tombe dans `[y, y+h)`. Les widgets alignés en
+    haut (`align-items: start`).
+    Exception : un type `fill` du registre (`./widgetRegistry.sdd`), qui n'a pas de hauteur propre, a une hauteur fixe de `h` × 96 + (`h` − 1) × 12 px.
+  Pile (sous 768 px) : chaque widget a la hauteur de SON CONTENU, jamais tronquée ; `h` est sans effet, sauf pour un type `fill` (même hauteur fixe qu'en grille).
     Les lignes automatiques de 96 px de la grille ne s'appliquent PAS en pile (défaut vu au test alpha.20 : chaque widget faisait 96 px, quel que
     soit son contenu ou son `h`, et les cartes étaient coupées).
   N'interpréter aucune valeur de `config` comme du HTML ou du code (`CON-1`).
@@ -53,6 +56,16 @@ Scenario: placement sur la grille
   Given trois widgets aux coordonnées `x`, `y`, `w`, `h`
   When le rendu s'affiche à 1200 px
   Then chaque widget occupe sa place sur 12 colonnes
+
+Scenario: hauteur au contenu
+  Given un widget vide `h=8` puis un widget non `fill` en dessous, à 1200 px
+  When le rendu s'affiche
+  Then aucune hauteur de 96 px ni minimum n'est imposé aux cellules et le second suit le premier sans ligne vide
+
+Scenario: type sans hauteur propre
+  Given un widget `chat` `h=6`
+  When le rendu s'affiche
+  Then sa cellule fait 636 px et la liste des messages défile à l'intérieur
 
 Scenario: pile sous 768 px
   Given les mêmes widgets à 360 px
@@ -77,8 +90,8 @@ Scenario: grille plus haute que la zone
 Scenario: pile à la hauteur du contenu
   Given trois widgets de `h` 1, 2 et 4, à 360 px
   When le rendu s'affiche
-  Then aucune ligne automatique de 96 px n'est imposée (`gridAutoRows` ≠ `96px`), chaque cellule porte au moins `h` × 96 px + (`h` − 1) × 12 px
-    de hauteur minimale, et grandit avec son contenu
+  Then aucune ligne automatique de 96 px n'est imposée (`gridAutoRows` ≠ `96px`), les cellules non `fill` n'ont aucune hauteur minimale
+    et grandissent avec leur contenu
 
 Scenario: tableau vide
   Given un tableau sans widget
@@ -89,3 +102,4 @@ Tasks:
   [x] `DashboardRenderer.vue`, `WidgetFrame.vue` et leurs tests (G6).
   [x] alpha.21 : défilement de la zone des widgets et pile à hauteur de contenu (Must, Scenarios `grille plus haute que la zone` et `pile à la
     hauteur du contenu`) ; tests d'abord. `DashboardScreen.vue` : la section `.dashboard-screen__grid` ne coupe plus le moteur (`./DashboardScreen.sdd`).
+  [x] Hauteur au contenu (2026-12-23, retour du développeur principal) : tests d'abord (deux Scenarios ; adapter `placement sur la grille` et `pile à la hauteur du contenu`), puis `DashboardRenderer.vue`, `WidgetFrame.vue`.

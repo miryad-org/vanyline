@@ -145,9 +145,11 @@ function failedTurnMessage(response: string): string {
 
 /** Traduit le flux d'événements de session en morceaux `UIMessageChunk` pour
  *  `ChatSession` : `turn_started` ouvre le message, les `text_delta` alimentent
- *  la partie texte, le premier `turn_ended` le clôture (`response` complet fait
- *  foi si aucun fragment n'est arrivé). Tout autre événement devient une partie
- *  repliée (`data-script`, `data-notice`, …) ou un événement d'hôte.
+ *  la plage de texte — close avant tout autre morceau visible, le `text_delta`
+ *  suivant ouvre une NOUVELLE partie — et le premier `turn_ended` le clôture
+ *  (`response` complet fait foi si AUCUN `text_delta` n'est arrivé, jamais de
+ *  doublon). Tout autre événement devient une partie repliée (`data-script`,
+ *  `data-notice`, …) ou un événement d'hôte.
  *  Total : toute séquence, même inattendue, laisse un flux valide et clos. */
 export function sessionEventsToUIStream(
   items: AsyncIterable<SessionStreamItem>,
@@ -157,6 +159,10 @@ export function sessionEventsToUIStream(
   let closed = false;
   let started = false;
   let textId: string | null = null;
+  /** Un `text_delta` est arrivé pendant le tour : le repli sur
+   *  `turn_ended.response` ne joue pas (jamais de doublon — les fragments ont
+   *  déjà formé des parties texte, `lymailleTransport.sdd`). */
+  let sawTextDelta = false;
   /** Plage de raisonnement en cours (0.7.0) : `reasoning-start` émis une fois
    *  par tour et par plage consécutive, close avant le premier `text_delta`,
    *  avant tout autre morceau visible et à la fin du tour. */
@@ -242,6 +248,9 @@ export function sessionEventsToUIStream(
             }
             break;
           case 'reasoning_delta':
+            // La plage de texte est close avant le bloc de raisonnement
+            // (morceau visible `reasoning-start`).
+            closeText();
             if (!reasoningId) {
               reasoningId = crypto.randomUUID();
               enqueue(ctrl, { type: 'reasoning-start', id: reasoningId });
@@ -249,6 +258,7 @@ export function sessionEventsToUIStream(
             enqueue(ctrl, { type: 'reasoning-delta', id: reasoningId, delta: kind.text });
             break;
           case 'text_delta':
+            sawTextDelta = true;
             if (!textId) {
               textId = crypto.randomUUID();
               enqueue(ctrl, { type: 'text-start', id: textId });
@@ -256,6 +266,9 @@ export function sessionEventsToUIStream(
             enqueue(ctrl, { type: 'text-delta', id: textId, delta: kind.text });
             break;
           case 'turn_ended': {
+            // La plage de texte est close avant tout autre morceau : la partie
+            // « script » sans résultat, l'erreur, `finish`.
+            closeText();
             // Les appels MCP restants (jamais joints à un script) forment une
             // partie « script » sans résultat.
             flushPendingCalls();
@@ -263,13 +276,13 @@ export function sessionEventsToUIStream(
               // Le texte déjà reçu est closé, puis le message lisible : le
               // `response` du serveur n'est jamais affiché comme réponse, et
               // pas de `finish`.
-              closeText();
               enqueue(ctrl, { type: 'error', errorText: failedTurnMessage(kind.response) });
               close();
               break;
             }
-            if (!textId && kind.response) {
-              // Le `response` complet fait foi si aucun fragment n'est arrivé.
+            if (!sawTextDelta && kind.response) {
+              // Le `response` complet fait foi si AUCUN `text_delta` n'est
+              // arrivé de tout le tour (jamais de doublon).
               textId = crypto.randomUUID();
               enqueue(ctrl, { type: 'text-start', id: textId });
               enqueue(ctrl, { type: 'text-delta', id: textId, delta: kind.response });
@@ -280,6 +293,9 @@ export function sessionEventsToUIStream(
             break;
           }
           case 'script': {
+            // Le texte écrit après un script s'affiche après lui : la plage de
+            // texte est close avant la partie `data-script`.
+            closeText();
             // Une seule partie « script » : le script texte et tous les appels
             // MCP mémorisés depuis le dernier script (les `mcp_call` arrivent
             // avant le script qui les a provoqués).
@@ -316,12 +332,15 @@ export function sessionEventsToUIStream(
           case 'turn_lease_lost':
           case 'run_interrupted':
           case 'context_compacted': {
-            // Libellés partagés avec la rejoue d'historique (aucun dupliqué).
+            // Libellés partagés avec la rejoue d'historique (aucun dupliqué) ;
+            // la plage de texte est close avant la partie visible.
+            closeText();
             const shared = noticeForKind(kind);
             if (shared !== null) enqueue(ctrl, shared);
             break;
           }
           case 'token_usage':
+            closeText();
             enqueue(ctrl, {
               type: 'data-token_usage',
               id: crypto.randomUUID(),
@@ -329,6 +348,7 @@ export function sessionEventsToUIStream(
             });
             break;
           case 'title_changed':
+            closeText();
             enqueue(ctrl, {
               type: 'data-title_changed',
               id: crypto.randomUUID(),
@@ -342,6 +362,9 @@ export function sessionEventsToUIStream(
             options.onHostEvent?.({ kind: kind.kind, payload: kind.payload });
             break;
           case 'tool_call_summary':
+            // La plage de texte est close avant la partie visible : le
+            // `text_delta` suivant ouvre une NOUVELLE partie.
+            closeText();
             enqueue(ctrl, toolCallSummaryPart(kind));
             break;
           default:
@@ -377,11 +400,13 @@ export function sessionEventsToUIStream(
         const item = result.value;
         if ('lagged' in item) {
           closeReasoning();
+          closeText();
           enqueue(ctrl, notice(`Des événements ont été perdus (${item.lagged}).`, { missed: item.lagged }));
           continue;
         }
         if ('failed' in item) {
           closeReasoning();
+          closeText();
           enqueue(ctrl, notice('Le flux a signalé une erreur de lecture.'));
           continue;
         }
@@ -400,11 +425,15 @@ export function sessionEventsToUIStream(
 /** Rejoue les événements d'UN message d'assistant — les événements d'un tour
  *  jusqu'à son `turn_ended` — en parties aux MÊMES formes et MÊMES libellés
  *  que le direct (`lymailleTransport.sdd`) : les `reasoning_delta`
- *  consécutifs forment une partie `reasoning` (terminée), `data-script` joint
- *  aux `mcp_call` qui le précèdent, `data-notice` (dont `context_compacted`),
- *  `data-tool_call_summary`, les appels MCP restants vidés en partie « script »
- *  sans résultat, puis le texte de `turn_ended.response` ; un tour en échec
- *  devient une notice lisible (jamais de partie texte). `user_message` et les
+ *  consécutifs forment une partie `reasoning` (terminée), les `text_delta`
+ *  forment des parties texte à leur place (textes intermédiaires d'un tour),
+ *  `data-script` joint aux `mcp_call` qui le précèdent, `data-notice` (dont
+ *  `context_compacted`), `data-tool_call_summary`, les appels MCP restants
+ *  vidés en partie « script » sans résultat, puis le texte de
+ *  `turn_ended.response` — TOUJOURS en dernière partie quand il est non vide,
+ *  qu'il y ait eu des `text_delta` ou non (l'historique ne rend le texte FINAL
+ *  que dans le `response`) ; un tour en échec devient une notice
+ *  lisible, le texte déjà reçu restant dans le message. `user_message` et les
  *  autres événements sont ignorés. Total : toute séquence, même inattendue,
  *  rend un tableau valide et ne lève jamais d'exception. */
 export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMessage['parts'] {
@@ -416,6 +445,10 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
    *  forment UNE seule partie `reasoning` (terminée), dans l'ordre des
    *  événements (`lymailleTransport.sdd`). */
   let reasoningText: string | null = null;
+  /** Texte des `text_delta` consécutifs en cours : une plage consécutive
+   *  forme UNE partie texte ; tout autre événement la ferme — les textes
+   *  intermédiaires d'un tour restent à leur place. */
+  let textChunk: string | null = null;
   let ended = false;
 
   /** Vide le raisonnement en cours en une partie `reasoning` terminée — avant
@@ -426,15 +459,29 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
     reasoningText = null;
   };
 
+  /** Vide la plage de texte en cours en une partie texte — à sa place, dans
+   *  l'ordre des événements. */
+  const flushText = () => {
+    if (textChunk === null) return;
+    parts.push({ type: 'text', text: textChunk });
+    textChunk = null;
+  };
+
   for (const { kind } of events) {
     // Un message d'assistant s'arrête à son premier `turn_ended`.
     if (ended) break;
     // Les `reasoning_delta` consécutifs se regroupent ; tout autre événement
     // referme la partie `reasoning` en cours.
     if (kind.type !== 'reasoning_delta') flushReasoning();
+    // Tout autre événement referme la plage de texte en cours : les textes
+    // intermédiaires restent à leur place (`lymailleTransport.sdd`).
+    if (kind.type !== 'text_delta') flushText();
     switch (kind.type) {
       case 'reasoning_delta':
         reasoningText = (reasoningText ?? '') + kind.text;
+        break;
+      case 'text_delta':
+        textChunk = (textChunk ?? '') + kind.text;
         break;
       case 'mcp_call':
         // Retenu : joint à la partie « script » du prochain `script`, ou vidé
@@ -472,17 +519,22 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
         }
         if (kind.outcome === 'failed') {
           // Le même message lisible que le direct ; le `response` du serveur
-          // n'est jamais affiché comme réponse d'un tour en échec.
+          // n'est jamais affiché comme réponse d'un tour en échec. Le texte
+          // déjà reçu (plage flushée ci-dessus) reste dans le message.
           parts.push(notice(failedTurnMessage(kind.response)));
         } else if (kind.response) {
+          // L'historique ne rend le texte FINAL que dans le `response` (les
+          // `text_delta` ne portent que les textes intermédiaires) : il est
+          // TOUJOURS ajouté en dernière partie quand il est non vide, qu'il y
+          // ait eu des `text_delta` ou non (`lymailleTransport.sdd`).
           parts.push({ type: 'text', text: kind.response });
         }
         break;
       }
       default: {
         // Notices aux mêmes libellés que le direct ; tout le reste
-        // (`user_message` déjà affiché, `text_delta` — le texte complet est
-        // dans `response` —, `token_usage`, `host`, …) ignoré sans erreur.
+        // (`user_message` déjà affiché, `token_usage`, `host`, …) ignoré sans
+        // erreur.
         const shared = noticeForKind(kind);
         if (shared !== null) parts.push(shared);
         break;
@@ -491,8 +543,10 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
   }
 
   // Total : sans `turn_ended`, le raisonnement en cours forme quand même sa
-  // partie, puis les appels restants une partie « script » sans résultat.
+  // partie, le texte intermédiaire en cours sa partie texte, puis les appels
+  // restants une partie « script » sans résultat.
   flushReasoning();
+  flushText();
   if (pendingCalls.length > 0) {
     parts.push(resultlessScriptPart(pendingCalls.splice(0, pendingCalls.length)));
   }

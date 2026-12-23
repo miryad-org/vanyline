@@ -40,7 +40,7 @@ url = "2"
 parking_lot = "0.12"
 bytes = "1"
 percent-encoding = "2"
-miryad-core = { version = "0.7.0", default-features = false, features = [
+miryad-core = { version = "0.8.0", default-features = false, features = [
     "swagger-ui",
     "workflow",
     "mcp",
@@ -70,7 +70,7 @@ miryad-core = { version = "0.7.0", default-features = false, features = [
 # le même, une seule et même identité du type dans le trait) et @Zeroizing du jeton MCP
 # (`McpGrant.token`). Aucune dépendance nouvelle au graphe : les deux crates venaient déjà
 # via miryad-core.
-lymaille = "0.7.3"
+lymaille = "0.7.4"
 zeroize = "1"
 # W1 `app/src/widgets/runtime.sdd` : le jeton d'annulation de `ScriptRunner::run_cancellable`
 # est `vynil_core::cancel::CancelToken` (miryad-core 0.6.0 le désigne par ce chemin). Crate déjà

@@ -16,7 +16,7 @@ Can read:
 
 Exposes:
   `WIDGET_TYPES` : `artifacts`, `bar`, `chat`, `code-health`, `dashboards`, `feed`, `markdown`, `memory`, `mermaid`, `pie`, `projects`, `runs`, `sandboxes`, `scripted`, `timeseries`,
-    `workflows` avec `{ component, needs: { project, sandbox }, source }`. Besoins : `code-health` une sandbox ;
+    `workflows` avec `{ component, needs: { project, sandbox }, source, fill }`. `fill` vrai pour `chat`, `timeseries`, `bar`, `pie` (widgets sans hauteur propre, `./DashboardRenderer.sdd`), faux pour les autres. Besoins : `code-health` une sandbox ;
     `artifacts`, `dashboards`, `feed`, `memory` et `workflows` un projet ; les autres aucun (`runs` et `sandboxes` s'affichent sur l'accueil).
   `lookup(type)` -> entrée ou `undefined` ; `canMount(type, ctx)` : faux quand le contexte exigé (projet, sandbox) manque.
 
@@ -44,3 +44,4 @@ Scenario: contexte manquant
 
 Tasks:
   [x] `widgetRegistry.ts` et ses tests (G6).
+  [x] Champ `fill` (2026-12-23) : test d'abord, puis `widgetRegistry.ts`.

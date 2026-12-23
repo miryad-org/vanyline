@@ -67,6 +67,12 @@ Handles:
     (d'où l'ordre : s'abonner, puis envoyer). Le texte complet reste dans l'historique.
   Envoi refusé `409` (tour déjà actif) : un morceau `error` « un tour est déjà en cours », flux d'événements fermé.
 
+  Ordre des parties (2026-12-23) : une plage de texte est close (`text-end`) avant tout autre morceau visible (`reasoning-start`, `data-*`) ; le
+    `text_delta` suivant ouvre une NOUVELLE partie. Le texte écrit après un script s'affiche après lui. AU DIRECT, le repli sur `turn_ended.response` ne
+    joue que si AUCUN `text_delta` n'est arrivé de tout le tour (jamais de doublon). À LA RELECTURE, c'est différent : l'historique rend les
+    textes intermédiaires d'un tour en `text_delta` (ils forment des parties texte à leur place) et le texte FINAL seulement dans
+    `turn_ended.response`, qui est donc TOUJOURS ajouté en dernière partie quand il est non vide, qu'il y ait eu des `text_delta` ou non.
+
 Must:
   Ne jamais perdre de texte : ce qui a été émis reste dans le message même si le tour est annulé ou en erreur.
   Être total : toute séquence d'événements, y compris dans un ordre inattendu, laisse un flux valide et clos.
@@ -130,6 +136,21 @@ Scenario: séquence inattendue
   When le flux est traduit
   Then aucun plantage, le texte vient de `response`, l'appel apparaît dans une partie « script » sans résultat
 
+Scenario: texte, outil, texte
+  Given `text_delta` « avant », `tool_call_summary`, `text_delta` « après », `turn_ended` valide dont `response` vaut « après »
+  When le flux est traduit
+  Then trois parties dans cet ordre : texte « avant », résumé d'outil, texte « après » ; rien n'est doublé
+
+Scenario: texte, script, texte
+  Given `text_delta` « avant », `script`, `text_delta` « après », `turn_ended` valide
+  When le flux est traduit
+  Then deux plages de texte distinctes, la première close avant la partie « script », la seconde après elle
+
+Scenario: textes intermédiaires à la relecture
+  Given les événements d'historique `text_delta` « avant », `tool_call_summary`, `turn_ended` valide dont `response` vaut « après » (aucun `text_delta` « après »)
+  When `historyToAssistantParts`
+  Then trois parties dans cet ordre : texte « avant », résumé d'outil, texte « après »
+
 Scenario: raisonnement avant la réponse
   Given `TurnStarted`, deux `ReasoningDelta`, deux `TextDelta`, `TurnEnded`
   When le flux est traduit
@@ -166,3 +187,5 @@ Tasks:
   [x] `lymailleTransport.ts`, `sessionEventsToUIStream.ts` et leurs tests (D2).
   [x] Retrait de `chatEventsToUIStream.ts` (+ `.spec.ts`, `chat-event.conformance.spec.ts`, `generated/chat-event.ts`) après
     bascule (D3).
+  [x] Ordre des parties et textes intermédiaires (2026-12-23) : tests d'abord (deux Scenarios ci-dessus), puis `sessionEventsToUIStream.ts`.
+  [x] Couverture (validation du 2026-12-23) : test du Scenario « texte, script, texte ».

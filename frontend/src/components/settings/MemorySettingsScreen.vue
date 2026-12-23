@@ -4,14 +4,18 @@ import { ApiError } from '../../api/client';
 import { getMemory, listMemories, removeMemory } from '../../api/memoryClient';
 import type { MemoryEntry, MemorySummary } from '../../api/memoryClient';
 import DialogShell from '../common/DialogShell.vue';
+import MemoryFormDialog from '../common/MemoryFormDialog.vue';
 
 /** Contrat : ./MemorySettingsScreen.sdd — l'écran « Mémoire » des paramètres : ce que
  *  les agents ont retenu de l'utilisateur (mémoire lymaille, niveau `user` de la REST
  *  de la crate `GET /api/v1/lymaille/memories?level=user`, `dsd/app/memory.md#P-1`),
- *  en lecture et en suppression. Le corps est du TEXTE (`white-space: pre-wrap`,
- *  jamais rendu HTML brut) ; il ne s'affiche qu'après « Voir ». La suppression exige
- *  une confirmation explicite. Erreur : `role="alert"` + « Réessayer » ; 503 : message
- *  dédié, sans réessai. Toutes les requêtes passent par `memoryClient.ts`. */
+ *  en lecture, création, modification et suppression. Le corps est du TEXTE
+ *  (`white-space: pre-wrap`, jamais rendu HTML brut) ; il ne s'affiche qu'après
+ *  « Voir ». La suppression exige une confirmation explicite. Erreur : `role="alert"`
+ *  + « Réessayer » ; 503 : message dédié, sans réessai. Toutes les requêtes passent
+ *  par `memoryClient.ts` ; la création et la modification passent par le formulaire
+ *  partagé `MemoryFormDialog.vue` (un `422` reste affiché dans le formulaire, saisie
+ *  conservée). */
 
 /** Portée de l'écran : le niveau utilisateur de l'appelant (jamais l'URL). */
 const SCOPE = { level: 'user' } as const;
@@ -110,6 +114,64 @@ async function confirmDelete(): Promise<void> {
   }
 }
 
+// --- Création et modification : formulaire partagé MemoryFormDialog -----------------
+
+const formOpen = ref(false);
+const formMode = ref<'create' | 'edit'>('create');
+/** Mémoire visée en modification (mode `edit`) ; `null` en création. */
+const formTarget = ref<{ id: string; title: string; body: string } | null>(null);
+
+/** « Ajouter » : formulaire vide sur le niveau utilisateur de l'appelant. Ouvre
+ *  aussi le formulaire : les lectures « Modifier » en vol sont périées (compteur). */
+function askCreate(): void {
+  editSeq += 1;
+  formMode.value = 'create';
+  formTarget.value = null;
+  formOpen.value = true;
+}
+
+/** Compteur des demandes d'édition : seule la réponse à la DERNIÈRE demande
+ *  « Modifier » ouvre ou remplit le formulaire ; « Modifier » sur une autre
+ *  mémoire, ou « Ajouter », périme les lectures précédentes (une réponse de
+ *  lecture tardive ne change rien — tâche « Dernière demande seule »). */
+let editSeq = 0;
+
+/** « Modifier » : formulaire prérempli du contenu FRAIS — la mémoire est toujours
+ *  relue (`getMemory`) avant d'ouvrir le formulaire, même si son corps est déjà en
+ *  cache : un agent a pu l'écrire entre-temps (tâche « Contenu frais à l'édition »).
+ *  La relecture rafraîchit le cache (le corps déplié reste fidèle au store). Si une
+ *  autre demande est arrivée entre-temps, la réponse est tardive : elle ne change
+ *  rien (tâche « Dernière demande seule »). */
+async function askEdit(entry: MemorySummary): Promise<void> {
+  const seq = ++editSeq;
+  let complet: MemoryEntry;
+  try {
+    complet = await getMemory(entry.id, SCOPE);
+  } catch (err) {
+    if (seq !== editSeq) return;
+    error.value = describe(err);
+    return;
+  }
+  if (seq !== editSeq) return;
+  bodies.value[entry.id] = complet;
+  formMode.value = 'edit';
+  formTarget.value = { id: entry.id, title: complet.title, body: complet.body };
+  formOpen.value = true;
+}
+
+/** Succès du formulaire (`saved`) : la ligne apparaît (création) ou se met à jour
+ *  (modification) ; le corps est mis en cache (le corps déplié suit la mise à jour). */
+function onSaved(entry: MemoryEntry): void {
+  bodies.value[entry.id] = entry;
+  const items = entries.value.map((item) =>
+    item.id === entry.id ? { id: item.id, title: entry.title } : item,
+  );
+  if (!items.some((item) => item.id === entry.id)) {
+    items.push({ id: entry.id, title: entry.title });
+  }
+  entries.value = items;
+}
+
 onMounted(load);
 </script>
 
@@ -125,13 +187,18 @@ onMounted(load);
       </button>
     </template>
     <template v-else>
-      <input
-        v-model="query"
-        class="mem-search"
-        type="search"
-        aria-label="Rechercher par titre"
-        placeholder="Rechercher par titre"
-      />
+      <div class="mem-head">
+        <input
+          v-model="query"
+          class="mem-search"
+          type="search"
+          aria-label="Rechercher par titre"
+          placeholder="Rechercher par titre"
+        />
+        <button type="button" class="mem-btn" data-testid="mem-add" @click="askCreate">
+          Ajouter
+        </button>
+      </div>
       <p v-if="!loading && visible.length === 0" class="mem-empty">
         Rien de retenu pour l'instant
       </p>
@@ -148,6 +215,14 @@ onMounted(load);
                 @click="toggleView(entry)"
               >
                 Voir
+              </button>
+              <button
+                type="button"
+                class="mem-btn"
+                data-testid="mem-edit"
+                @click="askEdit(entry)"
+              >
+                Modifier
               </button>
               <button
                 type="button"
@@ -188,6 +263,18 @@ onMounted(load);
         </button>
       </template>
     </DialogShell>
+
+    <!-- Création et modification : formulaire partagé (titre requis, corps) ; les
+         requêtes passent par `memoryClient.ts` côté formulaire (Must). -->
+    <MemoryFormDialog
+      v-model:open="formOpen"
+      :mode="formMode"
+      :scope="SCOPE"
+      :id="formTarget?.id"
+      :title="formTarget?.title"
+      :body="formTarget?.body"
+      @saved="onSaved"
+    />
   </div>
 </template>
 
@@ -201,6 +288,20 @@ onMounted(load);
   gap: 12px;
   min-width: 0;
   max-width: 720px;
+}
+
+/* En-tête : recherche locale + « Ajouter » ; repliable à 360 px. */
+.mem-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mem-head .mem-search {
+  flex: 1;
+  min-width: 0;
+  width: auto;
 }
 
 .mem-search {

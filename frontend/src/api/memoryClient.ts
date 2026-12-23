@@ -69,3 +69,55 @@ export async function removeMemory(
 ): Promise<void> {
   await client.delete(`${MEMORIES}/${encodeURIComponent(id)}?${scopeQuery(scope)}`);
 }
+
+/** Identifiant d'une mémoire à créer (`MemorySettingsScreen.sdd`, `Exposes`) : titre
+ *  réduit en minuscules, lettres, chiffres et `-` (tout autre caractère devient `-`,
+ *  borné à 100 caractères), plus 6 caractères aléatoires (`[a-z0-9]`). Le suffixe
+ *  aléatoire évite les collisions dans la portée (sinon 409 du serveur). */
+export function generateMemoryId(title: string): string {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 100);
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  let suffix = '';
+  for (const byte of bytes) {
+    suffix += alphabet[byte % alphabet.length];
+  }
+  return slug === '' ? suffix : `${slug}-${suffix}`;
+}
+
+/** Crée une mémoire dans la portée
+ *  (`POST /api/v1/lymaille/memories?level=…[&reference=…]`, corps `{ id, title, body }`,
+ *  201 `{ id, title, body }`). 409 si l'identifiant est déjà pris dans la portée, 422
+ *  hors bornes ; l'appelant génère l'`id` via `generateMemoryId`. */
+export async function createMemory(
+  scope: MemoryScope,
+  entry: { id: string; title: string; body: string },
+  client: ApiClient = createApiClient(),
+): Promise<MemoryEntry> {
+  return client.post<MemoryEntry>(`${MEMORIES}?${scopeQuery(scope)}`, {
+    id: entry.id,
+    title: entry.title,
+    body: entry.body,
+  });
+}
+
+/** Modifie une mémoire de la portée
+ *  (`PUT /api/v1/lymaille/memories/{id}?level=…[&reference=…]`, corps `{ title, body }`,
+ *  200 `{ id, title, body }`). 404 si elle n'existe pas (jamais de création), 422 hors
+ *  bornes. */
+export async function updateMemory(
+  id: string,
+  scope: MemoryScope,
+  entry: { title: string; body: string },
+  client: ApiClient = createApiClient(),
+): Promise<MemoryEntry> {
+  return client.put<MemoryEntry>(
+    `${MEMORIES}/${encodeURIComponent(id)}?${scopeQuery(scope)}`,
+    { title: entry.title, body: entry.body },
+  );
+}

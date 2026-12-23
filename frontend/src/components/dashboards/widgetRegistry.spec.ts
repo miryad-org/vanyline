@@ -92,6 +92,16 @@ describe('widgetRegistry', () => {
     }
   });
 
+  // Champ `fill` (widgetRegistry.sdd, Exposes, 2026-12-23) : les types sans hauteur
+  // propre reçoivent du moteur (DashboardRenderer.sdd) une hauteur fixe ; les autres
+  // widgets ont la hauteur de leur contenu.
+  it('champ fill : vrai pour chat, timeseries, bar, pie ; faux pour les autres', () => {
+    const fill = ['chat', 'timeseries', 'bar', 'pie'] as WidgetType[];
+    for (const type of SEIZE) {
+      expect(WIDGET_TYPES[type].fill, `fill de ${type}`).toBe(fill.includes(type));
+    }
+  });
+
   it("alignement sur le registre de l'app : les dix noms de registry.rs et les six de la crate", () => {
     const attente = [...nomsDuRegistreApp(), ...nomsDeLaCrate()].sort();
     expect(Object.keys(WIDGET_TYPES).sort()).toStrictEqual(attente);

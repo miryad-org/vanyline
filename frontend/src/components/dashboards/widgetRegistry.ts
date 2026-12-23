@@ -54,6 +54,10 @@ export interface WidgetEntry {
   /** Source de données : `config` (types génériques déclaratifs), `script` (exécuté côté
    *  serveur, `ScriptedWidget`) ou `shared` (`useDashboardData`, types de domaine). */
   source: 'config' | 'script' | 'shared';
+  /** Le type n'a pas de hauteur propre (`widgetRegistry.sdd`, `Exposes`) : le moteur lui
+   *  impose une hauteur fixe (`DashboardRenderer.sdd`, Must « Grille » et « Pile ») ;
+   *  faux pour les autres — leur cellule a la hauteur de son contenu. */
+  fill: boolean;
 }
 
 /** Le registre (`widgetRegistry.sdd`, `Exposes`). */
@@ -63,35 +67,38 @@ export const WIDGET_TYPES: Record<WidgetType, WidgetEntry> = {
     component: () => import('./widgets/ChartWidget.vue'),
     needs: { project: false, sandbox: false },
     source: 'config',
+    fill: true,
   },
-  markdown: { component: MarkdownWidget, needs: { project: false, sandbox: false }, source: 'config' },
+  markdown: { component: MarkdownWidget, needs: { project: false, sandbox: false }, source: 'config', fill: false },
   mermaid: {
     component: () => import('./widgets/MermaidWidget.vue'),
     needs: { project: false, sandbox: false },
     source: 'config',
+    fill: false,
   },
   pie: {
     component: () => import('./widgets/ChartWidget.vue'),
     needs: { project: false, sandbox: false },
     source: 'config',
+    fill: true,
   },
-  scripted: { component: ScriptedWidget, needs: { project: false, sandbox: false }, source: 'script' },
-  timeseries: { component: TimeSeriesWidget, needs: { project: false, sandbox: false }, source: 'config' },
+  scripted: { component: ScriptedWidget, needs: { project: false, sandbox: false }, source: 'script', fill: false },
+  timeseries: { component: TimeSeriesWidget, needs: { project: false, sandbox: false }, source: 'config', fill: true },
   // Types de domaine (données partagées via `useDashboardData`).
-  artifacts: { component: ArtifactsWidget, needs: { project: true, sandbox: false }, source: 'shared' },
-  chat: { component: ChatWidget, needs: { project: false, sandbox: false }, source: 'shared' },
-  'code-health': { component: CodeHealthWidget, needs: { project: false, sandbox: true }, source: 'shared' },
-  dashboards: { component: DashboardsWidget, needs: { project: true, sandbox: false }, source: 'shared' },
+  artifacts: { component: ArtifactsWidget, needs: { project: true, sandbox: false }, source: 'shared', fill: false },
+  chat: { component: ChatWidget, needs: { project: false, sandbox: false }, source: 'shared', fill: true },
+  'code-health': { component: CodeHealthWidget, needs: { project: false, sandbox: true }, source: 'shared', fill: false },
+  dashboards: { component: DashboardsWidget, needs: { project: true, sandbox: false }, source: 'shared', fill: false },
   // `feed` (alpha.21, `dsd/app/feeds.md#FR-3`) : écran projet seul ; ses données viennent
   // de son propre client (`feedsClient.ts`), pas de `useDashboardData`.
-  feed: { component: FeedWidget, needs: { project: true, sandbox: false }, source: 'shared' },
+  feed: { component: FeedWidget, needs: { project: true, sandbox: false }, source: 'shared', fill: false },
   // `memory` (alpha.21, `dsd/app/memory.md#FR-1`) : écran projet seul ; ses données
   // viennent de `memoryClient.ts` (REST de la crate), pas de `useDashboardData`.
-  memory: { component: MemoryWidget, needs: { project: true, sandbox: false }, source: 'shared' },
-  projects: { component: ProjectsWidget, needs: { project: false, sandbox: false }, source: 'shared' },
-  runs: { component: RunsWidget, needs: { project: false, sandbox: false }, source: 'shared' },
-  sandboxes: { component: SandboxesWidget, needs: { project: false, sandbox: false }, source: 'shared' },
-  workflows: { component: WorkflowsWidget, needs: { project: true, sandbox: false }, source: 'shared' },
+  memory: { component: MemoryWidget, needs: { project: true, sandbox: false }, source: 'shared', fill: false },
+  projects: { component: ProjectsWidget, needs: { project: false, sandbox: false }, source: 'shared', fill: false },
+  runs: { component: RunsWidget, needs: { project: false, sandbox: false }, source: 'shared', fill: false },
+  sandboxes: { component: SandboxesWidget, needs: { project: false, sandbox: false }, source: 'shared', fill: false },
+  workflows: { component: WorkflowsWidget, needs: { project: true, sandbox: false }, source: 'shared', fill: false },
 };
 
 /** Contexte d'un écran (fourni par l'écran au moteur). */

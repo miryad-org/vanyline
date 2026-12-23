@@ -121,6 +121,84 @@ describe('sessionEventsToUIStream', () => {
     expect(textDeltas(chunks)).toEqual(['a', 'b', 'c']);
   });
 
+  // Scenario: texte, outil, texte (lymailleTransport.sdd, 2026-12-23) : une
+  // plage de texte est close avant tout autre morceau visible ; le `text_delta`
+  // suivant ouvre une NOUVELLE partie. Le repli sur `turn_ended.response` ne
+  // joue que si AUCUN `text_delta` n'est arrivé : rien n'est doublé.
+  it('texte, outil, texte', async () => {
+    const chunks = await drain(
+      sessionEventsToUIStream(
+        iterable([
+          ev({ type: 'text_delta', turn: 1, text: 'avant' }),
+          ev({ type: 'tool_call_summary', turn: 1, tool: 'read', call_id: 'c1', has_result: true }),
+          ev({ type: 'text_delta', turn: 1, text: 'après' }),
+          ev({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'après' }),
+        ]),
+      ),
+    );
+
+    // Trois parties dans cet ordre : texte « avant », résumé d'outil, texte
+    // « après » — `text-end` avant le résumé, nouvelle plage après lui.
+    expect(chunks.map((c) => c.type)).toEqual([
+      'text-start',
+      'text-delta',
+      'text-end',
+      'data-tool_call_summary',
+      'text-start',
+      'text-delta',
+      'text-end',
+      'finish',
+    ]);
+    // Rien n'est doublé : le `response` « après » n'est pas re-émis, les
+    // fragments « avant » et « après » apparaissent une fois.
+    expect(textDeltas(chunks)).toEqual(['avant', 'après']);
+  });
+
+  // Scenario: texte, script, texte (lymailleTransport.sdd, 2026-12-23) : une
+  // plage de texte est close (`text-end`) avant la partie « script » ; le
+  // `text_delta` suivant ouvre une NOUVELLE plage — le texte écrit après un
+  // script s'affiche après lui, en deux plages distinctes.
+  it('texte, script, texte', async () => {
+    const chunks = await drain(
+      sessionEventsToUIStream(
+        iterable([
+          ev({ type: 'text_delta', turn: 1, text: 'avant' }),
+          ev({
+            type: 'script',
+            agent: 'G_vanyline_sandbox',
+            script: 'ecrire("bonjour")',
+            script_truncated: false,
+            duration_ms: 10,
+            result: 'ok',
+            truncated: false,
+            error: null,
+          }),
+          ev({ type: 'text_delta', turn: 1, text: 'après' }),
+          ev({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'après' }),
+        ]),
+      ),
+    );
+
+    // Deux plages de texte distinctes : la première close AVANT la partie
+    // « script », la seconde ouverte APRÈS elle.
+    expect(chunks.map((c) => c.type)).toEqual([
+      'text-start',
+      'text-delta',
+      'text-end',
+      'data-script',
+      'text-start',
+      'text-delta',
+      'text-end',
+      'finish',
+    ]);
+    const starts = chunks.filter(
+      (c): c is Extract<UIMessageChunk, { type: 'text-start' }> => c.type === 'text-start',
+    );
+    expect(starts).toHaveLength(2);
+    expect(starts[0].id).not.toBe(starts[1].id);
+    expect(textDeltas(chunks)).toEqual(['avant', 'après']);
+  });
+
   // Scenario: script replié — les mcp_call arrivent AVANT le script qui les
   // a provoqués : retenus, ils sont joints à la partie « script » du prochain.
   it('script replié', async () => {
@@ -470,6 +548,28 @@ describe('historyToAssistantParts', () => {
     expect(loose(parts[1]).text).toBe('fini');
   });
 
+  // Scenario: textes intermédiaires à la relecture (lymailleTransport.sdd,
+  // 2026-12-23, corrigé) : l'historique rend les textes INTERMÉDIAIRES en
+  // `text_delta` (parties texte à leur place) et le texte FINAL seulement dans
+  // `turn_ended.response` — donc le `response` est TOUJOURS ajouté en dernière
+  // partie quand il est non vide, qu'il y ait eu des `text_delta` ou non.
+  it('textes intermédiaires à la relecture', () => {
+    const parts = historyToAssistantParts([
+      ses({ type: 'text_delta', turn: 1, text: 'avant' }),
+      ses({ type: 'tool_call_summary', turn: 1, tool: 'read', call_id: 'c1', has_result: true }),
+      // Aucun `text_delta` « après » : le texte final n'existe que dans le
+      // `response` du `turn_ended`.
+      ses({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'après' }),
+    ]);
+
+    expect(parts.map((p) => p.type)).toEqual(['text', 'data-tool_call_summary', 'text']);
+    expect(loose(parts[0]).text).toBe('avant');
+    expect(loose(parts[1]).data).toEqual({ tool: 'read', call_id: 'c1', has_result: true });
+    // Le texte final vient du `response`, en dernière partie.
+    expect(loose(parts[2]).text).toBe('après');
+    expect(parts).toHaveLength(3);
+  });
+
   it('historique avec mcp_call + script + tool_call_summary + turn_ended', () => {
     const parts = historyToAssistantParts([
       ses({ type: 'turn_started', turn: 1 }),
@@ -570,7 +670,7 @@ describe('historyToAssistantParts', () => {
     expect(notices).toEqual(dataParts(direct, 'notice').map((d) => d.text));
   });
 
-  it('tour en échec : notice lisible, pas de partie texte', async () => {
+  it('tour en échec : notice lisible, texte déjà reçu conservé', async () => {
     // Échec d'assemblage (sebt3/miryad-core#124) : même message lisible que le
     // direct, et le `response` n'est jamais affiché comme réponse.
     const events = [
@@ -591,20 +691,23 @@ describe('historyToAssistantParts', () => {
     expect(errors).toHaveLength(1);
     expect(text).toBe(errors[0].errorText);
 
-    // Échec générique : message générique, texte déjà reçu ignoré, pas de texte.
+    // Échec générique : message générique. Le texte intermédiaire reste dans
+    // le message (Must « ne jamais perdre de texte » — comme le direct qui
+    // closé le texte reçu avant le morceau `error`), la notice vient après.
     const generic = historyToAssistantParts([
       ses({ type: 'text_delta', turn: 1, text: 'partiel' }),
       ses({ type: 'turn_ended', turn: 1, outcome: 'failed', response: 'ne jamais afficher' }),
     ]);
-    expect(generic.map((p) => p.type)).toEqual(['data-notice']);
-    expect(loose(generic[0]).data?.text).toBe('Le tour a échoué.');
+    expect(generic.map((p) => p.type)).toEqual(['text', 'data-notice']);
+    expect(loose(generic[0]).text).toBe('partiel');
+    expect(loose(generic[1]).data?.text).toBe('Le tour a échoué.');
   });
 
   it('séquence vide : parties vides, jamais d\'exception', () => {
     expect(historyToAssistantParts([])).toEqual([]);
   });
 
-  it('séquence sans turn_ended : parties valides, pas de texte', () => {
+  it('séquence sans turn_ended : parties valides, texte intermédiaire à sa place', () => {
     const parts = historyToAssistantParts([
       ses({ type: 'user_message', turn: 1, text: 'salut' }),
       ses({ type: 'mcp_call', role: 'sandbox', function: 'f', status: 'ok', duration_ms: 1 }),
@@ -618,11 +721,13 @@ describe('historyToAssistantParts', () => {
         truncated: false,
         error: null,
       }),
-      // text_delta ignoré : le texte complet est dans `turn_ended.response`.
+      // text_delta : forme une partie texte à sa place
+      // (lymailleTransport.sdd, 2026-12-23) — sans `turn_ended`, il n'y a pas
+      // de `response` sur laquelle se replier.
       ses({ type: 'text_delta', turn: 1, text: 'partiel' }),
     ]);
 
-    expect(parts.map((p) => p.type)).toEqual(['data-script']);
+    expect(parts.map((p) => p.type)).toEqual(['data-script', 'text']);
     expect(loose(parts[0]).data).toEqual({
       agent: 'a',
       script: 'f()',
@@ -633,6 +738,7 @@ describe('historyToAssistantParts', () => {
       error: null,
       calls: [{ role: 'sandbox', function: 'f', status: 'ok', duration_ms: 1 }],
     });
+    expect(loose(parts[1]).text).toBe('partiel');
   });
 
   it('appels MCP restants : partie script sans résultat, avant le texte', () => {

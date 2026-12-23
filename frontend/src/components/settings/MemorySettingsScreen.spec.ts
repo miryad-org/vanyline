@@ -14,7 +14,7 @@ import screenSource from './MemorySettingsScreen.vue?raw';
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-function mockServer(routes: Record<string, () => Response>) {
+function mockServer(routes: Record<string, () => Response | Promise<Response>>) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown, init?: RequestInit) => {
     const method = (init?.method ?? 'GET').toUpperCase();
     const url = typeof input === 'string' ? input : String(input);
@@ -189,6 +189,277 @@ describe('MemorySettingsScreen — MemorySettingsScreen.sdd', () => {
     expect(wrapper.findAll('[data-testid="mem-row"]')).toHaveLength(2);
     // Locale : la liste n'est rechargée qu'une fois (au montage).
     expect(callsTo(spy, '/api/v1/lymaille/memories')).toBe(1);
+    wrapper.unmount();
+  });
+
+  // Scenario: `ajouter et modifier` — `createMemory` puis `updateMemory` au niveau
+  // `user` (POST/PUT de la REST de la crate, `level=user` dans la query) ; un `422`
+  // reste affiché dans le formulaire (`role="alert"`), saisie conservée.
+  it('ajouter et modifier : POST puis PUT au niveau user ; un 422 reste dans le formulaire, saisie conservée', async () => {
+    let putOk = false;
+    const spy = mockServer({
+      'GET /api/v1/lymaille/memories': () => json({ items: [MEM1] }),
+      'GET /api/v1/lymaille/memories/m-1': () => json({ ...MEM1, body: BODY1 }),
+      'POST /api/v1/lymaille/memories': () =>
+        json({ id: 'nouvelle-note-zz9yyx', title: 'Nouvelle note', body: 'son corps' }, 201),
+      'PUT /api/v1/lymaille/memories/m-1': () =>
+        putOk
+          ? json({ id: 'm-1', title: 'Titre modifié', body: BODY1 })
+          : json({ error: 'titre invalide' }, 422),
+    });
+    const wrapper = mount(MemorySettingsScreen);
+    await flush();
+    expect(wrapper.findAll('[data-testid="mem-row"]')).toHaveLength(1);
+
+    // Le contenu du formulaire est téléporté hors du wrapper (DialogShell, reka-ui) :
+    // les contrôles se lisent et s'actionnent depuis le document.
+    const field = (test: string): HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement => {
+      const el = document.querySelector<HTMLElement>(`[data-test="${test}"]`);
+      if (el === null) throw new Error(`élément absent : ${test}`);
+      return el as HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement;
+    };
+    const setField = async (test: string, value: string): Promise<void> => {
+      const el = field(test);
+      el.value = value;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+    };
+
+    // « Ajouter » : formulaire vide, titre et corps, envoi → POST au niveau `user`
+    // avec l'`id` généré (titre réduit + 6 caractères aléatoires) ; la ligne apparaît.
+    await wrapper.get('[data-testid="mem-add"]').trigger('click');
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    await setField('memory-form-title', 'Nouvelle note');
+    await setField('memory-form-body', 'son corps');
+    field('memory-form-submit').click();
+    await flush();
+
+    const post = spy.mock.calls.find(
+      ([url, init]) =>
+        url === '/api/v1/lymaille/memories?level=user' && init?.method === 'POST',
+    );
+    expect(post).toBeDefined();
+    const created = JSON.parse(String(post?.[1]?.body)) as { id: string; title: string; body: string };
+    expect(created.id).toMatch(/^nouvelle-note-[a-z0-9]{6}$/);
+    expect(created.title).toBe('Nouvelle note');
+    expect(created.body).toBe('son corps');
+    expect(wrapper.findAll('[data-testid="mem-row"]')).toHaveLength(2);
+    expect(wrapper.text()).toContain('Nouvelle note');
+    // Formulaire fermé au succès.
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    // « Modifier » sur la première ligne : formulaire prérempli (titre, corps — chargé
+    // via `getMemory`), titre modifié, envoi en 422 → l'erreur reste DANS le formulaire,
+    // la saisie est conservée, aucune ligne ne change.
+    const rows = wrapper.findAll('[data-testid="mem-row"]');
+    await rows[0]!.get('[data-testid="mem-edit"]').trigger('click');
+    await flush();
+    expect((field('memory-form-title') as HTMLInputElement).value).toBe(MEM1.title);
+    expect((field('memory-form-body') as HTMLTextAreaElement).value).toBe(BODY1);
+    await setField('memory-form-title', 'Titre modifié');
+    field('memory-form-submit').click();
+    await flush();
+
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull(); // 422 : le formulaire reste ouvert
+    const erreur = dialog!.querySelector('[data-test="memory-form-error"]');
+    expect(erreur).not.toBeNull();
+    expect(erreur!.getAttribute('role')).toBe('alert');
+    // Refus lisible (MemorySettingsScreen.sdd) : traduction par statut, pas le
+    // message brut du serveur.
+    expect(erreur!.textContent).toContain(
+      'Refusé : titre non vide de 200 caractères au plus, contenu de 65 536 au plus.',
+    );
+    expect((field('memory-form-title') as HTMLInputElement).value).toBe('Titre modifié');
+    expect(wrapper.findAll('[data-testid="mem-row"]')).toHaveLength(2);
+    expect(wrapper.text()).toContain(MEM1.title); // la ligne n'a pas bougé
+
+    // Nouvelle tentative, le serveur accepte : PUT au niveau `user`, la ligne se met à jour.
+    putOk = true;
+    field('memory-form-submit').click();
+    await flush();
+
+    const put = spy.mock.calls.find(
+      ([url, init]) =>
+        url === '/api/v1/lymaille/memories/m-1?level=user' && init?.method === 'PUT',
+    );
+    expect(put).toBeDefined();
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({ title: 'Titre modifié', body: BODY1 });
+    expect(document.querySelector('[role="dialog"]')).toBeNull(); // fermé au succès
+    expect(wrapper.text()).toContain('Titre modifié');
+    expect(wrapper.text()).not.toContain(MEM1.title);
+    wrapper.unmount();
+  });
+
+  // Tâche « Contenu frais à l'édition » (MemorySettingsScreen.sdd) : « Modifier »
+  // relit toujours la mémoire (`getMemory`) avant d'ouvrir le formulaire, même si
+  // son corps vient d'être chargé par « Voir » — un agent a pu l'écrire entre-temps.
+  it("contenu frais à l'édition : « Modifier » relit (GET) même si le corps est déjà en cache après « Voir »", async () => {
+    // Chaque lecture rend un corps différent : l'agent a écrit entre « Voir » et
+    // « Modifier » ; seule la 2e lecture porte le contenu frais.
+    let lecture = 0;
+    const spy = mockServer({
+      'GET /api/v1/lymaille/memories': () => json({ items: [MEM1] }),
+      'GET /api/v1/lymaille/memories/m-1': () => {
+        lecture += 1;
+        return json({ ...MEM1, body: `corps v${lecture}` });
+      },
+    });
+    const wrapper = mount(MemorySettingsScreen);
+    await flush();
+
+    // « Voir » charge le corps (1re lecture) et le met en cache.
+    await wrapper.get('[data-testid="mem-view"]').trigger('click');
+    await flush();
+    expect(callsTo(spy, '/api/v1/lymaille/memories/m-1')).toBe(1);
+    expect(wrapper.get('[data-testid="mem-body"]').text()).toBe('corps v1');
+
+    // « Modifier » : relecture (2e GET) malgré le cache — le formulaire s'ouvre
+    // sur le contenu FRAIS, pas sur le corps en cache.
+    await wrapper.get('[data-testid="mem-edit"]').trigger('click');
+    await flush();
+    expect(callsTo(spy, '/api/v1/lymaille/memories/m-1')).toBe(2);
+    const titre = document.querySelector<HTMLInputElement>('[data-test="memory-form-title"]');
+    const corps = document.querySelector<HTMLTextAreaElement>('[data-test="memory-form-body"]');
+    expect(titre?.value).toBe(MEM1.title);
+    expect(corps?.value).toBe('corps v2');
+    wrapper.unmount();
+  });
+
+  // Tâche « Dernière demande seule » (MemorySettingsScreen.sdd) : une réponse de
+  // lecture tardive ne change rien — seule la réponse à la DERNIÈRE demande
+  // « Modifier » ouvre ou remplit le formulaire ; « Modifier » sur une autre
+  // mémoire périme les lectures précédentes.
+  it('dernière demande seule : « Modifier » A puis « Modifier » B — la réponse tardive de A ne change rien ; « Enregistrer » vise B avec le contenu de B', async () => {
+    // La lecture de A est RETENUE (promise différée) : sa réponse n'arrive qu'après
+    // celle de B.
+    let reponseA: (r: Response) => void = () => {};
+    const attenteA = new Promise<Response>((resolve) => {
+      reponseA = resolve;
+    });
+    const spy = mockServer({
+      'GET /api/v1/lymaille/memories': () => json({ items: [MEM1, MEM2] }),
+      'GET /api/v1/lymaille/memories/m-1': () => attenteA,
+      'GET /api/v1/lymaille/memories/m-2': () => json({ ...MEM2, body: 'corps de B' }),
+      'PUT /api/v1/lymaille/memories/m-2': () =>
+        json({ id: 'm-2', title: 'Titre de B v2', body: 'corps de B' }),
+      'PUT /api/v1/lymaille/memories/m-1': () =>
+        json({ id: 'm-1', title: 'A v2', body: 'corps de A' }),
+    });
+    const wrapper = mount(MemorySettingsScreen);
+    await flush();
+    const rows = wrapper.findAll('[data-testid="mem-row"]');
+    expect(rows).toHaveLength(2);
+
+    const field = (test: string): HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement => {
+      const el = document.querySelector<HTMLElement>(`[data-test="${test}"]`);
+      if (el === null) throw new Error(`élément absent : ${test}`);
+      return el as HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement;
+    };
+
+    // « Modifier » A (lecture retenue), puis « Modifier » B : la réponse de B ouvre
+    // le formulaire prérempli avec B.
+    await rows[0]!.get('[data-testid="mem-edit"]').trigger('click');
+    await rows[1]!.get('[data-testid="mem-edit"]').trigger('click');
+    await flush();
+    expect((field('memory-form-title') as HTMLInputElement).value).toBe(MEM2.title);
+    expect((field('memory-form-body') as HTMLTextAreaElement).value).toBe('corps de B');
+
+    // La réponse TARDIVE de A arrive : elle ne change rien — le formulaire vise
+    // toujours B avec le contenu de B.
+    reponseA(json({ ...MEM1, body: 'corps de A' }));
+    await flush();
+    expect((field('memory-form-title') as HTMLInputElement).value).toBe(MEM2.title);
+    expect((field('memory-form-body') as HTMLTextAreaElement).value).toBe('corps de B');
+
+    // « Enregistrer » : updateMemory vise B avec le contenu de B (jamais A).
+    (field('memory-form-title') as HTMLInputElement).value = 'Titre de B v2';
+    field('memory-form-title').dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    field('memory-form-submit').click();
+    await flush();
+
+    const put = spy.mock.calls.find(
+      ([url, init]) =>
+        url === '/api/v1/lymaille/memories/m-2?level=user' && init?.method === 'PUT',
+    );
+    expect(put).toBeDefined();
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({
+      title: 'Titre de B v2',
+      body: 'corps de B',
+    });
+    expect(
+      spy.mock.calls.some(
+        ([url, init]) =>
+          url === '/api/v1/lymaille/memories/m-1?level=user' && init?.method === 'PUT',
+      ),
+    ).toBe(false); // A intacte
+    wrapper.unmount();
+  });
+
+  // Tâche « Dernière demande seule » (MemorySettingsScreen.sdd) : « Ajouter »
+  // périme les lectures « Modifier » précédentes — une réponse tardive ne détourne
+  // pas le formulaire de la création.
+  it('dernière demande seule : « Modifier » A puis « Ajouter » avant la réponse — création, A intacte', async () => {
+    let reponseA: (r: Response) => void = () => {};
+    const attenteA = new Promise<Response>((resolve) => {
+      reponseA = resolve;
+    });
+    const spy = mockServer({
+      'GET /api/v1/lymaille/memories': () => json({ items: [MEM1] }),
+      'GET /api/v1/lymaille/memories/m-1': () => attenteA,
+      'POST /api/v1/lymaille/memories': () =>
+        json({ id: 'nouvelle-note-zz9yyx', title: 'Nouvelle note', body: 'son corps' }, 201),
+      'PUT /api/v1/lymaille/memories/m-1': () =>
+        json({ id: 'm-1', title: 'A v2', body: 'corps de A' }),
+    });
+    const wrapper = mount(MemorySettingsScreen);
+    await flush();
+
+    const field = (test: string): HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement => {
+      const el = document.querySelector<HTMLElement>(`[data-test="${test}"]`);
+      if (el === null) throw new Error(`élément absent : ${test}`);
+      return el as HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement;
+    };
+
+    // « Modifier » A (lecture retenue), puis « Ajouter » avant la réponse : le
+    // formulaire de création s'ouvre.
+    await wrapper.get('[data-testid="mem-row"] [data-testid="mem-edit"]').trigger('click');
+    await wrapper.get('[data-testid="mem-add"]').trigger('click');
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    // La réponse TARDIVE de A arrive : « Ajouter » a périé la lecture — le
+    // formulaire reste une création vide.
+    reponseA(json({ ...MEM1, body: 'corps de A' }));
+    await flush();
+    expect((field('memory-form-title') as HTMLInputElement).value).toBe('');
+
+    // Création : POST au niveau `user`, et A intacte (aucun PUT).
+    (field('memory-form-title') as HTMLInputElement).value = 'Nouvelle note';
+    field('memory-form-title').dispatchEvent(new Event('input', { bubbles: true }));
+    (field('memory-form-body') as HTMLTextAreaElement).value = 'son corps';
+    field('memory-form-body').dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    field('memory-form-submit').click();
+    await flush();
+
+    const post = spy.mock.calls.find(
+      ([url, init]) =>
+        url === '/api/v1/lymaille/memories?level=user' && init?.method === 'POST',
+    );
+    expect(post).toBeDefined();
+    const created = JSON.parse(String(post?.[1]?.body)) as { id: string; title: string; body: string };
+    expect(created.id).toMatch(/^nouvelle-note-[a-z0-9]{6}$/);
+    expect(created.title).toBe('Nouvelle note');
+    expect(created.body).toBe('son corps');
+    expect(
+      spy.mock.calls.some(
+        ([url, init]) =>
+          url === '/api/v1/lymaille/memories/m-1?level=user' && init?.method === 'PUT',
+      ),
+    ).toBe(false); // A intacte
     wrapper.unmount();
   });
 

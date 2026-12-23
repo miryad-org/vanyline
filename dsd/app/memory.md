@@ -15,7 +15,8 @@ Un widget de tableau de projet montre la mémoire lymaille : ce que l'agent a re
 ## Périmètre (v1)
 
 Couvert : lecture des mémoires `user` et du projet, suppression par l'utilisateur, widget `memory` (type de tableau de projet), relais REST de l'app.
-Hors périmètre : écriture par l'humain (c'est l'agent qui écrit) ; recherche sémantique ; affichage de la mémoire de session ; mémoire d'un autre utilisateur.
+Depuis le 2026-12-23 (`DEC-3`), l'humain crée et modifie aussi.
+Hors périmètre : recherche sémantique ; affichage de la mémoire de session ; mémoire d'un autre utilisateur.
 
 ## Exigences
 
@@ -36,7 +37,7 @@ Hors périmètre : écriture par l'humain (c'est l'agent qui écrit) ; recherche
 
 ## Conception
 
-- **P-1 — REST de la crate, pas de relais** (2026-12-22, miryad-core 0.7.0 / #146) : l'app ne sert plus de routes `/memory` ; le navigateur appelle `GET|DELETE /api/v1/lymaille/memories[/{id}]?level=user|shared[&reference=<projet>]` (liste `{ items: [{ id, title }] }`, détail `{ id, title, body }`). La portée est TOUJOURS par utilisateur (jamais lue d'un autre sujet) : `reference` n'est qu'une clé, donc lire un projet d'autrui ne rend que SES propres mémoires. L'app fournit la référence du niveau partagé aux sessions par `shared_memory_reference` (contexte projet → nom du projet ; contexte sandbox → projet de la sandbox).
+- **P-1 — REST de la crate, pas de relais** (2026-12-22, miryad-core 0.7.0 / #146) : l'app ne sert plus de routes `/memory` ; le navigateur appelle `GET|DELETE /api/v1/lymaille/memories[/{id}]?level=user|shared[&reference=<projet>]` (liste `{ items: [{ id, title }] }`, détail `{ id, title, body }`), et depuis miryad-core 0.8.0 `POST /memories` et `PUT /memories/{id}` (`DEC-3`). La portée est TOUJOURS par utilisateur (jamais lue d'un autre sujet) : `reference` n'est qu'une clé, donc lire un projet d'autrui ne rend que SES propres mémoires. L'app fournit la référence du niveau partagé aux sessions par `shared_memory_reference` (contexte projet → nom du projet ; contexte sandbox → projet de la sandbox).
 - **P-4 — Écran de paramètres** (`frontend/src/components/settings/MemorySettingsScreen.sdd`) : groupe « Mémoire » de `SettingsView`, niveau `user` de la REST de la crate (P-1). Livrable en premier (aucun blocage amont) ; le widget projet vient ensuite.
 - **P-2 — Widget** (`MemoryWidget.sdd`) : type `memory`, besoin d'un projet, défaut du tableau de projet sous `feed`.
 - **P-3 — Agent** : le skill du contexte projet dit d'écrire les mémoires de projet au niveau projet (pas de préfixe par convention : l'amont gère la portée).
@@ -45,6 +46,8 @@ Hors périmètre : écriture par l'humain (c'est l'agent qui écrit) ; recherche
 
 - **DEC-1 - Mémoire lymaille, pas `.claude/memory`** (2026-12-19) : le widget montre la mémoire des agents de vanyline.
 - **DEC-2 - Trois niveaux natifs, pas de convention de préfixe** (2026-12-20, développeur) : user et projet sont câblés et stockés par miryad-core ; la session est sauvegardée et restaurée avec la session. Si ce n'est pas le cas : issue amont (`miryad-core#146`) ; vanyline n'invente pas de contournement.
+
+- **DEC-3 - CRUD humain** (2026-12-23, développeur) : création et modification des mémoires `user` et du projet depuis le widget et les paramètres ; REST `POST`/`PUT` dans miryad-core. Les agents reçoivent la consigne de mémoriser dans leur prompt ; la mémoire utilisateur reste en lecture seule pour les agents de travail (règle de lymaille).
 
 ## Acceptation
 

@@ -16,9 +16,17 @@ const mocks = vi.hoisted(() => ({
   listMemories: vi.fn(),
   getMemory: vi.fn(),
   removeMemory: vi.fn(),
+  createMemory: vi.fn(),
+  updateMemory: vi.fn(),
 }));
 
-vi.mock('../../../api/memoryClient', () => mocks);
+// Le module est mocké sur ses fonctions d'`Exposes` (y compris l'écriture, via le
+// formulaire partagé `MemoryFormDialog`) ; `generateMemoryId` reste réel (le
+// formulaire l'appelle à la création).
+vi.mock('../../../api/memoryClient', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../api/memoryClient')>()),
+  ...mocks,
+}));
 
 /** Portées du widget (`MemoryWidget.sdd`, `Exposes`) : « Projet » = niveau partagé
  *  indexé par la référence du projet ; « Utilisateur » = niveau utilisateur. */
@@ -52,7 +60,28 @@ afterEach(() => {
   mocks.listMemories.mockReset();
   mocks.getMemory.mockReset();
   mocks.removeMemory.mockReset();
+  mocks.createMemory.mockReset();
+  mocks.updateMemory.mockReset();
 });
+
+/** Saisit un champ du formulaire partagé (téléporté hors du wrapper) et valide. */
+async function fillForm(test: string, value: string): Promise<void> {
+  const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    `[data-test="${test}"]`,
+  );
+  if (el === null) throw new Error(`élément absent : ${test}`);
+  el.value = value;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  await flushPromises();
+}
+
+/** Clique un bouton du formulaire partagé (téléporté hors du wrapper). */
+async function clickForm(test: string): Promise<void> {
+  const el = document.querySelector<HTMLButtonElement>(`[data-test="${test}"]`);
+  if (el === null) throw new Error(`bouton absent : ${test}`);
+  el.click();
+  await flushPromises();
+}
 
 describe('MemoryWidget', () => {
   it("Scenario: sections et corps à la demande — deux sections, le corps n'apparaît qu'après « Voir », en texte", async () => {
@@ -126,6 +155,246 @@ describe('MemoryWidget', () => {
     expect(wrapper.findAll('[data-test="memory-row"]')).toHaveLength(0);
     // Sections vidées : l'état vide « Rien de retenu pour l'instant ».
     expect(wrapper.text()).toContain("Rien de retenu pour l'instant");
+  });
+
+  it("Scenario: ajout et modification — createMemory puis updateMemory au niveau projet, la ligne suit", async () => {
+    mockListes({ shared: [], user: [] });
+    mocks.createMemory.mockImplementation(
+      async (_scope: unknown, draft: { id: string; title: string; body: string }) => ({
+        id: draft.id,
+        title: draft.title,
+        body: draft.body,
+      }),
+    );
+    mocks.updateMemory.mockImplementation(
+      async (id: string, _scope: unknown, draft: { title: string; body: string }) => ({
+        id,
+        ...draft,
+      }),
+    );
+
+    const wrapper = mountWidget();
+    await flushPromises();
+
+    // « Ajouter » de la section projet : le formulaire partagé s'ouvre.
+    await wrapper.get('[data-section="project"] [data-test="memory-add"]').trigger('click');
+    await flushPromises();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    await fillForm('memory-form-title', 'Ma convention');
+    await fillForm('memory-form-body', 'du texte');
+    await clickForm('memory-form-submit');
+
+    // createMemory au niveau projet, id généré depuis le titre (generateMemoryId réel).
+    expect(mocks.createMemory).toHaveBeenCalledWith(PROJET_SCOPE, {
+      id: expect.stringMatching(/^ma-convention-[a-z0-9]{6}$/),
+      title: 'Ma convention',
+      body: 'du texte',
+    });
+    // La ligne apparaît dans la section projet ; le formulaire est fermé.
+    expect(wrapper.get('[data-section="project"]').text()).toContain('Ma convention');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    // « Modifier » le titre : la mémoire est RELUE (`getMemory`, contenu frais —
+    // tâche « Contenu frais à l'édition ») avant d'ouvrir le formulaire prérempli,
+    // puis updateMemory.
+    const id = (mocks.createMemory.mock.calls[0]?.[1] as { id: string }).id;
+    mocks.getMemory.mockResolvedValue({ id, title: 'Ma convention', body: 'du texte' });
+    await wrapper.get('[data-test="memory-edit"]').trigger('click');
+    await flushPromises();
+    expect(mocks.getMemory).toHaveBeenCalledWith(id, PROJET_SCOPE);
+    const titre = document.querySelector<HTMLInputElement>('[data-test="memory-form-title"]');
+    const corps = document.querySelector<HTMLTextAreaElement>('[data-test="memory-form-body"]');
+    expect(titre?.value).toBe('Ma convention');
+    expect(corps?.value).toBe('du texte');
+
+    if (titre !== null) {
+      titre.value = 'Ma convention v2';
+      titre.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    await clickForm('memory-form-submit');
+
+    expect(mocks.updateMemory).toHaveBeenCalledWith(id, PROJET_SCOPE, {
+      title: 'Ma convention v2',
+      body: 'du texte',
+    });
+    // La ligne suit : le titre de la row est mis à jour, la section projet n'a pas rechargé.
+    expect(wrapper.get('[data-section="project"]').text()).toContain('Ma convention v2');
+    expect(mocks.listMemories).toHaveBeenCalledTimes(2); // uniquement les lectures au montage
+  });
+
+  it('« Modifier » sans corps en cache : getMemory charge le corps, le formulaire est prérempli', async () => {
+    mockListes({
+      shared: [mem('p-1', 'Convention du dépôt')],
+      user: [],
+    });
+    mocks.getMemory.mockResolvedValue({
+      id: 'p-1',
+      title: 'Convention du dépôt',
+      body: CORPS_MARKUP,
+    });
+
+    const wrapper = mountWidget();
+    await flushPromises();
+    expect(mocks.getMemory).not.toHaveBeenCalled();
+
+    await wrapper.get('[data-test="memory-edit"]').trigger('click');
+    await flushPromises();
+
+    expect(mocks.getMemory).toHaveBeenCalledWith('p-1', PROJET_SCOPE);
+    const titre = document.querySelector<HTMLInputElement>('[data-test="memory-form-title"]');
+    const corps = document.querySelector<HTMLTextAreaElement>('[data-test="memory-form-body"]');
+    expect(titre?.value).toBe('Convention du dépôt');
+    expect(corps?.value).toBe(CORPS_MARKUP);
+  });
+
+  // Tâche « Contenu frais à l'édition » (MemoryWidget.sdd) : « Modifier » relit
+  // toujours la mémoire (`getMemory`) avant d'ouvrir le formulaire, même si son
+  // corps vient d'être chargé par « Voir » — un agent a pu l'écrire entre-temps.
+  it("contenu frais à l'édition : « Modifier » relit (getMemory) même si le corps est déjà en cache après « Voir »", async () => {
+    mockListes({
+      shared: [mem('p-1', 'Convention du dépôt')],
+      user: [],
+    });
+    // Chaque lecture rend un corps différent : l'agent a écrit entre « Voir » et
+    // « Modifier » ; seule la 2e lecture porte le contenu frais.
+    let lecture = 0;
+    mocks.getMemory.mockImplementation(async () => {
+      lecture += 1;
+      return { id: 'p-1', title: 'Convention du dépôt', body: `corps v${lecture}` };
+    });
+
+    const wrapper = mountWidget();
+    await flushPromises();
+
+    // « Voir » charge le corps (1re lecture) et le met en cache.
+    await wrapper.get('[data-test="memory-view"]').trigger('click');
+    await flushPromises();
+    expect(mocks.getMemory).toHaveBeenCalledTimes(1);
+    expect(wrapper.get('[data-test="memory-body"]').text()).toBe('corps v1');
+
+    // « Modifier » : relecture (2e lecture) malgré le cache — le formulaire
+    // s'ouvre sur le contenu FRAIS, pas sur le corps en cache.
+    await wrapper.get('[data-test="memory-edit"]').trigger('click');
+    await flushPromises();
+    expect(mocks.getMemory).toHaveBeenCalledTimes(2);
+    expect(mocks.getMemory).toHaveBeenLastCalledWith('p-1', PROJET_SCOPE);
+    const titre = document.querySelector<HTMLInputElement>('[data-test="memory-form-title"]');
+    const corps = document.querySelector<HTMLTextAreaElement>('[data-test="memory-form-body"]');
+    expect(titre?.value).toBe('Convention du dépôt');
+    expect(corps?.value).toBe('corps v2');
+  });
+
+  // Tâche « Dernière demande seule » (MemoryWidget.sdd) : une réponse de lecture
+  // tardive ne change rien — seule la réponse à la DERNIÈRE demande « Modifier »
+  // ouvre ou remplit le formulaire ; « Modifier » sur une autre mémoire périme les
+  // lectures précédentes.
+  it('dernière demande seule : « Modifier » A puis « Modifier » B — la réponse tardive de A ne change rien ; « Enregistrer » vise B avec le contenu de B', async () => {
+    mockListes({
+      shared: [mem('p-1', 'A'), mem('p-2', 'B')],
+      user: [],
+    });
+    // La lecture de A est RETENUE (promise différée) : sa réponse n'arrive qu'après
+    // celle de B.
+    let resolveReadA: (entry: { id: string; title: string; body: string }) => void = () => {};
+    const readA = new Promise<{ id: string; title: string; body: string }>((resolve) => {
+      resolveReadA = resolve;
+    });
+    mocks.getMemory.mockImplementation(async (id: string) => {
+      if (id === 'p-1') return readA;
+      return { id: 'p-2', title: 'B', body: 'corps de B' };
+    });
+    mocks.updateMemory.mockImplementation(
+      async (id: string, _scope: unknown, draft: { title: string; body: string }) => ({
+        id,
+        ...draft,
+      }),
+    );
+
+    const wrapper = mountWidget();
+    await flushPromises();
+    const rows = wrapper.findAll('[data-test="memory-row"]');
+    expect(rows).toHaveLength(2);
+
+    // « Modifier » A (lecture retenue), puis « Modifier » B : la réponse de B ouvre
+    // le formulaire prérempli avec B.
+    await rows[0]!.get('[data-test="memory-edit"]').trigger('click');
+    await rows[1]!.get('[data-test="memory-edit"]').trigger('click');
+    await flushPromises();
+    const titre = document.querySelector<HTMLInputElement>('[data-test="memory-form-title"]');
+    const corps = document.querySelector<HTMLTextAreaElement>('[data-test="memory-form-body"]');
+    expect(titre?.value).toBe('B');
+    expect(corps?.value).toBe('corps de B');
+
+    // La réponse TARDIVE de A arrive : elle ne change rien — le formulaire vise
+    // toujours B avec le contenu de B.
+    resolveReadA({ id: 'p-1', title: 'A', body: 'corps de A' });
+    await flushPromises();
+    expect(titre?.value).toBe('B');
+    expect(corps?.value).toBe('corps de B');
+
+    // « Enregistrer » : updateMemory vise B avec le contenu de B (jamais A).
+    if (titre !== null) {
+      titre.value = 'B v2';
+      titre.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    await clickForm('memory-form-submit');
+
+    expect(mocks.updateMemory).toHaveBeenCalledWith('p-2', PROJET_SCOPE, {
+      title: 'B v2',
+      body: 'corps de B',
+    });
+    expect(mocks.updateMemory).not.toHaveBeenCalledWith(
+      'p-1',
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  // Tâche « Dernière demande seule » (MemoryWidget.sdd) : « Ajouter » périme les
+  // lectures « Modifier » précédentes — une réponse tardive ne détourne pas le
+  // formulaire de la création.
+  it('dernière demande seule : « Modifier » A puis « Ajouter » avant la réponse — création, A intacte', async () => {
+    mockListes({ shared: [mem('p-1', 'A')], user: [] });
+    // La lecture de A est retenue : sa réponse n'arrive qu'après l'ouverture du
+    // formulaire de création.
+    let resolveReadA: (entry: { id: string; title: string; body: string }) => void = () => {};
+    const readA = new Promise<{ id: string; title: string; body: string }>((resolve) => {
+      resolveReadA = resolve;
+    });
+    mocks.getMemory.mockImplementation(async () => readA);
+    mocks.createMemory.mockImplementation(
+      async (_scope: unknown, draft: { id: string; title: string; body: string }) => draft,
+    );
+
+    const wrapper = mountWidget();
+    await flushPromises();
+
+    // « Modifier » A (lecture retenue), puis « Ajouter » avant la réponse : le
+    // formulaire de création s'ouvre.
+    await wrapper.get('[data-test="memory-edit"]').trigger('click');
+    await wrapper.get('[data-section="project"] [data-test="memory-add"]').trigger('click');
+    await flushPromises();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    // La réponse TARDIVE de A arrive : « Ajouter » a périé la lecture — le
+    // formulaire reste une création vide.
+    resolveReadA({ id: 'p-1', title: 'A', body: 'corps de A' });
+    await flushPromises();
+    const titre = document.querySelector<HTMLInputElement>('[data-test="memory-form-title"]');
+    expect(titre?.value).toBe('');
+
+    await fillForm('memory-form-title', 'Nouvelle');
+    await fillForm('memory-form-body', 'contenu');
+    await clickForm('memory-form-submit');
+
+    // Création, et A intacte : aucune modification n'est envoyée.
+    expect(mocks.createMemory).toHaveBeenCalledWith(PROJET_SCOPE, {
+      id: expect.stringMatching(/^nouvelle-[a-z0-9]{6}$/),
+      title: 'Nouvelle',
+      body: 'contenu',
+    });
+    expect(mocks.updateMemory).not.toHaveBeenCalled();
   });
 
   it('Scenario: une section en erreur — la section projet porte role="alert" avec « Réessayer », la section utilisateur est servie', async () => {
