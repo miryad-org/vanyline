@@ -231,6 +231,11 @@ Scenario: notifications avec les paramètres
   Then « Notifications » et « Paramètres » forment le groupe secondaire : en bas du rail à partir de 768 px ; calés contre le bord DROIT de
     la barre du bas en dessous, sans espace après « Paramètres »
 
+Scenario: barre du bas et en-tête sur téléphone
+  Given un écran de projet à 390 px de large
+  Then les libellés « Notifications » et « Paramètres » sont séparés par une marge, et les commandes à icône de la barre de contexte
+    restent côte à côte sur une seule ligne, sans s'empiler
+
 Scenario: menu à la hauteur de son bouton
   Given le rail (768 px et plus)
   When « Projets » ou « Sandboxes » est ouvert

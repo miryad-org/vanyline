@@ -443,6 +443,9 @@ onBeforeUnmount(() => {
     font-size: 11px;
     border-radius: 0;
   }
+  .app-nav-list--bottom .app-nav-link {
+    padding: 4px 6px;
+  }
   .app-nav-label {
     position: static;
     width: auto;

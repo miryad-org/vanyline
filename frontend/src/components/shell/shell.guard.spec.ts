@@ -214,3 +214,21 @@ describe('menu sous 768 px — hauteur', () => {
     expect(narrow).toMatch(/\.app-nav-dropdown \{[^}]*top: auto;[^}]*bottom:/);
   });
 });
+
+// Scenario « barre du bas et en-tête sur téléphone » (shell.sdd).
+describe('téléphone — libellés séparés et icônes sur une ligne', () => {
+  const narrow = (relative: string) => {
+    const source = readFileSync(join(SHELL_DIR, relative), 'utf8');
+    return source.slice(source.indexOf('@media (max-width: 767px)'));
+  };
+
+  it('le groupe secondaire de la barre du bas a une marge latérale', () => {
+    expect(narrow('AppNav.vue')).toMatch(/\.app-nav-list--bottom \.app-nav-link \{[^}]*padding: 4px 6px;/);
+  });
+
+  it('les commandes de la barre de contexte ne s\'enroulent pas', () => {
+    expect(narrow('../dashboards/DashboardScreen.vue')).toMatch(
+      /\.dashboard-screen__actions \{[^}]*flex-wrap: nowrap;/,
+    );
+  });
+});

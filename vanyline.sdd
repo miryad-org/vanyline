@@ -89,6 +89,19 @@ Must:
     le watch a pu manquer. La suppression effective tombe donc entre 180 s et 240 s après le
     delete dans le cluster.
 
+  Il y a des utilisateurs (depuis la version 0.1.0, décision du 2026-12-24) : toute mise à jour
+  depuis une version publiée préserve l'existant.
+  - Base de données : migrations sans perte de données ; une migration publiée n'est ni modifiée
+    ni retirée, on en ajoute une nouvelle.
+  - CRDs : les CR déjà posées restent acceptées et gardent leur sens (champ ajouté optionnel avec
+    défaut ; ni champ retiré ni renommé sous la même version d'API).
+  - Configuration et données utilisateur (volumes, `.vanyline/`, définitions de dashboards et de
+    workflows, historique) : relues telles quelles ou converties sans perte.
+  - Chaque release est vérifiée par une MISE À JOUR depuis la version publiée précédente, pas
+    seulement par une installation vierge.
+  - Une rupture est annoncée et validée par le développeur principal avant d'être écrite dans une
+    spec ; les autorisations de migration destructive antérieures à 0.1.0 sont caduques.
+
 Must not:
   Interpoler un champ de CRD dans une commande shell du controller : toute maintenance des
   workspaces passe par `vanyline-maint` en argv (règle architectural — cf. AGENTS.md,

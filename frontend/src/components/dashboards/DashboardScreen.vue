@@ -573,4 +573,12 @@ const bodyStyle = computed(() => ({
   background: var(--surface);
   color: var(--fg);
 }
+/* Sous md, les commandes restent côte à côte (shell.sdd, « barre du bas et en-tête
+   sur téléphone ») : c'est le texte voisin qui cède la place. */
+@media (max-width: 767px) {
+  .dashboard-screen__actions {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+}
 </style>

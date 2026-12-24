@@ -247,6 +247,12 @@ de rafraîchissement) ; noter l'étape qui casse :
 7. Chat : un modèle par défaut est configuré (sinon `422 NoModelProfile` attendu sur une base
    vierge), un message reçoit une réponse.
 
+**Mise à jour depuis la version précédente (obligatoire depuis 0.1.0).** Sur une installation qui
+tourne la version publiée précédente, avec des données réelles (projet, sandbox, conversation,
+dashboard personnalisé, workflow), redéployer la nouvelle version puis vérifier que rien n'est
+perdu : logs de migration de l'`app` sans erreur, CR acceptées, données toujours lisibles
+(`vanyline.sdd`).
+
 ## 9. Pièges de build des images (CI `Release`)
 
 Piège vécu (2026-10-19) : trois releases d'affilée cassées par des défauts de Dockerfile qu'aucun

@@ -11,6 +11,13 @@ SpecDD rules unless explicitly instructed otherwise.
 `.claude/MEMORY.md` est l'index synthétique de la mémoire du projet (direction, décisions,
 leçons). Le détail vit sous `.claude/memory/`. À lire en entrée de session.
 
+## Il y a des utilisateurs (depuis 0.1.0)
+
+Toute mise à jour depuis une version publiée préserve l'existant : migrations de base sans perte
+(on ajoute, on ne réécrit pas), CR déjà posées toujours acceptées, configuration et données
+utilisateur relues ou converties, mise à jour vérifiée à chaque release. Une rupture se décide
+avec le développeur principal avant d'être spécifiée. Contrat : `vanyline.sdd`.
+
 ## Flux de travail : SpecDD + test-first (TTD)
 
 `Spec approuvée → tests depuis les Scenario → implémentation minimale → validation → [x]`.
