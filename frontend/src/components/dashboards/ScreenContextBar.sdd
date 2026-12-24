@@ -62,6 +62,15 @@ Scenario: noms réservés
   When le bandeau s'affiche
   Then les liens et URL d'API sont encodés
 
+Scenario: barre de contexte en icônes
+  Given l'écran d'un projet ou d'une sandbox
+  When la barre est rendue
+  Then aucun bouton ni lien « Retour » (la navigation le permet) ; « Personnaliser », « Assistant », « Ouvrir l'IDE » et « Ouvrir dans VS
+    Code » sont des boutons à icône de même taille et même alignement, nommés par `aria-label` et `title` (la raison d'une désactivation
+    remplace le `title`) ; « Suspendre » / « Reprendre » est dans un menu « … ». Écran sandbox : état puis « Projet <nom> · branche <b> », où
+    le nom du projet est un lien vers le projet. Ces règles remplacent les boutons « Retour » et « Retour au projet » décrits plus haut
+
 Tasks:
+  [x] Retours UI 2026-12-24, lot E : tests des Scenario ci-dessus d'abord, puis le code.
   [x] `ScreenContextBar.vue` et ses tests (un test par Scenario) ; montage dans `DashboardScreen.vue`.
   [x] Passer dans la barre unique (retrait du `h1` et du bandeau, `ContextActions`) : tests d'abord (2026-12-19).

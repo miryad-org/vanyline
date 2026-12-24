@@ -47,7 +47,12 @@ function parentPath(path: string): string {
 
 /** Parse le texte `entries` de l'op `list` (list_directory, depth 1 → plat) :
  *  une ligne = une entrée ; dossiers finissent par '/', fichiers non. On ignore
- *  les lignes marqueurs ("X is empty" pour un dossier vide, "[truncated…"). */
+ *  les lignes marqueurs ("X is empty" pour un dossier vide, "[truncated…") et
+ *  l'entrée nommée exactement `.git` (fichier d'un worktree — Scenario
+ *  « tri de l'explorateur » ; `.github`, `.gitignore` restent). Les entrées
+ *  sont triées : dossiers d'abord puis fichiers, chacun par nom sans tenir
+ *  compte de la casse — à tous les niveaux (parseEntries est le point de
+ *  passage de chaque chargement). */
 function parseEntries(parentPath: string, text: string): FsNode[] {
   const nodes: FsNode[] = [];
   for (const line of text.split('\n')) {
@@ -56,6 +61,7 @@ function parseEntries(parentPath: string, text: string): FsNode[] {
     if (trimmed.endsWith(' is empty') || trimmed.startsWith('[truncated')) continue;
     const isDir = trimmed.endsWith('/');
     const name = isDir ? trimmed.slice(0, -1) : trimmed;
+    if (name === '.git') continue;
     nodes.push({
       id: joinPath(parentPath, name),
       label: name,
@@ -64,6 +70,12 @@ function parseEntries(parentPath: string, text: string): FsNode[] {
       children: isDir ? [] : undefined,
     });
   }
+  nodes.sort((a, b) => {
+    // Dossiers d'abord, puis fichiers ; à l'intérieur de chaque groupe,
+    // tri par nom sans tenir compte de la casse.
+    if (a.leaf !== b.leaf) return a.leaf ? 1 : -1;
+    return a.label.toLowerCase().localeCompare(b.label.toLowerCase());
+  });
   return nodes;
 }
 
@@ -337,10 +349,14 @@ defineExpose({
   /* Le preflight Tailwind (chargé globalement depuis chat-app-fonctionnel)
      force `svg { display: block }` — sans ce inline-flex explicite,
      .file-icon repasse en display:block hérité et se place au-dessus du
-     texte au lieu d'être aligné à gauche. */
+     texte au lieu d'être aligné à gauche.
+     gap: 0 — l'icône du fichier occupe à elle seule la colonne de la
+     flèche (16 px, cf. .file-icon) : tout écart ici décalerait le nom du
+     fichier par rapport à celui du dossier (Scenario « flèches et icônes
+     dans la même colonne »). */
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 0;
   min-width: 0;
   max-width: 100%;
 }
@@ -353,13 +369,19 @@ defineExpose({
 .file-icon {
   display: inline-block;
   flex-shrink: 0;
-  width: 13px;
-  height: 13px;
+  /* Même colonne que la flèche de dépliage (16 px) : la flèche du dossier
+     et l'icône du fichier occupent la même colonne, les deux noms
+     commencent à la même abscisse. Le padding-right garde l'ancienne
+     respiration visuelle entre l'icône (13 px) et le nom. */
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  padding-right: 3px;
   color: var(--muted);
 }
 .git-state {
   flex-shrink: 0;
-  margin-left: auto;
+  margin-left: 6px;
   padding: 0 4px;
   font-size: 9px;
   text-transform: uppercase;
@@ -387,14 +409,20 @@ defineExpose({
   padding-right: 10px;
   border-radius: 3px;
 }
-/* La flèche de dépliage occupe 16 px (padding nul) — y compris sur les
-   fichiers : element-plus rend `.is-leaf` invisible mais de largeur fixe, si
-   bien que les noms d'un même niveau restent alignés (colonne des flèches
-   commune, dossier = flèche, fichier = place réservée). */
+/* La flèche de dépliage d'un dossier occupe 16 px (padding nul) — c'est
+   cette colonne que l'icône du fichier vient occuper (cf. .file-icon),
+   pour que les noms d'un même niveau restent alignés. Un fichier ne
+   réserve PAS de place vide de flèche : la flèche `.is-leaf` rendue en
+   invisible par element-plus devant les fichiers est masquée — c'est elle
+   qui décalait l'icône (Scenario « flèches et icônes dans la même
+   colonne »). */
 .explorer :deep(.el-tree-node__expand-icon) {
   width: 16px;
   padding: 0;
   transition: transform 80ms;
+}
+.explorer :deep(.el-tree-node__expand-icon.is-leaf) {
+  display: none;
 }
 .explorer :deep(.el-tree-node__expand-icon svg) {
   width: 9px;

@@ -166,7 +166,8 @@ describe('SandboxesWidget', () => {
     const { wrapper } = mountWidget({ project: 'demo' });
     await settle();
 
-    const bouton = wrapper.get('[data-test="sandbox-create"]');
+    // La création est le bouton « + » de l'en-tête WidgetHeader, nommé « Nouvelle sandbox ».
+    const bouton = wrapper.get('button[aria-label="Nouvelle sandbox"]');
     expect(bouton.attributes('disabled')).toBeDefined();
     expect(wrapper.get('[data-test="clone-hint"]').text()).toContain(
       'Clone du projet en cours — la création de sandbox sera disponible une fois terminé.',
@@ -178,7 +179,7 @@ describe('SandboxesWidget', () => {
     await settle();
 
     // Le MÊME composant (aucun nouveau montage) : le bouton s'active, le message disparaît.
-    expect(wrapper.get('[data-test="sandbox-create"]').attributes('disabled')).toBeUndefined();
+    expect(wrapper.get('button[aria-label="Nouvelle sandbox"]').attributes('disabled')).toBeUndefined();
     expect(wrapper.find('[data-test="clone-hint"]').exists()).toBe(false);
   });
 
@@ -229,7 +230,7 @@ describe('SandboxesWidget', () => {
     expect(carteDemo!.get('[data-test="project-link"]').attributes('href')).toBe('/p/demo');
     expect(carteAutre!.get('[data-test="project-link"]').attributes('href')).toBe('/p/autre');
     // Pas de création sur l'accueil (elle se fait sur l'écran du projet).
-    expect(wrapper.find('[data-test="sandbox-create"]').exists()).toBe(false);
+    expect(wrapper.find('button[aria-label="Nouvelle sandbox"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="clone-hint"]').exists()).toBe(false);
   });
 
@@ -330,13 +331,13 @@ describe('SandboxesWidget', () => {
     expect(wrapper.get('[data-test="suspend-toggle"]').text()).toContain('Suspendre');
   });
 
-  it('Scenario: sandbox pas démarrée — « IDE » désactivée avec explication, un clic sur la carte ne navigue pas', async () => {
+  it('Scenario: sandbox pas démarrée — pas de bouton d\'ouverture (« Reprendre » à leur place), un clic sur la carte ne navigue pas', async () => {
     setupFetch((method, url) => {
       if (method === 'GET' && url === '/api/projects/demo') {
         return json({ metadata: { name: 'demo' }, status: { cloned: true } });
       }
       if (method === 'GET' && url === '/api/sandboxes') {
-        return json([sandbox('sb-down', 'demo', 'Suspended', { suspended: true })]);
+        return json([sandbox('sb-down', 'demo', 'Suspended', { suspended: true, vscode: true })]);
       }
       return undefined;
     });
@@ -344,16 +345,35 @@ describe('SandboxesWidget', () => {
     const { wrapper, router } = mountWidget({ project: 'demo' });
     await settle();
 
-    // « IDE » désactivée AVEC explication (jamais l'état seul).
-    const ide = wrapper.get('[data-test="open-ide"]');
-    expect(ide.attributes('disabled')).toBeDefined();
-    expect(ide.attributes('title')).toBeTruthy();
-    expect(ide.attributes('title')).toContain('prête');
+    // La carte suspendue n'a plus de boutons d'ouverture : « Reprendre » est le bouton
+    // visible à leur place (Scenario « carte d'une sandbox suspendue »).
+    expect(wrapper.find('[data-test="open-ide"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="open-vscode"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="suspend-toggle"]').text()).toContain('Reprendre');
 
     // Un clic sur la carte d'une sandbox qui n'est pas Running ne navigue pas.
     await wrapper.get('[data-test="sandbox-card"]').trigger('click');
     await settle();
     expect(router.currentRoute.value.path).toBe('/');
+  });
+
+  it('Scenario: sandbox pas démarrée — ni suspendue ni Running, « IDE » est rendu désactivé avec son explication', async () => {
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/projects/demo') {
+        return json({ metadata: { name: 'demo' }, status: { cloned: true } });
+      }
+      if (method === 'GET' && url === '/api/sandboxes') {
+        return json([sandbox('sb-wait', 'demo', 'Pending')]);
+      }
+      return undefined;
+    });
+
+    const { wrapper } = mountWidget({ project: 'demo' });
+    await settle();
+
+    const ide = wrapper.get('[data-test="open-ide"]');
+    expect(ide.attributes('disabled')).toBeDefined();
+    expect(ide.attributes('title')).toContain('prête');
   });
 
   it('Scenario: clic sur une carte sous 1024 px — sandbox Running, fenêtre 800 px : le clic mène à la vue d\'ensemble', async () => {
@@ -412,7 +432,7 @@ describe('SandboxesWidget', () => {
     expect(router.currentRoute.value.path).toBe('/p/a%3Fb/s/sb%20c/overview');
   });
 
-  it('Scenario: toolchains_effectives — les pastilles viennent de status.toolchains avec « auto » sur les dérivées ; sans statut, repli sur spec.toolchains', async () => {
+  it('Scenario: toolchains_effectives — les pastilles viennent de status.toolchains (détectée colorée, manuelle titrée) ; sans statut, repli sur spec.toolchains', async () => {
     setupFetch((method, url) =>
       method === 'GET' && url === '/api/sandboxes'
         ? json([
@@ -456,13 +476,17 @@ describe('SandboxesWidget', () => {
     expect(avec.text()).toContain('node');
     expect(avec.text()).not.toContain('spec-only');
 
-    // « auto » seulement sur la toolchain dérivée, avec son explication.
+    // Plus de suffixe « auto » : une toolchain détectée porte une couleur de pastille
+    // distincte et le titre « détectée automatiquement », une toolchain manuelle
+    // « ajoutée à la main » (Scenario « carte de sandbox compacte »).
     const rust = pastilles.find((p) => p.text().includes('rust'))!;
-    expect(rust.text()).toContain('auto');
-    expect(rust.attributes('title')).toBe('déduite des langages du projet');
+    expect(rust.text()).not.toContain('auto');
+    expect(rust.classes()).toContain('sw-pill--detected');
+    expect(rust.attributes('title')).toBe('détectée automatiquement');
     const node = pastilles.find((p) => p.text().includes('node'))!;
     expect(node.text()).not.toContain('auto');
-    expect(node.attributes('title')).toBeUndefined();
+    expect(node.classes()).not.toContain('sw-pill--detected');
+    expect(node.attributes('title')).toBe('ajoutée à la main');
 
     // Repli : sans `status.toolchains`, les pastilles viennent de `spec.toolchains`.
     expect(sans.text()).toContain('python');
@@ -470,6 +494,103 @@ describe('SandboxesWidget', () => {
 
     // Les deux vides : « aucune toolchain ».
     expect(vides.text()).toContain('aucune toolchain');
+  });
+
+  it('Scenario: carte de sandbox compacte — branche et phase sur une même ligne, pastilles sans « auto » (détectée colorée, manuelle titrée), « Suspendre » dans le menu « … »', async () => {
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes'
+        ? json([
+            {
+              metadata: { name: 'sb-compacte' },
+              spec: { project: 'demo', branch: 'feat/x', suspended: false },
+              status: {
+                phase: 'Running',
+                toolchains: [
+                  { name: 'rust', derived: true },
+                  { name: 'node', derived: false },
+                ],
+              },
+            },
+          ])
+        : undefined,
+    );
+
+    const { wrapper } = mountWidget({ project: 'demo' });
+    await settle();
+
+    const carte = wrapper.get('[data-test="sandbox-card"]');
+
+    // Branche et phase sur une MÊME ligne (un seul conteneur).
+    const meta = carte.get('.sw-card__meta');
+    expect(meta.text()).toContain('feat/x');
+    expect(meta.text()).toContain('Running');
+
+    // Le suffixe « auto » disparaît : deux pastilles, ni l'une ni l'autre ne portent « auto ».
+    const pastilles = carte.findAll('.sw-pill');
+    expect(pastilles.map((p) => p.text().trim())).toEqual(['rust', 'node']);
+
+    // Une toolchain détectée porte une couleur de pastille distincte (classe posée ; les
+    // couleurs viennent des jetons de theme.css) et le titre « détectée automatiquement ».
+    const rust = pastilles[0]!;
+    const node = pastilles[1]!;
+    expect(rust.classes()).toContain('sw-pill--detected');
+    expect(rust.attributes('title')).toBe('détectée automatiquement');
+    // Une toolchain manuelle : pas la couleur détectée, titre « ajoutée à la main ».
+    expect(node.classes()).not.toContain('sw-pill--detected');
+    expect(node.attributes('title')).toBe('ajoutée à la main');
+
+    // « Suspendre » est dans le menu « … » avec « Supprimer » (plus de bouton permanent).
+    const menu = carte.get('.sw-menu__panel');
+    expect(menu.text()).toContain('Suspendre');
+    expect(menu.find('[data-test="suspend-toggle"]').exists()).toBe(true);
+    expect(menu.find('[data-test="sandbox-delete"]').exists()).toBe(true);
+    expect(carte.find('.sw-card__actions [data-test="suspend-toggle"]').exists()).toBe(false);
+  });
+
+  it('Scenario: carte d\'une sandbox suspendue — « Reprendre » est un bouton visible à la place de « IDE » et « VS Code »', async () => {
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes'
+        ? json([sandbox('sb-susp', 'demo', 'Suspended', { suspended: true, vscode: true })])
+        : undefined,
+    );
+
+    const { wrapper } = mountWidget({ project: 'demo' });
+    await settle();
+
+    const carte = wrapper.get('[data-test="sandbox-card"]');
+    // « Reprendre » est visible (dans les actions de la carte, pas replié dans le menu).
+    const reprendre = carte.get('.sw-card__actions [data-test="suspend-toggle"]');
+    expect(reprendre.text()).toContain('Reprendre');
+    // À la place de « IDE » et « VS Code » : aucun des deux n'est rendu.
+    expect(carte.find('[data-test="open-ide"]').exists()).toBe(false);
+    expect(carte.find('[data-test="open-vscode"]').exists()).toBe(false);
+  });
+
+  it('Scenario: en-tête du bloc sandboxes — en-tête « Sandboxes » avec un bouton « + » nommé « Nouvelle sandbox » sur l\'écran d\'un projet', async () => {
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/sandboxes') return json([]);
+      if (method === 'GET' && url === '/api/projects/demo') {
+        return json({ metadata: { name: 'demo' }, status: { cloned: true } });
+      }
+      return undefined;
+    });
+
+    const { wrapper } = mountWidget({ project: 'demo' });
+    await settle();
+
+    // En-tête « Sandboxes » (WidgetHeader) avec son action d'ajout en bouton « + »
+    // nommé « Nouvelle sandbox » (aria-label et title).
+    const header = wrapper.get('header.widget-header');
+    expect(header.text()).toContain('Sandboxes');
+    const add = header.get('button.widget-header__add');
+    expect(add.text()).toBe('+');
+    expect(add.attributes('aria-label')).toBe('Nouvelle sandbox');
+    expect(add.attributes('title')).toBe('Nouvelle sandbox');
+
+    // Sur l'accueil (pas de projet) : pas de bouton de création.
+    const { wrapper: accueil } = mountWidget({});
+    await settle();
+    expect(accueil.find('button[aria-label="Nouvelle sandbox"]').exists()).toBe(false);
   });
 
   it('case « VS Code » à la création : décochée à chaque ouverture, cochée → vscode: true, sinon absent', async () => {
@@ -490,7 +611,7 @@ describe('SandboxesWidget', () => {
     await settle();
 
     // Première création : la case est décochée à l'ouverture.
-    await wrapper.get('[data-test="sandbox-create"]').trigger('click');
+    await wrapper.get('button[aria-label="Nouvelle sandbox"]').trigger('click');
     await settle();
     let dialog = document.querySelector('[role="dialog"]')!;
     const cochee = dialog.querySelector('[data-test="create-vscode"]') as HTMLInputElement;
@@ -509,7 +630,7 @@ describe('SandboxesWidget', () => {
     for (const d of document.body.querySelectorAll('[role="dialog"]')) d.remove();
 
     // Seconde création : la case est redevenue décochée.
-    await wrapper.get('[data-test="sandbox-create"]').trigger('click');
+    await wrapper.get('button[aria-label="Nouvelle sandbox"]').trigger('click');
     await settle();
     dialog = document.querySelector('[role="dialog"]')!;
     const inputs2 = dialog.querySelectorAll('input[type="text"]');

@@ -225,7 +225,26 @@ Scenario: jetons_du_theme
   Then les douze jetons de couleur listés dans Exposes sont définis sur `:root` avec les valeurs
     indiquées, et ni AppNav.vue ni AssistantPanel.vue ne contiennent de couleur hexadécimale
 
+Scenario: notifications avec les paramètres
+  Given la navigation
+  When elle est rendue
+  Then « Notifications » et « Paramètres » forment le groupe secondaire : en bas du rail à partir de 768 px ; calés contre le bord DROIT de
+    la barre du bas en dessous, sans espace après « Paramètres »
+
+Scenario: menu à la hauteur de son bouton
+  Given le rail (768 px et plus)
+  When « Projets » ou « Sandboxes » est ouvert
+  Then le menu s'ouvre à droite du bouton, son haut aligné sur le haut du bouton (jamais collé en haut de l'écran) ; sous 768 px il s'ouvre
+    au-dessus de son bouton, entièrement dans l'écran
+
+Scenario: commandes de fenêtre de l'assistant
+  Given le panneau d'assistant à partir de 768 px
+  When son en-tête est rendu
+  Then le bouton d'agrandissement est une ICÔNE collée à la croix de fermeture (groupe à droite), nommée « Plein largeur » ou « Largeur
+    réduite » selon l'état (`aria-label` et `title`), avec une icône « restaurer » quand le panneau est en pleine largeur
+
 Tasks:
+  [x] Retours UI 2026-12-24, lot D-E : tests des Scenario ci-dessus d'abord, puis le code.
   [x] Rail (2026-12-18) : `favorites.ts` (tests d'abord), puis `AppNav` (menus Projets/Sandboxes, favoris) alimenté par `App.vue`.
   [x] Panneau d'assistant redimensionnable et plein largeur (tests d'abord), persistance `localStorage`.
   [ ] Rail aligné (boîte commune des entrées) : correctif CSS de `AppNav.vue`, test de garde d'abord, puis mesure au navigateur (même `x`/largeur pour toutes les entrées).

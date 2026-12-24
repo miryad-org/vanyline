@@ -197,4 +197,23 @@ describe('RunsWidget', () => {
     expect(wrapper.text()).toContain('Moteur de workflow indisponible');
     expect(wrapper.text()).not.toContain('VNL-WKF-002');
   });
+
+  it('Scenario: en-tête et vide du bloc — en-tête « Derniers runs », vide en UNE ligne discrète', async () => {
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/projects/demo/runs?limit=50&since=14' ? json([]) : undefined,
+    );
+
+    const { wrapper } = mountWidget({ project: 'demo' });
+    await settle();
+
+    // En-tête du bloc (WidgetHeader) : titre en h2.
+    expect(wrapper.get('h2').text()).toBe('Derniers runs');
+    // Le widget runs n'a pas d'action d'ajout : pas de bouton « + ».
+    expect(wrapper.find('button[aria-label]').exists()).toBe(false);
+
+    // Le vide tient en UNE ligne discrète, sans grand cadre : un <p>, pas de carte.
+    const vide = wrapper.get('[data-test="runs-empty"]');
+    expect(vide.text()).toContain('Aucun run');
+    expect(vide.element.tagName).toBe('P');
+  });
 });

@@ -77,7 +77,7 @@ Scenario: clic sur une carte sous 1024 px
 Scenario: sandbox pas démarrée
   Given une sandbox `Suspended`
   When le widget s'affiche
-  Then « IDE » est désactivée avec explication et un clic sur la carte ne navigue pas
+  Then « Reprendre » remplace « IDE » et « VS Code », et un clic sur la carte ne navigue pas
 
 Scenario: noms réservés
   Given un projet et une sandbox dont les noms contiennent un caractère réservé
@@ -87,9 +87,27 @@ Scenario: noms réservés
 Scenario: toolchains_effectives
   Given une sandbox dont `status.toolchains` vaut `[rust derived, node non derived]`
   When la carte s'affiche
-  Then deux pastilles ; « auto » seulement sur `rust` ; sans statut, les pastilles viennent de `spec.toolchains`
+  Then deux pastilles ; seule celle de `rust` porte la marque « détectée » (couleur et `title`) ; sans statut, les pastilles viennent de `spec.toolchains`
+
+Scenario: carte de sandbox compacte
+  Given une sandbox en cours avec des toolchains détectées et ajoutées à la main
+  When la carte est rendue
+  Then branche et phase sont sur une même ligne ; le suffixe « auto » disparaît : une toolchain détectée porte une couleur de pastille
+    distincte et un `title` « détectée automatiquement », une toolchain manuelle « ajoutée à la main » ; « Suspendre » est dans le menu « … »
+    avec « Supprimer »
+
+Scenario: carte d'une sandbox suspendue
+  Given une sandbox suspendue
+  When la carte est rendue
+  Then « Reprendre » est un bouton visible à la place de « IDE » et « VS Code »
+
+Scenario: en-tête du bloc sandboxes
+  Given le widget
+  When il est rendu
+  Then un en-tête « Sandboxes » (`../../common/WidgetHeader.vue`) portant, sur l'écran d'un projet, un bouton « + » nommé « Nouvelle sandbox »
 
 Tasks:
+  [x] Retours UI 2026-12-24, lot F : tests des Scenario ci-dessus d'abord, puis le code.
   [x] alpha.21 (`dsd/workspaces/sandboxes.md#FR-15`) : la carte d'une sandbox affiche `status.toolchains` (pastilles) quand il est présent, avec la mention « auto » (`title` « déduite des langages du projet ») sur chaque pastille `derived` ; repli sur `spec.toolchains` si le statut est absent ; « aucune toolchain » si les deux sont vides. Test d'abord (Scenario `toolchains_effectives`).
   [x] `SandboxesWidget.vue` et ses tests (un test par Scenario) — G6.
   [ ] Relecture avant MR : action « Relire » par sandbox en cours d'exécution, vers la route `sandbox-review`.

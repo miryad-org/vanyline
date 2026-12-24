@@ -7,6 +7,11 @@
 // et de la résolution. Reprend la section sandboxes de l'ancien écran de projet.
 // Les phases viennent du flux d'états, jamais d'un calcul client ; aucune valeur de
 // `config` n'est interprétée. Le défilement est interne au widget (`layout.sdd`).
+// En-tête du bloc par `WidgetHeader` (« Sandboxes », bouton « + » « Nouvelle sandbox »
+// sur l'écran d'un projet) ; carte compacte (branche et phase sur une même ligne,
+// pastilles de toolchain sans « auto » — détectée colorée par les jetons de theme.css,
+// manuelle titrée —, « Suspendre » replié dans le menu « … ») ; sur une carte suspendue,
+// « Reprendre » est le bouton visible à la place de « IDE » et « VS Code ».
 
 import { computed, ref } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
@@ -16,10 +21,10 @@ import { openInVsCode } from '../../../api/vscode';
 import { useDashboardData, type SandboxView } from '../useDashboardData';
 import { LG_MIN_WIDTH, useViewportWidth } from '../viewport';
 import DialogShell from '../../common/DialogShell.vue';
-import EmptyState from '../../common/EmptyState.vue';
 import ErrorCard from '../../common/ErrorCard.vue';
 import Field from '../../common/Field.vue';
 import LoadingSkeleton from '../../common/LoadingSkeleton.vue';
+import WidgetHeader from '../../common/WidgetHeader.vue';
 
 /** Forme réelle d'une sandbox (au-delà de `SandboxView` : branch, toolchains,
  *  suspension et VS Code vivent dans la spec, lus tels quels depuis l'API). La phase
@@ -238,18 +243,16 @@ async function createSandbox(): Promise<void> {
 
 <template>
   <div class="sandboxes-widget" data-widget="sandboxes">
-    <div v-if="project !== undefined" class="sw-head">
-      <button
-        type="button"
-        data-test="sandbox-create"
-        class="sw-btn sw-btn--create"
-        :disabled="!projectReady"
-        :title="projectReady ? undefined : 'Le clone initial du projet n\'est pas encore terminé'"
-        @click="openCreate"
-      >
-        Nouvelle sandbox
-      </button>
-    </div>
+    <!-- En-tête du bloc (SandboxesWidget.sdd) : « Sandboxes » ; sur l'écran d'un projet,
+         le bouton « + » nommé « Nouvelle sandbox », désactivé tant que le clone n'est
+         pas terminé. Sur l'accueil, pas de création. -->
+    <WidgetHeader
+      title="Sandboxes"
+      :add-label="project !== undefined ? 'Nouvelle sandbox' : undefined"
+      :disabled="!projectReady"
+      disabled-reason="Le clone initial du projet n'est pas encore terminé"
+      @add="openCreate"
+    />
     <p v-if="project !== undefined && !projectReady" data-test="clone-hint" class="sw-clone-hint">
       Clone du projet en cours — la création de sandbox sera disponible une fois terminé.
     </p>
@@ -258,7 +261,10 @@ async function createSandbox(): Promise<void> {
     <ErrorCard v-else-if="sandboxesError !== null" :message="sandboxesError" />
     <div v-else-if="sandboxesState === 'ready'">
       <p v-if="actionError" data-test="action-error" class="sw-error">{{ actionError }}</p>
-      <EmptyState v-if="sandboxes.length === 0" message="Aucune sandbox." />
+      <!-- Le vide tient en UNE ligne discrète, sans grand cadre. -->
+      <p v-if="sandboxes.length === 0" data-test="sandboxes-empty" class="sw-empty">
+        Aucune sandbox.
+      </p>
       <ul v-else class="sw-grid">
         <li v-for="s in sandboxes" :key="s.metadata.name">
           <article
@@ -282,6 +288,17 @@ async function createSandbox(): Promise<void> {
                 <details class="sw-menu" @click.stop>
                   <summary class="sw-menu__toggle" :aria-label="`Actions de la sandbox ${s.metadata.name}`">…</summary>
                   <div class="sw-menu__panel">
+                    <!-- « Suspendre » est replié dans le menu « … » (carte compacte) ;
+                         sur une carte suspendue, « Reprendre » est un bouton visible. -->
+                    <button
+                      v-if="!s.spec.suspended"
+                      type="button"
+                      data-test="suspend-toggle"
+                      class="sw-btn sw-btn--menu-item"
+                      @click.stop="toggleSuspend(s)"
+                    >
+                      Suspendre
+                    </button>
                     <button
                       type="button"
                       data-test="sandbox-delete"
@@ -294,47 +311,67 @@ async function createSandbox(): Promise<void> {
                 </details>
               </span>
             </div>
-            <p class="sw-card__branch">{{ s.spec.branch ?? '—' }}</p>
-            <p class="sw-card__phase">
-              <span class="sw-dot" :class="`sw-dot--${phaseTone(s)}`" aria-hidden="true"></span>
-              {{ s.phase ?? '—' }}
+            <!-- Carte compacte : branche et phase sur une MÊME ligne. -->
+            <p class="sw-card__meta">
+              <span class="sw-card__branch">{{ s.spec.branch ?? '—' }}</span>
+              <span class="sw-card__phase">
+                <span class="sw-dot" :class="`sw-dot--${phaseTone(s)}`" aria-hidden="true"></span>
+                {{ s.phase ?? '—' }}
+              </span>
             </p>
             <div class="sw-pills">
+              <!-- Plus de suffixe « auto » : une toolchain détectée porte une couleur de
+                   pastille distincte (jetons de theme.css) et le titre « détectée
+                   automatiquement », une toolchain manuelle « ajoutée à la main ». -->
               <span
                 v-for="t in toolchainsOf(s)"
                 :key="t.name"
                 class="sw-pill"
-                :title="t.derived === true ? 'déduite des langages du projet' : undefined"
+                :class="{ 'sw-pill--detected': t.derived === true }"
+                :title="t.derived === true ? 'détectée automatiquement' : 'ajoutée à la main'"
               >
-                {{ t.name }} <span v-if="t.derived === true" class="sw-pill__auto">auto</span>
+                {{ t.name }}
               </span>
               <span v-if="toolchainsOf(s).length === 0" class="sw-pill sw-pill--muted">
                 aucune toolchain
               </span>
             </div>
             <div class="sw-card__actions">
+              <!-- Sandbox suspendue : « Reprendre » est le bouton visible à la place de
+                   « IDE » et « VS Code ». Sinon, ouvertures puis vue d'ensemble. -->
               <button
+                v-if="s.spec.suspended"
                 type="button"
-                data-test="open-ide"
-                class="sw-btn sw-btn--open"
-                :disabled="!isRunning(s) || !wideEnough"
-                :title="ideTitle(s)"
-                @click.stop="openIde(s)"
+                data-test="suspend-toggle"
+                class="sw-btn sw-btn--suspended"
+                @click.stop="toggleSuspend(s)"
               >
-                IDE
+                Reprendre
               </button>
-              <button
-                v-if="s.spec.vscode"
-                type="button"
-                data-test="open-vscode"
-                class="sw-btn"
-                aria-label="Ouvrir dans VS Code"
-                :disabled="!isRunning(s) || !wideEnough"
-                :title="vscodeTitle(s)"
-                @click.stop="openVsCode(s)"
-              >
-                VS Code
-              </button>
+              <template v-else>
+                <button
+                  type="button"
+                  data-test="open-ide"
+                  class="sw-btn sw-btn--open"
+                  :disabled="!isRunning(s) || !wideEnough"
+                  :title="ideTitle(s)"
+                  @click.stop="openIde(s)"
+                >
+                  IDE
+                </button>
+                <button
+                  v-if="s.spec.vscode"
+                  type="button"
+                  data-test="open-vscode"
+                  class="sw-btn"
+                  aria-label="Ouvrir dans VS Code"
+                  :disabled="!isRunning(s) || !wideEnough"
+                  :title="vscodeTitle(s)"
+                  @click.stop="openVsCode(s)"
+                >
+                  VS Code
+                </button>
+              </template>
               <button
                 type="button"
                 data-test="open-overview"
@@ -342,15 +379,6 @@ async function createSandbox(): Promise<void> {
                 @click.stop="openOverview(s)"
               >
                 Vue d'ensemble
-              </button>
-              <button
-                type="button"
-                data-test="suspend-toggle"
-                class="sw-btn"
-                :class="{ 'sw-btn--suspended': s.spec.suspended }"
-                @click.stop="toggleSuspend(s)"
-              >
-                {{ s.spec.suspended ? 'Reprendre' : 'Suspendre' }}
               </button>
             </div>
           </article>
@@ -412,16 +440,17 @@ async function createSandbox(): Promise<void> {
   overflow-x: hidden;
 }
 
-.sw-head {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 12px;
-}
-
 .sw-clone-hint {
   color: var(--muted, #59636e);
   font-size: 13px;
   margin: 0 0 12px;
+}
+
+/* État vide : UNE ligne discrète, sans grand cadre. */
+.sw-empty {
+  margin: 0;
+  color: var(--muted, #59636e);
+  font-size: 13px;
 }
 
 .sw-btn {
@@ -478,7 +507,8 @@ async function createSandbox(): Promise<void> {
   cursor: pointer;
 }
 
-/* Menu de la carte : la suppression est repliée, jamais un bouton rouge permanent. */
+/* Menu de la carte : « Suspendre » et la suppression y sont repliés, jamais un bouton
+   rouge permanent. */
 .sw-menu {
   position: relative;
   z-index: 1;
@@ -521,6 +551,20 @@ async function createSandbox(): Promise<void> {
   background: transparent;
   color: var(--err, #cf222e);
   white-space: nowrap;
+}
+
+/* Entrée du menu « … » de la carte (« Suspendre »). */
+.sw-btn--menu-item {
+  display: block;
+  width: 100%;
+  min-height: var(--ctl-h, 32px);
+  padding: 0 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text, inherit);
+  white-space: nowrap;
+  text-align: left;
 }
 
 .sw-btn--cancel {
@@ -580,20 +624,26 @@ async function createSandbox(): Promise<void> {
   overflow-wrap: anywhere;
 }
 
-.sw-card__branch {
+/* Carte compacte : branche et phase sur une même ligne. */
+.sw-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
   margin: 0;
-  font-family: var(--font-mono, monospace);
   font-size: 12px;
   color: var(--muted, #59636e);
+}
+
+.sw-card__branch {
+  font-family: var(--font-mono, monospace);
   overflow-wrap: anywhere;
 }
 
 .sw-card__phase {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin: 0;
-  font-size: 12px;
 }
 
 .sw-dot {
@@ -636,11 +686,12 @@ async function createSandbox(): Promise<void> {
   font-style: italic;
 }
 
-/* Suffixe « auto » d'une toolchain dérivée : discret, sans couleur en dur. */
-.sw-pill__auto {
-  margin-left: 4px;
-  font-size: 9px;
-  opacity: 0.75;
+/* Toolchain détectée : couleur de pastille distincte, exclusivement par les jetons
+   de theme.css (aucune couleur en dur). */
+.sw-pill--detected {
+  background: var(--accent-bg, #1f2547);
+  border-color: var(--accent-bg, #1f2547);
+  color: var(--accent-text, #c4ccff);
 }
 
 .sw-card__actions {

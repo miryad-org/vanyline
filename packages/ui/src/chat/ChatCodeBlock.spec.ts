@@ -138,4 +138,31 @@ describe('ChatCodeBlock', () => {
     expect(destroySpy).toHaveBeenCalledTimes(1);
     destroySpy.mockRestore();
   });
+
+  // Scenario: détail d'une étape sans second dépliage (`chatRender.sdd`) :
+  // l'en-tête de langage peut être masqué en gardant « Copier » — le détail
+  // d'une étape n'a pas besoin d'un second cadre de langage.
+  it('hideLanguage : l\'en-tête de langage est masqué, « Copier » reste et copie le code', async () => {
+    vi.useFakeTimers();
+    const wrapper = mount(ChatCodeBlock, {
+      props: { code: CODE, language: 'rust', hideLanguage: true },
+    });
+
+    // Ni le span de langage, ni le nom de la langue dans le rendu.
+    expect(wrapper.find('.chat-code-block__language').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('rust');
+
+    // « Copier » est conservé et écrit toujours le code exact.
+    const button = wrapper.get('button');
+    expect(button.text()).toBe('Copier');
+    await button.trigger('click');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writeText).toHaveBeenCalledWith(CODE);
+  });
+
+  it('sans hideLanguage : l\'en-tête de langage est visible (rendu des blocs de code des messages inchangé)', () => {
+    const wrapper = mount(ChatCodeBlock, { props: { code: CODE, language: 'rust' } });
+    expect(wrapper.get('.chat-code-block__language').text()).toBe('rust');
+    expect(wrapper.get('button').text()).toBe('Copier');
+  });
 });

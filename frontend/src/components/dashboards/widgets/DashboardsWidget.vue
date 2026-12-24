@@ -13,9 +13,9 @@ import type { DashboardView } from '@vanyline/protocol';
 import { createApiClient } from '../../../api/client';
 import { createDashboardClient, type DashboardClient } from '../../../api/dashboardClient';
 import { createResourceClient } from '../../../api/resourceClient';
-import EmptyState from '../../common/EmptyState.vue';
 import ErrorCard from '../../common/ErrorCard.vue';
 import LoadingSkeleton from '../../common/LoadingSkeleton.vue';
+import WidgetHeader from '../../common/WidgetHeader.vue';
 import DialogShell from '../../common/DialogShell.vue';
 import Field from '../../common/Field.vue';
 
@@ -128,16 +128,14 @@ async function remove(view: DashboardView): Promise<void> {
       Le widget dashboards exige un projet.
     </p>
     <template v-else>
-      <div class="dw-head">
-        <button type="button" data-test="dashboard-create" class="dw-btn dw-btn--create" @click="openCreate">
-          Nouveau tableau
-        </button>
-      </div>
+      <WidgetHeader title="Dashboards" add-label="Nouveau dashboard" @add="openCreate" />
 
       <LoadingSkeleton v-if="loading" />
       <ErrorCard v-else-if="error !== null" :message="error" />
       <div v-else>
-        <EmptyState v-if="dashboards.length === 0" message="Aucun tableau complémentaire." />
+        <p v-if="dashboards.length === 0" data-test="dashboards-empty" class="dw-empty">
+          Aucun dashboard complémentaire.
+        </p>
         <ul v-else class="dw-list">
           <li v-for="view in dashboards" :key="view.id ?? view.title">
             <div data-test="dashboard-entry" class="dw-entry">
@@ -158,7 +156,7 @@ async function remove(view: DashboardView): Promise<void> {
         </ul>
       </div>
 
-      <DialogShell v-model:open="createOpen" title="Nouveau tableau">
+      <DialogShell v-model:open="createOpen" title="Nouveau dashboard">
         <Field label="Titre">
           <input
             v-model="createTitle"
@@ -166,7 +164,7 @@ async function remove(view: DashboardView): Promise<void> {
             class="dw-field"
             type="text"
             placeholder="Revue"
-            aria-label="Titre du tableau"
+            aria-label="Titre du dashboard"
           />
         </Field>
         <div v-if="createError" class="dw-error">{{ createError }}</div>
@@ -178,14 +176,14 @@ async function remove(view: DashboardView): Promise<void> {
         </template>
       </DialogShell>
 
-      <DialogShell v-model:open="renameOpen" title="Renommer le tableau">
+      <DialogShell v-model:open="renameOpen" title="Renommer le dashboard">
         <Field label="Titre">
           <input
             v-model="renameTitle"
             data-test="dashboard-title"
             class="dw-field"
             type="text"
-            aria-label="Titre du tableau"
+            aria-label="Titre du dashboard"
           />
         </Field>
         <div v-if="renameError" class="dw-error">{{ renameError }}</div>
@@ -206,10 +204,9 @@ async function remove(view: DashboardView): Promise<void> {
   overflow-x: hidden;
 }
 
-.dw-head {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 12px;
+.dw-empty {
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .dw-btn {

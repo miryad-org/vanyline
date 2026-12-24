@@ -130,6 +130,57 @@ describe('shell — rail_aligne', () => {
   });
 });
 
+describe('shell — notifications avec les paramètres', () => {
+  const source = readFileSync(APP_NAV, 'utf8');
+
+  it('à partir de md : le groupe secondaire (Notifications, Paramètres) est la liste du bas du rail', () => {
+    // La nav partage l'espace entre la liste du haut et celle du bas : le groupe
+    // secondaire est plaqué en bas du rail (justify-content: space-between).
+    const nav = ruleBody(source, '.app-nav');
+    expect(nav).toMatch(/justify-content\s*:\s*space-between/);
+    expect(source).toMatch(/app-nav-list--bottom/);
+  });
+
+  it("sous 768 px : le groupe secondaire est calé contre le bord DROIT de la barre, sans s'étirer ni d'espace après « Paramètres »", () => {
+    const block = /@media\s*\(\s*max-width\s*:\s*767px\s*\)\s*\{([\s\S]*)/.exec(source);
+    const small = block?.[1] ?? '';
+    const groupe = /\.app-nav-list--bottom\s*\{([^}]*)\}/.exec(small);
+    expect(groupe, 'règle .app-nav-list--bottom sous md').not.toBeNull();
+    const body = groupe?.[1] ?? '';
+    // Calé à droite…
+    expect(body).toMatch(/margin-left\s*:\s*auto/);
+    // …sans s'étirer sur la barre (les entrées principales prennent la largeur restante).
+    expect(body).toMatch(/flex\s*:\s*none|flex-grow\s*:\s*0/);
+    // …et sans espace après « Paramètres » : aucun padding droit au groupe.
+    expect(body).not.toMatch(/padding-right\s*:\s*[1-9]/);
+  });
+});
+
+describe('shell — menu à la hauteur de son bouton', () => {
+  const source = readFileSync(APP_NAV, 'utf8');
+
+  it("à partir de md : le menu s'ouvre à droite du bouton, son haut aligné sur le haut du bouton", () => {
+    const dropdown = ruleBody(source, '.app-nav-dropdown');
+    // À droite du rail (entrée), jamais ancré en bas (le menu monterait hors de l'écran).
+    expect(dropdown).toMatch(/left\s*:\s*calc\(\s*100%\s*\+\s*\d+(\.\d+)?px\s*\)/);
+    expect(dropdown).toMatch(/top\s*:\s*0/);
+    expect(dropdown, 'pas d\'ancrage bottom: 0').not.toMatch(/bottom\s*:\s*0\s*;/);
+  });
+
+  it("sous 768 px : le menu s'ouvre au-dessus de son bouton et tient entièrement dans l'écran", () => {
+    const block = /@media\s*\(\s*max-width\s*:\s*767px\s*\)\s*\{([\s\S]*)/.exec(source);
+    const small = block?.[1] ?? '';
+    const dropdown = /\.app-nav-dropdown\s*\{([^}]*)\}/.exec(small);
+    expect(dropdown, 'règle .app-nav-dropdown sous md').not.toBeNull();
+    const body = dropdown?.[1] ?? '';
+    // Au-dessus du bouton…
+    expect(body).toMatch(/bottom\s*:\s*calc\(\s*100%/);
+    // …et contraint pour rester dans l'écran quelle que soit sa longueur.
+    expect(body).toMatch(/max-height\s*:/);
+    expect(body).toMatch(/overflow[^:]*:\s*(auto|scroll)/);
+  });
+});
+
 describe('shell — panneau_feuille_sous_md', () => {
   const source = readFileSync(ASSISTANT_PANEL, 'utf8');
 
@@ -152,5 +203,14 @@ describe('shell — panneau_feuille_sous_md', () => {
     expect(body).toMatch(/\.assistant-panel-handle/);
     expect(body).toMatch(/\.assistant-panel-full/);
     expect(body).toMatch(/display\s*:\s*none/);
+  });
+});
+
+// Sous 768 px, `top` doit être relâché : avec `top` ET `bottom`, le menu est écrasé.
+describe('menu sous 768 px — hauteur', () => {
+  it('la règle étroite repose top: auto avec son bottom', () => {
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'AppNav.vue'), 'utf8');
+    const narrow = source.slice(source.indexOf('@media (max-width: 767px)'));
+    expect(narrow).toMatch(/\.app-nav-dropdown \{[^}]*top: auto;[^}]*bottom:/);
   });
 });

@@ -258,7 +258,7 @@ describe('FeedWidget', () => {
     await flushPromises();
 
     const pied = wrapper.get('[data-test="feed-sources"]');
-    expect(pied.text()).toContain('Sources (1)');
+    expect(pied.text()).toContain('Gérer les sources (1)');
     const ligne = wrapper.get('[data-test="source-row"]');
     expect(ligne.text()).toContain('Issues');
     expect(ligne.text()).toContain('issues');
@@ -286,5 +286,44 @@ describe('FeedWidget', () => {
     expect(wrapper.get('[data-test="feed-empty"]').text()).toBe(
       'Aucune source. Ajoutez le flux Atom des issues ou des releases du dépôt.',
     );
+  });
+
+  it('Scenario: en-tête et vide du bloc — en-tête « Sources » avec « + » nommé, vide en UNE ligne discrète', async () => {
+    mocks.listSources.mockResolvedValue([]);
+    mocks.listEntries.mockResolvedValue([]);
+
+    const wrapper = mountWidget();
+    await flushPromises();
+
+    // En-tête « Sources » (WidgetHeader) avec son action d'ajout en bouton « + »
+    // nommé par aria-label et title.
+    const header = wrapper.get('header.widget-header');
+    expect(header.text()).toContain('Sources');
+    const add = header.get('button.widget-header__add');
+    expect(add.text()).toBe('+');
+    expect(add.attributes('aria-label')).toBeTruthy();
+    expect(add.attributes('title')).toBeTruthy();
+
+    // Le vide tient en UNE ligne discrète, sans grand cadre : un simple texte muet.
+    expect(wrapper.get('[data-test="feed-empty"]').text()).toBe(
+      'Aucune source. Ajoutez le flux Atom des issues ou des releases du dépôt.',
+    );
+  });
+
+  it('Scenario: en-tête et vide du bloc — le « + » ouvre la section qui contient le formulaire « Ajouter une source »', async () => {
+    mocks.listSources.mockResolvedValue([]);
+    mocks.listEntries.mockResolvedValue([]);
+
+    const wrapper = mountWidget();
+    await flushPromises();
+
+    // Le pied « Sources » est replié tant que l'action d'ajout n'a pas été invoquée.
+    const pied = () => wrapper.get('[data-test="feed-sources"]').element as HTMLDetailsElement;
+    expect(pied().open).toBe(false);
+
+    await wrapper.get('header.widget-header button.widget-header__add').trigger('click');
+
+    // Le « + » ouvre la section « Sources » qui contient le formulaire d'ajout.
+    expect(pied().open).toBe(true);
   });
 });

@@ -1,33 +1,52 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { formatBody, summarizeActivity } from './chatParts';
-import type { ActivityStep } from './chatParts';
+import { formatBody, isActivityReasoning, summarizeActivity } from './chatParts';
+import type { ActivityEntry, ActivityStep } from './chatParts';
 import ChatCodeBlock from './ChatCodeBlock.vue';
 
 /** Activité de l'agent (`chatRender.sdd`, Exposes `ChatActivity`) : un
- *  `<details>` replié dont le résumé est `summarizeActivity` ; au dépli, une
- *  ligne par pas ; le détail d'un pas montre D'ABORD le script que le modèle a
- *  envoyé (`ChatCodeBlock` de langage `rhai`, « … source tronqué » si
- *  `scriptTruncated`), puis le résultat ou l'erreur dans un `<pre>` de hauteur
- *  bornée, précédé de l'étiquette « Résultat » / « Erreur ». Un pas sans
- *  source n'affiche que son corps. Un pas SANS détail (`hasDetail` faux —
- *  reprise d'une session) affiche « détail non conservé » en `--muted`, sans
- *  bouton ni étiquette ni `<pre>`. Aucune couleur en dur : uniquement les
+ *  `<details>` dont le résumé est `summarizeActivity` ; au dépli, une ligne par
+ *  entrée — un pas, ou un raisonnement rangé dans le groupe (pas de type
+ *  raisonnement, replié sous « Raisonnement », Scenario `étapes regroupées
+ *  pour de bon`). Le détail d'un pas n'a PAS de second dépliage (Scenario
+ *  `détail d'une étape sans second dépliage`) : le script que le modèle a
+ *  envoyé est visible d'emblée (`ChatCodeBlock` de langage `rhai`, en-tête de
+ *  langage masqué, « … source tronqué » si `scriptTruncated`), seul le
+ *  résultat se déplie (bouton « Résultat », `aria-expanded`) et le message
+ *  d'erreur d'un pas en échec est visible sans autre clic (Scenario `erreur
+ *  visible`). Un pas SANS détail (`hasDetail` faux — reprise d'une session)
+ *  affiche « détail non conservé » en `--muted`, sans bouton ni étiquette ni
+ *  `<pre>`. Un groupe d'une SEULE étape est déplié dès l'affichage (Scenario
+ *  `étape seule dépliée`) ; le choix de l'utilisateur (replier) est conservé
+ *  quand le message se met à jour. Aucune couleur en dur : uniquement les
  *  jetons de `frontend/src/theme.css` (Must `chatRender.sdd`). Rien n'est
  *  journalisé. */
 const props = defineProps<{
-  /** Les pas d'activité du bloc (`groupParts` → bloc `activity`). */
-  steps: ActivityStep[];
+  /** Les entrées du bloc d'activité (`groupParts` → bloc `activity`) : pas et
+   *  raisonnements rangés dans le groupe. */
+  steps: ActivityEntry[];
 }>();
 
 /** Suffixe d'échec que `summarizeActivity` joint à son résumé : il est rendu
  *  séparément, en pastille `var(--warn)`, pour ne pas le dupliquer. */
 const FAILED_SUFFIX = '⚠ échec';
 
-/** Le bloc est-il déplié ? Piloté par le composant (clic sur le résumé) pour
- *  que les lignes de pas — et les corps de pas — n'existent dans le DOM qu'à
- *  leur affichage (Scenario `activite_repliee_puis_depliee`). */
-const expanded = ref(false);
+/** Nombre de pas réels du groupe : les raisonnements rangés ne comptent pas
+ *  (Scenario `étapes regroupées pour de bon`). */
+const stepCount = computed(
+  () => props.steps.filter((entry) => !isActivityReasoning(entry)).length,
+);
+
+/** Le bloc est-il déplié ? Un groupe d'une SEULE étape est déplié dès
+ *  l'affichage (Scenario `étape seule dépliée`) ; deux étapes ou plus restent
+ *  repliées. Piloté par le composant (clic sur le résumé) et initialisé UNE
+ *  fois : le choix de l'utilisateur (replier) est conservé quand le message se
+ *  met à jour. Les lignes de pas — et les corps de pas — n'existent dans le
+ *  DOM qu'à l'affichage (Scenario `activite_repliee_puis_depliee`). */
+/** `null` tant que l'utilisateur n'a rien choisi : le pli suit alors le nombre
+ *  d'étapes, qui grandit pendant le flux (`chatRender.sdd`, « étape seule dépliée »). */
+const choice = ref<boolean | null>(null);
+const expanded = computed(() => choice.value ?? stepCount.value === 1);
 
 /** Résumé sans le suffixe « ⚠ échec » : la pastille d'échec est rendue à
  *  part, colorée `var(--warn)`. */
@@ -39,10 +58,12 @@ const baseSummary = computed(() => {
 });
 
 /** Vrai si au moins un pas a échoué : affiche la pastille « ⚠ échec ». */
-const failed = computed(() => props.steps.some((step) => step.failed));
+const failed = computed(() =>
+  props.steps.some((entry) => !isActivityReasoning(entry) && entry.failed),
+);
 
-/** Indices des pas dont le corps est déplié : le corps (`<pre>`) n'est dans
- *  le DOM qu'une fois le pas déplié (`v-if`, Scenario
+/** Indices des entrées dont le résultat est déplié : le `<pre>` du résultat
+ *  n'est dans le DOM qu'une fois déplié (`v-if`, Scenario
  *  `activite_repliee_puis_depliee`). */
 const openBodies = ref<number[]>([]);
 
@@ -73,7 +94,7 @@ function bodyOf(step: ActivityStep) {
 
 <template>
   <details class="chat-activity" :open="expanded">
-    <summary class="chat-activity__summary" @click.prevent="expanded = !expanded">
+    <summary class="chat-activity__summary" @click.prevent="choice = !expanded">
       <svg
         class="chat-activity__chevron"
         :class="{ 'chat-activity__chevron--open': expanded }"
@@ -93,42 +114,68 @@ function bodyOf(step: ActivityStep) {
       <span v-if="failed" class="chat-activity__fail">{{ FAILED_SUFFIX }}</span>
     </summary>
     <ul v-if="expanded" class="chat-activity__steps">
-      <li v-for="(step, index) in steps" :key="index" class="chat-activity__step">
-        <div class="chat-activity__step-head">
-          <span class="chat-activity__label">{{ step.label }}</span>
-          <span v-if="step.detail !== ''" class="chat-activity__detail">{{ step.detail }}</span>
-          <span v-if="step.durationMs > 0" class="chat-activity__duration">{{ formatDuration(step.durationMs) }}</span>
-          <span v-if="step.failed" class="chat-activity__step-fail">⚠</span>
-        </div>
-        <button
-          v-if="step.hasDetail"
-          type="button"
-          class="chat-activity__toggle"
-          @click="toggleBody(index)"
-        >
-          {{ isBodyOpen(index) ? 'Masquer le détail' : 'Voir le détail' }}
-        </button>
-        <!-- Pas SANS détail (reprise d'une session : la route d'historique ne
-             rend que des `tool_call_summary`, DEC-30) : ni bouton, ni étiquette,
-             ni `<pre>` vide — « détail non conservé » (`chatRender.sdd`,
-             Scenario `pas_repris_sans_detail`). -->
-        <span v-else class="chat-activity__no-detail">détail non conservé</span>
-        <div v-if="step.hasDetail && isBodyOpen(index)" class="chat-activity__detail-body">
-          <!-- Le source envoyé par le modèle, en lecture seule et colorisé comme
-               le reste du chat (`chatRender.sdd`, Exposes `ChatActivity`), avant
-               le résultat. Le source n'est jamais interprété comme HTML. -->
-          <template v-if="step.script !== ''">
-            <div class="chat-activity__script">
-              <ChatCodeBlock :code="step.script" language="rhai" />
-            </div>
-            <p v-if="step.scriptTruncated" class="chat-activity__script-truncated">
-              … source tronqué
-            </p>
+      <li v-for="(entry, index) in steps" :key="index" class="chat-activity__entry">
+        <!-- Raisonnement RANGÉ dans le groupe (Scenario `étapes regroupées
+             pour de bon`) : un pas de type raisonnement, replié sous
+             « Raisonnement » — il ne compte pas dans « N étapes ». -->
+        <details v-if="isActivityReasoning(entry)" class="chat-activity__reasoning">
+          <summary class="chat-activity__reasoning-summary">Raisonnement</summary>
+          <p class="chat-activity__reasoning-text">{{ entry.text }}</p>
+        </details>
+        <div v-else class="chat-activity__step">
+          <div class="chat-activity__step-head">
+            <!-- Libellé SEULEMENT s'il nomme des fonctions ou un outil :
+                 « Script » est le repli de `describeStep`, jamais un libellé
+                 (Scenario `détail d'une étape sans second dépliage`). Le nom
+                 de l'agent (`detail`) n'est pas affiché. -->
+            <span v-if="entry.label !== 'Script'" class="chat-activity__label">{{ entry.label }}</span>
+            <span v-if="entry.durationMs > 0" class="chat-activity__duration">{{ formatDuration(entry.durationMs) }}</span>
+            <span v-if="entry.failed" class="chat-activity__step-fail">⚠</span>
+          </div>
+          <!-- Pas SANS détail (reprise d'une session : la route d'historique
+               ne rend que des `tool_call_summary`, DEC-30) : ni bouton, ni
+               étiquette, ni `<pre>` vide — « détail non conservé »
+               (`chatRender.sdd`, Scenario `pas_repris_sans_detail`). -->
+          <span v-if="!entry.hasDetail" class="chat-activity__no-detail">détail non conservé</span>
+          <template v-else>
+            <!-- Le source envoyé par le modèle, visible d'EMBLÉE (aucun second
+                 dépliage), en lecture seule et colorisé comme le reste du chat,
+                 SANS en-tête de langage (Scenario `détail d'une étape sans
+                 second dépliage`). Le source n'est jamais interprété comme
+                 HTML. -->
+            <template v-if="entry.script !== ''">
+              <div class="chat-activity__script">
+                <ChatCodeBlock :code="entry.script" language="rhai" hide-language />
+              </div>
+              <p v-if="entry.scriptTruncated" class="chat-activity__script-truncated">
+                … source tronqué
+              </p>
+            </template>
+            <!-- Échec : le message d'erreur est visible sans autre clic
+                 (Scenario `erreur visible`). -->
+            <template v-if="entry.failed">
+              <span class="chat-activity__body-label">Erreur</span>
+              <pre class="chat-activity__body"
+                >{{ bodyOf(entry).text }}{{ bodyOf(entry).truncated ? '… tronqué' : '' }}</pre
+              >
+            </template>
+            <!-- Sinon, seul le RÉSULTAT se déplie (bouton « Résultat »,
+                 `aria-expanded`) : le corps n'est dans le DOM qu'une fois
+                 déplié (`chatRender.sdd`). -->
+            <template v-else-if="entry.body !== ''">
+              <button
+                type="button"
+                class="chat-activity__result-toggle"
+                :aria-expanded="isBodyOpen(index)"
+                @click="toggleBody(index)"
+              >
+                Résultat
+              </button>
+              <pre v-if="isBodyOpen(index)" class="chat-activity__body"
+                >{{ bodyOf(entry).text }}{{ bodyOf(entry).truncated ? '… tronqué' : '' }}</pre
+              >
+            </template>
           </template>
-          <span class="chat-activity__body-label">{{ step.failed ? 'Erreur' : 'Résultat' }}</span>
-          <pre class="chat-activity__body"
-            >{{ bodyOf(step).text }}{{ bodyOf(step).truncated ? '… tronqué' : '' }}</pre
-          >
         </div>
       </li>
     </ul>
@@ -176,7 +223,7 @@ function bodyOf(step: ActivityStep) {
   list-style: none;
 }
 
-.chat-activity__step {
+.chat-activity__entry {
   padding: 4px 8px 6px;
   border-top: 1px solid var(--border);
 }
@@ -194,9 +241,24 @@ function bodyOf(step: ActivityStep) {
   color: var(--text);
 }
 
-.chat-activity__detail {
+/* Raisonnement rangé dans le groupe (Scenario `étapes regroupées pour de
+   bon`) : bloc discret, replié sous « Raisonnement ». */
+.chat-activity__reasoning {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.chat-activity__reasoning-summary {
   color: var(--muted);
   font-size: 12px;
+  cursor: pointer;
+}
+
+.chat-activity__reasoning-text {
+  margin: 4px 0 0;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .chat-activity__duration {
@@ -209,7 +271,9 @@ function bodyOf(step: ActivityStep) {
   color: var(--warn);
 }
 
-.chat-activity__toggle {
+/* Bouton « Résultat » : seul le résultat se déplie (Scenario `détail d'une
+   étape sans second dépliage`). */
+.chat-activity__result-toggle {
   background: none;
   border: none;
   padding: 0;
@@ -220,7 +284,7 @@ function bodyOf(step: ActivityStep) {
   cursor: pointer;
 }
 
-.chat-activity__toggle:hover {
+.chat-activity__result-toggle:hover {
   color: var(--text);
 }
 

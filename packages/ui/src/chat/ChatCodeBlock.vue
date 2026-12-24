@@ -16,6 +16,11 @@ const props = defineProps<{
   code: string;
   language?: string;
   streaming?: boolean;
+  /** Masque l'en-tête de langage en gardant le bouton « Copier »
+   *  (`chatRender.sdd`, Scenario `détail d'une étape sans second dépliage`) :
+   *  le détail d'une étape n'affiche pas de second cadre de langage. Faux par
+   *  défaut — le rendu des blocs de code des messages est inchangé. */
+  hideLanguage?: boolean;
 }>();
 
 const highlighter = inject<CodeHighlighterPort | null>('vanyline.codeHighlighter', null);
@@ -130,7 +135,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="chat-code-block">
     <div class="chat-code-block__header">
-      <span v-if="language" class="chat-code-block__language">{{ language }}</span>
+      <span v-if="language && !hideLanguage" class="chat-code-block__language">{{ language }}</span>
       <button type="button" class="chat-code-block__copy" @click="copy">
         {{ copied ? 'Copié' : 'Copier' }}
       </button>

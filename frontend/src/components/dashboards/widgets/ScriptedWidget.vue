@@ -68,7 +68,7 @@ async function run(refresh: boolean): Promise<void> {
   // Contexte d'écran incomplet : aucune requête n'est émise (le serveur répondrait
   // 422 `VNL-APP-WDG-002`).
   if (props.dashboard === undefined || !Number.isFinite(props.dashboard)) {
-    failure.value = { message: "Contexte d'écran incomplet : identifiant du tableau absent." };
+    failure.value = { message: "Contexte d'écran incomplet : identifiant du dashboard absent." };
     state.value = 'failed';
     return;
   }

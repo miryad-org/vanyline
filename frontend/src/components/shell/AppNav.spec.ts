@@ -279,6 +279,34 @@ describe('AppNav — nav_entree_active', () => {
   });
 });
 
+// Contrat : ./shell.sdd (« notifications avec les paramètres »). « Notifications » et
+// « Paramètres » forment le groupe secondaire : en bas du rail à partir de 768 px, calés
+// contre le bord droit de la barre du bas en dessous (position CSS vérifiée par le test de
+// garde shell.guard.spec.ts ; ici, la composition du groupe dans le DOM).
+describe('AppNav — notifications avec les paramètres', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('« Notifications » et « Paramètres » forment le groupe secondaire, en bas de la nav', async () => {
+    const { wrapper } = await mountNav('/', PROPS);
+
+    const groupe = wrapper.get('.app-nav-list--bottom');
+    const bell = groupe.find('button[aria-label^="Notifications"]');
+    const reglages = groupe.find('a[href="/settings"]');
+    expect(bell.exists(), 'la cloche est dans le groupe secondaire').toBe(true);
+    expect(reglages.exists(), '« Paramètres » est dans le groupe secondaire').toBe(true);
+    expect(reglages.text()).toContain('Paramètres');
+    // Notifications avant Paramètres.
+    expect(isBefore(bell.element, reglages.element)).toBe(true);
+    // Le groupe secondaire vient après les entrées principales.
+    const sandboxes = buttonByText(wrapper, 'Sandboxes')!;
+    expect(isBefore(sandboxes.element, bell.element)).toBe(true);
+    // La cloche n'existe qu'UNE fois dans la nav (groupe secondaire, pas le haut du rail).
+    expect(wrapper.findAll('button[aria-label^="Notifications"]')).toHaveLength(1);
+  });
+});
+
 // Contrat : ./notifications.sdd (montage — lot 15). La cloche est une entrée de la nav :
 // même boîte que les autres entrées (rail aligné, shell.sdd « Alignement »), badge masqué
 // à zéro (compteurs à zéro servis par le faux serveur du fichier).

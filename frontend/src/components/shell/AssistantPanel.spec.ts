@@ -1,9 +1,19 @@
 // Contrat : ./shell.sdd (Scenario panneau_ferme_ne_rend_rien, panneau_ouvert_et_fermeture,
-// panneau_redimensionnable, panneau_plein_largeur).
+// panneau_redimensionnable, panneau_plein_largeur, commandes de fenêtre de l'assistant).
+/// <reference types="node" />
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AssistantPanel from './AssistantPanel.vue';
+
+/** Source du composant (garde CSS : même boîte pour les deux boutons de l'en-tête). */
+const PANEL_SOURCE = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), 'AssistantPanel.vue'),
+  'utf8',
+);
 
 /** Largeur par défaut de jsdom ; les tests de redimensionnement s'y règlent. */
 const JSDOM_WIDTH = 1024;
@@ -140,12 +150,12 @@ describe('AssistantPanel — panneau_redimensionnable', () => {
     setViewport(360);
     const wrapper = mountPanel();
     expect(wrapper.find('[role="separator"]').exists()).toBe(false);
-    expect(wrapper.text()).not.toContain('Plein largeur');
+    expect(wrapper.find('.assistant-panel-full').exists()).toBe(false);
 
     setViewport(1280);
     await wrapper.vm.$nextTick();
     expect(wrapper.find('[role="separator"]').exists()).toBe(true);
-    expect(wrapper.text()).toContain('Plein largeur');
+    expect(wrapper.get('.assistant-panel-full').attributes('aria-label')).toBe('Plein largeur');
   });
 });
 
@@ -153,11 +163,11 @@ describe('AssistantPanel — panneau_plein_largeur', () => {
   it('« Plein largeur » fait occuper toute la région de contenu, puis « Largeur réduite » revient', async () => {
     const wrapper = mountPanel();
     const button = wrapper.get('.assistant-panel-full');
-    expect(button.text().trim()).toBe('Plein largeur');
+    expect(button.attributes('aria-label')).toBe('Plein largeur');
     expect(button.attributes('aria-pressed')).toBe('false');
 
     await button.trigger('click');
-    expect(button.text().trim()).toBe('Largeur réduite');
+    expect(button.attributes('aria-label')).toBe('Largeur réduite');
     expect(button.attributes('aria-pressed')).toBe('true');
     const aside = wrapper.get('[role="complementary"]');
     expect(aside.classes()).toContain('assistant-panel--full');
@@ -167,7 +177,7 @@ describe('AssistantPanel — panneau_plein_largeur', () => {
     expect(localStorage.getItem('vanyline.assistant.full')).toBe('true');
 
     await button.trigger('click');
-    expect(button.text().trim()).toBe('Plein largeur');
+    expect(button.attributes('aria-label')).toBe('Plein largeur');
     expect(button.attributes('aria-pressed')).toBe('false');
     expect(localStorage.getItem('vanyline.assistant.full')).toBe('false');
     expect(wrapper.get('[role="complementary"]').attributes('style') ?? '').toContain('340px');
@@ -216,5 +226,46 @@ describe('AssistantPanel — panneau_plein_largeur', () => {
     await wrapper.get('.assistant-panel-full').trigger('click');
     expect(wrapper.get('[role="separator"]').attributes('aria-valuenow')).toBe('356');
     expect(wrapper.get('[role="complementary"]').attributes('style') ?? '').toContain('356px');
+  });
+});
+
+describe("AssistantPanel — commandes de fenêtre de l'assistant", () => {
+  it("le bouton d'agrandissement est une ICÔNE sans texte, nommée « Plein largeur » par aria-label et title", () => {
+    const wrapper = mountPanel();
+    const button = wrapper.get('.assistant-panel-full');
+    expect(button.find('svg').exists(), 'icône SVG (style AppNav)').toBe(true);
+    expect(button.text(), 'aucun texte visible').toBe('');
+    expect(button.attributes('aria-label')).toBe('Plein largeur');
+    expect(button.attributes('title')).toBe('Plein largeur');
+    expect(button.attributes('aria-pressed')).toBe('false');
+  });
+
+  it("en pleine largeur : icône « restaurer » distincte et nom « Largeur réduite »", async () => {
+    const wrapper = mountPanel();
+    const button = wrapper.get('.assistant-panel-full');
+    const iconReduite = button.get('svg').attributes('data-icon');
+    await button.trigger('click');
+    expect(button.get('svg').attributes('data-icon'), 'icône « restaurer » distincte').not.toBe(iconReduite);
+    expect(button.attributes('aria-label')).toBe('Largeur réduite');
+    expect(button.attributes('title')).toBe('Largeur réduite');
+    expect(button.attributes('aria-pressed')).toBe('true');
+  });
+
+  it("collé à la croix de fermeture : les deux boutons forment le groupe à droite de l'en-tête", () => {
+    const wrapper = mountPanel();
+    const head = wrapper.get('.assistant-panel-head');
+    const children = Array.from(head.element.children);
+    expect(children, 'titre à gauche, groupe d\'actions à droite').toHaveLength(2);
+    expect(children[0]?.querySelector('.assistant-panel-title'), 'le titre ouvre l\'en-tête').not.toBeNull();
+    const actions = children[1];
+    expect(actions?.querySelector('.assistant-panel-full'), 'agrandissement dans le groupe').not.toBeNull();
+    expect(actions?.querySelector('[aria-label="Fermer"]'), 'croix de fermeture dans le groupe, collée').not.toBeNull();
+  });
+
+  // Garde source : le titre à gauche, le groupe d'actions calé à droite (en-tête en
+  // `space-between`), pour que l'agrandissement reste collé à la croix.
+  it("garde source — l'en-tête pose le titre à gauche et le groupe d'actions à droite", () => {
+    expect(PANEL_SOURCE).toMatch(/\.assistant-panel-head\s*\{[^}]*justify-content\s*:\s*space-between/);
+    expect(PANEL_SOURCE).toMatch(/\.assistant-panel-head-actions\s*\{/);
   });
 });

@@ -54,5 +54,13 @@ Scenario: moteur indisponible
   When le widget s'affiche
   Then le message « Moteur de workflow indisponible », sans erreur brute
 
+Scenario: en-tête et vide du bloc
+  Given le widget sans contenu
+  When il est rendu
+  Then un en-tête « Workflows » (`../../common/WidgetHeader.vue`), avec son action d'ajout en bouton « + » quand il en a une (nommée par `aria-label`
+    et `title`) ; le vide tient en UNE ligne discrète, sans grand cadre
+    Les filtres de portée ne sont affichés que s'il existe au moins un workflow
+
 Tasks:
+  [x] Retours UI 2026-12-24, lot G : tests des Scenario ci-dessus d'abord, puis le code.
   [x] `WorkflowsWidget.vue` et ses tests (un test par Scenario) — G6.

@@ -83,7 +83,16 @@ Scenario: chaque défaut respecte les bornes d'écriture
 Depends on:
   miryad-core (`dashboards`), ./screen.sdd, ./registry.sdd.
 
+Scenario: défaut projet en deux colonnes
+  Given le défaut de `project/1`
+  When on lit ses widgets
+  Then la colonne de travail `x=0, w=8` porte `sandboxes`, `workflows`, `runs` (dans cet ordre de `y`) et la colonne de contexte `x=8, w=4`
+    porte `memory`, `feed`, `dashboards`, `artifacts` ; `chat` reste pleine largeur sous les deux ; l'ordre de la liste est `sandboxes`,
+    `workflows`, `runs`, `memory`, `feed`, `dashboards`, `artifacts`, `chat`. Ce Scenario remplace, pour l'écran projet, la ligne du tableau
+    Structure et les placements décrits plus haut
+
 Tasks:
+  [x] Retours UI 2026-12-24, lot H : tests des Scenario ci-dessus d'abord, puis le code.
   [x] alpha.21 : ajouter à l'écran projet le widget `memory` (`id` `"w-memory"`, `dsd/app/memory.md#P-2`), `w=12`, `h=5`, sous `feed` ; tests d'abord.
   [x] alpha.21 : ajouter à l'écran projet le widget `feed` (`id` `"w-feed"`, `dsd/app/feeds.md#P-6`), pleine largeur (`w=12`, `h=6`) sous `artifacts` ; tests d'abord (le test de forme du tableau par défaut et le comptage de widgets).
   [x] Artefacts : ajouter à l'écran projet le widget `artifacts` (`id` `"w-artifacts"`, `dsd/app/artifacts.md#P-4`).

@@ -277,8 +277,9 @@ describe('Explorer.vue — arbre réel', () => {
       expect(srcNode!.find('.el-tree-node__expand-icon').exists()).toBe(true);
 
       // Fichier `README.md` : son icône de type (`.file-icon`), et sa flèche
-      // de dépliage est la version feuille (is-leaf) — largeur conservée pour
-      // l'alignement des noms (spec Exposes).
+      // de dépliage est la version feuille (is-leaf) — masquée par la CSS
+      // (Scenario « flèches et icônes dans la même colonne ») : le fichier
+      // ne réserve pas de place vide de flèche devant son icône.
       expect(readmeNode!.find('.file-icon').exists()).toBe(true);
       const leafIcon = readmeNode!.find('.el-tree-node__expand-icon');
       expect(leafIcon.exists()).toBe(true);
@@ -887,11 +888,167 @@ describe('Explorer.vue — source ?raw : indentation, animations, sans racine', 
     });
   });
 
-  it('la flèche occupe 16 px, y compris pour les fichiers (is-leaf), pour aligner les noms', () => {
-    // Scenario fleche_a_la_place_de_l_icone_de_dossier : « la colonne des
-    // noms est alignée au niveau 1 » — un fichier réserve la même largeur
-    // (flèche invisible) que la flèche d'un dossier.
+  it('la flèche des dossiers occupe 16 px ; les fichiers ne réservent PAS de place vide de flèche (is-leaf masquée)', () => {
+    // Scenarios fleche_a_la_place_de_l_icone_de_dossier et
+    // « flèches et icônes dans la même colonne » : la flèche d'un dossier
+    // occupe 16 px ; un fichier ne réserve pas de place vide devant son
+    // icône — la flèche invisible `.is-leaf` rendue par element-plus est
+    // masquée, c'est elle qui décalait l'icône.
     expect(explorerSource).toMatch(/\.el-tree-node__expand-icon[^{}]*\{[^}]*width:\s*16px/);
+    expect(explorerSource).toMatch(/\.el-tree-node__expand-icon\.is-leaf[^{}]*\{[^}]*display:\s*none/);
+  });
+
+  describe('flèches et icônes dans la même colonne', () => {
+    it('l\'icône d\'un fichier occupe la colonne de la flèche (16 px) — les noms commencent à la même abscisse', () => {
+      // Scenario « flèches et icônes dans la même colonne » : la flèche du
+      // dossier occupe la colonne de l'icône du fichier. La colonne fait
+      // 16 px (largeur de la flèche) ; l'icône du fichier doit mesurer la
+      // même largeur pour que les noms commencent à la même abscisse.
+      expect(explorerSource).toMatch(/\.file-icon[^{}]*\{[^}]*width:\s*16px/);
+    });
+
+    it('le premier élément visible du label d\'un fichier est son icône, sans place vide de flèche devant', async () => {
+      // Côté rendu : element-plus rend toujours la flèche (invisible,
+      // `.is-leaf`) devant un fichier ; masquée par la feuille de style, la
+      // colonne visible devant un nom de fichier est l'icône elle-même.
+      const wrapper = mount(Explorer, {
+        global: {
+          provide: {
+            'sandbox-fs': ref(makeClient()),
+            'sandbox-name': 'foo',
+            'open-file': vi.fn(),
+            'close-file': vi.fn(),
+          } as Record<string, unknown>,
+          components: { ElTree },
+        },
+        attachTo: document.body,
+      });
+
+      await flushMicrotasks();
+      await flushMicrotasks();
+
+      const labels = wrapper.findAll('.label');
+      const fileLabel = labels.find((l) => l.find('.file-icon').exists());
+      expect(fileLabel).toBeDefined();
+      // Premier élément du label d'un fichier : son icône (pas de place
+      // vide de flèche avant).
+      const firstChild = fileLabel!.element.firstElementChild;
+      expect(firstChild).not.toBeNull();
+      expect(firstChild!.classList.contains('file-icon')).toBe(true);
+      wrapper.unmount();
+    });
+  });
+
+  describe('tri de l\'explorateur', () => {
+    it('parseEntries trie les dossiers d\'abord puis les fichiers, chacun par nom sans tenir compte de la casse', async () => {
+      // Scenario « tri de l'explorateur » : dossiers d'abord puis fichiers,
+      // chacun trié par nom sans tenir compte de la casse.
+      const wrapper = mount(Explorer, {
+        global: {
+          provide: {
+            'sandbox-fs': ref(makeClient()),
+            'sandbox-name': 'foo',
+            'open-file': vi.fn(),
+            'close-file': vi.fn(),
+          } as Record<string, unknown>,
+          components: { ElTree },
+        },
+        attachTo: document.body,
+      });
+      await flushMicrotasks();
+
+      const { parseEntries } = wrapper.vm as {
+        parseEntries: (p: string, t: string) => { label: string; leaf: boolean }[];
+      };
+      const nodes = parseEntries('.', [
+        'zebra.txt', 'app/', 'Alpha.md', 'Cargo.toml', 'beta/', 'apple.txt',
+      ].join('\n'));
+
+      expect(nodes.map((n) => n.label)).toEqual([
+        'app', 'beta',            // dossiers d'abord, insensibles à la casse
+        'Alpha.md', 'apple.txt', 'Cargo.toml', 'zebra.txt', // puis fichiers
+      ]);
+      wrapper.unmount();
+    });
+
+    it('l\'entrée nommée exactement ".git" (worktree) n\'est pas affichée ; ".github" et ".gitignore" le restent', async () => {
+      // Scenario « tri de l'explorateur » : `.git` (fichier d'un worktree)
+      // est exclu ; les noms qui commencent par `.git` restent.
+      const wrapper = mount(Explorer, {
+        global: {
+          provide: {
+            'sandbox-fs': ref(makeClient()),
+            'sandbox-name': 'foo',
+            'open-file': vi.fn(),
+            'close-file': vi.fn(),
+          } as Record<string, unknown>,
+          components: { ElTree },
+        },
+        attachTo: document.body,
+      });
+      await flushMicrotasks();
+
+      const { parseEntries } = wrapper.vm as {
+        parseEntries: (p: string, t: string) => { label: string }[];
+      };
+      const nodes = parseEntries('.', [
+        '.git', '.gitignore', '.github/', 'README.md',
+      ].join('\n'));
+
+      const labels = nodes.map((n) => n.label);
+      expect(labels).not.toContain('.git');
+      expect(labels).toContain('.gitignore');
+      expect(labels).toContain('.github');
+      expect(labels).toContain('README.md');
+      wrapper.unmount();
+    });
+
+    it('le tri s\'applique à tous les niveaux (loadNode sur un sous-dossier)', async () => {
+      // Scenario « tri de l'explorateur » : « à tous les niveaux » — le tri
+      // passe par parseEntries, utilisé par loadNode à chaque niveau.
+      const localClient = makeClient();
+      localClient.request.mockImplementation(async (op: string, params: Record<string, unknown>) => {
+        if (op === 'list' && params.path === '.') {
+          return { ok: true, entries: 'README.md\nsrc/\n' };
+        }
+        if (op === 'list' && params.path === 'src') {
+          return { ok: true, entries: 'zebra.py\njobs/\nAlpha.py\n.git\n' };
+        }
+        return { ok: false, error: 'unknown' };
+      });
+
+      const wrapper = mount(Explorer, {
+        global: {
+          provide: {
+            'sandbox-fs': ref(localClient),
+            'sandbox-name': 'foo',
+            'open-file': vi.fn(),
+            'close-file': vi.fn(),
+          } as Record<string, unknown>,
+          components: { ElTree },
+        },
+        attachTo: document.body,
+      });
+      await flushMicrotasks();
+
+      const { loadNode } = wrapper.vm as {
+        loadNode: (
+          node: { data: unknown; level: number },
+          resolve: (d: unknown[]) => void,
+          reject: (e: Error) => void,
+        ) => Promise<void>;
+      };
+      const resolve = vi.fn();
+      await loadNode(
+        { level: 1, data: { id: 'src', label: 'src', path: 'src', leaf: false, children: [] } },
+        resolve,
+        vi.fn(),
+      );
+
+      const children = resolve.mock.calls[0][0] as { label: string }[];
+      expect(children.map((n) => n.label)).toEqual(['jobs', 'Alpha.py', 'zebra.py']);
+      wrapper.unmount();
+    });
   });
 
   describe('animation_rapide', () => {

@@ -63,18 +63,22 @@ fn defaut_home() -> &'static miryad_core::dashboards::DashboardDef {
 fn defaut_projet() -> &'static miryad_core::dashboards::DashboardDef {
     static DEF: OnceLock<miryad_core::dashboards::DashboardDef> = OnceLock::new();
     DEF.get_or_init(|| {
+        // Deux colonnes (Scenario `défaut projet en deux colonnes`, 2026-12-24) : la
+        // colonne de travail `x=0, w=8` (sandboxes, workflows, runs) et la colonne de
+        // contexte `x=8, w=4` (memory, feed, dashboards, artifacts) ; `chat` pleine
+        // largeur sous les deux. Hauteurs conservées, aucun chevauchement.
         construire_crate(json!({
             "title": "Projet",
             "layout": { "columns": 12 },
             "widgets": [
-                { "id": "w-sandboxes",  "type": "sandboxes",  "config": {}, "x": 0, "y": 0, "w": 6,  "h": 8 },
-                { "id": "w-workflows",  "type": "workflows",  "config": {}, "x": 6, "y": 0, "w": 6,  "h": 8 },
-                { "id": "w-runs",       "type": "runs",       "config": {}, "x": 0, "y": 8, "w": 6,  "h": 6 },
-                { "id": "w-dashboards", "type": "dashboards", "config": {}, "x": 6, "y": 8, "w": 6,  "h": 6 },
-                { "id": "w-artifacts",  "type": "artifacts",  "config": {}, "x": 0, "y": 14, "w": 12, "h": 8 },
-                { "id": "w-feed",       "type": "feed",       "config": {}, "x": 0, "y": 22, "w": 12, "h": 6 },
-                { "id": "w-memory",     "type": "memory",     "config": {}, "x": 0, "y": 28, "w": 12, "h": 5 },
-                { "id": "w-chat",       "type": "chat",       "config": {}, "x": 0, "y": 33, "w": 12, "h": 10 }
+                { "id": "w-sandboxes",  "type": "sandboxes",  "config": {}, "x": 0, "y": 0,  "w": 8,  "h": 8 },
+                { "id": "w-workflows",  "type": "workflows",  "config": {}, "x": 0, "y": 8,  "w": 8,  "h": 8 },
+                { "id": "w-runs",       "type": "runs",       "config": {}, "x": 0, "y": 16, "w": 8,  "h": 6 },
+                { "id": "w-memory",     "type": "memory",     "config": {}, "x": 8, "y": 0,  "w": 4,  "h": 5 },
+                { "id": "w-feed",       "type": "feed",       "config": {}, "x": 8, "y": 6,  "w": 4,  "h": 6 },
+                { "id": "w-dashboards", "type": "dashboards", "config": {}, "x": 8, "y": 12, "w": 4,  "h": 6 },
+                { "id": "w-artifacts",  "type": "artifacts",  "config": {}, "x": 8, "y": 18, "w": 4,  "h": 8 },
+                { "id": "w-chat",       "type": "chat",       "config": {}, "x": 0, "y": 26, "w": 12, "h": 10 }
             ]
         }))
     })
@@ -111,6 +115,8 @@ mod trait_tests {
     #[test]
     fn les_trois_ecrans_ont_un_defaut() {
         let defauts = DefaultDashboards;
+        // Ordre du tableau Structure — pour l'écran projet, le Scenario
+        // `défaut projet en deux colonnes` (2026-12-24) remplace la ligne du tableau.
         let attendu: [(&str, &[&str]); 3] = [
             ("home", &["projects", "sandboxes", "runs", "chat"]),
             (
@@ -119,10 +125,10 @@ mod trait_tests {
                     "sandboxes",
                     "workflows",
                     "runs",
+                    "memory",
+                    "feed",
                     "dashboards",
                     "artifacts",
-                    "feed",
-                    "memory",
                     "chat",
                 ],
             ),
@@ -145,42 +151,6 @@ mod trait_tests {
                 "comptage de widgets de {ecran}"
             );
         }
-        // `feed` (alpha.21, `./defaults.sdd` Tasks) : pleine largeur (`w=12`, `h=6`), sous
-        // `artifacts` du défaut projet.
-        let projet = defauts
-            .default_for("project/4")
-            .unwrap_or_else(|| panic!("project/4 doit avoir un défaut"));
-        let artifacts = projet
-            .widgets
-            .iter()
-            .find(|w| w.widget_type == "artifacts")
-            .unwrap_or_else(|| panic!("le défaut projet porte artifacts"));
-        let feed = projet
-            .widgets
-            .iter()
-            .find(|w| w.widget_type == "feed")
-            .unwrap_or_else(|| panic!("le défaut projet porte feed"));
-        assert_eq!(feed.id, "w-feed", "l'identifiant du widget feed");
-        assert_eq!((feed.x, feed.w, feed.h), (0, 12, 6), "feed pleine largeur");
-        assert_eq!(
-            artifacts.y + artifacts.h,
-            feed.y,
-            "feed est posé sous artifacts"
-        );
-        // `memory` (alpha.21, `./defaults.sdd` Tasks, `dsd/app/memory.md#P-2`) : pleine
-        // largeur (`w=12`, `h=5`), sous `feed` du défaut projet.
-        let memory = projet
-            .widgets
-            .iter()
-            .find(|w| w.widget_type == "memory")
-            .unwrap_or_else(|| panic!("le défaut projet porte memory"));
-        assert_eq!(memory.id, "w-memory", "l'identifiant du widget memory");
-        assert_eq!(
-            (memory.x, memory.w, memory.h),
-            (0, 12, 5),
-            "memory pleine largeur"
-        );
-        assert_eq!(feed.y + feed.h, memory.y, "memory est posé sous feed");
         for illisible in ["", "Home", "project", "project/007", "sandbox/abc"] {
             assert_eq!(
                 defauts.default_for(illisible),
@@ -208,6 +178,59 @@ mod trait_tests {
                     widget.widget_type
                 );
             }
+        }
+    }
+
+    /// Scenario: `défaut projet en deux colonnes` (`./defaults.sdd`, 2026-12-24) — la
+    /// colonne de travail `x=0, w=8` porte `sandboxes`, `workflows`, `runs` (dans cet
+    /// ordre de `y`) et la colonne de contexte `x=8, w=4` porte `memory`, `feed`,
+    /// `dashboards`, `artifacts` ; `chat` reste pleine largeur sous les deux ; l'ordre
+    /// de la liste est celui-ci. Ce Scenario remplace, pour l'écran projet, la ligne du
+    /// tableau Structure et les placements décrits plus haut ; les hauteurs actuelles
+    /// sont conservées (aucun chevauchement).
+    #[test]
+    fn defaut_projet_en_deux_colonnes() {
+        let def = DefaultDashboards
+            .default_for("project/1")
+            .unwrap_or_else(|| panic!("project/1 doit avoir un défaut"));
+        let noms: Vec<&str> = def.widgets.iter().map(|w| w.widget_type.as_str()).collect();
+        assert_eq!(
+            noms,
+            [
+                "sandboxes",
+                "workflows",
+                "runs",
+                "memory",
+                "feed",
+                "dashboards",
+                "artifacts",
+                "chat",
+            ],
+            "ordre de la liste du défaut projet"
+        );
+        // (id, x, y, w, h) — colonne de travail x=0 w=8, colonne de contexte x=8 w=4,
+        // chat pleine largeur sous les deux.
+        let positions: [(&str, u16, u16, u16, u16); 8] = [
+            ("w-sandboxes", 0, 0, 8, 8),
+            ("w-workflows", 0, 8, 8, 8),
+            ("w-runs", 0, 16, 8, 6),
+            ("w-memory", 8, 0, 4, 5),
+            ("w-feed", 8, 6, 4, 6),
+            ("w-dashboards", 8, 12, 4, 6),
+            ("w-artifacts", 8, 18, 4, 8),
+            ("w-chat", 0, 26, 12, 10),
+        ];
+        for (id, x, y, w, h) in positions {
+            let widget = def
+                .widgets
+                .iter()
+                .find(|wit| wit.id == id)
+                .unwrap_or_else(|| panic!("le défaut projet porte {id}"));
+            assert_eq!(
+                (widget.x, widget.y, widget.w, widget.h),
+                (x, y, w, h),
+                "position de {id}"
+            );
         }
     }
 

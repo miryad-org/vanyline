@@ -17,8 +17,13 @@ const props = withDefaults(
     readonly?: boolean;
     /** Portée imposée par l'appelant : la liste ne montre que celle-ci, sans filtre. */
     fixedScope?: WorkflowScope;
+    /** Embarqué dans un widget de tableau de bord : l'en-tête (titre et création) appartient
+     *  au widget (`WidgetHeader`), le vide tient en une ligne discrète et le filtre de
+     *  portée n'apparaît que s'il existe au moins un workflow
+     *  (`WorkflowsWidget.sdd`, Scenario « en-tête et vide du bloc »). */
+    embedded?: boolean;
   }>(),
-  { client: () => createWorkflowsClient(createApiClient()), readonly: false, fixedScope: undefined },
+  { client: () => createWorkflowsClient(createApiClient()), readonly: false, fixedScope: undefined, embedded: false },
 );
 
 const emit = defineEmits<{
@@ -46,6 +51,12 @@ const scopeFilters: { value: 'all' | WorkflowScope; label: string }[] = [
   { value: 'project', label: 'Projet' },
   { value: 'sandbox', label: 'Sandbox' },
 ];
+
+/** Le filtre de portée n'a rien à filtrer sans workflow : embarqué, il ne s'affiche
+ *  que s'il existe au moins un workflow (WorkflowsWidget.sdd). */
+const showScopeFilter = computed(
+  () => props.fixedScope === undefined && (!props.embedded || workflows.value.length > 0),
+);
 
 function scopeLabel(scope: WorkflowScope): string {
   return scope === 'project' ? 'projet' : 'sandbox';
@@ -105,14 +116,16 @@ async function confirmDelete() {
 
 <template>
   <section class="workflow-list">
-    <header class="wf-header">
+    <!-- Embarqué dans un widget : le titre et l'action de création vivent dans le
+         `WidgetHeader` du widget — pas de doublon ici. -->
+    <header v-if="!embedded" class="wf-header">
       <h2>Workflows</h2>
       <button v-if="!readonly" type="button" class="btn btn-primary" @click="emit('create')">
         Nouveau workflow
       </button>
     </header>
 
-    <div v-if="fixedScope === undefined" class="scope-filter" role="group" aria-label="Filtrer par portée">
+    <div v-if="showScopeFilter" class="scope-filter" role="group" aria-label="Filtrer par portée">
       <button
         v-for="f in scopeFilters"
         :key="f.value"
@@ -129,6 +142,10 @@ async function confirmDelete() {
     <LoadingSkeleton v-if="loading" />
     <div v-else>
       <ErrorCard v-if="error" :message="error" />
+      <!-- Embarqué : le vide tient en UNE ligne discrète, sans grand cadre. -->
+      <p v-else-if="embedded && visible.length === 0" data-test="wf-empty" class="wf-empty">
+        Aucun workflow.
+      </p>
       <EmptyState
         v-else-if="visible.length === 0"
         message="Aucun workflow."
@@ -227,6 +244,13 @@ h2 {
   font-size: 16px;
   font-weight: 600;
   margin: 0;
+}
+
+/* Vide embarqué : une ligne discrète (même muted que le reste de la liste). */
+.wf-empty {
+  margin: 0;
+  color: #6a7185;
+  font-size: 13px;
 }
 
 .scope-filter {

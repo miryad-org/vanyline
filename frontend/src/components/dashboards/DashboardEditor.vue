@@ -97,7 +97,7 @@ async function save(): Promise<void> {
   } catch (err) {
     if (isDuplicateCustom(err)) {
       const detail = err instanceof DashboardError || err instanceof ResourceError ? serverText(err) : String(err);
-      error.value = `Une personnalisation existe déjà pour cet écran — un seul tableau personnalisé par écran. ${detail}`;
+      error.value = `Une personnalisation existe déjà pour cet écran — un seul dashboard personnalisé par écran. ${detail}`;
     } else if (err instanceof DashboardError || err instanceof ResourceError) {
       error.value = serverText(err);
     } else {

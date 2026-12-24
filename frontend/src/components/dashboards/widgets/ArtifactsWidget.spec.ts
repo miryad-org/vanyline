@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ArtifactsWidget from './ArtifactsWidget.vue';
@@ -59,5 +59,27 @@ describe('ArtifactsWidget', () => {
     // contexte projet, le widget l'annonce et ne rend aucune liste.
     expect(wrapper.findComponent(ArtifactList).exists()).toBe(false);
     expect(wrapper.get('[role="alert"]').text()).toContain('exige un projet');
+  });
+
+  // Retours UI 2026-12-24, lot G : même en-tête « Artefacts » avec WidgetHeader.vue ;
+  // le widget n'a pas d'action d'ajout ; le vide tient en UNE ligne discrète.
+  it('en-tête « Artefacts » (WidgetHeader, sans « + »), vide en UNE ligne discrète', async () => {
+    setupFetch(); // corps `[]` : la liste est vide.
+    const router = createTestRouter();
+    const wrapper = mount(ArtifactsWidget, {
+      props: { config: {}, project: 'demo' },
+      global: { plugins: [router] },
+    });
+    await flushPromises();
+
+    // En-tête du bloc (WidgetHeader) : titre en h2 ; pas d'action d'ajout.
+    const header = wrapper.get('header.widget-header');
+    expect(header.get('h2').text()).toBe('Artefacts');
+    expect(header.find('button.widget-header__add').exists()).toBe(false);
+
+    // Le vide tient en UNE ligne discrète, sans grand cadre : un texte muet.
+    const vide = wrapper.get('[data-test="artifact-list-empty"]');
+    expect(vide.text()).toContain('Aucun artefact');
+    expect(vide.element.tagName).toBe('P');
   });
 });

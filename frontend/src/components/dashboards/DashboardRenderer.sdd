@@ -98,7 +98,16 @@ Scenario: tableau vide
   When le rendu s'affiche
   Then un message d'état vide
 
+Scenario: colonnes indépendantes
+  Given en grille large, des widgets dont les intervalles `[x, x+w)` forment au moins deux groupes disjoints, chacun composé de widgets de
+    même `x` et même `w` (ex. trois widgets `x=0,w=8` et quatre `x=8,w=4`)
+  When le tableau est rendu
+  Then chaque groupe est une colonne empilée dans l'ordre `y`, à la hauteur de son contenu : la hauteur d'un widget d'une colonne ne crée
+    aucun vide dans l'autre. Toute autre disposition garde la grille actuelle. Sous 768 px, une disposition en colonnes s'empile colonne par
+    colonne (ordre `x` puis `y`)
+
 Tasks:
+  [x] Retours UI 2026-12-24, lot H : tests des Scenario ci-dessus d'abord, puis le code.
   [x] `DashboardRenderer.vue`, `WidgetFrame.vue` et leurs tests (G6).
   [x] alpha.21 : défilement de la zone des widgets et pile à hauteur de contenu (Must, Scenarios `grille plus haute que la zone` et `pile à la
     hauteur du contenu`) ; tests d'abord. `DashboardScreen.vue` : la section `.dashboard-screen__grid` ne coupe plus le moteur (`./DashboardScreen.sdd`).

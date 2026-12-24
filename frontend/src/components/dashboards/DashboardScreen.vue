@@ -122,7 +122,7 @@ async function load(): Promise<void> {
   try {
     if (props.scope === 'complementary') {
       if (props.dashboardId === undefined) {
-        state.value = { status: 'error', message: 'tableau complémentaire sans identifiant' };
+        state.value = { status: 'error', message: 'dashboard complémentaire sans identifiant' };
         return;
       }
       // Un tableau complémentaire se lit par son identifiant (pas de résolution).
@@ -299,8 +299,26 @@ const bodyStyle = computed(() => ({
         <span v-if="ready.origin === 'custom'" data-test="origin-badge" class="dashboard-screen__origin">
           personnalisé
         </span>
-        <button type="button" data-test="btn-customize" class="ds-btn" @click="editorOpen = true">
-          Personnaliser
+        <button
+          type="button"
+          data-test="btn-customize"
+          class="ds-btn ds-btn--icon"
+          aria-label="Personnaliser"
+          title="Personnaliser"
+          @click="editorOpen = true"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />
+          </svg>
         </button>
         <template v-if="ready.origin === 'custom' && view?.id !== null && props.scope !== 'complementary'">
           <button
@@ -370,11 +388,24 @@ const bodyStyle = computed(() => ({
           v-if="screenChat !== null"
           type="button"
           data-test="btn-assistant"
-          class="ds-btn"
+          class="ds-btn ds-btn--icon"
+          aria-label="Assistant"
+          title="Assistant"
           :aria-pressed="assistantOpen"
           @click="setAssistantOpen(!assistantOpen)"
         >
-          Assistant
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+          </svg>
         </button>
       </div>
     </ContextActions>
@@ -389,14 +420,14 @@ const bodyStyle = computed(() => ({
     </p>
 
     <div v-if="props.ephemeral !== undefined" data-test="ephemeral-bar" class="dashboard-screen__ephemeral">
-      <span>Tableau éphémère — il disparaît au rechargement.</span>
+      <span>Dashboard éphémère — il disparaît au rechargement.</span>
       <button type="button" data-test="btn-back-dashboard" class="ds-btn" @click="emit('exit-ephemeral')">
-        Revenir au tableau
+        Revenir au dashboard
       </button>
     </div>
 
     <div v-if="state.status === 'loading'" data-test="screen-loading" class="dashboard-screen__state">
-      Chargement du tableau…
+      Chargement du dashboard…
     </div>
     <div v-else-if="state.status === 'impossible'" data-test="screen-impossible" class="dashboard-screen__state">
       <p role="alert">{{ state.message }}</p>
@@ -514,6 +545,23 @@ const bodyStyle = computed(() => ({
 
 .ds-btn--danger {
   color: var(--err);
+}
+
+/* Bouton à icône nommé (« personnaliser en icône », 2026-12-24) : boîte carrée,
+   même style que les icônes de la barre de contexte (`ScreenContextBar.vue`). */
+.ds-btn--icon {
+  background: var(--surface-2);
+  color: var(--muted);
+  width: var(--ctl-h, 32px);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ds-btn--icon svg {
+  width: 16px;
+  height: 16px;
 }
 
 .ds-input {

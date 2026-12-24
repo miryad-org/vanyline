@@ -12,7 +12,7 @@
 // défilement horizontal (la ligne s'enroule sous 768 px).
 
 import { computed, ref } from 'vue';
-import { RouterLink, useRouter } from 'vue-router';
+import { RouterLink } from 'vue-router';
 import { createApiClient } from '../../api/client';
 import { openInVsCode } from '../../api/vscode';
 import { useSandboxState } from '../../composables/useSandboxState';
@@ -38,7 +38,6 @@ interface Sandbox {
   status?: { phase?: string | null };
 }
 
-const router = useRouter();
 const client = createApiClient();
 const data = useDashboardData();
 const { phases } = useSandboxState();
@@ -78,16 +77,15 @@ const projectMetaTitle = computed<string | undefined>(() => {
     : `${spec.repoUrl} · ${spec.defaultBranch}`;
 });
 
-function goHome(): void {
-  void router.push({ name: 'home' });
-}
-
 // --- Écran sandbox : phase en direct, suspension, VS Code, IDE ----------------------
 
 const sandbox = ref<Sandbox | null>(null);
 const sandboxError = ref<string | null>(null);
 const suspendError = ref<string | null>(null);
 const vscodeError = ref<string | null>(null);
+/** Le menu « … » de la barre (Scenario « barre de contexte en icônes ») : « Suspendre »
+ *  et « Reprendre » s'y trouvent, plus de bouton direct dans la barre. */
+const moreOpen = ref(false);
 
 /** Phase K8s : le flux d'états prime sur la valeur lue au chargement (jamais un calcul
  *  client). */
@@ -132,6 +130,12 @@ async function toggleSuspend(): Promise<void> {
   }
 }
 
+/** L'élément du menu « … » referme le menu puis bascule la suspension. */
+async function onSuspend(): Promise<void> {
+  moreOpen.value = false;
+  await toggleSuspend();
+}
+
 /** Titre du bouton VS Code : pourquoi il est désactivé, sinon rien. */
 const vscodeTitle = computed(() => {
   if (!isRunning.value) return "VS Code nécessite une sandbox en cours d'exécution";
@@ -155,21 +159,14 @@ async function openVsCode(): Promise<void> {
 
 <template>
   <!-- Une seule barre (shell.sdd « Barre de contexte ») : ni bandeau ni h1 — pastilles,
-       méta et boutons sont posés dans l'emplacement `#ctx-actions` par `ContextActions`,
-       sur une seule ligne sur ordinateur. Les messages d'erreur restent sous la barre,
-       dans la région de contenu de l'écran. -->
+       méta et commandes sont posées dans l'emplacement `#ctx-actions` par
+       `ContextActions`, sur une seule ligne sur ordinateur. « Barre de contexte en
+       icônes » (2026-12-24) : aucun bouton ni lien « Retour » (la navigation le permet),
+       les commandes sont des icônes nommées (`aria-label` + `title`), « Suspendre » /
+       « Reprendre » vit dans le menu « … ». Les messages d'erreur restent sous la
+       barre, dans la région de contenu de l'écran. -->
   <ContextActions>
     <div class="scb-row">
-      <RouterLink
-        v-if="scope === 'sandbox'"
-        data-test="back-to-project"
-        class="scb-back"
-        :to="{ name: 'project', params: { projectName } }"
-        :aria-label="`Retour au projet ${projectName}`"
-      >
-        ← Retour au projet {{ projectName }}
-      </RouterLink>
-
       <!-- Écran projet : état de clonage, dépôt et branche par défaut. -->
       <template v-if="scope === 'project'">
         <span data-test="project-state" class="scb-state">
@@ -193,7 +190,8 @@ async function openVsCode(): Promise<void> {
         </span>
       </template>
 
-      <!-- Écran sandbox : phase, projet, branche. -->
+      <!-- Écran sandbox : état, puis « Projet <nom> · branche <b> » — le nom du projet
+           est un lien vers le projet (remplace le « Retour au projet »). -->
       <template v-else>
         <span
           data-test="phase"
@@ -203,45 +201,114 @@ async function openVsCode(): Promise<void> {
           {{ phase ?? '—' }}
         </span>
         <span data-test="sandbox-meta" class="scb-meta" :title="sandboxMetaTitle">
-          Projet <span data-test="project">{{ projectName }}</span>
+          Projet
+          <RouterLink data-test="project" :to="{ name: 'project', params: { projectName } }">
+            {{ projectName }}
+          </RouterLink>
           · branche <span data-test="branch">{{ sandbox?.spec.branch ?? '—' }}</span>
         </span>
-      </template>
 
-      <button v-if="scope === 'project'" type="button" data-test="context-back" class="scb-btn" @click="goHome">
-        Retour
-      </button>
-      <template v-else>
-        <button
-          type="button"
-          class="scb-btn"
-          data-test="suspend"
-          :disabled="sandbox === null"
-          @click="toggleSuspend"
-        >
-          {{ sandbox?.spec.suspended ? 'Reprendre' : 'Suspendre' }}
-        </button>
+        <!-- Menu « … » : « Suspendre » / « Reprendre ». -->
+        <div class="scb-more">
+          <button
+            type="button"
+            data-test="more-menu"
+            class="scb-icon-btn"
+            aria-haspopup="menu"
+            :aria-expanded="moreOpen ? 'true' : 'false'"
+            aria-label="Plus d'actions"
+            title="Plus d'actions"
+            @click="moreOpen = !moreOpen"
+          >
+            …
+          </button>
+          <div v-if="moreOpen" class="scb-menu" role="menu">
+            <button
+              type="button"
+              role="menuitem"
+              data-test="suspend"
+              class="scb-menu__item"
+              :disabled="sandbox === null"
+              @click="onSuspend"
+            >
+              {{ sandbox?.spec.suspended ? 'Reprendre' : 'Suspendre' }}
+            </button>
+          </div>
+        </div>
+
+        <!-- « Ouvrir dans VS Code » : bouton à icône ; la raison d'une désactivation
+             remplace le `title`. -->
         <button
           v-if="sandbox?.spec.vscode"
           type="button"
-          class="scb-btn"
+          class="scb-icon-btn"
           data-test="vscode-open"
+          aria-label="Ouvrir dans VS Code"
+          :title="vscodeTitle ?? 'Ouvrir dans VS Code'"
           :disabled="!isRunning || !wideEnough"
-          :title="vscodeTitle"
           @click="openVsCode"
         >
-          Ouvrir dans VS Code
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="m16 18 6-6-6-6M8 6l-6 6 6 6" />
+          </svg>
         </button>
+
+        <!-- « Ouvrir l'IDE » : bouton à icône vers `/p/<projet>/s/<sandbox>` à partir
+             de 1024 px ; en dessous, désactivé avec la raison en `title` et le message
+             visible sous la barre. -->
         <RouterLink
           v-if="wideEnough"
           data-test="ide-link"
-          class="scb-btn"
+          class="scb-icon-btn"
+          aria-label="Ouvrir l'IDE"
+          title="Ouvrir l'IDE"
           :to="{ name: 'ide', params: { projectName, sandboxName } }"
         >
-          Ouvrir l'IDE
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <rect x="2" y="3" width="20" height="14" rx="2" />
+            <path d="M8 21h8M12 17v4" />
+          </svg>
         </RouterLink>
         <div v-else data-test="ide-disabled" class="scb-ide-unavailable">
-          <button type="button" class="scb-btn" disabled>Ouvrir l'IDE</button>
+          <button
+            type="button"
+            class="scb-icon-btn"
+            disabled
+            aria-label="Ouvrir l'IDE"
+            title="L'IDE nécessite une fenêtre d'au moins 1024 px de large."
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <rect x="2" y="3" width="20" height="14" rx="2" />
+              <path d="M8 21h8M12 17v4" />
+            </svg>
+          </button>
           <p>L'IDE nécessite une fenêtre d'au moins 1024 px de large.</p>
         </div>
       </template>
@@ -270,13 +337,6 @@ async function openVsCode(): Promise<void> {
   .scb-row {
     flex-wrap: nowrap;
   }
-}
-
-.scb-back {
-  flex: none;
-  font-size: 13px;
-  color: var(--accent-text);
-  white-space: nowrap;
 }
 
 /* Pastille d'état : la pastille SEULE ne dit rien — le texte l'accompagne toujours. */
@@ -348,26 +408,87 @@ async function openVsCode(): Promise<void> {
   overflow-wrap: anywhere;
 }
 
-.scb-btn {
+/* Commande à icône (Scenario « barre de contexte en icônes ») : toutes les commandes
+   de la barre partagent la MÊME boîte (carré `--ctl-h`), donc la même taille et le
+   même alignement. */
+.scb-icon-btn {
   flex: none;
-  min-height: var(--ctl-h, 32px);
-  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ctl-h, 32px);
+  height: var(--ctl-h, 32px);
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-2);
-  color: var(--text, inherit);
+  color: var(--muted);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
+  text-decoration: none;
   cursor: pointer;
 }
 
-.scb-btn:disabled {
+.scb-icon-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.scb-icon-btn:hover {
+  color: var(--text);
+}
+
+.scb-icon-btn:disabled {
   color: var(--muted);
   cursor: not-allowed;
 }
 
-.scb-btn:focus-visible {
+.scb-icon-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* Menu « … » : « Suspendre » / « Reprendre » s'y trouvent. */
+.scb-more {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+
+.scb-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 10;
+  min-width: 140px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.scb-menu__item {
+  appearance: none;
+  min-height: var(--ctl-h, 32px);
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text, inherit);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.scb-menu__item:hover {
+  background: var(--surface);
+}
+
+.scb-menu__item:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
 }
 </style>

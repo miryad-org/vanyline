@@ -26,7 +26,8 @@ Can read:
   ../panels/langHandlebars.ts
 
 Exposes:
-  WorkflowList — workflows d'un projet : nom, portée (`projet`/`sandbox`), kinds utilisés, nombre
+  WorkflowList — (propriété optionnelle `embedded`, posée par le widget de dashboard : pas
+  d'en-tête propre, filtres seulement s'il existe des workflows, vide en une ligne) workflows d'un projet : nom, portée (`projet`/`sandbox`), kinds utilisés, nombre
     de steps ; actions créer, éditer, supprimer (confirmation), lancer ; filtre par portée.
   WorkflowEditor — édition d'un workflow : nom, description, portée (non modifiable après
     création) et le DAG. Le DAG s'édite en mode structuré (liste de steps : `id`, `kind`,

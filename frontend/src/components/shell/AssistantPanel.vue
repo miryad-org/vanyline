@@ -167,21 +167,59 @@ const panelStyle = computed((): Record<string, string> => {
       @keydown="onKeydown"
     />
     <header class="assistant-panel-head">
-      <span class="assistant-panel-title">{{ title }}</span>
-      <button
-        v-if="isMd"
-        type="button"
-        class="assistant-panel-full"
-        :aria-pressed="full"
-        @click="toggleFull"
-      >
-        {{ full ? 'Largeur réduite' : 'Plein largeur' }}
-      </button>
-      <button type="button" class="assistant-panel-close" aria-label="Fermer" @click="emit('close')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
-          <path d="M6 6l12 12M18 6L6 18" />
-        </svg>
-      </button>
+      <!-- Le titre occupe son conteneur à gauche ; le groupe d'actions (agrandissement
+           + croix) est collé à droite (shell.sdd « commandes de fenêtre de l'assistant »). -->
+      <div class="assistant-panel-head-main">
+        <span class="assistant-panel-title">{{ title }}</span>
+      </div>
+      <!-- « commandes de fenêtre de l'assistant » (shell.sdd) : le bouton d'agrandissement
+           est une ICÔNE collée à la croix de fermeture — les deux forment le groupe à
+           droite de l'en-tête (titre à gauche). -->
+      <div class="assistant-panel-head-actions">
+        <button
+          v-if="isMd"
+          type="button"
+          class="assistant-panel-full"
+          :aria-pressed="full"
+          :aria-label="full ? 'Largeur réduite' : 'Plein largeur'"
+          :title="full ? 'Largeur réduite' : 'Plein largeur'"
+          @click="toggleFull"
+        >
+          <svg
+            v-if="!full"
+            data-icon="expand"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+          </svg>
+          <svg
+            v-else
+            data-icon="restore"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />
+          </svg>
+        </button>
+        <button type="button" class="assistant-panel-close" aria-label="Fermer" @click="emit('close')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
     </header>
     <div class="assistant-panel-body">
       <slot />
@@ -212,11 +250,24 @@ const panelStyle = computed((): Record<string, string> => {
   padding: 4px 8px 4px 12px;
   border-bottom: 1px solid var(--border);
 }
+/* Conteneur du titre à gauche de l'en-tête : il cède la place au groupe d'actions. */
+.assistant-panel-head-main {
+  flex: 1;
+  min-width: 0;
+}
 .assistant-panel-title {
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Groupe d'actions à droite de l'en-tête : l'agrandissement est collé à la croix
+   (shell.sdd « commandes de fenêtre de l'assistant »). */
+.assistant-panel-head-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 /* Poignée de redimensionnement sur le bord gauche de la colonne (md et plus). */
 .assistant-panel-handle {
@@ -236,18 +287,26 @@ const panelStyle = computed((): Record<string, string> => {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-/* Bouton « Plein largeur » / « Largeur réduite ». */
+/* Bouton « Plein largeur » / « Largeur réduite » : icône (même boîte que la croix),
+   nommée par `aria-label` et `title` selon l'état. */
 .assistant-panel-full {
   appearance: none;
   flex: none;
-  padding: 4px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ctl-h);
+  height: var(--ctl-h);
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: transparent;
   color: var(--muted);
-  font: inherit;
-  font-size: 12px;
   cursor: pointer;
+}
+.assistant-panel-full svg {
+  width: 16px;
+  height: 16px;
 }
 .assistant-panel-full:hover {
   color: var(--text);

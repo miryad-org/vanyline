@@ -15,6 +15,7 @@ import { computed, onMounted, ref } from 'vue';
 import { ApiError } from '../../../api/client';
 import { addSource, listEntries, listSources, removeSource, setEntryState } from '../../../api/feedsClient';
 import type { FeedEntry, FeedSource } from '../../../api/feedsClient';
+import WidgetHeader from '../../common/WidgetHeader.vue';
 
 const props = defineProps<{
   /** `config` `{ limit? }` (défaut 20, ≤ 50 — FeedWidget.sdd `Exposes`). */
@@ -194,6 +195,14 @@ async function retireSource(source: FeedSource): Promise<void> {
 
 /** État vide (`Exposes`) : aucune source déclarée pour le projet. */
 const sansSource = computed(() => sourcesState.value === 'ready' && sources.value.length === 0);
+
+/** Action d'ajout de l'en-tête (« + », Scenario « en-tête et vide du bloc ») : ouvre la
+ *  section « Sources » qui contient le formulaire « Ajouter une source ». */
+const sourcesDetails = ref<HTMLDetailsElement | null>(null);
+
+function revealAddForm(): void {
+  if (sourcesDetails.value !== null) sourcesDetails.value.open = true;
+}
 </script>
 
 <template>
@@ -202,6 +211,10 @@ const sansSource = computed(() => sourcesState.value === 'ready' && sources.valu
       Le widget feed exige un projet.
     </p>
     <template v-else>
+      <!-- En-tête du bloc (FeedWidget.sdd, Scenario « en-tête et vide du bloc ») : le
+           titre « Sources » et l'action d'ajout « + » (qui ouvre le formulaire). -->
+      <WidgetHeader title="Sources" add-label="Ajouter une source" @add="revealAddForm" />
+
       <!-- Liste des entrées : squelette, puis liste / état vide / erreur / flux éteints. -->
       <div v-if="entriesState.status === 'loading'" data-test="feed-loading" class="fw-skeleton" aria-hidden="true">
         <div class="fw-skeleton__line" />
@@ -251,9 +264,9 @@ const sansSource = computed(() => sourcesState.value === 'ready' && sources.valu
       </template>
 
       <!-- Pied : « Sources (N) » dépliable — liste avec « Retirer » et formulaire
-           « Ajouter une source » (URL, libellé, type). -->
-      <details class="fw-sources" data-test="feed-sources">
-        <summary class="fw-sources__toggle">Sources ({{ sources.length }})</summary>
+           « Ajouter une source » (URL, libellé, type). Ouvert par le « + » de l'en-tête. -->
+      <details ref="sourcesDetails" class="fw-sources" data-test="feed-sources">
+        <summary class="fw-sources__toggle">Gérer les sources ({{ sources.length }})</summary>
         <p v-if="sourcesState === 'error'" data-test="feed-sources-error" class="fw-error" role="alert">
           {{ sourcesMessage }}
         </p>

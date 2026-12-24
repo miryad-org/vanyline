@@ -19,6 +19,11 @@ use crate::error::AppError;
 
 /// Source déclarée de la publication : la marque `managed_by` des lignes publiées.
 const SOURCE_CATALOGUE: &str = "vanyline";
+/// Règle du point-virgule Rhai, consignée dans les quatre prompts d'agent
+/// (`catalog.sdd`, Scenario « les agents connaissent la règle du point-virgule »,
+/// 2026-12-24).
+const REGLE_POINT_VIRGULE: &str = " En Rhai, le point-virgule `;` est OBLIGATOIRE entre deux instructions : il ne s'omet que sur la dernière expression, pour retourner sa valeur.";
+
 /// Version du schéma du type de contexte (champ `version` du `ContextType` lymaille), sans
 /// rapport avec la version de provenance de la publication.
 const VERSION_TYPE: &str = "1.0.0";
@@ -81,52 +86,52 @@ pub(crate) async fn ensure_catalog_version(
         (
             G_VANYLINE_HOME,
             AgentKind::Work,
-            "Agent productif par défaut de l'accueil de vanyline.",
+            format!("Agent productif par défaut de l'accueil de vanyline.{REGLE_POINT_VIRGULE}"),
         ),
         (
             G_VANYLINE_CONFIG,
             AgentKind::Config,
-            concat!(
-                "Agent de configuration par défaut de vanyline. ",
-                "Conserve les préférences durables que l'utilisateur exprime : ",
-                "écris-les avec `memory_user::create` — ce contexte de configuration ",
-                "autorise l'écriture dans la mémoire utilisateur."
+            format!(
+                "Agent de configuration par défaut de vanyline. \
+                 Conserve les préférences durables que l'utilisateur exprime : \
+                 écris-les avec `memory_user::create` — ce contexte de configuration \
+                 autorise l'écriture dans la mémoire utilisateur.{REGLE_POINT_VIRGULE}"
             ),
         ),
         (
             G_VANYLINE_PROJECT,
             AgentKind::Work,
-            concat!(
-                "Agent productif par défaut des projets de vanyline. ",
-                "En début de tâche, consulte la mémoire du projet avec ",
-                "`memory_shared::list()`. ",
-                "Note sans attendre qu'on te le demande tout fait durable du projet ",
-                "appris en travaillant — décision, convention, piège, commande — avec ",
-                "`memory_shared::create(id, titre, corps)`, ou avec ",
-                "`memory_shared::update` si `memory_shared::list()` porte déjà le sujet. ",
-                "N'y consigne jamais de secret. ",
-                "La mémoire utilisateur est en lecture seule : `memory_user::list()` ",
-                "et `memory_user::read` seulement."
+            format!(
+                "Agent productif par défaut des projets de vanyline. \
+                 En début de tâche, consulte la mémoire du projet avec \
+                 `memory_shared::list()`. \
+                 Note sans attendre qu'on te le demande tout fait durable du projet \
+                 appris en travaillant — décision, convention, piège, commande — avec \
+                 `memory_shared::create(id, titre, corps)`, ou avec \
+                 `memory_shared::update` si `memory_shared::list()` porte déjà le sujet. \
+                 N'y consigne jamais de secret. \
+                 La mémoire utilisateur est en lecture seule : `memory_user::list()` \
+                 et `memory_user::read` seulement.{REGLE_POINT_VIRGULE}"
             ),
         ),
         (
             G_VANYLINE_SANDBOX,
             AgentKind::Work,
-            concat!(
-                "Agent productif par défaut des sandboxes de vanyline. ",
-                "En début de tâche, consulte la mémoire du projet avec ",
-                "`memory_shared::list()`. ",
-                "Note sans attendre qu'on te le demande tout fait durable du projet ",
-                "appris en travaillant — décision, convention, piège, commande — avec ",
-                "`memory_shared::create(id, titre, corps)`, ou avec ",
-                "`memory_shared::update` si `memory_shared::list()` porte déjà le sujet. ",
-                "N'y consigne jamais de secret. ",
-                "La mémoire utilisateur est en lecture seule : `memory_user::list()` ",
-                "et `memory_user::read` seulement."
+            format!(
+                "Agent productif par défaut des sandboxes de vanyline. \
+                 En début de tâche, consulte la mémoire du projet avec \
+                 `memory_shared::list()`. \
+                 Note sans attendre qu'on te le demande tout fait durable du projet \
+                 appris en travaillant — décision, convention, piège, commande — avec \
+                 `memory_shared::create(id, titre, corps)`, ou avec \
+                 `memory_shared::update` si `memory_shared::list()` porte déjà le sujet. \
+                 N'y consigne jamais de secret. \
+                 La mémoire utilisateur est en lecture seule : `memory_user::list()` \
+                 et `memory_user::read` seulement.{REGLE_POINT_VIRGULE}"
             ),
         ),
     ] {
-        publier_agent(db, &provenance, id, nature, prompt).await?;
+        publier_agent(db, &provenance, id, nature, &prompt).await?;
     }
     Ok(())
 }
@@ -757,6 +762,36 @@ mod tests {
             !accueil.contains("memory_shared::create") && !accueil.contains("memory_user::create"),
             "le prompt d'accueil ne nomme aucun des deux : {accueil}"
         );
+    }
+
+    /// Scenario « les agents connaissent la règle du point-virgule » (`catalog.sdd`,
+    /// 2026-12-24) : chacun des quatre prompts dit qu'en Rhai le `;` est OBLIGATOIRE
+    /// entre deux instructions, et qu'il ne s'omet que sur la dernière expression,
+    /// pour retourner sa valeur.
+    #[tokio::test]
+    async fn les_agents_connaissent_la_regle_du_point_virgule() {
+        let db = real_db().await;
+        ensure_catalog(&db).await.expect("démarrage");
+        let lignes = agent::Entity::find().all(&db).await.unwrap();
+        assert_eq!(lignes.len(), AGENTS_ATTENDUS.len());
+        for ligne in lignes {
+            let definition = serde_json::from_value::<AgentDefinition>(ligne.definition)
+                .expect("la colonne definition relit un `AgentDefinition`");
+            let prompt = definition.prompt();
+            for fragment in [
+                "point-virgule",
+                "OBLIGATOIRE",
+                "deux instructions",
+                "dernière expression",
+                "retourner sa valeur",
+            ] {
+                assert!(
+                    prompt.contains(fragment),
+                    "le prompt de {} énonce la règle du point-virgule ({fragment}) : {prompt}",
+                    ligne.agent_id
+                );
+            }
+        }
     }
 
     /// Vérifie le contexte stocké `nom` : sa référence de type, la nature et l'agent par défaut

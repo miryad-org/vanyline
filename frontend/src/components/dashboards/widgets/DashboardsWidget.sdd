@@ -38,5 +38,13 @@ Scenario: créer, renommer, supprimer
   When l'utilisateur crée « Revue », la renomme puis la supprime
   Then trois requêtes (création, `PUT` du titre, suppression) et la liste rechargée
 
+Scenario: en-tête et vide du bloc
+  Given le widget sans contenu
+  When il est rendu
+  Then un en-tête « Dashboards » (`../../common/WidgetHeader.vue`), avec son action d'ajout en bouton « + » quand il en a une (nommée par `aria-label`
+    et `title`) ; le vide tient en UNE ligne discrète, sans grand cadre
+    Le mot « tableau » désignant un dashboard n'apparaît plus à l'écran : « dashboard » (« Nouveau dashboard », « Aucun dashboard »)
+
 Tasks:
+  [x] Retours UI 2026-12-24, lot G : tests des Scenario ci-dessus d'abord, puis le code.
   [x] `DashboardsWidget.vue` et ses tests (un test par Scenario) — G6.

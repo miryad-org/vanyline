@@ -211,7 +211,21 @@ Scenario: plus_de_dockview
   When le test de garde les lit
   Then aucun import de `dockview`, aucune variable `--dv-` et aucune dépendance `dockview-vue` n'y figurent
 
+Scenario: barre d'état sans valeur factice
+  Given l'IDE d'une sandbox dont `GET /api/sandboxes/<nom>` rend `spec.branch = "feat/x"` et la phase `Running`
+  When la barre d'état est rendue
+  Then elle affiche la branche « feat/x » et la phase de la sandbox (le flux d'états `useSandboxState` prime sur la valeur lue) avec une
+    pastille ; une phase autre que `Running` ne se présente jamais comme connectée. Ni « strix-cluster », ni « UTF-8 », ni « main » écrit en
+    dur, ni le nom de la sandbox répété après le fil d'Ariane. Branche inconnue (lecture en échec) : élément absent
+
+Scenario: barre d'état lisible
+  Given la barre sur fond `--accent`
+  When le fil d'Ariane et l'indicateur de santé sont rendus
+  Then tous les textes (liens du fil d'Ariane, séparateurs, santé, « à jour ») utilisent la couleur de texte de la barre ; l'état de santé
+    se distingue par le texte et un symbole, jamais par du vert ou de l'orange posé sur le bleu
+
 Tasks:
+  [x] Retours UI 2026-12-24, lot C : tests des Scenario ci-dessus d'abord, puis le code.
   [ ] Spec à RELIRE par le développeur principal avant toute implémentation (réécriture du 2026-12-19 ; les choix marqués `[?]` ci-dessous sont à trancher).
   [x] Tests d'abord, dérivés des Scenario : `ideLayoutState.spec.ts`, `IdeSplitter.spec.ts`, `IdeLayout.spec.ts`, `IdeShell.spec.ts` (réécrit), garde `ide.guard.spec.ts`.
   [x] `ideLayoutState.ts` (persistance, bornes), `IdeSplitter.vue`, `IdeLayout.vue`, remontage des panneaux dans `IdeShell.vue`, retrait de dockview

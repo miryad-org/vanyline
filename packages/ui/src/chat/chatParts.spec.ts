@@ -4,6 +4,7 @@ import {
   formatBody,
   groupParts,
   summarizeActivity,
+  type ActivityEntry,
   type ActivityStep,
   type ChatBlock,
 } from './chatParts';
@@ -37,7 +38,7 @@ function scriptData(overrides: Record<string, unknown> = {}): Record<string, unk
   };
 }
 
-function activityStepsOf(block: ChatBlock): ActivityStep[] {
+function activityStepsOf(block: ChatBlock): ActivityEntry[] {
   expect(block.kind).toBe('activity');
   return (block as Extract<ChatBlock, { kind: 'activity' }>).steps;
 }
@@ -260,6 +261,134 @@ describe('chatParts', () => {
       script: '',
       scriptTruncated: false,
       hasDetail: false,
+    });
+  });
+
+  // Scenario: étapes regroupées pour de bon (chatRender.sdd) — les parties
+  // invisibles (métadonnées du flux lymaille, types inconnus) ne coupent pas
+  // le groupe ; un raisonnement situé entre deux étapes est rangé DANS le
+  // groupe, à sa place chronologique ; un texte non vide, une notice ou un
+  // serveur indisponible coupent le groupe ; un raisonnement qui précède la
+  // première étape ou suit la dernière reste hors du groupe. Ces règles
+  // remplacent « toute autre partie interrompt le groupe ».
+  describe('étapes regroupées pour de bon', () => {
+    /** Partie invisible du flux lymaille (métadonnées, jamais rendue). */
+    function invisiblePart(type: string): Record<string, unknown> {
+      return { type, id: `p-${type}`, data: {} };
+    }
+
+    /** Partie `reasoning` à la forme du flux (texte au premier niveau,
+     *  `state` absent une fois le raisonnement clos). */
+    function reasoningPart(text: string, state?: string): Record<string, unknown> {
+      return state === undefined
+        ? { type: 'reasoning', id: 'p-reason', text }
+        : { type: 'reasoning', id: 'p-reason', text, state };
+    }
+
+    function kindsOf(blocks: readonly ChatBlock[]): string[] {
+      return blocks.map((block) => block.kind);
+    }
+
+    it('des parties invisibles (token_usage, title_changed, inconnue) ne coupent pas le groupe', () => {
+      const blocks = groupParts([
+        scriptPart(scriptData({ duration_ms: 10 })),
+        invisiblePart('data-token_usage'),
+        invisiblePart('data-title_changed'),
+        invisiblePart('data-tout-inconnu'),
+        scriptPart(scriptData({ duration_ms: 20 })),
+      ]);
+
+      // UN SEUL bloc d'activité de deux pas.
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]?.kind).toBe('activity');
+      expect(activityStepsOf(blocks[0] as ChatBlock)).toHaveLength(2);
+    });
+
+    it('un raisonnement entre deux étapes est rangé DANS le groupe, à sa place chronologique', () => {
+      const blocks = groupParts([
+        scriptPart(scriptData({ duration_ms: 10 })),
+        reasoningPart('je réfléchis'),
+        scriptPart(scriptData({ duration_ms: 20 })),
+      ]);
+
+      expect(blocks).toHaveLength(1);
+      const entries = activityStepsOf(blocks[0] as ChatBlock);
+      // Trois entrées : pas, raisonnement, pas — dans l'ordre chronologique.
+      expect(entries).toHaveLength(3);
+      expect(entries[1]).toEqual({ kind: 'reasoning', text: 'je réfléchis', streaming: false });
+      // Les entrées de part et d'autre sont de vrais pas (pas de type
+      // raisonnement) : elles portent un libellé.
+      expect((entries[0] as { kind?: string }).kind).toBeUndefined();
+      expect((entries[2] as { kind?: string }).kind).toBeUndefined();
+      expect(entries[0]).toHaveProperty('label');
+      expect(entries[2]).toHaveProperty('label');
+    });
+
+    it('un raisonnement en flux rangé dans le groupe porte streaming', () => {
+      const blocks = groupParts([
+        scriptPart(scriptData()),
+        reasoningPart('encore…', 'streaming'),
+        scriptPart(scriptData()),
+      ]);
+      const entries = activityStepsOf(blocks[0] as ChatBlock);
+      expect(entries[1]).toEqual({ kind: 'reasoning', text: 'encore…', streaming: true });
+    });
+
+    it('un raisonnement rangé dans le groupe ne compte pas dans « N étapes »', () => {
+      const blocks = groupParts([
+        scriptPart(scriptData({ duration_ms: 120 })),
+        reasoningPart('r'),
+        scriptPart(scriptData({ duration_ms: 30 })),
+      ]);
+      // Deux pas réels (le raisonnement ne compte pas), 150 ms au total.
+      expect(summarizeActivity(activityStepsOf(blocks[0] as ChatBlock))).toBe('2 étapes · 150 ms');
+    });
+
+    it('un raisonnement qui précède la première étape ou suit la dernière reste HORS du groupe', () => {
+      const avant = groupParts([reasoningPart('avant'), scriptPart(scriptData())]);
+      expect(kindsOf(avant)).toEqual(['reasoning', 'activity']);
+      expect(avant[0]).toEqual({ kind: 'reasoning', text: 'avant', streaming: false });
+      expect(activityStepsOf(avant[1] as ChatBlock)).toHaveLength(1);
+
+      const apres = groupParts([scriptPart(scriptData()), reasoningPart('après')]);
+      expect(kindsOf(apres)).toEqual(['activity', 'reasoning']);
+      expect(activityStepsOf(apres[0] as ChatBlock)).toHaveLength(1);
+      expect(apres[1]).toEqual({ kind: 'reasoning', text: 'après', streaming: false });
+    });
+
+    it('un texte non vide, une notice ou un serveur indisponible coupent le groupe', () => {
+      const texte = groupParts([
+        scriptPart(scriptData()),
+        { type: 'text', text: 't' },
+        scriptPart(scriptData()),
+      ]);
+      expect(kindsOf(texte)).toEqual(['activity', 'text', 'activity']);
+
+      const notice = groupParts([
+        scriptPart(scriptData()),
+        { type: 'data-notice', data: { text: 'n' } },
+        scriptPart(scriptData()),
+      ]);
+      expect(kindsOf(notice)).toEqual(['activity', 'notice', 'activity']);
+
+      const indispo = groupParts([
+        scriptPart(scriptData()),
+        { type: 'data-tool_unavailable', data: { server: 's', reason: 'r' } },
+        scriptPart(scriptData()),
+      ]);
+      expect(kindsOf(indispo)).toEqual(['activity', 'unavailable', 'activity']);
+    });
+
+    it('un raisonnement en attente devant une partie coupante sort du groupe, avant elle', () => {
+      const blocks = groupParts([
+        scriptPart(scriptData()),
+        reasoningPart('r'),
+        { type: 'text', text: 't' },
+      ]);
+      // Le raisonnement suivait le pas mais précède la coupure : il sort du
+      // groupe, en bloc propre, à sa place chronologique.
+      expect(kindsOf(blocks)).toEqual(['activity', 'reasoning', 'text']);
+      expect(blocks[1]).toEqual({ kind: 'reasoning', text: 'r', streaming: false });
     });
   });
 });

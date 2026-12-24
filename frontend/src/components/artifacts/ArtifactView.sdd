@@ -24,7 +24,8 @@ Exposes:
   ArtifactList — prop `projectName` : les groupes (ordre alphabétique), leurs artefacts (plus récent d'abord).
   ArtifactView — props `projectName`, `artifactId` : titre, zoom (+, −, ajuster), plein écran, renommer, supprimer
     (confirmé), puis `ArtifactFrame`.
-  ArtifactsWidget — `config` `{}` : `ArtifactList` du projet de l'écran.
+  ArtifactsWidget — `config` `{}` : un en-tête « Artefacts » (`../common/WidgetHeader.vue`, sans action d'ajout) puis `ArtifactList` du projet de
+    l'écran ; le vide tient en une ligne discrète.
 
 Handles:
   La liste par `GET /api/projects/{projectName}/artifacts` (`app/src/api/artifacts.sdd` : résolution du nom en projet côté serveur, jamais de `html`) ; la page d'un artefact, le renommage et la suppression par `resourceClient` (`artifacts`, par id).

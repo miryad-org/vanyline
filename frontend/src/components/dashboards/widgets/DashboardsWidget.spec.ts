@@ -151,8 +151,8 @@ describe('DashboardsWidget', () => {
     const { wrapper } = mountWidget({ project: 'demo' });
     await settle();
 
-    // Création : « Revue ».
-    await wrapper.get('[data-test="dashboard-create"]').trigger('click');
+    // Création : « Revue » (déclenchée par le bouton « + » de l'en-tête).
+    await wrapper.get('button[aria-label="Nouveau dashboard"]').trigger('click');
     await settle();
     let dialog = document.querySelector('[role="dialog"]')!;
     const titre = dialog.querySelector('[data-test="dashboard-title"]') as HTMLInputElement;
@@ -184,5 +184,46 @@ describe('DashboardsWidget', () => {
     expect(requetes).toContain('DELETE /api/v1/dashboards/21');
     // La liste a été rechargée après les mutations.
     expect(requetes.filter((r) => r === 'GET /api/v1/dashboards').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('Scenario: en-tête et vide du bloc — en-tête « Dashboards » avec « + », vide en UNE ligne, « dashboard » et non « tableau »', async () => {
+    setupFetch((method, url) => {
+      if (method === 'GET' && url.startsWith('/api/dashboards/resolve')) {
+        return json({
+          origin: 'default',
+          dashboard: {
+            id: null,
+            screen: 'p-demo',
+            kind: 'default',
+            title: 'Projet demo',
+            layout: { columns: 12 },
+            widgets: [],
+          },
+        });
+      }
+      if (method === 'GET' && url.startsWith('/api/v1/dashboards?')) {
+        return json(paged([]));
+      }
+      return undefined;
+    });
+
+    const { wrapper } = mountWidget({ project: 'demo' });
+    await settle();
+
+    // En-tête du bloc (WidgetHeader) : titre en h2.
+    expect(wrapper.get('h2').text()).toBe('Dashboards');
+
+    // Action d'ajout : bouton « + » nommé par aria-label et title.
+    const add = wrapper.get('button[aria-label="Nouveau dashboard"]');
+    expect(add.text()).toBe('+');
+    expect(add.attributes('title')).toBe('Nouveau dashboard');
+
+    // Le vide tient en UNE ligne discrète, sans grand cadre.
+    const vide = wrapper.get('[data-test="dashboards-empty"]');
+    expect(vide.text()).toContain('Aucun dashboard');
+    expect(vide.element.tagName).toBe('P');
+
+    // Le mot « tableau » désignant un dashboard n'apparaît plus à l'écran.
+    expect(wrapper.text().toLowerCase()).not.toContain('tableau');
   });
 });

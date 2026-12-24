@@ -56,5 +56,12 @@ Scenario: runs de l'accueil
   When le widget s'affiche
   Then deux runs, du plus récent au plus ancien, avec le nom de leur projet, chacun menant au run de SON projet
 
+Scenario: en-tête et vide du bloc
+  Given le widget sans contenu
+  When il est rendu
+  Then un en-tête « Derniers runs » (`../../common/WidgetHeader.vue`), avec son action d'ajout en bouton « + » quand il en a une (nommée par `aria-label`
+    et `title`) ; le vide tient en UNE ligne discrète, sans grand cadre
+
 Tasks:
+  [x] Retours UI 2026-12-24, lot G : tests des Scenario ci-dessus d'abord, puis le code.
   [x] `RunsWidget.vue` et ses tests (un test par Scenario) — G6.

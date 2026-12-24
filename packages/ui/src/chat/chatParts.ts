@@ -34,12 +34,36 @@ export interface ActivityStep {
   hasDetail: boolean;
 }
 
+/** Un raisonnement RANGÉ dans un groupe d'activité (`chatRender.sdd`,
+ *  Scenario `étapes regroupées pour de bon`) : un pas de type raisonnement,
+ *  à sa place chronologique, replié sous « Raisonnement ». Ce n'est PAS un
+ *  pas — il ne compte pas dans « N étapes » (`summarizeActivity`). */
+export interface ActivityReasoning {
+  /** Discriminant : un pas de type raisonnement. */
+  kind: 'reasoning';
+  /** Le texte du raisonnement, en texte brut. */
+  text: string;
+  /** Vrai tant que le raisonnement est en cours de flux. */
+  streaming: boolean;
+}
+
+/** Une entrée d'un groupe d'activité : un pas réel (`ActivityStep`) ou un
+ *  raisonnement rangé dans le groupe (`ActivityReasoning`). */
+export type ActivityEntry = ActivityStep | ActivityReasoning;
+
+/** Vrai si l'entrée est un raisonnement rangé dans un groupe (et non un
+ *  pas) : les raisonnements ne comptent pas dans « N étapes »
+ *  (`chatRender.sdd`, Scenario `étapes regroupées pour de bon`). */
+export function isActivityReasoning(entry: ActivityEntry): entry is ActivityReasoning {
+  return 'kind' in entry && entry.kind === 'reasoning';
+}
+
 /** Bloc produit par `groupParts` à partir des parties d'un message assistant,
  *  dans l'ordre des parties. */
 export type ChatBlock =
   | { kind: 'text'; text: string }
   | { kind: 'reasoning'; text: string; streaming: boolean }
-  | { kind: 'activity'; steps: ActivityStep[] }
+  | { kind: 'activity'; steps: ActivityEntry[] }
   | { kind: 'notice'; text: string }
   | { kind: 'unavailable'; server: string; reason: string };
 
@@ -78,16 +102,36 @@ function partData(part: unknown): Record<string, unknown> {
 }
 
 /** Regroupe les parties d'un message en blocs (`chatRender.sdd`) : les
- *  parties `data-script` et `data-tool_call_summary` CONSÉCUTIVES forment un
- *  bloc `activity` (un tour qui appelle huit fois un outil montre une
- *  activité, pas huit lignes) ; toute autre partie interrompt le groupe. Une
- *  partie inconnue est ignorée ; une partie malformée donne un bloc vide,
- *  jamais une exception. */
+ *  parties `data-script` et `data-tool_call_summary` forment un bloc
+ *  `activity` (un tour qui appelle huit fois un outil montre une activité,
+ *  pas huit lignes). Les règles du Scenario `étapes regroupées pour de bon`
+ *  remplacent « toute autre partie interrompt le groupe » : les parties
+ *  invisibles (types inconnus — `data-token_usage`, `data-title_changed`, …)
+ *  et un texte vide ne coupent PAS le groupe ; un raisonnement situé entre
+ *  deux étapes est RANGÉ dans le groupe, à sa place chronologique (un pas de
+ *  type raisonnement) ; un texte non vide, une notice ou un serveur
+ *  indisponible coupent le groupe ; un raisonnement qui précède la première
+ *  étape ou suit la dernière reste hors du groupe. Une partie inconnue est
+ *  ignorée ; une partie malformée donne un bloc vide, jamais une exception. */
 export function groupParts(parts: readonly unknown[]): ChatBlock[] {
   const blocks: ChatBlock[] = [];
   /** Le groupe d'activité en cours, ou `null` hors groupe : les parties
-   *  `data-script` et `data-tool_call_summary` consécutives y sont joints. */
-  let group: ActivityStep[] | null = null;
+   *  `data-script` et `data-tool_call_summary` y sont joints. */
+  let group: ActivityEntry[] | null = null;
+  /** Raisonnements vus alors que le groupe était ouvert : ils rejoignent le
+   *  groupe à leur place chronologique si un pas suit ; sinon (partie
+   *  coupante ou fin des parties) ils restent hors du groupe, en blocs
+   *  propres (Scenario `étapes regroupées pour de bon`). */
+  let pending: ActivityReasoning[] = [];
+
+  /** Les raisonnements en attente sortent du groupe, avant la partie qui le
+   *  a interrompu (ou après la dernière étape). */
+  function releasePending(): void {
+    for (const entry of pending) {
+      blocks.push({ kind: 'reasoning', text: entry.text, streaming: entry.streaming });
+    }
+    pending = [];
+  }
 
   for (const part of parts) {
     const type = partType(part);
@@ -96,37 +140,53 @@ export function groupParts(parts: readonly unknown[]): ChatBlock[] {
         group = [];
         blocks.push({ kind: 'activity', steps: group });
       }
+      // Les raisonnements en attente rejoignent le groupe avant ce pas.
+      for (const entry of pending) group.push(entry);
+      pending = [];
       group.push(describeStep(part));
       continue;
     }
-    // Toute autre partie interrompt le groupe d'activité.
-    group = null;
-    switch (type) {
-      case 'text':
-        blocks.push({ kind: 'text', text: str(asRecord(part).text) });
-        break;
-      case 'reasoning': {
-        const p = asRecord(part);
-        blocks.push({
-          kind: 'reasoning',
-          text: str(p.text),
-          streaming: p.state === 'streaming',
-        });
-        break;
+    if (type === 'reasoning') {
+      const p = asRecord(part);
+      if (group !== null) {
+        // Un raisonnement entre deux étapes : rangé DANS le groupe, à sa
+        // place chronologique — pas de type raisonnement, pas un pas.
+        pending.push({ kind: 'reasoning', text: str(p.text), streaming: p.state === 'streaming' });
+        continue;
       }
-      case 'data-notice':
-        blocks.push({ kind: 'notice', text: str(partData(part).text) });
-        break;
-      case 'data-tool_unavailable': {
-        const d = partData(part);
-        blocks.push({ kind: 'unavailable', server: str(d.server), reason: str(d.reason) });
-        break;
-      }
-      default:
-        // Partie inconnue (y compris une partie sans `type`) : ignorée.
-        break;
+      // Hors groupe (avant la première étape, après la dernière) : bloc propre.
+      blocks.push({ kind: 'reasoning', text: str(p.text), streaming: p.state === 'streaming' });
+      continue;
     }
+    if (type === 'text') {
+      const text = str(asRecord(part).text);
+      // Un texte VIDE est invisible : il ne coupe pas le groupe et ne produit
+      // pas de bloc (Scenario `étapes regroupées pour de bon`).
+      if (text.trim() === '') continue;
+      // Un texte non vide coupe le groupe.
+      releasePending();
+      group = null;
+      blocks.push({ kind: 'text', text });
+      continue;
+    }
+    if (type === 'data-notice') {
+      releasePending();
+      group = null;
+      blocks.push({ kind: 'notice', text: str(partData(part).text) });
+      continue;
+    }
+    if (type === 'data-tool_unavailable') {
+      releasePending();
+      group = null;
+      const d = partData(part);
+      blocks.push({ kind: 'unavailable', server: str(d.server), reason: str(d.reason) });
+      continue;
+    }
+    // Partie inconnue (`data-token_usage`, `data-title_changed`, toute autre) :
+    // invisible — ignorée, elle ne coupe PAS le groupe.
   }
+  // Un raisonnement qui suit la dernière étape reste hors du groupe.
+  releasePending();
   return blocks;
 }
 
@@ -192,11 +252,14 @@ function formatDuration(ms: number): string {
 }
 
 /** Résume une activité (`chatRender.sdd`) : « N étape(s) · <durée totale> »,
- *  suivi de « ⚠ échec » si un pas a échoué. */
-export function summarizeActivity(steps: readonly ActivityStep[]): string {
-  const count = steps.length;
-  const totalMs = steps.reduce((total, step) => total + finiteNumber(step.durationMs), 0);
-  const failed = steps.some((step) => step.failed);
+ *  suivi de « ⚠ échec » si un pas a échoué. Les raisonnements rangés dans le
+ *  groupe (Scenario `étapes regroupées pour de bon`) ne comptent PAS dans
+ *  « N étape(s) ». */
+export function summarizeActivity(steps: readonly ActivityEntry[]): string {
+  const realSteps = steps.filter((entry): entry is ActivityStep => !isActivityReasoning(entry));
+  const count = realSteps.length;
+  const totalMs = realSteps.reduce((total, step) => total + finiteNumber(step.durationMs), 0);
+  const failed = realSteps.some((step) => step.failed);
   const label = `${count} ${count === 1 ? 'étape' : 'étapes'}`;
   // Total nul : durée inconnue (relecture d'historique), rien à afficher.
   const summary = totalMs === 0 ? label : `${label} · ${formatDuration(totalMs)}`;

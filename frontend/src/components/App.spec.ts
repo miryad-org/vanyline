@@ -43,7 +43,9 @@ describe('App', () => {
     expect(wrapper.findComponent(MenuBar).exists()).toBe(true);
     expect(wrapper.findComponent(StatusBar).exists()).toBe(true);
     expect(wrapper.findComponent(StatusBar).props('extended')).toBe(true);
-    expect(wrapper.findComponent(StatusBar).props('workspace')).toBe('bar');
+    // Pas de prop `workspace` : la barre d'état lit la sandbox par la route elle-même
+    // (ide.sdd, Scenario « barre d'état sans valeur factice » — pas de nom répété).
+    expect(Object.keys(wrapper.findComponent(StatusBar).props())).not.toContain('workspace');
     expect(wrapper.findComponent(AppBreadcrumb).exists()).toBe(true);
     expect(wrapper.findComponent(AppNav).exists()).toBe(false);
   });

@@ -221,4 +221,48 @@ describe('WorkflowsWidget', () => {
     expect(wrapper.text()).not.toContain('VNL-WKF-002');
     expect(wrapper.text()).not.toContain('503');
   });
+
+  it('Scenario: en-tête et vide du bloc — en-tête « Workflows » avec « + », vide en UNE ligne discrète, filtre de portée caché sans workflow', async () => {
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/projects/demo/workflows' ? json([]) : undefined,
+    );
+
+    const wrapper = mountWidget({ project: 'demo' });
+    await settle();
+
+    // En-tête « Workflows » (WidgetHeader) avec son action d'ajout en bouton « + »
+    // nommé par aria-label et title.
+    const header = wrapper.get('header.widget-header');
+    expect(header.text()).toContain('Workflows');
+    const add = header.get('button.widget-header__add');
+    expect(add.text()).toBe('+');
+    expect(add.attributes('aria-label')).toBeTruthy();
+    expect(add.attributes('title')).toBeTruthy();
+
+    // Le vide tient en UNE ligne discrète, sans grand cadre : un simple texte muet.
+    const vide = wrapper.get('[data-test="wf-empty"]');
+    expect(vide.text()).toBe('Aucun workflow.');
+
+    // Les filtres de portée ne sont affichés que s'il existe au moins un workflow.
+    expect(wrapper.find('[role="group"][aria-label="Filtrer par portée"]').exists()).toBe(false);
+  });
+
+  it('Scenario: en-tête et vide du bloc — le « + » ouvre l\'éditeur ; le filtre de portée apparaît dès qu\'il existe un workflow', async () => {
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/projects/demo/workflows'
+        ? json([workflow(1, 'wf-projet', 'project')])
+        : undefined,
+    );
+
+    const wrapper = mountWidget({ project: 'demo' });
+    await settle();
+
+    // Au moins un workflow : le filtre de portée est affiché.
+    expect(wrapper.find('[role="group"][aria-label="Filtrer par portée"]').exists()).toBe(true);
+
+    // L'action d'ajout de l'en-tête ouvre l'éditeur (comme l'ancien « Nouveau workflow »).
+    await wrapper.get('header.widget-header button.widget-header__add').trigger('click');
+    await settle();
+    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+  });
 });

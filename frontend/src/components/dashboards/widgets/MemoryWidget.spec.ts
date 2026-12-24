@@ -28,10 +28,10 @@ vi.mock('../../../api/memoryClient', async (importOriginal) => ({
   ...mocks,
 }));
 
-/** Portées du widget (`MemoryWidget.sdd`, `Exposes`) : « Projet » = niveau partagé
- *  indexé par la référence du projet ; « Utilisateur » = niveau utilisateur. */
+/** Portée du widget (`MemoryWidget.sdd`, `Exposes`) : « Projet » = niveau partagé
+ *  indexé par la référence du projet. Sur l'écran d'un projet, seule la mémoire du
+ *  projet est affichée (Scenario « en-tête et vide du bloc »). */
 const PROJET_SCOPE = { level: 'shared', reference: 'demo' };
-const USER_SCOPE = { level: 'user' };
 
 function mem(id: string, title: string): MemorySummary {
   return { id, title };
@@ -84,7 +84,9 @@ async function clickForm(test: string): Promise<void> {
 }
 
 describe('MemoryWidget', () => {
-  it("Scenario: sections et corps à la demande — deux sections, le corps n'apparaît qu'après « Voir », en texte", async () => {
+  // Mis à jour par le Scenario « en-tête et vide du bloc » : sur l'écran d'un projet,
+  // seule la mémoire du projet est affichée — la section « Utilisateur » n'y est pas.
+  it("Scenario: sections et corps à la demande — la mémoire du projet, le corps n'apparaît qu'après « Voir », en texte", async () => {
     mockListes({
       shared: [mem('p-1', 'Convention du dépôt')],
       user: [mem('u-1', "Préférence de l'utilisateur")],
@@ -94,22 +96,21 @@ describe('MemoryWidget', () => {
     const wrapper = mountWidget();
     await flushPromises();
 
-    // Deux sections, « Projet » puis « Utilisateur », servies par les deux portées.
+    // Une seule section, « Projet », servie par la portée projet ; la mémoire
+    // utilisateur n'est ni lue ni affichée (elle reste dans les paramètres).
     const sections = wrapper.findAll('[data-test="memory-section"]');
-    expect(sections).toHaveLength(2);
+    expect(sections).toHaveLength(1);
     expect(sections[0]!.attributes('data-section')).toBe('project');
     expect(sections[0]!.text()).toContain('Projet');
-    expect(sections[1]!.attributes('data-section')).toBe('user');
-    expect(sections[1]!.text()).toContain('Utilisateur');
+    expect(mocks.listMemories).toHaveBeenCalledTimes(1);
     expect(mocks.listMemories).toHaveBeenCalledWith(PROJET_SCOPE);
-    expect(mocks.listMemories).toHaveBeenCalledWith(USER_SCOPE);
-    // Titres servis sans corps (Must not : pas de corps avant « Voir »).
+    // Titre servi sans corps (Must not : pas de corps avant « Voir »).
     expect(sections[0]!.text()).toContain('Convention du dépôt');
-    expect(sections[1]!.text()).toContain("Préférence de l'utilisateur");
+    expect(wrapper.text()).not.toContain("Préférence de l'utilisateur");
     expect(wrapper.find('[data-test="memory-body"]').exists()).toBe(false);
     expect(mocks.getMemory).not.toHaveBeenCalled();
 
-    // « Voir » sur la première ligne (section Projet) : le corps s'affiche, en TEXTE.
+    // « Voir » sur la ligne (section Projet) : le corps s'affiche, en TEXTE.
     await wrapper.get('[data-test="memory-view"]').trigger('click');
     await flushPromises();
     expect(mocks.getMemory).toHaveBeenCalledWith('p-1', PROJET_SCOPE);
@@ -117,7 +118,6 @@ describe('MemoryWidget', () => {
     expect(corps.element.textContent).toBe(CORPS_MARKUP); // littéral : le markup n'est pas analysé
     expect(wrapper.find('b').exists()).toBe(false); // jamais v-html
     expect(wrapper.find('i').exists()).toBe(false);
-    // Le corps de la ligne utilisateur n'apparaît pas (ni sa requête).
     expect(mocks.getMemory).toHaveBeenCalledTimes(1);
   });
 
@@ -176,8 +176,9 @@ describe('MemoryWidget', () => {
     const wrapper = mountWidget();
     await flushPromises();
 
-    // « Ajouter » de la section projet : le formulaire partagé s'ouvre.
-    await wrapper.get('[data-section="project"] [data-test="memory-add"]').trigger('click');
+    // « Ajouter » (le bouton « + » de l'en-tête, « en-tête et vide du bloc ») : le
+    // formulaire partagé s'ouvre.
+    await wrapper.get('header.widget-header button.widget-header__add').trigger('click');
     await flushPromises();
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
 
@@ -218,9 +219,9 @@ describe('MemoryWidget', () => {
       title: 'Ma convention v2',
       body: 'du texte',
     });
-    // La ligne suit : le titre de la row est mis à jour, la section projet n'a pas rechargé.
+    // La ligne suit : le titre de la row est mis à jour, la liste n'a pas rechargé.
     expect(wrapper.get('[data-section="project"]').text()).toContain('Ma convention v2');
-    expect(mocks.listMemories).toHaveBeenCalledTimes(2); // uniquement les lectures au montage
+    expect(mocks.listMemories).toHaveBeenCalledTimes(1); // uniquement la lecture au montage
   });
 
   it('« Modifier » sans corps en cache : getMemory charge le corps, le formulaire est prérempli', async () => {
@@ -373,7 +374,7 @@ describe('MemoryWidget', () => {
     // « Modifier » A (lecture retenue), puis « Ajouter » avant la réponse : le
     // formulaire de création s'ouvre.
     await wrapper.get('[data-test="memory-edit"]').trigger('click');
-    await wrapper.get('[data-section="project"] [data-test="memory-add"]').trigger('click');
+    await wrapper.get('header.widget-header button.widget-header__add').trigger('click');
     await flushPromises();
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
 
@@ -397,7 +398,10 @@ describe('MemoryWidget', () => {
     expect(mocks.updateMemory).not.toHaveBeenCalled();
   });
 
-  it('Scenario: une section en erreur — la section projet porte role="alert" avec « Réessayer », la section utilisateur est servie', async () => {
+  // Mis à jour par le Scenario « en-tête et vide du bloc » : sur l'écran d'un projet,
+  // la section « Utilisateur » n'existe plus dans le widget ; une erreur de lecture ne
+  // prive que la mémoire du projet.
+  it('Scenario: une section en erreur — la section projet porte role="alert" avec « Réessayer », sans section « Utilisateur »', async () => {
     mockListes({
       shared: new ApiError(500, undefined, 'HTTP 500'),
       user: [mem('u-1', 'Préférence')],
@@ -409,25 +413,58 @@ describe('MemoryWidget', () => {
     const projet = wrapper.get('[data-section="project"]');
     expect(projet.find('[role="alert"]').exists()).toBe(true);
     expect(projet.text()).toContain('Réessayer');
-    // L'échec d'une section ne prive pas l'autre : la section utilisateur est servie.
-    const utilisateur = wrapper.get('[data-section="user"]');
-    expect(utilisateur.text()).toContain('Préférence');
-    expect(utilisateur.find('[role="alert"]').exists()).toBe(false);
+    // La mémoire utilisateur n'est ni lue ni affichée (écran d'un projet).
+    expect(wrapper.find('[data-section="user"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Préférence');
 
-    // « Réessayer » ne recharge que la section en échec.
+    // « Réessayer » ne recharge que la mémoire du projet.
     await projet.get('[data-test="memory-retry"]').trigger('click');
     await flushPromises();
-    expect(mocks.listMemories).toHaveBeenCalledTimes(3); // 2 au montage + 1 reprise
+    expect(mocks.listMemories).toHaveBeenCalledTimes(2); // 1 au montage + 1 reprise
   });
 
-  it('état vide : « Rien de retenu pour l\'instant » dans chaque section vide', async () => {
+  // Le Scenario « en-tête et vide du bloc » (MemoryWidget.sdd) : sur l'écran d'un
+  // PROJET, seule la mémoire du projet est affichée — la section « Utilisateur » n'y
+  // est pas (elle reste dans les paramètres). Le widget exige un projet (le registre
+  // refuse le montage sans lui) : il n'est donc monté QUE sur l'écran d'un projet.
+  it('Scenario: en-tête et vide du bloc — en-tête « Mémoire » avec « + » nommé, vide en UNE ligne discrète, seule la mémoire du projet', async () => {
     mockListes({ shared: [], user: [] });
 
     const wrapper = mountWidget();
     await flushPromises();
 
+    // En-tête « Mémoire » (WidgetHeader) avec son action d'ajout en bouton « + »
+    // nommé par aria-label et title.
+    const header = wrapper.get('header.widget-header');
+    expect(header.text()).toContain('Mémoire');
+    const add = header.get('button.widget-header__add');
+    expect(add.text()).toBe('+');
+    expect(add.attributes('aria-label')).toBeTruthy();
+    expect(add.attributes('title')).toBeTruthy();
+
+    // Le vide tient en UNE ligne discrète, sans grand cadre : un texte muet, pas de carte.
     const vides = wrapper.findAll('[data-test="memory-empty"]');
-    expect(vides).toHaveLength(2);
+    expect(vides).toHaveLength(1);
+    expect(vides[0]!.text()).toBe("Rien de retenu pour l'instant");
+    expect(vides[0]!.element.tagName).toBe('P');
+
+    // Sur l'écran d'un projet, seule la mémoire du projet : pas de section
+    // « Utilisateur » et aucune lecture de son niveau.
+    expect(wrapper.find('[data-section="user"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Utilisateur');
+    expect(mocks.listMemories).toHaveBeenCalledTimes(1);
+    expect(mocks.listMemories).toHaveBeenCalledWith(PROJET_SCOPE);
+  });
+
+  it('état vide : « Rien de retenu pour l\'instant » dans la section vide', async () => {
+    mockListes({ shared: [], user: [] });
+
+    const wrapper = mountWidget();
+    await flushPromises();
+
+    // Une seule section sur l'écran d'un projet (« en-tête et vide du bloc »).
+    const vides = wrapper.findAll('[data-test="memory-empty"]');
+    expect(vides).toHaveLength(1);
     for (const vide of vides) {
       expect(vide.text()).toBe("Rien de retenu pour l'instant");
     }
@@ -448,8 +485,8 @@ describe('MemoryWidget', () => {
     // Pas de « Réessayer » : le 503 ne se retente pas en boucle.
     const reessaient = wrapper.findAll('button').filter((b) => b.text().includes('Réessayer'));
     expect(reessaient).toHaveLength(0);
-    // Une seule lecture par section : aucun réessai automatique.
-    expect(mocks.listMemories).toHaveBeenCalledTimes(2);
+    // Une seule lecture (celle du projet) : aucun réessai automatique.
+    expect(mocks.listMemories).toHaveBeenCalledTimes(1);
   });
 
   it('tri par identifiant (dsd/app/memory.md#FR-1) : les lignes suivent l\'ordre des identifiants', async () => {

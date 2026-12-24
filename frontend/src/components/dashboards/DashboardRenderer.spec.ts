@@ -269,6 +269,98 @@ describe('DashboardRenderer', () => {
     }
   });
 
+  // Scenario `colonnes indépendantes` (DashboardRenderer.sdd, 2026-12-24, lot H) :
+  // des widgets dont les intervalles `[x, x+w)` forment au moins deux groupes
+  // disjoints, chacun composé de widgets de même `x` et même `w`, sont rendus en
+  // colonnes empilées à la hauteur de leur contenu — la hauteur d'un widget d'une
+  // colonne ne crée aucun vide dans l'autre.
+  const widgetsEnColonnes = (): Widget[] => [
+    // colonne de travail : trois widgets x=0, w=8
+    widget('a1', 'markdown', { x: 0, y: 0, w: 8, h: 8 }),
+    widget('a2', 'markdown', { x: 0, y: 8, w: 8, h: 2 }),
+    widget('a3', 'markdown', { x: 0, y: 10, w: 8, h: 8 }),
+    // colonne de contexte : quatre widgets x=8, w=4
+    widget('b1', 'markdown', { x: 8, y: 0, w: 4, h: 4 }),
+    widget('b2', 'markdown', { x: 8, y: 4, w: 4, h: 4 }),
+    widget('b3', 'markdown', { x: 8, y: 8, w: 4, h: 4 }),
+    widget('b4', 'markdown', { x: 8, y: 12, w: 4, h: 4 }),
+  ];
+
+  it("Scenario: colonnes indépendantes — chaque groupe disjoint de (x, w) est une colonne empilée à la hauteur de son contenu", () => {
+    setViewportWidth(1200);
+    const wrapper = mount(DashboardRenderer, {
+      props: { dashboard: dashboard(widgetsEnColonnes()), context: {} },
+    });
+
+    const colonnes = wrapper.get('[data-test="dashboard-columns"]');
+    expect(colonnes.attributes('style'), 'les colonnes sont côte à côte').toContain('display: flex');
+    expect(
+      wrapper.find('[data-test="dashboard-grid"]').exists(),
+      'en disposition en colonnes, plus de grille 12 colonnes',
+    ).toBe(false);
+
+    const cols = wrapper.findAll('[data-test="dashboard-column"]');
+    expect(cols).toHaveLength(2);
+    // Largeur proportionnelle au `w` du groupe.
+    expect(cols[0]!.attributes('style')).toContain('flex: 8');
+    expect(cols[1]!.attributes('style')).toContain('flex: 4');
+    // Les widgets d'une colonne gardent l'espacement de la grille.
+    for (const col of cols) {
+      expect(col.attributes('style')).toContain('flex-direction: column');
+      expect(col.attributes('style')).toContain('gap: 12px');
+    }
+
+    const ordre = (col: (typeof cols)[number]) =>
+      col.findAll('[data-test="widget-cell"]').map((cellule) => cellule.attributes('data-widget-id'));
+    expect(ordre(cols[0]!), "colonne de travail dans l'ordre y").toEqual(['a1', 'a2', 'a3']);
+    expect(ordre(cols[1]!), 'colonne de contexte dans l\'ordre y').toEqual(['b1', 'b2', 'b3', 'b4']);
+
+    // Chaque colonne est une pile à la hauteur de son contenu : aucune cellule ne
+    // porte de rang de grille (la hauteur d'un widget d'une colonne ne crée aucun
+    // vide dans l'autre), aucun minimum, aucune hauteur imposée.
+    for (const cellule of wrapper.findAll('[data-test="widget-cell"]')) {
+      const style = cellule.attributes('style') ?? '';
+      expect(style).toContain('display: flex');
+      expect(style).toContain('flex-direction: column');
+      expect(style, 'aucun rang de grille').not.toContain('grid-row');
+      expect(style, 'aucune hauteur imposée').not.toContain('height:');
+      expect(style, 'aucun minimum de hauteur').not.toContain('min-height');
+    }
+  });
+
+  it('Scenario: colonnes indépendantes — toute autre disposition garde la grille actuelle', () => {
+    setViewportWidth(1200);
+    const wrapper = mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([
+          // Intervalles [0, 12) et [0, 8) : pas disjoints — pas de colonnes.
+          widget('pleine', 'markdown', { x: 0, y: 0, w: 12, h: 6 }),
+          widget('moitie', 'markdown', { x: 0, y: 6, w: 8, h: 6 }),
+        ]),
+        context: {},
+      },
+    });
+
+    expect(wrapper.find('[data-test="dashboard-columns"]').exists()).toBe(false);
+    const grille = wrapper.get('[data-test="dashboard-grid"]');
+    expect(grille.attributes('style')).toContain('grid-template-columns: repeat(12, minmax(0, 1fr))');
+  });
+
+  it("Scenario: colonnes indépendantes — sous 768 px, une disposition en colonnes s'empile colonne par colonne (x puis y)", () => {
+    setViewportWidth(360);
+    const wrapper = mount(DashboardRenderer, {
+      props: { dashboard: dashboard(widgetsEnColonnes()), context: {} },
+    });
+
+    const grille = wrapper.get('[data-test="dashboard-grid"]');
+    expect(grille.attributes('style')).toContain('grid-template-columns: minmax(0, 1fr)');
+    const ordre = wrapper
+      .findAll('[data-test="widget-cell"]')
+      .map((cellule) => cellule.attributes('data-widget-id'));
+    // Colonne par colonne : d'abord tout x=0 (dans l'ordre y), puis tout x=8.
+    expect(ordre).toEqual(['a1', 'a2', 'a3', 'b1', 'b2', 'b3', 'b4']);
+  });
+
   it('Scenario: type inconnu — un emplacement d\'erreur pour « hologramme », le markdown rendu normalement', () => {
     setViewportWidth(1200);
     const wrapper = mount(DashboardRenderer, {

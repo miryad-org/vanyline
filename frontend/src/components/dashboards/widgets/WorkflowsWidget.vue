@@ -21,6 +21,7 @@ import WorkflowList from '../../workflows/WorkflowList.vue';
 import WorkflowEditor from '../../workflows/WorkflowEditor.vue';
 import LaunchDialog from '../../workflows/LaunchDialog.vue';
 import DialogShell from '../../common/DialogShell.vue';
+import WidgetHeader from '../../common/WidgetHeader.vue';
 
 const props = defineProps<{
   config?: unknown;
@@ -185,17 +186,23 @@ async function onLaunched(_run: RunLaunch): Promise<void> {
     <p v-if="project === undefined" class="ww-error" role="alert">
       Le widget workflows exige un projet.
     </p>
-    <WorkflowList
-      v-else
-      :key="listKey"
-      :project="project"
-      :client="shared"
-      :fixed-scope="fixedScope"
-      @create="onCreateWorkflow"
-      @edit="onEditWorkflow"
-      @launch="onLaunch"
-      @delete="refreshWorkflows"
-    />
+    <template v-else>
+      <!-- En-tête du bloc (WorkflowsWidget.sdd, Scenario « en-tête et vide du bloc ») :
+           le titre et l'action d'ajout « + » vivent ici ; la liste est embarquée (sans
+           son propre en-tête ni grand cadre vide). -->
+      <WidgetHeader title="Workflows" add-label="Nouveau workflow" @add="onCreateWorkflow" />
+      <WorkflowList
+        :key="listKey"
+        :project="project"
+        :client="shared"
+        :fixed-scope="fixedScope"
+        embedded
+        @create="onCreateWorkflow"
+        @edit="onEditWorkflow"
+        @launch="onLaunch"
+        @delete="refreshWorkflows"
+      />
+    </template>
 
     <DialogShell
       v-model:open="editorOpen"

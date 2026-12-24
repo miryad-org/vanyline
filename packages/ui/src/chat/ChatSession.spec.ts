@@ -156,17 +156,17 @@ describe('ChatSession — reprise d\'une session', () => {
       await flushMarkdown();
 
       // La ligne d'activité reprend le rendu du direct : une étape, la durée,
-      // l'échec signalé.
+      // l'échec signalé. Un groupe d'une seule étape est déplié dès
+      // l'affichage (`chatRender.sdd`, Scenario `étape seule dépliée`) : les
+      // fonctions appelées du pas sont visibles sans clic.
       const activity = wrapper.find('.chat-activity');
       expect(activity.exists()).toBe(true);
       const summary = activity.get('.chat-activity__summary').text();
       expect(summary).toContain('1 étape');
       expect(summary).toContain('1,2 s');
       expect(summary).toContain('⚠ échec');
+      expect(activity.attributes('open')).toBeDefined();
 
-      // Au dépli : les fonctions appelées du pas.
-      activity.get('.chat-activity__summary').trigger('click');
-      await flush();
       const labels = wrapper.findAll('.chat-activity__label').map((node) => node.text());
       expect(labels.some((label) => label.includes('read_file') && label.includes('write_file'))).toBe(true);
 

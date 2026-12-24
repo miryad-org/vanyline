@@ -18,13 +18,11 @@ const isIdeRoute = computed(() => route.name === 'ide');
 const screenKey = computed(() =>
   route.meta.dashboardScreen === true ? route.fullPath : undefined,
 );
-// Plus de "media-station" en dur : le workspace vient de la route.
-// Hors route IDE (pas de sandbox) → chaîne vide.
+// Plus de "media-station" en dur : la barre d'état lit elle-même la sandbox de la
+// route (`GET /api/sandboxes/<nom>`), plus de prop `workspace` (ide.sdd, Scenario
+// « barre d'état sans valeur factice »).
 /** La vue de sandbox porte sa propre barre d'onglets mobile : celle du shell est retirée sous md. */
 const ownsBottomBar = computed(() => route.name === 'sandbox-overview');
-const workspace = computed(() =>
-  typeof route.params.sandboxName === 'string' ? route.params.sandboxName : '',
-);
 
 // --- Rail : listes de projets et de sandboxes (layout.sdd, « Rail ») -------------------
 
@@ -67,7 +65,7 @@ onMounted(() => {
       <div class="dock">
         <router-view :key="screenKey" />
       </div>
-      <StatusBar :workspace="workspace" :extended="true" />
+      <StatusBar :extended="true" />
     </div>
     <!-- Hors IDE : shell commun (cf. components/shell/shell.sdd). La page ne défile jamais ;
          seule la région de contenu défile. -->

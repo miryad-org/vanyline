@@ -128,7 +128,14 @@ Scenario: mobile
   When l'écran s'affiche
   Then widgets empilés, aucun défilement de la page
 
+Scenario: personnaliser en icône
+  Given l'écran prêt
+  When ses actions sont posées dans la barre
+  Then « Personnaliser » et « Assistant » sont des boutons à icône (`aria-label` et `title` du même texte), et le mot « tableau » désignant un
+    dashboard n'apparaît plus à l'écran : « dashboard » (« Dashboard éphémère », « Chargement du dashboard »)
+
 Tasks:
+  [x] Retours UI 2026-12-24, lot E : tests des Scenario ci-dessus d'abord, puis le code.
   [x] `DashboardScreen.vue` et ses tests (G7) ; routes dans `../../router.sdd`.
   [x] alpha.21 : défilement de la zone des widgets seule (Must `Défilement des widgets`, Scenario `widgets plus hauts que l'écran`) ; tests d'abord.
   [x] `OI-1` de `dsd/app/dashboards.md` (place du chat) : le chat reste un WIDGET du tableau (donnée), mais l'écran le MONTE dans `AssistantPanel` (présentation), décision du développeur

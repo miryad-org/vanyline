@@ -21,7 +21,7 @@ References:
 
 Exposes:
   FeedWidget — `config` `{ limit? }` (défaut 20, ≤ 50) ; besoin : un projet. Liste : titre (lien), libellé de la source, date relative ; les non lues en tête et en gras ; clic « Marquer lu » (bouton natif).
-    Pied : « Sources (N) » dépliable : liste des sources (libellé, type, URL tronquée) avec « Retirer », et un formulaire « Ajouter une source » (URL, libellé, type `issues`/`releases`/`autre`). État vide :
+    Pied : « Gérer les sources (N) » dépliable : liste des sources (libellé, type, URL tronquée) avec « Retirer », et un formulaire « Ajouter une source » (URL, libellé, type `issues`/`releases`/`autre`). État vide :
     « Aucune source. Ajoutez le flux Atom des issues ou des releases du dépôt. »
   feedsClient.ts — `listSources(project)`, `addSource(project, body)`, `removeSource(project, id)`, `listEntries(project, { unread?, limit? })`, `setEntryState(project, entryId, read)`.
 
@@ -73,6 +73,13 @@ Scenario: sans projet
   When le widget `feed` est posé
   Then l'emplacement d'erreur « widget non pris en charge » du moteur (le besoin d'un projet n'est pas rempli)
 
+Scenario: en-tête et vide du bloc
+  Given le widget sans contenu
+  When il est rendu
+  Then un en-tête « Sources » (`../../common/WidgetHeader.vue`), avec son action d'ajout en bouton « + » quand il en a une (nommée par `aria-label`
+    et `title`) ; le vide tient en UNE ligne discrète, sans grand cadre
+
 Tasks:
+  [x] Retours UI 2026-12-24, lot G : tests des Scenario ci-dessus d'abord, puis le code.
   [x] Tests d'abord (un par Scenario), puis `FeedWidget.vue`, `feedsClient.ts`, l'enregistrement dans `../widgetRegistry.ts` (type `feed`, besoin : un projet) et le widget dans le tableau de projet par défaut (`../../../../../app/src/dashboards/defaults.sdd`, Tasks alpha.21).
   [x] Skill `vanyline-config` : ajouter `feed` à la liste « Types de widget » (le test de cohérence avec le registre le vérifie) ; `../../../../../app/src/sessions/toolsets.sdd`.

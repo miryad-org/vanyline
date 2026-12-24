@@ -1,0 +1,24 @@
+Spec: WidgetHeader — en-tête commun des blocs de dashboard
+
+Platform: TypeScript/Vue 3/CSS
+
+Purpose:
+  Donner à chaque bloc le même en-tête : un titre et, à droite, ses actions.
+
+Owns:
+  ./WidgetHeader.vue
+
+Exposes:
+  `WidgetHeader` — prop `title: string` ; slot `actions` (à droite). Le titre est un `h2` ; `addLabel?: string` affiche un bouton « + »
+    (`aria-label` et `title` = `addLabel`, `disabled?` et `disabledReason?` remplaçant le `title`) qui émet `add`.
+
+Must:
+  Couleurs exclusivement par les jetons de `theme.css` ; aucune dépendance.
+
+Scenario: titre et ajout
+  Given `title="Sandboxes"` et `addLabel="Nouvelle sandbox"`
+  When il est rendu puis le bouton cliqué
+  Then un `h2` « Sandboxes », un bouton nommé « Nouvelle sandbox », et `add` émis ; sans `addLabel`, aucun bouton
+
+Tasks:
+  [x] Retours UI 2026-12-24, lot G : test d'abord, puis le composant.

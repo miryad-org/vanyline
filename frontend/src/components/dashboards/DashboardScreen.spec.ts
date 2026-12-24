@@ -570,7 +570,9 @@ describe('DashboardScreen', () => {
     // boutons sont posés dans la barre du haut par `ContextActions` — rendus ici en
     // place (écran monté seul, sans emplacement `#ctx-actions`).
     expect(projet.find('[data-test="project-state"]').exists(), 'pastille d\'état du projet').toBe(true);
-    expect(projet.find('[data-test="context-back"]').exists(), 'bouton « Retour »').toBe(true);
+    // « barre de contexte en icônes » (2026-12-24) : plus de bouton « Retour » — la
+    // navigation le permet.
+    expect(projet.find('[data-test="context-back"]').exists(), 'plus de bouton « Retour »').toBe(false);
     // Aucun en-tête ni titre d'écran : le nom du projet va au dernier segment du fil
     // d'Ariane de la barre du haut.
     expect(projet.findAll('header'), 'aucun en-tête dans l\'écran').toHaveLength(0);
@@ -579,7 +581,10 @@ describe('DashboardScreen', () => {
 
     const { wrapper: sandbox } = await mountScreen({ scope: 'sandbox', projectName: 'foo', sandboxName: 'sb1' });
     expect(sandbox.findComponent(ScreenContextBar).exists(), 'écran sandbox').toBe(true);
-    expect(sandbox.find('[data-test="back-to-project"]').exists(), 'retour au projet dans la barre').toBe(true);
+    // « barre de contexte en icônes » (2026-12-24) : plus de « Retour au projet » ; le
+    // nom du projet est un lien vers le projet.
+    expect(sandbox.find('[data-test="back-to-project"]').exists(), 'plus de « Retour au projet »').toBe(false);
+    expect(sandbox.find('[data-test="project"]').exists(), 'le nom du projet est un lien').toBe(true);
     expect(sandbox.findAll('header'), 'aucun en-tête dans l\'écran').toHaveLength(0);
     expect(sandbox.find('[data-test="screen-title"]').exists(), 'pas de h1 d\'écran').toBe(false);
 
@@ -587,6 +592,60 @@ describe('DashboardScreen', () => {
     expect(accueil.findComponent(ScreenContextBar).exists(), 'accueil sans bandeau').toBe(false);
     expect(accueil.find('[data-test="project-state"]').exists(), 'accueil sans élément de contexte').toBe(false);
     expect(accueil.find('[data-test="screen-title"]').exists(), 'pas de h1 d\'écran').toBe(false);
+  });
+
+  it('Scenario: personnaliser en icône — « Personnaliser » et « Assistant » sont des boutons à icône nommés', async () => {
+    setupFetch(respondHomeWithChat());
+    const { wrapper } = await mountScreen({ scope: 'home' });
+
+    const customize = wrapper.get('[data-test="btn-customize"]');
+    expect(customize.find('svg').exists(), '« Personnaliser » à icône').toBe(true);
+    expect(customize.text(), '« Personnaliser » : aucun texte visible').toBe('');
+    expect(customize.attributes('aria-label')).toBe('Personnaliser');
+    expect(customize.attributes('title')).toBe('Personnaliser');
+
+    const assistant = wrapper.get('[data-test="btn-assistant"]');
+    expect(assistant.find('svg').exists(), '« Assistant » à icône').toBe(true);
+    expect(assistant.text(), '« Assistant » : aucun texte visible').toBe('');
+    expect(assistant.attributes('aria-label')).toBe('Assistant');
+    expect(assistant.attributes('title')).toBe('Assistant');
+  });
+
+  it('Scenario: personnaliser en icône — le mot « tableau » désignant un dashboard disparaît (« dashboard »)', async () => {
+    // État de chargement : la résolution ne revient jamais — l'écran reste en chargement.
+    setupFetch(() => new Promise<Response>(() => {}));
+    const { wrapper: chargement } = await mountScreen({ scope: 'home' });
+    expect(chargement.get('[data-test="screen-loading"]').text()).toBe('Chargement du dashboard…');
+    chargement.unmount();
+
+    // Barre du tableau éphémère.
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/dashboards/resolve?scope=project&project=foo') {
+        return json({
+          origin: 'default',
+          dashboard: view({ title: 'Écran', widgets: [widget('m', 'markdown', 'note')] }),
+        } satisfies Resolved);
+      }
+      return undefined;
+    });
+    const ephemeral = view({
+      kind: 'ephemeral',
+      title: 'Éphémère',
+      widgets: [widget('e', 'markdown', 'note éphémère')],
+    });
+    const { wrapper: ephemeride } = await mountScreen({
+      scope: 'project',
+      projectName: 'foo',
+      ephemeral,
+    });
+    const bar = ephemeride.get('[data-test="ephemeral-bar"]');
+    expect(bar.text()).toContain('Dashboard éphémère');
+    expect(ephemeride.get('[data-test="btn-back-dashboard"]').text()).toBe('Revenir au dashboard');
+    expect(bar.text().toLowerCase(), 'plus le mot « tableau » dans la barre').not.toContain('tableau');
+
+    // Tableau complémentaire sans identifiant : le message interne renommé aussi.
+    const { wrapper: sansId } = await mountScreen({ scope: 'complementary' });
+    expect(sansId.get('[data-test="screen-error"]').text()).toContain('dashboard complémentaire sans identifiant');
   });
 
   it('Scenario: geste d\'en-tête en échec — le message du serveur est affiché dans l\'écran, aucune exception non gérée', async () => {
@@ -733,12 +792,17 @@ describe('DashboardScreen — colonne d\'assistant (shell.sdd « Montage dans le
     expect(largeurProjet, 'panneau de l\'écran projet à la même largeur').toContain('width: 480px');
   });
 
-  it('bouton « Assistant » — aria-pressed dans la barre, ouvre et ferme le panneau, état mémorisé dans vanyline.assistant.open', async () => {
+  it('bouton « Assistant » — icône dans la barre, aria-pressed, ouvre et ferme le panneau, état mémorisé dans vanyline.assistant.open', async () => {
     setupFetch(respondHomeWithChat());
     const { wrapper } = await mountScreen({ scope: 'home' });
 
     const button = wrapper.get('[data-test="btn-assistant"]');
-    expect(button.text()).toBe('Assistant');
+    // « personnaliser en icône » (2026-12-24) : bouton à icône nommé par `aria-label`
+    // et `title` du même texte, plus de texte visible.
+    expect(button.find('svg').exists(), 'bouton à icône').toBe(true);
+    expect(button.text(), 'aucun texte visible').toBe('');
+    expect(button.attributes('aria-label')).toBe('Assistant');
+    expect(button.attributes('title')).toBe('Assistant');
     // Ouvert par défaut à partir de md.
     expect(button.attributes('aria-pressed')).toBe('true');
     expect(panelStyle(wrapper), 'panneau ouvert').not.toContain('display: none');

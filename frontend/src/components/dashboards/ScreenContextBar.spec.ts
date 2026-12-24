@@ -13,7 +13,10 @@ import { provideDashboardData, type DashboardContext } from './useDashboardData'
 // suspension, VS Code) ; la phase vient du flux d'états. Le fetch est mocké comme dans
 // les autres specs du dossier. Depuis « Une seule barre » (2026-12-19, shell.sdd) :
 // plus aucun `h1` — le nom est le dernier segment du fil d'Ariane — et pastilles,
-// méta et boutons sont posés dans la barre du haut par `ContextActions`.
+// méta et boutons sont posés dans la barre du haut par `ContextActions`. Depuis
+// « barre de contexte en icônes » (2026-12-24) : plus aucun bouton ni lien « Retour »,
+// les commandes sont des icônes nommées (`aria-label` + `title`), « Suspendre » vit
+// dans un menu « … » et le nom du projet est un lien vers le projet.
 
 type Responder = (method: string, url: string, init?: RequestInit) => Response | undefined;
 
@@ -84,7 +87,7 @@ afterEach(() => {
 });
 
 describe('ScreenContextBar', () => {
-  it('Scenario: bandeau d\'un projet — dépôt, état « cloné » et bouton « Retour », sans h1', async () => {
+  it('Scenario: bandeau d\'un projet — dépôt, état « cloné », sans h1 ni bouton « Retour »', async () => {
     setupFetch((method, url) => {
       if (method === 'GET' && url === '/api/projects/demo') {
         return json({
@@ -95,7 +98,7 @@ describe('ScreenContextBar', () => {
       }
       return undefined;
     });
-    const { wrapper, router } = mountBar({ scope: 'project', projectName: 'demo' }, { project: 'demo' });
+    const { wrapper } = mountBar({ scope: 'project', projectName: 'demo' }, { project: 'demo' });
     await settle();
 
     // « Une seule barre » : aucun h1 ne répète le nom du projet (dernier segment du fil d'Ariane).
@@ -107,15 +110,16 @@ describe('ScreenContextBar', () => {
     expect(wrapper.get('[data-test="project-default-branch"]').text()).toContain('main');
     expect(wrapper.get('[data-test="project-meta"]').attributes('title')).toBe('git@x:y.git · main');
 
-    // État « Cloné » (pastille + texte) et bouton « Retour » vers l'accueil.
+    // État « Cloné » (pastille + texte).
     expect(wrapper.get('[data-test="project-state"]').text()).toContain('Cloné');
 
-    await wrapper.get('[data-test="context-back"]').trigger('click');
-    await settle();
-    expect(router.currentRoute.value.path).toBe('/');
+    // « Barre de contexte en icônes » (2026-12-24) : aucun bouton « Retour » — la
+    // navigation le permet (remplace le bouton décrit dans « bandeau d'un projet »).
+    expect(wrapper.find('[data-test="context-back"]').exists(), 'plus de bouton « Retour »').toBe(false);
+    expect(wrapper.text()).not.toContain('Retour');
   });
 
-  it('Scenario: bandeau d\'une sandbox — phase, retour au projet, « Suspendre » et « Ouvrir l\'IDE », sans h1', async () => {
+  it('Scenario: bandeau d\'une sandbox — phase, projet, « Suspendre » dans le menu « … » et « Ouvrir l\'IDE », sans h1', async () => {
     setupFetch((method, url) =>
       method === 'GET' && url === '/api/sandboxes/sb1' ? json(sandboxJson()) : undefined,
     );
@@ -129,20 +133,26 @@ describe('ScreenContextBar', () => {
     expect(wrapper.find('h1').exists(), 'aucun h1').toBe(false);
     expect(wrapper.find('[data-test="sandbox-name"]').exists(), 'plus de [data-test=sandbox-name]').toBe(false);
 
+    expect(wrapper.get('[data-test="phase"]').text()).toBe('Running');
+    expect(wrapper.get('[data-test="sandbox-meta"]').attributes('title')).toBe('Projet demo · branche feat');
     expect(wrapper.get('[data-test="project"]').text()).toBe('demo');
     expect(wrapper.get('[data-test="branch"]').text()).toBe('feat');
-    expect(wrapper.get('[data-test="sandbox-meta"]').attributes('title')).toBe('Projet demo · branche feat');
-    expect(wrapper.get('[data-test="phase"]').text()).toBe('Running');
 
-    // Lien de retour au projet.
-    const back = wrapper.get('[data-test="back-to-project"]');
-    expect(back.attributes('href')).toBe('/p/demo');
-    expect(back.text()).toContain('Retour au projet demo');
+    // « Barre de contexte en icônes » (2026-12-24) : plus de « Retour au projet » ; le nom
+    // du projet est un lien vers le projet.
+    expect(wrapper.find('[data-test="back-to-project"]').exists(), 'plus de « Retour au projet »').toBe(false);
+    expect(wrapper.get('[data-test="project"]').attributes('href')).toBe('/p/demo');
 
-    // Suspension et ouverture de l'IDE (fenêtre large).
+    // Suspension : dans le menu « … » (plus de bouton direct dans la barre).
+    expect(wrapper.find('[data-test="suspend"]').exists(), 'suspendre cache dans le menu').toBe(false);
+    await wrapper.get('[data-test="more-menu"]').trigger('click');
     expect(wrapper.get('[data-test="suspend"]').text()).toBe('Suspendre');
+
+    // Ouverture de l'IDE (fenêtre large) : bouton à icône nommé.
     expect(wrapper.find('[data-test="ide-link"]').exists()).toBe(true);
     expect(wrapper.get('[data-test="ide-link"]').attributes('href')).toBe('/p/demo/s/sb1');
+    expect(wrapper.get('[data-test="ide-link"]').find('svg').exists(), 'icône').toBe(true);
+    expect(wrapper.get('[data-test="ide-link"]').attributes('aria-label')).toBe("Ouvrir l'IDE");
   });
 
   it('Scenario: suspendre — la requête porte suspended: true et le libellé devient « Reprendre »', async () => {
@@ -162,6 +172,9 @@ describe('ScreenContextBar', () => {
       { project: 'demo', sandbox: 'sb1' },
     );
     await settle();
+
+    // « Suspendre » vit dans le menu « … » (Scenario « barre de contexte en icônes »).
+    await wrapper.get('[data-test="more-menu"]').trigger('click');
     expect(wrapper.get('[data-test="suspend"]').text()).toBe('Suspendre');
 
     await wrapper.get('[data-test="suspend"]').trigger('click');
@@ -170,7 +183,8 @@ describe('ScreenContextBar', () => {
     const posts = spy.mock.calls.filter(([u]) => String(u) === '/api/sandboxes/sb1/suspend');
     expect(posts, 'une seule requête de suspension').toHaveLength(1);
     expect(JSON.parse(String(posts[0]?.[1]?.body))).toStrictEqual({ suspended: true });
-    // La sandbox est relue : le libellé devient « Reprendre ».
+    // La sandbox est relue : le menu rouvert porte « Reprendre ».
+    await wrapper.get('[data-test="more-menu"]').trigger('click');
     expect(wrapper.get('[data-test="suspend"]').text()).toBe('Reprendre');
   });
 
@@ -187,7 +201,12 @@ describe('ScreenContextBar', () => {
 
     expect(wrapper.find('[data-test="ide-link"]').exists(), 'pas de lien vers l\'IDE').toBe(false);
     const disabled = wrapper.get('[data-test="ide-disabled"]');
-    expect(disabled.get('button').attributes('disabled')).toBeDefined();
+    const button = disabled.get('button');
+    expect(button.attributes('disabled')).toBeDefined();
+    // Bouton à icône nommé ; la raison de la désactivation remplace le `title`.
+    expect(button.find('svg').exists(), 'icône').toBe(true);
+    expect(button.attributes('aria-label')).toBe("Ouvrir l'IDE");
+    expect(button.attributes('title')).toContain('1024 px');
     expect(disabled.text()).toContain("L'IDE nécessite une fenêtre d'au moins 1024 px de large.");
   });
 
@@ -213,9 +232,93 @@ describe('ScreenContextBar', () => {
     expect(urls).toContain('/api/sandboxes/sb%20c');
     expect(urls.some((u) => u.includes('sb c'))).toBe(false);
 
-    // Liens de navigation encodés.
-    expect(wrapper.get('[data-test="back-to-project"]').attributes('href')).toBe('/p/a%3Fb');
+    // Liens de navigation encodés : le nom du projet (lien de la méta, remplace le
+    // « Retour au projet » retiré par « barre de contexte en icônes ») et l'IDE.
+    expect(wrapper.get('[data-test="project"]').attributes('href')).toBe('/p/a%3Fb');
     expect(wrapper.get('[data-test="ide-link"]').attributes('href')).toBe('/p/a%3Fb/s/sb%20c');
+  });
+
+  it('Scenario: barre de contexte en icônes — commandes à icône nommées, mêmes boîtes, menu « … », sans « Retour »', async () => {
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes/sb1'
+        ? json(sandboxJson({ spec: { project: 'demo', branch: 'feat', vscode: true } }))
+        : undefined,
+    );
+    const { wrapper } = mountBar(
+      { scope: 'sandbox', projectName: 'demo', sandboxName: 'sb1' },
+      { project: 'demo', sandbox: 'sb1' },
+    );
+    await settle();
+
+    // Aucun bouton ni lien « Retour » (la navigation le permet).
+    expect(wrapper.find('[data-test="back-to-project"]').exists(), 'plus de « Retour au projet »').toBe(false);
+    expect(wrapper.find('[data-test="context-back"]').exists(), 'plus de « Retour »').toBe(false);
+    expect(wrapper.text()).not.toContain('Retour');
+
+    // « Ouvrir l'IDE » et « Ouvrir dans VS Code » : boutons à icône, sans texte visible,
+    // nommés par `aria-label` et `title`.
+    for (const test of ['ide-link', 'vscode-open']) {
+      const control = wrapper.get(`[data-test="${test}"]`);
+      expect(control.find('svg').exists(), `${test} : icône`).toBe(true);
+      expect(control.text(), `${test} : aucun texte visible`).toBe('');
+      expect(control.attributes('aria-label'), `${test} : aria-label`).toBeTruthy();
+      expect(control.attributes('title'), `${test} : title`).toBeTruthy();
+    }
+    expect(wrapper.get('[data-test="ide-link"]').attributes('aria-label')).toBe("Ouvrir l'IDE");
+    expect(wrapper.get('[data-test="vscode-open"]').attributes('aria-label')).toBe('Ouvrir dans VS Code');
+
+    // Même taille et même alignement : toutes les commandes partagent la même boîte.
+    for (const test of ['ide-link', 'vscode-open', 'more-menu']) {
+      expect(wrapper.get(`[data-test="${test}"]`).classes(), `${test} : même boîte`).toContain('scb-icon-btn');
+    }
+
+    // « Suspendre » / « Reprendre » est dans un menu « … ».
+    expect(wrapper.find('[data-test="suspend"]').exists(), 'suspendre cache dans le menu').toBe(false);
+    await wrapper.get('[data-test="more-menu"]').trigger('click');
+    expect(wrapper.find('[role="menu"]').exists(), 'le menu « … » s\'ouvre').toBe(true);
+    expect(wrapper.get('[role="menu"]').get('[data-test="suspend"]').text()).toBe('Suspendre');
+
+    // Écran sandbox : état puis « Projet <nom> · branche <b> », le nom du projet étant
+    // un lien vers le projet.
+    expect(wrapper.get('[data-test="phase"]').text()).toBe('Running');
+    expect(wrapper.get('[data-test="project"]').attributes('href')).toBe('/p/demo');
+    const meta = wrapper.get('[data-test="sandbox-meta"]').text();
+    expect(meta).toContain('Projet');
+    expect(meta).toContain('branche');
+    expect(meta).toContain('feat');
+  });
+
+  it("Scenario: barre de contexte en icônes — la raison d'une désactivation remplace le title", async () => {
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes/sb1'
+        ? json(
+            sandboxJson({
+              status: { phase: 'Pending' },
+              spec: { project: 'demo', branch: 'feat', vscode: true },
+            }),
+          )
+        : undefined,
+    );
+    const { wrapper } = mountBar(
+      { scope: 'sandbox', projectName: 'demo', sandboxName: 'sb1' },
+      { project: 'demo', sandbox: 'sb1' },
+    );
+    await settle();
+
+    const vscode = wrapper.get('[data-test="vscode-open"]');
+    expect(vscode.attributes('disabled'), 'désactivé hors Running').toBeDefined();
+    expect(vscode.attributes('title')).toContain("en cours d'exécution");
+  });
+
+  it('garde source — les commandes de la barre partagent la même boîte (hauteur --ctl-h)', () => {
+    const source = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), 'ScreenContextBar.vue'),
+      'utf8',
+    );
+    const rule = /\.scb-icon-btn\s*\{([^}]*)\}/.exec(source);
+    expect(rule?.[1] ?? '', 'règle .scb-icon-btn').not.toBe('');
+    expect(rule?.[1] ?? '').toMatch(/width\s*:\s*var\(--ctl-h/);
+    expect(rule?.[1] ?? '').toMatch(/height\s*:\s*var\(--ctl-h/);
   });
 
   // Garde source (couleurs : jetons du thème uniquement, aucune valeur de repli

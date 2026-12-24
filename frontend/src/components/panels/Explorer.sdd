@@ -71,7 +71,20 @@ Scenario: menus_par_type
   When leur menu contextuel s'ouvre
   Then les entrées sont celles de « Exposes » ; « Renommer » d'un fichier ouvert ferme son onglet
 
+Scenario: flèches et icônes dans la même colonne
+  Given un dossier et un fichier de même niveau
+  When l'arbre est affiché
+  Then la flèche du dossier occupe la colonne de l'icône du fichier, et les deux noms commencent à la même abscisse : un fichier ne réserve
+    pas de place vide de flèche devant son icône
+
+Scenario: tri de l'explorateur
+  Given une liste mêlant fichiers et dossiers, dont `.git` (fichier d'un worktree)
+  When le niveau est chargé
+  Then les dossiers d'abord puis les fichiers, chacun trié par nom sans tenir compte de la casse, à tous les niveaux ; une entrée nommée
+    exactement `.git` n'est pas affichée (`.github`, `.gitignore` le restent)
+
 Tasks:
+  [x] Retours UI 2026-12-24, lot B : tests des Scenario ci-dessus d'abord, puis le code.
   [ ] Tests d'abord, dérivés des Scenario (compléter `Explorer.spec.ts` : suppression du nœud racine, flèche sans icône de dossier, indentation et animation lues dans la source `?raw`, création à la racine).
   [ ] `Explorer.vue` : retirer le nœud racine (chargement du niveau 0 par `list` sur `.`), `:indent="9"`, supprimer l'icône de dossier, transitions ≤ 80 ms, menu contextuel de la zone vide.
   [ ] Vérification navigateur sur le cluster de test.

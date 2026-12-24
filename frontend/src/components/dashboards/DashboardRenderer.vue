@@ -40,26 +40,65 @@ const events: DashboardEvents = {
 };
 provide(dashboardEventsKey, events);
 
-/** Sous 768 px : une colonne, dans l'ordre `y` puis `x`. */
+/** Sous 768 px : une colonne, dans l'ordre `y` puis `x` — sauf une disposition en
+ *  colonnes (`DashboardRenderer.sdd`, Scenario `colonnes indépendantes`), qui
+ *  s'empile colonne par colonne : ordre `x` puis `y`. */
 const ordered = computed<Widget[]>(() => {
   const widgets = [...props.dashboard.widgets];
   if (wide.value) return widgets;
+  const cols = colonnes.value;
+  if (cols !== null) return cols.flatMap((col) => col.widgets);
   return widgets.sort((a, b) => a.y - b.y || a.x - b.x);
+});
+
+/** Un groupe de la disposition en colonnes (`DashboardRenderer.sdd`, Scenario
+ *  `colonnes indépendantes`, 2026-12-24) : les widgets de même `x` et même `w`,
+ *  empilés dans l'ordre `y`. */
+interface ColumnGroup {
+  x: number;
+  w: number;
+  widgets: Widget[];
+}
+
+/** Disposition en colonnes : `null` sauf si les intervalles `[x, x+w)` des widgets
+ *  forment au moins deux groupes disjoints, chacun composé de widgets de même `x` et
+ *  même `w` — toute autre disposition garde la grille actuelle. Chaque groupe est
+ *  rendu comme une colonne empilée dans l'ordre `y`, à la hauteur de son contenu :
+ *  la hauteur d'un widget d'une colonne ne crée aucun vide dans l'autre. */
+const colonnes = computed<ColumnGroup[] | null>(() => {
+  const groupes = new Map<string, ColumnGroup>();
+  for (const widget of props.dashboard.widgets) {
+    const cle = `${widget.x}/${widget.w}`;
+    const existant = groupes.get(cle);
+    if (existant !== undefined) existant.widgets.push(widget);
+    else groupes.set(cle, { x: widget.x, w: widget.w, widgets: [widget] });
+  }
+  if (groupes.size < 2) return null;
+  const tries = [...groupes.values()].sort((a, b) => a.x - b.x);
+  let borne = Number.NEGATIVE_INFINITY;
+  for (const groupe of tries) {
+    // Intervalles `[x, x+w)` disjoints : un groupe qui empiète sur le précédent
+    // n'est pas une disposition en colonnes.
+    if (groupe.x < borne) return null;
+    borne = groupe.x + groupe.w;
+    groupe.widgets.sort((a, b) => a.y - b.y || a.x - b.x);
+  }
+  return tries;
 });
 
 /** Ce que le moteur place pour un widget : le composant du registre, ou un message
  *  d'emplacement d'erreur (type inconnu du registre ou contexte manquant, `FR-4`).
  *  `fill` vient du registre (`widgetRegistry.sdd`, `Exposes`) : les types sans
  *  hauteur propre reçoivent une hauteur fixe (Must « Grille » et « Pile »). */
-const placed = computed(() =>
-  ordered.value.map((widget) => {
-    const entry = lookup(widget.type);
-    if (entry === undefined || !canMount(widget.type, props.context)) {
-      return { widget, component: null, error: `widget non pris en charge : ${widget.type}`, fill: false };
-    }
-    return { widget, component: entry.component, error: undefined, fill: entry.fill };
-  }),
-);
+function place(widget: Widget) {
+  const entry = lookup(widget.type);
+  if (entry === undefined || !canMount(widget.type, props.context)) {
+    return { widget, component: null, error: `widget non pris en charge : ${widget.type}`, fill: false };
+  }
+  return { widget, component: entry.component, error: undefined, fill: entry.fill };
+}
+
+const placed = computed(() => ordered.value.map(place));
 
 const gridStyle = computed(() => ({
   display: 'grid',
@@ -102,12 +141,22 @@ function gridRowFor(widget: Widget): string {
 
 /** Style d'une cellule : `x`, `w` placent les colonnes ; en grille large, `y` et `h`
  *  donnent le rang et l'étendue. Aucun type non `fill` n'a de hauteur imposée ni de
- *  minimum (hauteur au contenu) ; un type `fill` a la hauteur fixe `fixedHeight`. */
+ *  minimum (hauteur au contenu) ; un type `fill` a la hauteur fixe `fixedHeight`.
+ *  En disposition en colonnes (`colonnes indépendantes`), la cellule est une pile à
+ *  la hauteur de son contenu — aucun rang de grille, donc aucun vide croisé entre
+ *  colonnes. */
 function cellStyle(widget: Widget, fill: boolean): Record<string, string> {
   const height: Record<string, string> = fill ? { height: fixedHeight(widget) } : {};
   if (!wide.value) {
     return {
       gridColumn: '1 / -1',
+      display: 'flex',
+      flexDirection: 'column',
+      ...height,
+    };
+  }
+  if (colonnes.value !== null) {
+    return {
       display: 'flex',
       flexDirection: 'column',
       ...height,
@@ -120,10 +169,32 @@ function cellStyle(widget: Widget, fill: boolean): Record<string, string> {
   };
 }
 
-/** En pile, le cadre prend `flex: 1` dans sa cellule : il prend la hauteur de son
- *  contenu (ou la hauteur fixe d'un type `fill`) — le `height: 100%` du cadre ne
- *  résout rien sur une ligne automatique. En grille large, rien de plus. */
-const frameStyle = computed(() => (wide.value ? {} : { flex: '1' }));
+/** Style de la rangée de colonnes (`colonnes indépendantes`) : les colonnes sont
+ *  côte à côte, chacune à la hauteur de son contenu. */
+const colonnesStyle = computed(() => ({
+  display: 'flex',
+  gap: '12px',
+  alignItems: 'flex-start',
+  minWidth: '0',
+}));
+
+/** Style d'une colonne : largeur proportionnelle au `w` du groupe. */
+function colonneStyle(colonne: ColumnGroup): Record<string, string> {
+  return {
+    flex: `${colonne.w} 1 0%`,
+    minWidth: '0',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '12px',
+  };
+}
+
+/** En pile et en colonnes, le cadre prend `flex: 1` dans sa cellule : il prend la
+ *  hauteur de son contenu (ou la hauteur fixe d'un type `fill`) — le `height: 100%`
+ *  du cadre ne résout rien sur une ligne automatique. En grille large, rien de plus. */
+const frameStyle = computed(() =>
+  !wide.value || colonnes.value !== null ? { flex: '1' } : {},
+);
 </script>
 
 <template>
@@ -132,8 +203,37 @@ const frameStyle = computed(() => (wide.value ? {} : { flex: '1' }));
     style="height: 100%; min-width: 0; overflow-y: auto; overflow-x: hidden; min-height: 0"
   >
     <p v-if="dashboard.widgets.length === 0" data-test="dashboard-empty" class="dashboard-renderer__empty">
-      Ce tableau ne contient aucun widget.
+      Ce dashboard ne contient aucun widget.
     </p>
+    <div
+      v-else-if="wide && colonnes !== null"
+      data-test="dashboard-columns"
+      :style="colonnesStyle"
+    >
+      <div
+        v-for="colonne in colonnes"
+        :key="`${colonne.x}/${colonne.w}`"
+        data-test="dashboard-column"
+        :style="colonneStyle(colonne)"
+      >
+        <div
+          v-for="entree in colonne.widgets.map(place)"
+          :key="entree.widget.id"
+          data-test="widget-cell"
+          :data-widget-id="entree.widget.id"
+          :style="cellStyle(entree.widget, entree.fill)"
+        >
+          <WidgetFrame
+            :widget="entree.widget"
+            :context="context"
+            :component="entree.component"
+            :dashboard-id="dashboard.id"
+            :error="entree.error"
+            :style="frameStyle"
+          />
+        </div>
+      </div>
+    </div>
     <div v-else data-test="dashboard-grid" :style="gridStyle">
       <div
         v-for="{ widget, component, error, fill } in placed"

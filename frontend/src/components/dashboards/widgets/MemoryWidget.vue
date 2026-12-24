@@ -1,12 +1,14 @@
 <script setup lang="ts">
 // Contrat : MemoryWidget.sdd — widget `memory` d'un tableau de projet
 // (`dsd/app/memory.md#FR-1`, `FR-2`, `FR-4`, `FR-5`) : ce que l'agent a retenu du
-// projet et de l'utilisateur, avec création, modification et suppression. Exige un
-// projet (`widgetRegistry.sdd`, `needs.project`) : le moteur refuse le montage sans
-// lui ; monté hors contexte projet, le widget l'annonce et ne lit rien (même garde que
-// FeedWidget). Il lit UNIQUEMENT par les fonctions de `memoryClient.ts` (Must) :
-// niveau partagé `?level=shared&reference=<projet>` pour « Projet », niveau
-// utilisateur `?level=user` pour « Utilisateur ». La création et la modification
+// projet, avec création, modification et suppression. Exige un projet
+// (`widgetRegistry.sdd`, `needs.project`) : le moteur refuse le montage sans lui ;
+// monté hors contexte projet, le widget l'annonce et ne lit rien (même garde que
+// FeedWidget). Sur l'écran d'un projet, SEULE la mémoire du projet est affichée
+// (Scenario « en-tête et vide du bloc ») : la section « Utilisateur » n'y est pas,
+// elle reste dans les paramètres. Il lit UNIQUEMENT par les fonctions de
+// `memoryClient.ts` (Must) : niveau partagé `?level=shared&reference=<projet>`.
+// La création et la modification
 // passent par le formulaire partagé `MemoryFormDialog.vue` (titre requis, corps),
 // qui appelle `createMemory`/`updateMemory` ; la ligne apparaît ou se met à jour
 // après succès. Contenu produit par un modèle (`FR-5`) : titre et corps rendus en
@@ -15,12 +17,13 @@
 // Erreur : `role="alert"` avec « Réessayer » ; 503 : « La mémoire n'est pas
 // disponible sur ce serveur », sans réessai automatique.
 
-import { computed, onMounted, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { ApiError } from '../../../api/client';
 import { getMemory, listMemories, removeMemory } from '../../../api/memoryClient';
 import type { MemoryEntry, MemoryScope, MemorySummary } from '../../../api/memoryClient';
 import DialogShell from '../../common/DialogShell.vue';
 import MemoryFormDialog from '../../common/MemoryFormDialog.vue';
+import WidgetHeader from '../../common/WidgetHeader.vue';
 
 const props = defineProps<{
   /** `config` `{}` (MemoryWidget.sdd, `Exposes`). */
@@ -28,10 +31,6 @@ const props = defineProps<{
   /** Projet de l'écran — EXIGÉ par ce widget (le registre refuse le montage sans lui). */
   project?: string;
 }>();
-
-/** Les deux sections du widget : « Projet » (niveau partagé, référence = le projet) et
- *  « Utilisateur » (niveau utilisateur) — `MemoryWidget.sdd`, `Exposes`. */
-type SectionId = 'project' | 'user';
 
 /** État d'une section : chargement, servie (triée par identifiant, `FR-1`), erreur
  *  (avec « Réessayer ») ou store indisponible (503, message dédié, pas de réessai). */
@@ -45,12 +44,11 @@ function sectionVide(): SectionState {
   return { status: 'loading', items: [], message: '' };
 }
 
-/** La portée d'une section : « Projet » = `{ level: 'shared', reference: <projet> }`,
- *  « Utilisateur » = `{ level: 'user' }` (`MemoryWidget.sdd`, `Exposes`). */
-function scopeOf(section: SectionId): MemoryScope {
-  return section === 'project'
-    ? { level: 'shared', reference: props.project ?? '' }
-    : { level: 'user' };
+/** La portée du widget : `{ level: 'shared', reference: <projet> }` — sur l'écran d'un
+ *  projet, seule la mémoire du projet est affichée (`MemoryWidget.sdd`, Scenario
+ *  « en-tête et vide du bloc ») ; la mémoire utilisateur reste dans les paramètres. */
+function scopeProjet(): MemoryScope {
+  return { level: 'shared', reference: props.project ?? '' };
 }
 
 /** Le message d'une erreur, verbatim du serveur quand il existe (`ApiError`). */
@@ -63,69 +61,54 @@ function triParId(items: MemorySummary[]): MemorySummary[] {
   return [...items].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
-const projet = ref<SectionState>(sectionVide());
-const utilisateur = ref<SectionState>(sectionVide());
+const etat = ref<SectionState>(sectionVide());
 
 /** Erreur d'une action (ouvrir un corps, supprimer) — jamais un rejet non géré. */
 const actionError = ref<string | null>(null);
 
-async function loadSection(section: SectionId): Promise<void> {
-  const cible = section === 'project' ? projet : utilisateur;
-  cible.value = sectionVide();
+async function load(): Promise<void> {
+  etat.value = sectionVide();
   try {
-    const items = await listMemories(scopeOf(section));
-    cible.value = { status: 'ready', items: triParId(items), message: '' };
+    const items = await listMemories(scopeProjet());
+    etat.value = { status: 'ready', items: triParId(items), message: '' };
   } catch (err) {
     if (err instanceof ApiError && err.status === 503) {
       // 503 : message dédié, sans « Réessayer » (Handles : pas de réessai en boucle).
-      cible.value = { status: 'unavailable', items: [], message: '' };
+      etat.value = { status: 'unavailable', items: [], message: '' };
     } else {
-      cible.value = { status: 'error', items: [], message: messageOf(err) };
+      etat.value = { status: 'error', items: [], message: messageOf(err) };
     }
   }
 }
 
-/** Les deux sections pour le template (réactif : un computed sur les états). */
-const sections = computed(() => [
-  { id: 'project' as const, label: 'Projet', ...projet.value },
-  { id: 'user' as const, label: 'Utilisateur', ...utilisateur.value },
-]);
-
 onMounted(() => {
   if (props.project === undefined) return;
-  void loadSection('project');
-  void loadSection('user');
+  void load();
 });
 
 // --- Corps à la demande (« Voir ») ---------------------------------------------------
 
-/** Corps chargés, par clé `section/id` (le même identifiant peut exister dans les
- *  deux portées). */
+/** Corps chargés, par identifiant (une seule portée : la mémoire du projet). */
 const bodies = ref<Record<string, MemoryEntry>>({});
 /** Clés dépliées : le corps n'existe dans le DOM que déplié (Must not). */
 const openKeys = ref(new Set<string>());
 
-function keyOf(section: SectionId, id: string): string {
-  return `${section}/${id}`;
-}
-
-function isOpen(section: SectionId, id: string): boolean {
-  return openKeys.value.has(keyOf(section, id));
+function isOpen(id: string): boolean {
+  return openKeys.value.has(id);
 }
 
 /** « Voir » : déplie (et charge le corps à la première ouverture), replie ensuite. */
-async function toggleView(section: SectionId, entry: MemorySummary): Promise<void> {
-  const key = keyOf(section, entry.id);
-  if (openKeys.value.has(key)) {
-    openKeys.value.delete(key);
+async function toggleView(entry: MemorySummary): Promise<void> {
+  if (openKeys.value.has(entry.id)) {
+    openKeys.value.delete(entry.id);
     return;
   }
-  openKeys.value.add(key);
-  if (bodies.value[key] !== undefined) return;
+  openKeys.value.add(entry.id);
+  if (bodies.value[entry.id] !== undefined) return;
   try {
-    bodies.value[key] = await getMemory(entry.id, scopeOf(section));
+    bodies.value[entry.id] = await getMemory(entry.id, scopeProjet());
   } catch (err) {
-    openKeys.value.delete(key);
+    openKeys.value.delete(entry.id);
     actionError.value = messageOf(err);
   }
 }
@@ -133,14 +116,14 @@ async function toggleView(section: SectionId, entry: MemorySummary): Promise<voi
 // --- Suppression : confirmation explicite qui nomme la mémoire ------------------------
 
 const deleteOpen = ref(false);
-const deleteTarget = ref<{ section: SectionId; entry: MemorySummary } | null>(null);
+const deleteTarget = ref<MemorySummary | null>(null);
 const deleteError = ref<string | null>(null);
 
 /** Le bouton « Supprimer » de la ligne ouvre une confirmation ; annuler n'envoie
  *  aucune requête (Must not). */
-function askDelete(section: SectionId, entry: MemorySummary): void {
+function askDelete(entry: MemorySummary): void {
   deleteError.value = null;
-  deleteTarget.value = { section, entry };
+  deleteTarget.value = entry;
   deleteOpen.value = true;
 }
 
@@ -149,17 +132,16 @@ function closeDelete(): void {
   deleteTarget.value = null;
 }
 
-/** Suppression confirmée : `removeMemory(id, portée)` puis la ligne disparaît. */
+/** Suppression confirmée : `removeMemory(id, portée projet)` puis la ligne disparaît. */
 async function confirmDelete(): Promise<void> {
   const cible = deleteTarget.value;
   if (cible === null) return;
   deleteError.value = null;
   try {
-    await removeMemory(cible.entry.id, scopeOf(cible.section));
-    const etat = cible.section === 'project' ? projet : utilisateur;
+    await removeMemory(cible.id, scopeProjet());
     etat.value = {
       ...etat.value,
-      items: etat.value.items.filter((entry) => entry.id !== cible.entry.id),
+      items: etat.value.items.filter((entry) => entry.id !== cible.id),
     };
     closeDelete();
   } catch (err) {
@@ -171,16 +153,14 @@ async function confirmDelete(): Promise<void> {
 
 const formOpen = ref(false);
 const formMode = ref<'create' | 'edit'>('create');
-const formSection = ref<SectionId>('project');
 /** Mémoire visée en modification (mode `edit`) ; `null` en création. */
 const formTarget = ref<{ id: string; title: string; body: string } | null>(null);
 
-/** « Ajouter » : formulaire vide sur la portée de la section. Ouvre aussi le
- *  formulaire : les lectures « Modifier » en vol sont périées (compteur). */
-function askCreate(section: SectionId): void {
+/** « Ajouter » (le « + » de l'en-tête) : formulaire vide sur la portée projet. Ouvre
+ *  aussi le formulaire : les lectures « Modifier » en vol sont périées (compteur). */
+function askCreate(): void {
   editSeq += 1;
   formMode.value = 'create';
-  formSection.value = section;
   formTarget.value = null;
   formOpen.value = true;
 }
@@ -197,29 +177,27 @@ let editSeq = 0;
  *  La relecture rafraîchit le cache (le corps déplié reste fidèle au store). Si une
  *  autre demande est arrivée entre-temps, la réponse est tardive : elle ne change
  *  rien (tâche « Dernière demande seule »). */
-async function askEdit(section: SectionId, entry: MemorySummary): Promise<void> {
+async function askEdit(entry: MemorySummary): Promise<void> {
   const seq = ++editSeq;
   let complet: MemoryEntry;
   try {
-    complet = await getMemory(entry.id, scopeOf(section));
+    complet = await getMemory(entry.id, scopeProjet());
   } catch (err) {
     if (seq !== editSeq) return;
     actionError.value = messageOf(err);
     return;
   }
   if (seq !== editSeq) return;
-  bodies.value[keyOf(section, entry.id)] = complet;
+  bodies.value[entry.id] = complet;
   formMode.value = 'edit';
-  formSection.value = section;
   formTarget.value = { id: entry.id, title: complet.title, body: complet.body };
   formOpen.value = true;
 }
 
 /** Succès du formulaire (`saved`) : la ligne apparaît (création, triée par id) ou se
  *  met à jour (modification) ; le corps est mis en cache. */
-function onSaved(section: SectionId, entry: MemoryEntry): void {
-  const etat = section === 'project' ? projet : utilisateur;
-  bodies.value[keyOf(section, entry.id)] = entry;
+function onSaved(entry: MemoryEntry): void {
+  bodies.value[entry.id] = entry;
   const items = etat.value.items.map((item) =>
     item.id === entry.id ? { id: item.id, title: entry.title } : item,
   );
@@ -236,44 +214,32 @@ function onSaved(section: SectionId, entry: MemoryEntry): void {
       Le widget memory exige un projet.
     </p>
     <template v-else>
+      <!-- En-tête du bloc (Scenario « en-tête et vide du bloc ») : « Mémoire », avec
+           son action d'ajout en bouton « + » nommé par aria-label et title. -->
+      <WidgetHeader title="Mémoire" add-label="Ajouter une mémoire" :disabled="etat.status !== 'ready'" @add="askCreate" />
       <p v-if="actionError" data-test="memory-action-error" class="mw-error" role="alert">
         {{ actionError }}
       </p>
-      <!-- Deux sections indépendantes : l'échec de l'une ne prive pas l'autre. -->
-      <section
-        v-for="s in sections"
-        :key="s.id"
-        data-test="memory-section"
-        :data-section="s.id"
-        class="mw-section"
-      >
-        <div class="mw-section-head">
-          <h3 class="mw-section__title">{{ s.label }}</h3>
-          <button
-            v-if="s.status === 'ready'"
-            type="button"
-            class="mw-btn"
-            data-test="memory-add"
-            @click="askCreate(s.id)"
-          >
-            Ajouter
-          </button>
-        </div>
-        <p v-if="s.status === 'unavailable'" class="mw-state" role="alert">
+      <!-- Sur l'écran d'un projet, seule la mémoire du projet : pas de section
+           « Utilisateur » (elle reste dans les paramètres). -->
+      <section data-test="memory-section" data-section="project" class="mw-section">
+        <h3 class="mw-section__title">Projet</h3>
+        <p v-if="etat.status === 'unavailable'" class="mw-state" role="alert">
           La mémoire n'est pas disponible sur ce serveur
         </p>
-        <div v-else-if="s.status === 'error'" class="mw-state">
-          <p role="alert">{{ s.message }}</p>
-          <button type="button" data-test="memory-retry" class="mw-btn" @click="loadSection(s.id)">
+        <div v-else-if="etat.status === 'error'" class="mw-state">
+          <p role="alert">{{ etat.message }}</p>
+          <button type="button" data-test="memory-retry" class="mw-btn" @click="load">
             Réessayer
           </button>
         </div>
-        <template v-else-if="s.status === 'ready'">
-          <p v-if="s.items.length === 0" data-test="memory-empty" class="mw-empty">
+        <template v-else-if="etat.status === 'ready'">
+          <!-- Le vide tient en UNE ligne discrète, sans grand cadre. -->
+          <p v-if="etat.items.length === 0" data-test="memory-empty" class="mw-empty">
             Rien de retenu pour l'instant
           </p>
           <ul v-else class="mw-list">
-            <li v-for="entry in s.items" :key="entry.id" data-test="memory-row" class="mw-row">
+            <li v-for="entry in etat.items" :key="entry.id" data-test="memory-row" class="mw-row">
               <div class="mw-row-head">
                 <span class="mw-row-title" data-test="memory-row-title">{{ entry.title }}</span>
                 <span class="mw-row-actions">
@@ -281,8 +247,8 @@ function onSaved(section: SectionId, entry: MemoryEntry): void {
                     type="button"
                     class="mw-btn"
                     data-test="memory-view"
-                    :aria-expanded="isOpen(s.id, entry.id)"
-                    @click="toggleView(s.id, entry)"
+                    :aria-expanded="isOpen(entry.id)"
+                    @click="toggleView(entry)"
                   >
                     Voir
                   </button>
@@ -290,7 +256,7 @@ function onSaved(section: SectionId, entry: MemoryEntry): void {
                     type="button"
                     class="mw-btn"
                     data-test="memory-edit"
-                    @click="askEdit(s.id, entry)"
+                    @click="askEdit(entry)"
                   >
                     Modifier
                   </button>
@@ -298,7 +264,7 @@ function onSaved(section: SectionId, entry: MemoryEntry): void {
                     type="button"
                     class="mw-btn mw-btn--delete"
                     data-test="memory-delete"
-                    @click="askDelete(s.id, entry)"
+                    @click="askDelete(entry)"
                   >
                     Supprimer
                   </button>
@@ -306,11 +272,11 @@ function onSaved(section: SectionId, entry: MemoryEntry): void {
               </div>
               <!-- Corps en TEXTE : interpolation + pre-wrap, jamais de HTML brut (FR-5). -->
               <div
-                v-if="isOpen(s.id, entry.id)"
+                v-if="isOpen(entry.id)"
                 data-test="memory-body"
                 class="mw-body"
               >
-                {{ bodies[keyOf(s.id, entry.id)]?.body ?? '' }}
+                {{ bodies[entry.id]?.body ?? '' }}
               </div>
             </li>
           </ul>
@@ -320,11 +286,11 @@ function onSaved(section: SectionId, entry: MemoryEntry): void {
 
     <DialogShell
       v-model:open="deleteOpen"
-      :title="`Supprimer la mémoire « ${deleteTarget?.entry.title ?? ''} » ?`"
+      :title="`Supprimer la mémoire « ${deleteTarget?.title ?? ''} » ?`"
     >
       <p class="mw-delete-text">
         Cette mémoire sera définitivement supprimée de ce que vos agents retiennent de
-        {{ deleteTarget?.section === 'project' ? 'ce projet' : 'vous' }}.
+        ce projet.
       </p>
       <p v-if="deleteError" class="mw-error" role="alert">{{ deleteError }}</p>
       <template #actions>
@@ -347,11 +313,11 @@ function onSaved(section: SectionId, entry: MemoryEntry): void {
     <MemoryFormDialog
       v-model:open="formOpen"
       :mode="formMode"
-      :scope="scopeOf(formSection)"
+      :scope="scopeProjet()"
       :id="formTarget?.id"
       :title="formTarget?.title"
       :body="formTarget?.body"
-      @saved="onSaved(formSection, $event)"
+      @saved="onSaved($event)"
     />
   </div>
 </template>
@@ -373,12 +339,6 @@ function onSaved(section: SectionId, entry: MemoryEntry): void {
   min-width: 0;
 }
 
-.mw-section + .mw-section {
-  margin-top: 16px;
-  border-top: 1px solid var(--border);
-  padding-top: 12px;
-}
-
 .mw-section__title {
   margin: 0;
   color: var(--muted);
@@ -386,15 +346,6 @@ function onSaved(section: SectionId, entry: MemoryEntry): void {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-}
-
-/* En-tête de section : titre à gauche, « Ajouter » à droite ; repliable à 360 px. */
-.mw-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
 .mw-guard,

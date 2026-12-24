@@ -5,6 +5,7 @@
 // liste (même garde que DashboardsWidget).
 
 import ArtifactList from '../../artifacts/ArtifactList.vue';
+import WidgetHeader from '../../common/WidgetHeader.vue';
 
 defineProps<{
   config?: unknown;
@@ -18,7 +19,12 @@ defineProps<{
     <p v-if="project === undefined" class="aw-error" role="alert">
       Le widget artifacts exige un projet.
     </p>
-    <ArtifactList v-else :project-name="project" />
+    <template v-else>
+      <!-- En-tête du bloc (Retours UI 2026-12-24, lot G) : « Artefacts », sans action
+           d'ajout ; le vide de la liste tient en UNE ligne discrète. -->
+      <WidgetHeader title="Artefacts" />
+      <ArtifactList :project-name="project" />
+    </template>
   </div>
 </template>
 

@@ -3,8 +3,8 @@ Spec: MemoryWidget — le widget `memory` d'un tableau de projet
 Platform: TypeScript/Vue 3
 
 Purpose:
-  Le widget `memory` (`dsd/app/memory.md#FR-1`, `FR-2`, `FR-4`, `FR-5`) : ce que l'agent a retenu du projet et de l'utilisateur, avec création, modification et suppression. Exige un projet. Il lit
-  la REST de la crate (`GET /api/v1/lymaille/memories?level=shared&reference=<projet>` puis `?level=user`, `dsd/app/memory.md#P-1`).
+  Le widget `memory` (`dsd/app/memory.md#FR-1`, `FR-2`, `FR-4`, `FR-5`) : ce que l'agent a retenu du projet, avec création, modification et suppression. Exige un projet. Il lit
+  la REST de la crate (`GET /api/v1/lymaille/memories?level=shared&reference=<projet>`, `dsd/app/memory.md#P-1`).
 
 Owns:
   ./MemoryWidget.vue
@@ -19,10 +19,10 @@ References:
   ../DashboardRenderer.sdd
 
 Exposes:
-  MemoryWidget — `config` `{}` ; besoin : un projet. Deux sections « Projet » et « Utilisateur » ; chaque ligne : titre ; « Voir » charge et déplie le corps (texte) ; « Modifier » ouvre le formulaire prérempli (titre, corps) ; « Supprimer » ouvre une confirmation.
-    Chaque section a « Ajouter » : formulaire `../../common/MemoryFormDialog.vue` (titre requis, corps), partagé avec l'écran des paramètres (`../../settings/MemorySettingsScreen.sdd`, propriétaire) ; la ligne apparaît ou se met à jour après succès ; erreur (`409`, `422`) affichée dans le formulaire, saisie conservée.
-    Section vide : « Rien de retenu pour l'instant ».
-  memoryClient.ts — `listMemories(scope)`, `getMemory(id, scope)`, `removeMemory(id, scope)`, `createMemory`, `updateMemory` (`../../settings/MemorySettingsScreen.sdd`) ; section « Projet » = `{ level: 'shared', reference: <projet> }`, « Utilisateur » = `{ level: 'user' }`.
+  MemoryWidget — `config` `{}` ; besoin : un projet. Une liste, celle du projet ; chaque ligne : titre ; « Voir » charge et déplie le corps (texte) ; « Modifier » ouvre le formulaire prérempli (titre, corps) ; « Supprimer » ouvre une confirmation.
+    Le « + » de l'en-tête ouvre le formulaire `../../common/MemoryFormDialog.vue` (titre requis, corps), partagé avec l'écran des paramètres (`../../settings/MemorySettingsScreen.sdd`, propriétaire) ; la ligne apparaît ou se met à jour après succès ; erreur (`409`, `422`) affichée dans le formulaire, saisie conservée.
+    Liste vide : « Rien de retenu pour l'instant ».
+  memoryClient.ts — `listMemories(scope)`, `getMemory(id, scope)`, `removeMemory(id, scope)`, `createMemory`, `updateMemory` (`../../settings/MemorySettingsScreen.sdd`) ; portée du widget = `{ level: 'shared', reference: <projet> }`.
 
 
 Handles:
@@ -34,10 +34,10 @@ Must:
 Must not:
   Supprimer sans confirmation ; afficher un corps avant « Voir ».
 
-Scenario: sections et corps à la demande
-  Given une mémoire utilisateur et une de projet
-  When le widget s'affiche puis « Voir » sur la première
-  Then deux sections ; le corps n'apparaît qu'après le clic, en texte
+Scenario: corps à la demande
+  Given une mémoire de projet
+  When le widget s'affiche puis « Voir »
+  Then le corps n'apparaît qu'après le clic, en texte ; la mémoire utilisateur n'est ni lue ni affichée
 
 Scenario: suppression confirmée
   Given une mémoire
@@ -45,16 +45,24 @@ Scenario: suppression confirmée
   Then `remove` est appelé et la ligne disparaît ; sans confirmation, rien n'est appelé
 
 Scenario: ajout et modification
-  Given la section projet
-  When « Ajouter » avec un titre et un corps, puis « Modifier » le titre
+  Given le widget du projet
+  When le « + » avec un titre et un corps, puis « Modifier » le titre
   Then `createMemory` puis `updateMemory` sont appelés au niveau projet et la ligne suit
 
-Scenario: une section en erreur
-  Given la section projet qui échoue et la section utilisateur qui répond
+Scenario: lecture en erreur
+  Given la lecture de la mémoire du projet qui échoue
   When le widget s'affiche
-  Then la section projet porte `role="alert"` avec « Réessayer » et la section utilisateur est servie
+  Then `role="alert"` avec « Réessayer »
+
+Scenario: en-tête et vide du bloc
+  Given le widget sans contenu
+  When il est rendu
+  Then un en-tête « Mémoire » (`../../common/WidgetHeader.vue`), avec son action d'ajout en bouton « + » quand il en a une (nommée par `aria-label`
+    et `title`) ; le vide tient en UNE ligne discrète, sans grand cadre
+    Sur l'écran d'un PROJET, seule la mémoire du projet est affichée : la section « Utilisateur » n'y est pas (elle reste dans les paramètres)
 
 Tasks:
+  [x] Retours UI 2026-12-24, lot G : tests des Scenario ci-dessus d'abord, puis le code.
   [x] alpha.21 (débloqué par miryad-core 0.7.0, #146) : implémenter `MemoryWidget.vue` et `memoryClient.ts` ; un test par Scenario d'abord.
   [x] Création et modification (2026-12-23) : test d'abord (Scenario « ajout et modification »), puis `MemoryWidget.vue`. Après miryad-core 0.8.0 (tests sur client simulé : écriture possible avant sa publication). — Validé 2026-12-23 (validator Sonnet PASS : batterie complète ; REST 0.8.0 sur client simulé, pas encore publiée).
   [x] Contenu frais à l'édition (2026-12-23, validation) : « Modifier » relit toujours la mémoire (`getMemory`) avant d'ouvrir le formulaire, même si elle vient d'être affichée : un agent a pu l'écrire entre-temps. Test d'abord. — Validé 2026-12-23 (validator Sonnet PASS : build, test, check frontend, mutations tuées).

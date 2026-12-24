@@ -196,7 +196,35 @@ Scenario: durée inconnue
   When l'activité est rendue et dépliée
   Then le résumé est « 2 étapes » et aucune ligne n'affiche « 0 ms »
 
+Scenario: étapes regroupées pour de bon
+  Given des `data-script` séparés par des parties invisibles (`data-token_usage`, `data-title_changed`, partie inconnue) et par un
+    raisonnement, sans texte entre eux
+  When le message est rendu
+  Then un SEUL bloc d'activité : les parties invisibles ne coupent pas le groupe ; un raisonnement situé entre deux étapes est rangé DANS
+    le groupe, à sa place chronologique, replié sous « Raisonnement ». Un texte non vide, une notice ou un serveur indisponible coupent le
+    groupe. Un raisonnement qui précède la première étape ou suit la dernière reste hors du groupe. Ces règles remplacent « toute autre
+    partie interrompt le groupe »
+
+Scenario: détail d'une étape sans second dépliage
+  Given un pas avec script et résultat
+  When l'activité est dépliée
+  Then le code est visible d'emblée ; seul le résultat se déplie (bouton « Résultat », `aria-expanded`) ; aucun bouton « Voir le détail ».
+    Ne s'affichent PAS : le libellé « Script », le nom de l'agent, l'en-tête de langage « rhai » du bloc de code. Restent : « Copier », la
+    durée non nulle, la marque d'échec, et un libellé seulement s'il nomme des fonctions ou un outil
+
+Scenario: erreur visible
+  Given un pas en échec
+  When l'activité est dépliée
+  Then le message d'erreur est visible sans autre clic
+
+Scenario: étape seule dépliée
+  Given un groupe d'une seule étape
+  When il est rendu
+  Then il est déplié dès l'affichage (code visible) ; un groupe de deux étapes ou plus reste replié. Le choix de l'utilisateur (replier)
+    est conservé quand le message se met à jour
+
 Tasks:
+  [x] Retours UI 2026-12-24, lot A : tests des Scenario ci-dessus d'abord, puis le code.
   [x] Durée nulle masquée (2026-12-24) : test du Scenario `durée inconnue` d'abord. — Validé 2026-12-24 (validator Sonnet : FAIL sur la couverture des tests, corrigée et vérifiée par mutation).
   [x] Tests d'abord, dérivés des Scenario (`chatParts.spec.ts`, specs de composant, garde `chatRender.guard.spec.ts`).
   [x] `chatParts.ts`, puis `ChatCodeBlock`, `ChatMarkdown`, `ChatActivity`, `ChatNotice`.

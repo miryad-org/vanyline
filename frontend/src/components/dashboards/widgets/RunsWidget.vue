@@ -13,6 +13,7 @@ import { useRouter } from 'vue-router';
 import { useDashboardData, type DashboardRun } from '../useDashboardData';
 import ErrorCard from '../../common/ErrorCard.vue';
 import LoadingSkeleton from '../../common/LoadingSkeleton.vue';
+import WidgetHeader from '../../common/WidgetHeader.vue';
 
 /** Fenêtre par défaut : 14 jours, 50 runs (bornes de l'API, reprises par le store). */
 const DEFAULT_DAYS = 14;
@@ -85,6 +86,8 @@ function formatDate(iso: string): string {
 
 <template>
   <div class="runs-widget" data-widget="runs">
+    <!-- En-tête du bloc (RunsWidget.sdd : « Derniers runs », sans action d'ajout). -->
+    <WidgetHeader title="Derniers runs" />
     <LoadingSkeleton v-if="runsState.status === 'loading'" />
     <p
       v-else-if="runsState.status === 'engine-unavailable'"

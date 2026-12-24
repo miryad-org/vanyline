@@ -4,6 +4,13 @@ import { useRoute } from 'vue-router';
 import { activeNav } from './settings/navState';
 import { useScreenTitle } from '../composables/screenTitle';
 
+defineProps<{
+  /** Rendu dans la barre d'état (fond `--accent`) : tous les textes reprennent la
+   *  couleur de texte de la barre au lieu des jetons `--muted` / `--border` /
+   *  `--text` (ide.sdd, Scenario « barre d'état lisible »). */
+  inStatusBar?: boolean;
+}>();
+
 const route = useRoute();
 /** Titre partagé posé par l'écran complémentaire (screenTitle.ts) : dernier segment
  *  de la route `dashboard` (« Accueil » seul tant qu'il est vide). */
@@ -90,7 +97,7 @@ const parentSegment = computed<[string, string] | null>(() =>
 </script>
 
 <template>
-  <nav class="breadcrumb">
+  <nav class="breadcrumb" :class="{ 'breadcrumb--in-bar': inStatusBar }">
     <!-- Sous md le fil d'Ariane se réduit au dernier segment précédé d'un lien
          « retour » vers le parent (shell.sdd, « Barre de contexte ») ; le lien est
          masqué à partir de md par la règle CSS ci-dessous. -->
@@ -161,5 +168,18 @@ const parentSegment = computed<[string, string] | null>(() =>
   .breadcrumb .separator {
     display: none;
   }
+}
+
+/* Dans la barre d'état (fond `--accent`) : liens, séparateurs, segment courant et
+   lien « retour » reprennent la couleur de texte de la barre — aucun jeton de
+   couleur propre posé par-dessus (ide.sdd, Scenario « barre d'état lisible »).
+   Ces règles suivent les règles de base : à spécificité égale, la dernière gagne. */
+.breadcrumb--in-bar a,
+.breadcrumb--in-bar a:hover,
+.breadcrumb--in-bar .separator,
+.breadcrumb--in-bar .current,
+.breadcrumb--in-bar .breadcrumb__back,
+.breadcrumb--in-bar .breadcrumb__back:hover {
+  color: inherit;
 }
 </style>

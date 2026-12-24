@@ -204,13 +204,14 @@ onBeforeUnmount(() => {
           <span class="app-nav-label">{{ favorite.name }}</span>
         </RouterLink>
       </li>
+    </ul>
+    <!-- Groupe secondaire (shell.sdd, « notifications avec les paramètres ») : cloche
+         (notifications.sdd) puis « Paramètres » — en bas du rail à partir de md, calés
+         contre le bord droit de la barre d'onglets en dessous. -->
+    <ul class="app-nav-list app-nav-list--bottom">
       <li>
-        <!-- Cloche des notifications (notifications.sdd) : même boîte que les entrées
-             du rail, dans le rail à partir de md et la barre d'onglets en dessous. -->
         <NotificationsBell />
       </li>
-    </ul>
-    <ul class="app-nav-list app-nav-list--bottom">
       <li>
         <RouterLink class="app-nav-link" to="/settings" :aria-current="reglagesActive ? 'page' : undefined">
           <svg class="app-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -319,14 +320,16 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-/* Menu déroulant d'une entrée : à droite du rail, ancré sur l'entrée. */
+/* Menu déroulant d'une entrée : à droite du rail, le haut aligné sur le haut du bouton
+   (shell.sdd, « menu à la hauteur de son bouton ») — jamais ancré en bas, sinon le menu
+   montait hors de l'écran pour une entrée proche du haut du rail. */
 .app-nav-menu {
   position: relative;
 }
 .app-nav-dropdown {
   position: absolute;
   left: calc(100% + 6px);
-  bottom: 0;
+  top: 0;
   z-index: 10;
   min-width: 180px;
   max-width: 260px;
@@ -415,10 +418,20 @@ onBeforeUnmount(() => {
   }
   .app-nav-list--bottom {
     padding-bottom: 0;
+    /* Groupe secondaire (cloche, « Paramètres ») : calé contre le bord droit de la
+       barre, sans s'étirer ni d'espace après « Paramètres » (shell.sdd, « notifications
+       avec les paramètres »). */
+    margin-left: auto;
+    flex: none;
   }
   .app-nav-list > li {
     flex: 1;
     display: flex;
+  }
+  /* Le groupe secondaire ne s'étire pas : ses entrées gardent leur largeur de contenu.
+     (Même spécificité que la règle générale : placée après, elle l'emporte.) */
+  .app-nav-list--bottom > li {
+    flex: none;
   }
   .app-nav-link {
     flex: 1;
@@ -437,10 +450,14 @@ onBeforeUnmount(() => {
     clip: auto;
     overflow: visible;
   }
-  /* Sous md, le menu s'ouvre au-dessus de la barre d'onglets. */
+  /* Sous md, le menu s'ouvre au-dessus de la barre d'onglets, contraint pour tenir
+     entièrement dans l'écran (shell.sdd, « menu à la hauteur de son bouton »). */
   .app-nav-dropdown {
     left: 0;
+    top: auto;
     bottom: calc(100% + 4px);
+    max-height: calc(100vh - var(--nav-h) - 12px);
+    overflow-y: auto;
   }
 }
 </style>
