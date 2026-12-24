@@ -497,11 +497,11 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let path = self.dir.path().join("fake-vscode");
             let body = format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nenv > '{}'\necho launch >> '{}'\necho $$ > '{}'\n{tail}\n",
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nenv > '{}'\necho $$ > '{}'\necho launch >> '{}'\n{tail}\n",
                 self.argv_file.display(),
                 self.env_file.display(),
-                self.count_file.display(),
                 self.pid_file.display(),
+                self.count_file.display(),
             );
             std::fs::write(&path, body).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -516,6 +516,18 @@ mod tests {
                 workspace: self.dir.path().join("workspace"),
                 runtime_dir: self.dir.path().join("runtime"),
                 start_timeout,
+            }
+        }
+
+        /// La socket du keeper répond indépendamment du faux binaire :
+        /// `ensure_running` peut rendre la main avant que le script ait noté
+        /// son lancement. Attendre (5 s au plus) avant de lire ses traces.
+        async fn wait_launches(&self, n: usize) {
+            for _ in 0..200 {
+                if self.count_launches() >= n {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
             }
         }
 
@@ -572,6 +584,7 @@ mod tests {
             .expect("ensure_running ne doit jamais attendre la fin d'un processus vivant")
             .unwrap();
         assert_eq!(socket, sup.http_socket);
+        h.wait_launches(1).await;
         assert_eq!(h.count_launches(), 1);
     }
 
@@ -586,6 +599,7 @@ mod tests {
         let abandoned =
             tokio::time::timeout(Duration::from_millis(500), sup.ensure_running()).await;
         assert!(abandoned.is_err(), "le démarrage doit être encore en cours");
+        h.wait_launches(1).await;
         let pid = std::fs::read_to_string(&h.pid_file).unwrap();
         let stat = PathBuf::from(format!("/proc/{}/stat", pid.trim()));
 
@@ -854,6 +868,7 @@ mod tests {
         let c = sup.ensure_running().await.unwrap();
         assert_eq!(a, c);
         assert_eq!(b, c);
+        h.wait_launches(1).await;
         assert_eq!(h.count_launches(), 1, "un seul lancement");
     }
 
@@ -866,6 +881,7 @@ mod tests {
         let _keeper = spawn_socket_keeper(sup.http_socket.clone());
 
         let first = sup.ensure_running().await.unwrap();
+        h.wait_launches(1).await;
         let pid: u32 = std::fs::read_to_string(&h.pid_file)
             .unwrap()
             .trim()
@@ -883,6 +899,7 @@ mod tests {
         }
         let second = sup.ensure_running().await.unwrap();
         assert_eq!(first, second);
+        h.wait_launches(2).await;
         assert_eq!(h.count_launches(), 2, "un second lancement");
         assert!(!process_running(pid), "l'instance tuée ne tourne plus");
     }
@@ -936,6 +953,7 @@ mod tests {
         let _keeper = spawn_socket_keeper(sup.http_socket.clone());
 
         sup.ensure_running().await.unwrap();
+        h.wait_launches(1).await;
         let pid: u32 = std::fs::read_to_string(&h.pid_file)
             .unwrap()
             .trim()
