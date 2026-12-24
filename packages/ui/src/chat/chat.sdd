@@ -38,6 +38,9 @@ Handles:
     la hauteur de son contenu) ; la liste de messages est seule à défiler (`flex: 1; min-height: 0; overflow-y: auto`) ; le champ de
     saisie reste ancré en bas, `flex: none`. Un parent qui ne borne pas la hauteur du chat est un défaut du parent (`layout.sdd`), pas
     une raison de laisser le chat déborder.
+  Flux : pendant un tour, chaque fragment reçu (raisonnement, texte) est visible dans la liste dès son arrivée, sans attendre un
+    changement de `status`. `useChat` range les fragments dans le MÊME tableau `messages` : `ChatSession` remet à `ChatMessageList` une
+    nouvelle référence à chaque mise à jour, sans quoi l'enfant ne se redessine pas.
   Suivi du bas : tant que le lecteur est à moins de 48 px du bas de la liste, chaque nouveau contenu (message, delta de texte, partie)
     la maintient au bas — y compris le contenu qui GRANDIT après coup (le markdown se rend de façon asynchrone) : le suivi observe la TAILLE du contenu
     (`ResizeObserver`), pas seulement les changements de données, et la position est posée APRÈS la mise à jour du DOM (jamais avant) ; dès qu'il remonte, le suivi s'arrête et un bouton « Aller en bas » (`aria-label`) apparaît ; le cliquer, ou
@@ -81,6 +84,11 @@ Scenario: la_saisie_reste_en_bas
   Given `ChatSession` monté dans un parent de hauteur imposée et vingt messages
   When il est rendu
   Then la liste est le seul élément qui défile et la zone de saisie est entièrement visible en bas du parent
+
+Scenario: chaque_fragment_est_affiche
+  Given `ChatSession` avec le vrai `useChat` et un transport dont le flux est piloté morceau par morceau
+  When des deltas de raisonnement puis de texte arrivent, le tour restant ouvert
+  Then après chaque delta la liste affiche tout ce qui a été reçu, avant la fin du tour
 
 Scenario: suivi_du_bas
   Given une réponse en cours de flux et le lecteur au bas de la liste
@@ -155,6 +163,7 @@ Scenario: aucun_composant_tiers
 Tasks:
   [x] Tests d'abord, dérivés des Scenario (réécrire `ChatSession.spec.ts` et `ChatWindow.spec.ts`, créer `ChatMessageList.spec.ts`, `ChatComposer.spec.ts`, garde `chat.guard.spec.ts`).
   [x] `ChatComposer.vue`, `ChatMessageList.vue`, puis réécriture de `ChatSession.vue` et de la présentation de `ChatWindow.vue`.
+  [x] Affichage au fil de l'eau (2026-12-24) : test du Scenario `chaque_fragment_est_affiche` d'abord, puis la référence neuve dans `ChatSession.vue`. — Validé 2026-12-24 (validator Sonnet PASS, frontend et packages ; pas encore vu en navigateur).
   [ ] Vérification navigateur (cluster de test, colonne de 280 px, 340 px et plein largeur) : saisie visible, défilement, suivi du bas.
   [?] Libellé des sessions du sélecteur : le titre porté par le backend de contexte est aujourd'hui « G_vanyline_home · G_home · <date> » (noms internes
     d'agent et de contexte). À reprendre dans `frontend/src/api/contextChatBackend` : titre lisible (date + début du premier message) ; hors de ce lot si

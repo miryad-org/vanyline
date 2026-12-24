@@ -151,6 +151,12 @@ Scenario: textes intermédiaires à la relecture
   When `historyToAssistantParts`
   Then trois parties dans cet ordre : texte « avant », résumé d'outil, texte « après »
 
+Scenario: un script relu n'apparaît qu'une fois
+  Given un historique où chaque appel `rhai_pad` rend un `tool_call_summary` immédiatement suivi de son `script` (deux appels), puis un
+    `tool_call_summary` d'un autre outil et un `tool_call_summary` `rhai_pad` sans `script`
+  When `historyToAssistantParts`
+  Then deux parties `data-script`, sans résumé pour ces deux appels ; les deux autres résumés restent
+
 Scenario: raisonnement avant la réponse
   Given `TurnStarted`, deux `ReasoningDelta`, deux `TextDelta`, `TurnEnded`
   When le flux est traduit
@@ -188,4 +194,6 @@ Tasks:
   [x] Retrait de `chatEventsToUIStream.ts` (+ `.spec.ts`, `chat-event.conformance.spec.ts`, `generated/chat-event.ts`) après
     bascule (D3).
   [x] Ordre des parties et textes intermédiaires (2026-12-23) : tests d'abord (deux Scenarios ci-dessus), puis `sessionEventsToUIStream.ts`.
+  [x] Script relu en double (2026-12-24) : `historyToAssistantParts` absorbe le `tool_call_summary` `rhai_pad` que suit son `script` (le direct n'émet
+    que le `script`) ; test du Scenario d'abord. — Validé 2026-12-24 (validator Sonnet : FAIL sur la couverture des tests, corrigée et vérifiée par mutation).
   [x] Couverture (validation du 2026-12-23) : test du Scenario « texte, script, texte ».

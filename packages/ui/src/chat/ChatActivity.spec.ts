@@ -256,3 +256,17 @@ describe('ChatActivity', () => {
     });
   });
 });
+// Scenario « durée inconnue » (chatRender.sdd).
+describe('ChatActivity — durée inconnue', () => {
+  it('n\'affiche aucune durée nulle', async () => {
+    const step: ActivityStep = {
+      label: 'Script', detail: '', durationMs: 0, failed: false, body: 'ok', script: '', scriptTruncated: false, hasDetail: true,
+    };
+    const wrapper = mountActivity([step, step]);
+    await wrapper.get('summary').trigger('click');
+
+    expect(wrapper.findAll('.chat-activity__step')).toHaveLength(2);
+    expect(wrapper.get('summary').text()).toBe('2 étapes');
+    expect(wrapper.text()).not.toContain('0 ms');
+  });
+});

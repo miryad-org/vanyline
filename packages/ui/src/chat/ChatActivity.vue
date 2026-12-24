@@ -97,7 +97,7 @@ function bodyOf(step: ActivityStep) {
         <div class="chat-activity__step-head">
           <span class="chat-activity__label">{{ step.label }}</span>
           <span v-if="step.detail !== ''" class="chat-activity__detail">{{ step.detail }}</span>
-          <span class="chat-activity__duration">{{ formatDuration(step.durationMs) }}</span>
+          <span v-if="step.durationMs > 0" class="chat-activity__duration">{{ formatDuration(step.durationMs) }}</span>
           <span v-if="step.failed" class="chat-activity__step-fail">⚠</span>
         </div>
         <button

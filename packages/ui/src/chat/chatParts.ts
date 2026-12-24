@@ -197,6 +197,8 @@ export function summarizeActivity(steps: readonly ActivityStep[]): string {
   const count = steps.length;
   const totalMs = steps.reduce((total, step) => total + finiteNumber(step.durationMs), 0);
   const failed = steps.some((step) => step.failed);
-  const summary = `${count} ${count === 1 ? 'étape' : 'étapes'} · ${formatDuration(totalMs)}`;
+  const label = `${count} ${count === 1 ? 'étape' : 'étapes'}`;
+  // Total nul : durée inconnue (relecture d'historique), rien à afficher.
+  const summary = totalMs === 0 ? label : `${label} · ${formatDuration(totalMs)}`;
   return failed ? `${summary} ⚠ échec` : summary;
 }

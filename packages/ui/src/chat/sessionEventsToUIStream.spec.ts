@@ -761,3 +761,39 @@ describe('historyToAssistantParts', () => {
     expect(loose(parts[1]).text).toBe('réponse');
   });
 });
+// Scenario « un script relu n'apparaît qu'une fois » (lymailleTransport.sdd).
+describe('historyToAssistantParts — script relu', () => {
+  it('absorbe le résumé rhai_pad que suit son script, et lui seul', () => {
+    const summary = (tool: string, call_id: string) =>
+      ses({ type: 'tool_call_summary', turn: 1, tool, call_id, has_result: true });
+    const script = (source: string) =>
+      ses({
+        type: 'script',
+        agent: 'G_vanyline_project',
+        script: source,
+        script_truncated: false,
+        duration_ms: 0,
+        result: 'ok',
+        truncated: false,
+        error: null,
+      });
+
+    const parts = historyToAssistantParts([
+      summary('rhai_pad', 'c1'),
+      script('1'),
+      summary('rhai_pad', 'c2'),
+      script('2'),
+      summary('grep', 'c3'),
+      script('3'),
+      summary('rhai_pad', 'c4'),
+    ]) as Array<{ type: string; data: Record<string, unknown> }>;
+
+    expect(parts.map((p) => [p.type, p.data.script ?? p.data.call_id])).toEqual([
+      ['data-script', '1'],
+      ['data-script', '2'],
+      ['data-tool_call_summary', 'c3'],
+      ['data-script', '3'],
+      ['data-tool_call_summary', 'c4'],
+    ]);
+  });
+});

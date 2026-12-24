@@ -98,9 +98,11 @@ function onRetry(): void {
 
 <template>
   <div class="chat-session">
+    <!-- Copie : `useChat` mute le même tableau à chaque fragment, une référence
+         neuve fait redessiner la liste (`chat.sdd`, Handles « Flux »). -->
     <ChatMessageList
       ref="listRef"
-      :messages="messages"
+      :messages="[...messages]"
       :status="status"
       class="chat-session__list"
     />

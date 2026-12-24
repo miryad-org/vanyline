@@ -493,7 +493,11 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
           duration_ms: kind.duration_ms,
         });
         break;
-      case 'script':
+      case 'script': {
+        // La relecture annonce chaque `rhai_pad` par un résumé sans détail, que
+        // son `script` remplace (`lymailleTransport.sdd`).
+        const last = parts.at(-1) as { type?: string; data?: { tool?: unknown } } | undefined;
+        if (last?.type === 'data-tool_call_summary' && last.data?.tool === 'rhai_pad') parts.pop();
         parts.push(
           scriptPart({
             agent: kind.agent,
@@ -507,6 +511,7 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
           }),
         );
         break;
+      }
       case 'tool_call_summary':
         parts.push(toolCallSummaryPart(kind));
         break;

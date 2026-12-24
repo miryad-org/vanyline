@@ -42,7 +42,8 @@ Exposes:
       `hasDetail` = `script` ou `body` non vide (faux pour un pas issu d'un `tool_call_summary`, qui ne porte ni source ni résultat).
     `formatBody(text, limit = 4000)` -> `{ text, truncated }` : un JSON valide est ré-indenté (2 espaces), sinon le texte tel quel ; au-delà de
       `limit` caractères il est coupé et `truncated` est vrai (le composant ajoute « … tronqué »).
-    `summarizeActivity(steps)` -> « N étape(s) · <durée totale> » et `⚠ échec` si un pas a échoué.
+    `summarizeActivity(steps)` -> « N étape(s) · <durée totale> » (« N étape(s) » seul quand le total vaut 0 : la relecture d'historique ne conserve pas
+    les durées ; de même une ligne de pas n'affiche pas de durée nulle) et `⚠ échec` si un pas a échoué.
   `ChatMarkdown` — prop `text`, `streaming?` : rend le markdown par `Markdown` de `@comark/vue`, avec `ChatCodeBlock` pour les blocs de code et un
     conteneur défilant pour les tableaux ; feuille de style « prose » du chat (titres, paragraphes, listes, citations, code en ligne, liens, tableaux,
     séparateurs, listes de tâches) sur les jetons.
@@ -190,7 +191,13 @@ Scenario: aucune_couleur_en_dur
   When le test de garde les lit
   Then aucune couleur hexadécimale, aucun `--dv-` et aucun `<U…` de Nuxt UI n'y figurent
 
+Scenario: durée inconnue
+  Given deux pas de durée nulle (relus de l'historique)
+  When l'activité est rendue et dépliée
+  Then le résumé est « 2 étapes » et aucune ligne n'affiche « 0 ms »
+
 Tasks:
+  [x] Durée nulle masquée (2026-12-24) : test du Scenario `durée inconnue` d'abord. — Validé 2026-12-24 (validator Sonnet : FAIL sur la couverture des tests, corrigée et vérifiée par mutation).
   [x] Tests d'abord, dérivés des Scenario (`chatParts.spec.ts`, specs de composant, garde `chatRender.guard.spec.ts`).
   [x] `chatParts.ts`, puis `ChatCodeBlock`, `ChatMarkdown`, `ChatActivity`, `ChatNotice`.
   [x] alpha.21 : `hasDetail` et le pas « détail non conservé » (Scenario `pas_repris_sans_detail`) ; tests d'abord.
