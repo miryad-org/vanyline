@@ -142,12 +142,21 @@ spec:
             # - VNL_OPS_ALLOWED_NAMESPACES : restreint la NetworkPolicy du port d'exploitation
             #   (`/health`, `/metrics`) de la sandbox à ces namespaces (virgules) ; absent = tout le cluster.
             # - RESTATE_IMAGE : image du StatefulSet Restate d'une Application qui porte `spec.restate`.
+            # - VNL_METRICS_LISTEN : adresse d'écoute du port de métriques du controller
+            #   (`GET /metrics`, format d'exposition 0.0.4 — metrics.sdd) ; défaut 0.0.0.0:9090.
+            # - VNL_MONITORING : active la supervision Prometheus du cluster (défaut false) —
+            #   le controller crée les ServiceMonitor/PodMonitor quand les CRDs
+            #   monitoring.coreos.com sont présentes (namespace.sdd, application.sdd).
             #- name: SA_ISSUER
             #  value: "https://kubernetes.default.svc.cluster.local"
             #- name: VNL_OPS_ALLOWED_NAMESPACES
             #  value: "monitoring"
             #- name: RESTATE_IMAGE
             #  value: "docker.restate.dev/restatedev/restate:latest"
+            #- name: VNL_METRICS_LISTEN
+            #  value: "0.0.0.0:9090"
+            #- name: VNL_MONITORING
+            #  value: "true"
             - name: RUST_LOG
               value: "info,vanyline_controller=debug"
           resources:

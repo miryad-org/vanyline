@@ -50,6 +50,10 @@ fn cli_aide_liste_les_dix_sept_drapeaux() {
         "--restate-image",
         "--sa-issuer",
         "--ops-allowed-namespaces",
+        // Amendement 0.2.0 (main.sdd) : drapeaux de supervision — le total
+        // passe à dix-neuf.
+        "--metrics-listen",
+        "--monitoring",
     ] {
         assert!(
             stdout.contains(flag),

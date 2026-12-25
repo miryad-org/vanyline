@@ -27,6 +27,14 @@ pub const HOME_MOUNT_PATH: &str = "/home/vanyline";
 /// Contexte unique du reconciler Owner.
 pub struct Context {
     pub client: Client,
+    /// Supervision Prometheus activée (`--monitoring` / `VNL_MONITORING`,
+    /// amendement 0.2.0 de `main.sdd`) : true ⇒ le reconcileur Owner crée
+    /// les objets de collecte (`ServiceMonitor`, `namespace.sdd`) — tâche
+    /// distincte de `metrics.sdd`, qui ne fait que transmettre le drapeau.
+    // main.sdd amendement 0.2.0 : transmission du drapeau ; consommation
+    // ultérieure (tâche namespace.sdd).
+    #[allow(dead_code)]
+    pub monitoring: bool,
 }
 
 /// Nom du PVC home créé par le controller (`owner-<name>-home`).

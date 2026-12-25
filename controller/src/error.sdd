@@ -206,7 +206,7 @@ Handles:
 
 Must:
   Préfixer le @Display de chaque variante par son marqueur `VNL-<DOMAINE>-<NNN>` exact,
-    suivi de `": "`, marqueurs uniques dans l'enum et numérotation contiguë `001..012` —
+    suivi de `": "`, marqueurs uniques dans l'enum et numérotation contiguë `001..012`, puis `020` et `021` (métriques, ./metrics.sdd) —
     contractisation AGENTS.md de l'« identifiant unique », même discipline que
     /lib/src/error.sdd et /tools/src/error.sdd ; les douze rendus de `Exposes` sont stables et
     verrouillables par test sur le rendu complet (pas un simple `contains`).
@@ -369,3 +369,10 @@ Scenario: aucune_erreur_ne_stoppe_le_reconcile
   Then aucun n'est un teardown ni un await_change : toute erreur de reconcile est
     requeueée, seule une fin de cleanup en succès (hors contrat de ce fichier) arrête le
     reconciler
+
+Scenario: marqueurs_des_metriques
+  Given `ControllerError::MetricsRecorder` et `MetricsListen`
+  When leur `Display` est rendu
+  Then `VNL-CTL-020: cannot install the Prometheus metrics recorder: {reason}` et
+    `VNL-CTL-021: cannot bind the metrics listener on '{listen}': {reason}` ; `022` est le marqueur de
+    l'avertissement « CRD de supervision absente » (./namespace.sdd, ./application.sdd), sans variante

@@ -30,6 +30,9 @@ futures = "0.3"
 rand = "0.8"
 base64 = "0.22"
 sha2 = "0.10"
+# Métriques du controller (metrics.sdd) — versions alignées sur sandbox/Cargo.toml.
+metrics = "0.24"
+metrics-exporter-prometheus = { version = "0.18", default-features = false, features = ["http-listener"] }
 
 [dev-dependencies]
 # rustls en dev-dependency : les tests du controller construisent des Client

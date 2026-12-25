@@ -1,6 +1,7 @@
 //! Binaire `vanyline-controller` : point d'entrée unique de l'opérateur —
 //! arbre de modules du crate, parsing de la configuration de démarrage
-//! (@Cli, 17 drapeaux), client kube unique et lancement parallèle des quatre
+//! (@Cli, 19 drapeaux), client kube unique, port de métriques Prometheus
+//! (@metrics, amendement 0.2.0) et lancement parallèle des quatre
 //! reconcileurs (Owner, Project, Sandbox, Application) (spec : `./main.sdd` ;
 //! les contrats de reconcile vivent dans les modules respectifs).
 
@@ -16,6 +17,7 @@
 
 mod application;
 mod error;
+mod metrics;
 mod namespace;
 mod owner;
 mod project;
@@ -187,6 +189,21 @@ struct Cli {
     /// `sandbox.sdd` « Port d'exploitation ».
     #[arg(long, env = "VNL_OPS_ALLOWED_NAMESPACES")]
     ops_allowed_namespaces: Option<String>,
+
+    /// Adresse d'écoute du port de métriques Prometheus (`GET /metrics`,
+    /// format d'exposition 0.0.4, sans authentification — `metrics.sdd`).
+    /// Surchargée par l'env `VNL_METRICS_LISTEN`.
+    #[arg(long, env = "VNL_METRICS_LISTEN", default_value = "0.0.0.0:9090")]
+    metrics_listen: String,
+
+    /// Active la supervision Prometheus du cluster : le controller crée les
+    /// objets de collecte (`ServiceMonitor` pour les namespaces d'Owner,
+    /// `PodMonitor` pour les Applications — `namespace.sdd`,
+    /// `application.sdd`) quand les CRDs `monitoring.coreos.com` sont
+    /// présentes. Désactivé par défaut : sans le drapeau, le controller
+    /// fonctionne comme avant. Surchargé par l'env `VNL_MONITORING`.
+    #[arg(long, env = "VNL_MONITORING", default_value_t = false)]
+    monitoring: bool,
 }
 
 /// Découvre l'issuer des jetons de `ServiceAccount` via la découverte OIDC de
@@ -240,7 +257,38 @@ fn parse_namespaces(raw: &str) -> Vec<String> {
         .collect()
 }
 
+/// Enveloppe un reconcileur pour horodater chaque réconciliation et la
+/// compter (`metrics.sdd`, amendement 0.2.0 de `main.sdd`) : `kind`
+/// identifie le reconcileur, l'issue suit le `Result` du reconcileur. Les
+/// macros `metrics` sont des no-ops sans recorder — une métrique ne fait
+/// jamais échouer ni ralentir une réconciliation (`metrics.sdd` Must not).
+async fn observed_reconcile<F, Fut, T, C>(
+    kind: &'static str,
+    obj: Arc<T>,
+    ctx: Arc<C>,
+    reconcile: F,
+) -> Result<kube::runtime::controller::Action, crate::error::ControllerError>
+where
+    F: Fn(Arc<T>, Arc<C>) -> Fut,
+    Fut: std::future::Future<
+            Output = Result<kube::runtime::controller::Action, crate::error::ControllerError>,
+        >,
+{
+    let started = std::time::Instant::now();
+    let result = reconcile(obj, ctx).await;
+    let outcome = if result.is_ok() {
+        metrics::Outcome::Success
+    } else {
+        metrics::Outcome::Error
+    };
+    metrics::observe_reconcile(kind, outcome, started.elapsed());
+    result
+}
+
 #[tokio::main]
+// main.sdd Structure : un seul @main à l'ordre strict, étendu par
+// l'amendement 0.2.0 (métriques) — le câblage tient dans ce fichier.
+#[allow(clippy::too_many_lines)]
 async fn main() {
     let cli = Cli::parse();
 
@@ -258,6 +306,25 @@ async fn main() {
         "controller starting (owner + project + sandbox + application reconcilers active)"
     );
 
+    // Amendement 0.2.0 (main.sdd) / metrics.sdd : recorder installé après
+    // tracing ; l'échec arrête le controller au démarrage (VNL-CTL-020).
+    let metrics_handle = metrics::init_metrics().unwrap_or_else(|e| {
+        tracing::error!(error = %e, "failed to install the Prometheus metrics recorder");
+        std::process::exit(1);
+    });
+    // Adresse invalide = port d'écoute impossible à ouvrir (metrics.sdd
+    // `Raises`, VNL-CTL-021) : le controller s'arrête au démarrage.
+    let metrics_listen: std::net::SocketAddr = cli.metrics_listen.parse().unwrap_or_else(|e| {
+        tracing::error!(
+            error = %crate::error::ControllerError::MetricsListen {
+                listen: cli.metrics_listen.clone(),
+                reason: format!("invalid address: {e}"),
+            },
+            "failed to serve the metrics endpoint"
+        );
+        std::process::exit(1);
+    });
+
     let client = kube::Client::try_default().await.unwrap_or_else(|e| {
         tracing::error!(
             "failed to build kube client from in-cluster or kubeconfig context: {}",
@@ -271,6 +338,7 @@ async fn main() {
 
     let owner_ctx = Arc::new(owner::Context {
         client: client.clone(),
+        monitoring: cli.monitoring,
     });
     let project_ctx = Arc::new(project::Context {
         client: client.clone(),
@@ -278,7 +346,11 @@ async fn main() {
     });
 
     let owner_run = owner::build_controller(client.clone())
-        .run(owner::reconcile, owner::error_policy, owner_ctx)
+        .run(
+            |obj, ctx| observed_reconcile("owner", obj, ctx, owner::reconcile),
+            owner::error_policy,
+            owner_ctx,
+        )
         .for_each(|res| async move {
             if let Err(e) = res {
                 tracing::warn!(error = %e, "owner reconcile loop error");
@@ -286,7 +358,11 @@ async fn main() {
         });
 
     let project_run = project::build_controller(client.clone())
-        .run(project::reconcile, project::error_policy, project_ctx)
+        .run(
+            |obj, ctx| observed_reconcile("project", obj, ctx, project::reconcile),
+            project::error_policy,
+            project_ctx,
+        )
         .for_each(|res| async move {
             if let Err(e) = res {
                 tracing::warn!(error = %e, "project reconcile loop error");
@@ -297,10 +373,15 @@ async fn main() {
         client: client.clone(),
         default_image: app_image,
         restate_image: cli.restate_image.clone(),
+        monitoring: cli.monitoring,
     });
 
     let application_run = application::build_controller(client.clone())
-        .run(application::reconcile, application::error_policy, app_ctx)
+        .run(
+            |obj, ctx| observed_reconcile("application", obj, ctx, application::reconcile),
+            application::error_policy,
+            app_ctx,
+        )
         .for_each(|res| async move {
             if let Err(e) = res {
                 tracing::warn!(error = %e, "application reconcile loop error");
@@ -335,14 +416,33 @@ async fn main() {
     });
 
     let sandbox_run = sandbox::build_controller(client)
-        .run(sandbox::reconcile, sandbox::error_policy, sandbox_ctx)
+        .run(
+            |obj, ctx| observed_reconcile("sandbox", obj, ctx, sandbox::reconcile),
+            sandbox::error_policy,
+            sandbox_ctx,
+        )
         .for_each(|res| async move {
             if let Err(e) = res {
                 tracing::warn!(error = %e, "sandbox reconcile loop error");
             }
         });
 
-    tokio::join!(owner_run, project_run, sandbox_run, application_run);
+    // Le serveur de métriques tourne avec les quatre reconcileurs ; s'il ne
+    // peut pas ouvrir le port, le controller s'arrête au démarrage
+    // (metrics.sdd `Raises`, VNL-CTL-021).
+    tokio::select! {
+        served = metrics::serve_metrics(metrics_listen, metrics_handle) => {
+            if let Err(e) = served {
+                tracing::error!(error = %e, "failed to serve the metrics endpoint");
+                std::process::exit(1);
+            }
+        }
+        () = async {
+            tokio::join!(owner_run, project_run, sandbox_run, application_run);
+        } => {
+            tracing::warn!("reconciler loops ended");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -461,5 +561,35 @@ mod tests {
             cli.ops_allowed_namespaces.is_none(),
             "--ops-allowed-namespaces sans défaut"
         );
+    }
+
+    // Scenario: drapeaux_de_supervision
+    // Given aucune variable d'env, puis `VNL_MONITORING=true` et
+    // `--metrics-listen 127.0.0.1:9999`.
+    // Justification de l'`#[allow]` : manipulation d'env du Scenario sous
+    // `cfg(test)` — harnais de tests non tranché de main.sdd `Tasks`
+    // (`temp_env` non retenu, pas de dev-dependency ajoutée).
+    #[allow(unsafe_code)]
+    #[test]
+    fn drapeaux_de_supervision() {
+        // Aucune variable d'env : défauts compilés.
+        let cli = Cli::try_parse_from(["vanyline-controller"]).expect("parse minimal");
+        assert!(!cli.monitoring, "--monitoring : défaut false");
+        assert_eq!(cli.metrics_listen, "0.0.0.0:9090");
+
+        // `VNL_MONITORING=true` (env) + `--metrics-listen 127.0.0.1:9999`
+        // (flag) : le flag surcharge le défaut, l'env surcharge le défaut
+        // de monitoring.
+        unsafe {
+            std::env::set_var("VNL_MONITORING", "true");
+        }
+        let cli =
+            Cli::try_parse_from(["vanyline-controller", "--metrics-listen", "127.0.0.1:9999"])
+                .expect("parse avec env + flag");
+        assert!(cli.monitoring, "VNL_MONITORING=true surcharge le défaut");
+        assert_eq!(cli.metrics_listen, "127.0.0.1:9999");
+        unsafe {
+            std::env::remove_var("VNL_MONITORING");
+        }
     }
 }

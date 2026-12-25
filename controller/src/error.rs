@@ -56,6 +56,16 @@ pub enum ControllerError {
     /// Scenario `sandbox_sans_namespace_est_une_erreur`, VNL-CTL-012).
     #[error("VNL-CTL-012: sandbox '{sandbox}' has no namespace — cannot build the Owner identity")]
     SandboxNamespaceMissing { sandbox: String },
+
+    /// Installation du recorder global de métriques impossible — le controller
+    /// s'arrête au démarrage (metrics.sdd `Raises`, VNL-CTL-020).
+    #[error("VNL-CTL-020: cannot install the Prometheus metrics recorder: {reason}")]
+    MetricsRecorder { reason: String },
+
+    /// Port d'écoute des métriques impossible à ouvrir — le controller s'arrête
+    /// au démarrage (metrics.sdd `Raises`, VNL-CTL-021).
+    #[error("VNL-CTL-021: cannot bind the metrics listener on '{listen}': {reason}")]
+    MetricsListen { listen: String, reason: String },
 }
 
 #[cfg(test)]
@@ -75,8 +85,9 @@ mod tests {
     /// Scenario `display_exhaustif_des_marqueurs_vnl_ctl`,
     /// `source_absente_sur_les_cinq_autres_variantes`,
     /// `error_policy_owner_et_application_toujours_trente_secondes` et
-    /// `aucune_erreur_ne_stoppe_le_reconcile`. Les douze variantes (001..012)
-    /// (VNL-CTL-012 ajouté 2026-10-18, sandbox.sdd).
+    /// `aucune_erreur_ne_stoppe_le_reconcile`. Les quatorze variantes
+    /// (001..012 puis 020..021 — VNL-CTL-012 ajouté 2026-10-18 sandbox.sdd,
+    /// VNL-CTL-020/021 ajoutés metrics.sdd, amendement 0.2.0).
     fn all_variants() -> Vec<ControllerError> {
         vec![
             ControllerError::Kube(kube::Error::LinesCodecMaxLineLengthExceeded),
@@ -114,6 +125,13 @@ mod tests {
             },
             ControllerError::SandboxNamespaceMissing {
                 sandbox: "sb1".to_string(),
+            },
+            ControllerError::MetricsRecorder {
+                reason: "recorder tiers déjà posé".to_string(),
+            },
+            ControllerError::MetricsListen {
+                listen: "0.0.0.0:9090".to_string(),
+                reason: "permission refusée".to_string(),
             },
         ]
     }
@@ -257,9 +275,17 @@ mod tests {
                 "012",
                 "VNL-CTL-012: sandbox 'sb1' has no namespace — cannot build the Owner identity",
             ),
+            (
+                "020",
+                "VNL-CTL-020: cannot install the Prometheus metrics recorder: recorder tiers déjà posé",
+            ),
+            (
+                "021",
+                "VNL-CTL-021: cannot bind the metrics listener on '0.0.0.0:9090': permission refusée",
+            ),
         ];
         let variants = all_variants();
-        assert_eq!(variants.len(), exacts.len(), "douze variantes attendues");
+        assert_eq!(variants.len(), exacts.len(), "quatorze variantes attendues");
         let mut markers = Vec::new();
         for ((marker, exact), error) in exacts.iter().zip(&variants) {
             let rendered = error.to_string();
@@ -277,7 +303,7 @@ mod tests {
         assert_eq!(
             unique.len(),
             markers.len(),
-            "les douze marqueurs sont distincts"
+            "les quatorze marqueurs sont distincts"
         );
     }
 
@@ -306,7 +332,7 @@ mod tests {
     }
 
     // Scenario: source_absente_sur_les_cinq_autres_variantes
-    // (neuf variantes hors Kube depuis l'ajout de VNL-CTL-007..010)
+    // (treize variantes hors Kube : 007..012 puis 020..021)
     #[test]
     fn source_absente_sur_les_cinq_autres_variantes() {
         for error in all_variants() {
@@ -387,11 +413,13 @@ mod tests {
     async fn error_policy_owner_et_application_toujours_trente_secondes() {
         let owner_ctx = Arc::new(owner::Context {
             client: offline_client(),
+            monitoring: false,
         });
         let app_ctx = Arc::new(application::Context {
             client: offline_client(),
             default_image: "img:tag".to_string(),
             restate_image: "restate:test".to_string(),
+            monitoring: false,
         });
         let owner_cr = Arc::new(dummy_owner());
         let app_cr = Arc::new(dummy_application());
@@ -408,6 +436,7 @@ mod tests {
     async fn aucune_erreur_ne_stoppe_le_reconcile() {
         let owner_ctx = Arc::new(owner::Context {
             client: offline_client(),
+            monitoring: false,
         });
         let project_ctx = Arc::new(project::Context {
             client: offline_client(),
@@ -432,12 +461,13 @@ mod tests {
             client: offline_client(),
             default_image: "img:tag".to_string(),
             restate_image: "restate:test".to_string(),
+            monitoring: false,
         });
         let owner_cr = Arc::new(dummy_owner());
         let project_cr = Arc::new(dummy_project());
         let sandbox_cr = Arc::new(dummy_sandbox());
         let app_cr = Arc::new(dummy_application());
-        // 4 politiques × douze variantes = 48 appels.
+        // 4 politiques × quatorze variantes = 56 appels.
         for error in all_variants() {
             for action in [
                 owner::error_policy(Arc::clone(&owner_cr), &error, Arc::clone(&owner_ctx)),

@@ -905,6 +905,15 @@ pub struct Context {
     /// controller), utilisée quand `Application.spec.restate.image` est `None`
     /// (« Moteur de workflow », `application.sdd`).
     pub restate_image: String,
+    /// Supervision Prometheus activée (`--monitoring` / `VNL_MONITORING`,
+    /// amendement 0.2.0 de `main.sdd`) : true ⇒ le reconcileur Application
+    /// crée les objets de collecte (`PodMonitor`, `application.sdd`) —
+    /// tâche distincte de `metrics.sdd`, qui ne fait que transmettre le
+    /// drapeau.
+    // main.sdd amendement 0.2.0 : transmission du drapeau ; consommation
+    // ultérieure (tâche application.sdd).
+    #[allow(dead_code)]
+    pub monitoring: bool,
 }
 
 /// Génère la valeur de `data["cookieSecret"]` pour le Secret cookie auto-généré :
@@ -2767,6 +2776,7 @@ mod tests {
             client,
             default_image: TEST_APP_IMAGE.to_string(),
             restate_image: String::new(),
+            monitoring: false,
         });
         let app = Arc::new(make_application("demo"));
         let a = ControllerError::PurgePending {

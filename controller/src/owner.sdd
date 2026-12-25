@@ -204,7 +204,8 @@ Exposes:
   @FIELD_MANAGER — `pub const &str` = `"vanyline-controller"`, field manager crate-wide.
   @HOME_MOUNT_PATH — `pub const &str` = `"/home/vanyline"`, point de montage `$HOME` du PVC
     home dans tous les pods qui le montent.
-  @Context — `pub struct { pub client: Client }`, contexte unique du reconciler Owner.
+  @Context — `pub struct { pub client: Client, pub monitoring: bool }`, contexte unique du reconciler Owner
+  (`monitoring` : drapeau `--monitoring`, ./main.sdd).
   @home_pvc_name, @service_account_name — `pub fn(&str) -> String` : conventions
     `owner-<name>-home` et `owner-<name>`.
   @effective_pvc_name — `pub fn(&@Owner) -> String` : toujours @home_pvc_name du nom de

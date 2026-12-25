@@ -42,7 +42,6 @@ Raises:
 
 Tasks:
   [ ] Tests des Scenario, puis `metrics.rs`.
-  [?] Vérifier que les marqueurs `VNL-CTL-020` à `022` sont libres (./error.sdd).
 
 Scenario: reconciliations_comptees_par_issue
   Given le recorder installé

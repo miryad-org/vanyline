@@ -9431,6 +9431,8 @@ dependencies = [
  "http",
  "k8s-openapi",
  "kube",
+ "metrics",
+ "metrics-exporter-prometheus",
  "rand 0.8.6",
  "rustls",
  "serde",
