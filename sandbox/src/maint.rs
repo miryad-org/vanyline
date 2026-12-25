@@ -600,6 +600,14 @@ const PYTHON_FILE_MARKERS: [&str; 2] = ["pyproject.toml", "setup.cfg"];
 /// « Planification »).
 const SPECDD_MARKER_EXT: &str = ".sdd";
 
+/// Noms de BASE (n'importe quelle profondeur) marquant la présence d'Ansible —
+/// `ansible.cfg` ou `galaxy.yml` (`dsd/sandbox/ansible.md#FR-1`). Le second
+/// marqueur, structurel, est un fichier sous `roles/<rôle>/tasks/` à toute
+/// profondeur (segments `roles`, `<rôle>`, `tasks` consécutifs, suivi du
+/// fichier). Comparaison sensible à la casse comme les autres marqueurs
+/// (hors `dockerfile`) : `ANSIBLE.CFG` n'est pas détecté.
+const ANSIBLE_FILE_MARKERS: [&str; 2] = ["ansible.cfg", "galaxy.yml"];
+
 /// Vrai si le nom de BASE de `path` (dernier segment après le dernier `/`) est
 /// un nom Docker/Compose-style : `Dockerfile`, `Containerfile`,
 /// `Dockerfile.*`, `Containerfile.*`, `*.dockerfile` — insensible à la casse.
@@ -688,14 +696,25 @@ fn list_head_tree(workspace: &Path) -> Result<Vec<String>, MaintError> {
 /// « réservé » : son marqueur est posé par la feature `docker-lsp`
 /// (cf. `is_dockerfile_path`) — il reste en avant-dernière position, juste
 /// après `python` (marqueur posé par la feature `python-support`). `specdd`
-/// (marqueur `*.sdd`, `dsd/app/planning.md#P-3`) ferme l'ordre, en dernière
-/// position — cohérent avec l'ordre de `checks_for_languages`
+/// (marqueur `*.sdd`, `dsd/app/planning.md#P-3`) suit, puis `ansible`
+/// (marqueurs `ansible.cfg`/`galaxy.yml`/`roles/<rôle>/tasks/`,
+/// `dsd/sandbox/ansible.md#FR-1`) ferme l'ordre, en dernière position —
+/// cohérent avec l'ordre de `checks_for_languages`
 /// (health/src/checks.sdd).
-const LANGUAGE_ORDER: [&str; 6] = ["rust", "js-ts", "vue", "python", "dockerfile", "specdd"];
+const LANGUAGE_ORDER: [&str; 7] = [
+    "rust",
+    "js-ts",
+    "vue",
+    "python",
+    "dockerfile",
+    "specdd",
+    "ansible",
+];
 
 /// Détecte les langages utilisés à partir des marqueurs de fichiers de
 /// l'arbre HEAD. Résultat dans l'ordre fixe
-/// `["rust", "js-ts", "vue", "python", "dockerfile", "specdd"]` (filtré).
+/// `["rust", "js-ts", "vue", "python", "dockerfile", "specdd", "ansible"]`
+/// (filtré).
 ///
 /// Wrapper git : liste l'arbre HEAD ([`list_head_tree`]) puis délègue à la
 /// fonction pure [`languages_from_paths`] (décision 2026-10-04, `./health.sdd`
@@ -714,7 +733,8 @@ pub fn detect_languages(workspace: &Path) -> Result<Vec<String>, MaintError> {
 /// Fonction pure « chemins → langages » : mapping des marqueurs de fichiers
 /// (chemins relatifs POSIX, format `git ls-tree` / `git ls-files`) vers les
 /// langages, dans l'ordre fixe
-/// `["rust", "js-ts", "vue", "python", "dockerfile", "specdd"]` (filtré).
+/// `["rust", "js-ts", "vue", "python", "dockerfile", "specdd", "ansible"]`
+/// (filtré).
 /// Aucun git, aucun I/O — partagée par [`detect_languages`]
 /// (`vanyline-maint detect`, arbre HEAD du bare) et par la santé du code
 /// (`./health.rs`, fichiers du worktree).
@@ -733,6 +753,17 @@ pub fn languages_from_paths(paths: &[String]) -> Vec<String> {
     });
     let has_dockerfile = paths.iter().any(|p| is_dockerfile_path(p));
     let has_specdd = paths.iter().any(|p| p.ends_with(SPECDD_MARKER_EXT));
+    let has_ansible = paths.iter().any(|p| {
+        let base = p.rsplit('/').next().unwrap_or(p.as_str());
+        ANSIBLE_FILE_MARKERS.contains(&base) || {
+            // `roles/<rôle>/tasks/` en segments consécutifs, à toute profondeur,
+            // suivi du fichier lui-même (au moins un segment après `tasks`).
+            let segments: Vec<&str> = p.split('/').collect();
+            segments
+                .windows(4)
+                .any(|w| w[0] == "roles" && w[2] == "tasks")
+        }
+    });
 
     let mut languages = Vec::new();
     for lang in LANGUAGE_ORDER {
@@ -743,6 +774,7 @@ pub fn languages_from_paths(paths: &[String]) -> Vec<String> {
             "python" => has_python,
             "dockerfile" => has_dockerfile,
             "specdd" => has_specdd,
+            "ansible" => has_ansible,
             _ => false,
         };
         if present {
@@ -1119,6 +1151,66 @@ mod tests {
             languages_from_paths(&paths),
             vec!["rust", "dockerfile", "specdd"],
             "ordre figé : specdd après dockerfile, quel que soit l'ordre d'entrée"
+        );
+    }
+
+    // ===== detect_ajoute_ansible =====
+
+    // Marqueur `ansible` (dsd/sandbox/ansible.md#FR-1, ./maint.sdd `Returns`) :
+    // basename `ansible.cfg` ou `galaxy.yml` à toute profondeur, ou fichier sous
+    // `roles/<rôle>/tasks/` à toute profondeur ; sensible à la casse ; un YAML
+    // quelconque ne détecte rien. `ansible` ferme LANGUAGE_ORDER, en dernière
+    // position. Test via la fonction pure `languages_from_paths` — le wrapper git
+    // `detect_languages` délègue exactement ici (le périmètre sandbox/src/ de la
+    // tâche 0.2.0 exclut les tests d'intégration git de ../../tests/maint.rs).
+    #[test]
+    fn detect_ajoute_ansible() {
+        // Scénario : `roles/web/tasks/main.yml` → ansible.
+        assert_eq!(
+            languages_from_paths(&[String::from("roles/web/tasks/main.yml")]),
+            vec!["ansible"],
+            "un fichier sous roles/<rôle>/tasks/ suffit"
+        );
+        // Scénario : `deploy/ansible.cfg` → ansible.
+        assert_eq!(
+            languages_from_paths(&[String::from("deploy/ansible.cfg")]),
+            vec!["ansible"],
+            "le basename ansible.cfg à toute profondeur suffit"
+        );
+        // Scénario : YAML quelconque + roles/ sans tasks/ → rien.
+        assert!(
+            languages_from_paths(&[
+                String::from("ci/build.yml"),
+                String::from("roles/README.md"),
+            ])
+            .is_empty(),
+            "un YAML quelconque ne détecte rien ; roles/ seul ne suffit pas"
+        );
+        // `galaxy.yml` : basename marqueur, toute profondeur.
+        assert_eq!(
+            languages_from_paths(&[String::from("collections/requirements/galaxy.yml")]),
+            vec!["ansible"],
+            "galaxy.yml est un marqueur à toute profondeur"
+        );
+        // `ansible` en DERNIÈRE position de l'ordre fixe, même en présence
+        // d'autres langages (verrou « en dernière position » du scénario).
+        assert_eq!(
+            languages_from_paths(&[
+                String::from("Dockerfile"),
+                String::from("plan.sdd"),
+                String::from("roles/web/tasks/main.yml"),
+            ]),
+            vec!["dockerfile", "specdd", "ansible"],
+            "ansible ferme l'ordre fixe, après dockerfile et specdd"
+        );
+        // Sensible à la casse comme les autres marqueurs (hors dockerfile).
+        assert!(
+            languages_from_paths(&[
+                String::from("ANSIBLE.CFG"),
+                String::from("Roles/Web/Tasks/main.yml"),
+            ])
+            .is_empty(),
+            "comparaison sensible à la casse comme les autres marqueurs"
         );
     }
 }

@@ -783,6 +783,13 @@ async fn render_location(sandbox_root: &std::path::Path, loc: &serde_json::Value
 /// (`lsp.rs`, rôle `diagnostics-merge`). Règle de NOM DE BASE (miroir du
 /// frontend `lspToolchainForPath`, risque n° 7) évaluée AVANT les extensions —
 /// helper partagé avec la détection (`maint::is_dockerfile_path`).
+/// Chemin Ansible → `("ansible", "ansible")` : extension `.yml`/`.yaml` ET
+/// (un répertoire du chemin nommé `roles`, `playbooks`, `group_vars` ou
+/// `host_vars`, ou basename `site.yml`, `site.yaml`, `playbook.yml`,
+/// `playbook.yaml`) — même règle que le frontend (`editorLanguage.sdd`),
+/// évaluée APRÈS Dockerfile et AVANT les extensions ; comparaison insensible
+/// à la casse comme le reste de la table (contrairement à la DÉTECTION
+/// `maint`).
 /// `None` if the extension is not covered (fallback: no LSP).
 // tooling.sdd D3b — tools_impl.sdd §Purpose 3 : @toolchain_for_path est le MIROIR de
 // `lspToolchainForPath` du frontend (comparaison de suffixe sur le chemin complet,
@@ -795,6 +802,26 @@ pub fn toolchain_for_path(path: &str) -> Option<(&'static str, &'static str)> {
         return Some(("docker", "dockerfile"));
     }
     let lower = path.to_lowercase();
+    // Chemin Ansible (./tools_impl.sdd `Returns`, miroir `lspToolchainForPath`
+    // du frontend — règle 2 de editorLanguage.sdd) : extension `.yml`/`.yaml`
+    // ET (un répertoire du chemin nommé `roles`, `playbooks`, `group_vars` ou
+    // `host_vars`, ou basename `site.yml`, `site.yaml`, `playbook.yml`,
+    // `playbook.yaml`) — évalué APRÈS Dockerfile et AVANT les extensions.
+    if lower.ends_with(".yml") || lower.ends_with(".yaml") {
+        let segments: Vec<&str> = lower.split('/').collect();
+        // Répertoires du chemin : tous les segments sauf le dernier (le fichier).
+        let dirs = &segments[..segments.len().saturating_sub(1)];
+        let ansible_dir = dirs
+            .iter()
+            .any(|d| matches!(*d, "roles" | "playbooks" | "group_vars" | "host_vars"));
+        let playbook_name = matches!(
+            segments.last().copied().unwrap_or_default(),
+            "site.yml" | "site.yaml" | "playbook.yml" | "playbook.yaml"
+        );
+        if ansible_dir || playbook_name {
+            return Some(("ansible", "ansible"));
+        }
+    }
     if lower.ends_with(".rs") {
         Some(("rust", "rust"))
     } else if lower.ends_with(".ts")
@@ -4657,6 +4684,60 @@ mod tests {
         // python LSP.
         assert_eq!(toolchain_for_path("data.pyc"), None);
         assert_eq!(toolchain_for_path("kernel.pyx"), None);
+    }
+
+    // ── toolchain_for_path_ansible ──────────────────────────────────────────
+
+    // Règle Ansible (./tools_impl.sdd `Returns`, miroir `lspToolchainForPath` du
+    // frontend — règle 2 de editorLanguage.sdd) : extension `.yml`/`.yaml` ET
+    // (un répertoire du chemin nommé `roles`, `playbooks`, `group_vars` ou
+    // `host_vars`, ou basename `site.yml`, `site.yaml`, `playbook.yml`,
+    // `playbook.yaml`) — évaluée APRÈS Dockerfile et AVANT les extensions,
+    // comparaison insensible à la casse (contrairement à la DÉTECTION maint).
+    #[test]
+    fn toolchain_for_path_ansible() {
+        // Scénario toolchain_for_path_ansible.
+        assert_eq!(
+            toolchain_for_path("roles/web/tasks/main.yml"),
+            Some(("ansible", "ansible"))
+        );
+        assert_eq!(toolchain_for_path("SITE.YML"), Some(("ansible", "ansible")));
+        assert_eq!(toolchain_for_path(".github/workflows/test.yml"), None);
+        // Les quatre répertoires Ansible, les deux extensions, les quatre
+        // basenames — table complète de la règle `Returns`.
+        assert_eq!(
+            toolchain_for_path("deploy/group_vars/all.yaml"),
+            Some(("ansible", "ansible"))
+        );
+        assert_eq!(
+            toolchain_for_path("host_vars/main.yml"),
+            Some(("ansible", "ansible"))
+        );
+        assert_eq!(
+            toolchain_for_path("playbooks/site.yaml"),
+            Some(("ansible", "ansible"))
+        );
+        assert_eq!(
+            toolchain_for_path("inventory/playbook.yml"),
+            Some(("ansible", "ansible"))
+        );
+        assert_eq!(
+            toolchain_for_path("ROLES/web/tasks/Main.yml"),
+            Some(("ansible", "ansible")),
+            "mapping insensible à la casse, contrairement à la détection maint"
+        );
+        // Le ET est réel : extension seule ne suffit pas ; un segment homonyme
+        // n'est pas un répertoire Ansible ; un chemin sans extension yml/yaml
+        // ne bascule jamais en ansible.
+        assert_eq!(toolchain_for_path("docker-compose.yaml"), None);
+        assert_eq!(toolchain_for_path("roles/readme.md"), None);
+        assert_eq!(toolchain_for_path("myroles/main.yml"), None);
+        // Ordre contracté : la règle docker (nom de base) est évaluée AVANT —
+        // `Dockerfile.yml` reste docker.
+        assert_eq!(
+            toolchain_for_path("Dockerfile.yml"),
+            Some(("docker", "dockerfile"))
+        );
     }
 
     #[test]
