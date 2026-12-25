@@ -143,6 +143,8 @@ Hors périmètre, par décision :
 - `workspaces/client` : la librairie d'interface avec le cluster et les sandboxes (`vanyline-lib`), partagée par `app` et la
   CLI (`DEC-3`). À écrire.
 
+- `workspaces/observability` : exporteurs Prometheus, collecte, consommation montrée à l'utilisateur (écrite le 2026-12-25).
+
 ## Décisions du domaine
 
 - **DEC-1 - Le cluster est la source de vérité, la base le suit**

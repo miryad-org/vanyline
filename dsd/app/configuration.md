@@ -10,7 +10,7 @@ vanyline, dont le backend est retiré, et les rebranche sur le CRUD REST génér
 configuration, présent à côté de chaque écran, écrit les mêmes ressources avec les mêmes droits.
 
 Elle réalise `app#BR-3`, `app#FR-1` pour le contexte « configuration », et la part « écrans de configuration » de `app#CON-3`. Le transfert
-du niveau partagé avec la CLI (`app#OI-7`) est une Solution à part.
+du niveau partagé avec la CLI (`app#OI-7`) est une Solution à part (`app/exchange`).
 
 ## Problème et objectif
 

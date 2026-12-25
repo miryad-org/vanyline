@@ -83,6 +83,8 @@ Hors périmètre : la création, l'argv et le cycle de vie des Jobs (TTL, backof
 - **FR-10 - MUST:** `purge` supprime dans l'ordre `repo.git`, `worktrees`, `cache`, et seulement ceux-là. Un `NotFound` est ignoré par répertoire ; toute autre erreur d'I/O interrompt la purge.
     - **Source:** SpecDD /sandbox/src/maint.sdd, Handles (`purge`) ; Scenarios `purge_removes_everything`, `purge_on_empty_workspace_ok`
     - **Verified by:** `AC-9`
+- **Amendement 2026-12-25 :** `FR-11` s'étend au langage `ansible` (`sandbox/ansible#FR-1`).
+
 - **FR-11 - MUST:** `detect` lit uniquement l'arbre de HEAD du bare (`git ls-tree -r --name-only HEAD`) et rend un JSON compact à clé unique, `{"languages":[...]}`, dans l'ordre fixe `rust`, `js-ts`, `vue`, `python`, `dockerfile`. Un marqueur est une présence de chemin : `rust` pour `Cargo.toml` (racine ou sous-répertoire) ; `js-ts` pour `package.json` ou `tsconfig.json` à la racine seulement ; `vue` pour tout `.vue` ; `python` pour `.py`, `.pyi`, `pyproject.toml` ou `setup.cfg` ; `dockerfile` selon `@is_dockerfile_path`. Toutes les comparaisons sont sensibles à la casse, sauf `dockerfile`. `detect` sur un bare absent ou sans commit est une erreur.
     - **Source:** SpecDD /sandbox/src/maint.sdd, Handles (`detect`), Returns et Scenarios `detect_*`
     - **Verified by:** `AC-11`

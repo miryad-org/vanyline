@@ -107,7 +107,9 @@ Hors périmètre, par décision :
     - **Source:** `vanyline.sdd`, section `Must not`
     - **Verified by:** `AC-2`
 
-- **BR-4 - MUST:** `/health` et `/metrics` sont servis sur un port distinct, sans authentification, jamais publié.
+- **BR-4 - MUST:** `/health` et `/metrics` sont servis sur un port distinct, sans authentification, jamais publié hors du
+  cluster : aucun Ingress n'y mène. Un Service interne dédié peut l'exposer à la collecte (amendé le 2026-12-25,
+  `workspaces/observability#DEC-3`).
     - **Source:** `vanyline.sdd`, section `Must`
     - **Verified by:** `AC-2`
 
@@ -165,6 +167,9 @@ Hors périmètre, par décision :
     - **Source:** `app#FR-10` ; user instruction, 2026-11-03
     - **Verified by:** `AC-9`
 
+- **FR-7 - MUST:** Un projet Ansible est reconnu, outillé et vérifié (`sandbox/ansible`).
+    - **Source:** user instruction, 2026-12-25
+
 ## Qualité, sécurité et contraintes
 
 - **NFR-1 - MUST:** Toute erreur de la sandbox et de la santé du code porte un identifiant unique (`VNL-SBX-*`,
@@ -186,6 +191,8 @@ Les neuf Solutions sont écrites : huit en reverse depuis les specs existantes, 
 - `sandbox/maintenance` : `vanyline-maint`.
 - `sandbox/threat-model` : liste de ce que l'agent de code ne doit jamais pouvoir faire, et bornes posées avec
   `workspaces`.
+
+- `sandbox/ansible` : détection, toolchain, LSP et santé du code d'Ansible (écrite le 2026-12-25).
 
 ## Décisions du domaine
 
@@ -215,7 +222,7 @@ ne les amende pas. L'auth par jeton d'Owner est contractée mais pas entièremen
 - **AC-1:** Un appel à la sandbox avec un jeton d'un autre Owner, ou sans jeton, est refusé ; le ServiceAccount de
   l'Owner ne peut lire aucune ressource Kubernetes.
 - **AC-2:** Un navigateur ouvre un WebSocket avec un ticket qui ne sert qu'une fois ; `/health` répond sur le port
-  d'exploitation sans authentification et n'est pas joignable par le Service.
+  d'exploitation sans authentification et n'est joignable ni par le Service principal ni par un Ingress.
 - **AC-3:** Dans une sandbox démarrée avec les toolchains `rust` et `node`, `cargo` et `node` s'exécutent et `cargo`
   écrit dans un répertoire du PVC de l'Owner.
 - **AC-4:** Un chemin qui sort de la racine, y compris par lien symbolique ou par une URI LSP, est refusé.

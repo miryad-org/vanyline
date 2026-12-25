@@ -64,7 +64,8 @@ Hors périmètre :
     - **Source:** `sandbox/src/auth.sdd`, Handles
 - **CON-6:** La garde WS s'exécute avant l'extracteur `WebSocketUpgrade`, pour éviter la conversion 401 vers 426 d'axum.
     - **Source:** `sandbox/src/ws/ticket.sdd`, Handles ; renvoi à `docs/architecture.md`, section « WebSocket éditeur » (non relu)
-- **CON-7:** Le port d'exploitation n'a ni Service ni Ingress. Cette règle est écrite dans `controller/src/sandbox.sdd`, non relu pour ce document (OI-7).
+- **CON-7:** Le port d'exploitation n'a pas d'Ingress ; son seul Service est celui, interne, des métriques (amendé le 2026-12-25,
+  `workspaces/observability#DEC-3`). Ancienne règle : ni Service ni Ingress. Cette règle est écrite dans `controller/src/sandbox.sdd`, non relu pour ce document (OI-7).
     - **Source:** `sandbox/src/lib.sdd`, Must
 
 ## Exigences fonctionnelles

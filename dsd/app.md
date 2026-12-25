@@ -86,7 +86,7 @@ Source: user instruction, 2026-11-03
 - **CON-1:** Le noyau de session, de scratchpad et de toolsets est celui de lymaille (publiée sur crates.io), jamais
   réimplémenté dans vanyline. L'intégration de lymaille est faite dans miryad-core : vanyline en consomme l'hébergement
   (stockage, sessions, flux d'événements, droits) et ses choix s'imposent à `app` tant qu'ils ne sont pas amendés
-  (`OI-1`).
+  (`OI-1`). Exception : les agents externes (`DEC-9`).
     - **Source:** DEC-1 ; user instruction, 2026-11-03
 
 - **CON-2:** Le navigateur ne voit jamais le jeton de l'Owner ni le JWT OIDC brut ; l'HTTP vers la sandbox passe par
@@ -224,6 +224,9 @@ lymaille s'écrivent toujours en entier.
     - **Source:** user instruction, 2026-11-03
     - **Verified by:** `AC-9`
 
+- **FR-14 - MUST:** Depuis une sandbox, l'utilisateur peut converser avec un agent externe parlant ACP (`app/acp`).
+    - **Source:** user instruction, 2026-12-25
+
 ## Qualité, sécurité et contraintes
 
 - **NFR-1 - MUST:** L'exécution d'un widget scripté est bornée en durée et en volume de sortie, et son résultat est
@@ -257,6 +260,9 @@ et specs restent à relire.
 - `app/configuration` : écrans de configuration, éventuellement sous forme de tableaux de bord (`OI-2`).
 - `app/notifications` (écrite : `dsd/app/notifications.md`, 2026-12-20) : événements de fin de run, cloche, boîte de réception, coupures (features `events` et `notifications` de miryad-core).
 - `app/feeds` (écrite : `dsd/app/feeds.md`, 2026-12-20) : sources de veille d'un projet (flux Atom des issues, releases des dépendances), abonnement de l'Owner, widget `feed`.
+
+- `app/acp` (écrite : `dsd/app/acp.md`, 2026-12-25) : agents externes ACP dans la sandbox.
+- `app/exchange` (écrite : `dsd/app/exchange.md`, 2026-12-25) : import et export de `.vanyline/`.
 
 Relations : `dashboards` est consommé par `widgets`, `ui-actions` et `artifacts` ; `sessions` fournit le contexte et
 l'identité à tous.
@@ -331,6 +337,13 @@ l'identité à tous.
       l'utilisateur et une session de configuration. La personnalisation par projet n'est pas relue en MR.
     - **Source:** user instruction, 2026-11-03
 
+- **DEC-9 - Les agents externes sont l'exception au harnais lymaille**
+    - **Context:** l'utilisateur veut se servir de ses propres agents de code depuis le chat de vanyline.
+    - **Decision:** sur les seuls écrans de sandbox, une session peut être conduite par un agent ACP lancé dans la sandbox ;
+      `app` la relaie et l'enregistre. Amende `CON-1` et `DEC-1` pour ces sessions, et `DEC-2` : l'agent est choisi.
+    - **Consequences:** deux sortes de sessions à lister, chercher et purger ensemble.
+    - **Source:** user instruction, 2026-12-25
+
 ## Transition et migration
 
 Les specs `.sdd` existantes d'`app`, du frontend et de `lib` décrivent l'**état actuel** et peuvent contredire ce
@@ -390,7 +403,7 @@ le contexte, pas par une approbation en session ».
   dépôt voisin ; à confirmer au premier usage.
 - **OI-6:** **Outillage SpecDD dans la boîte à outils JS de la sandbox** (`FR-10`) : exigence portée par
   `sandbox#FR-6`, questions ouvertes dans `sandbox#OI-4`.
-- **OI-7:** **Transfert du niveau partagé avec la CLI** (`cli#DEC-4`, `cli#DEC-11`). La CLI est un hôte lymaille autonome ;
+- **OI-7 (soldé le 2026-12-25 : `app/exchange`) :** **Transfert du niveau partagé avec la CLI** (`cli#DEC-4`, `cli#DEC-11`). La CLI est un hôte lymaille autonome ;
   tout le niveau partagé de `.vanyline/` (agents, skills, profils, providers, ContextType, ToolsetContext) circule entre
   elle et `app`, sans secrets, et ce transfert (import et export, dans les deux sens) est de la responsabilité d'`app`.
   Bornes à contractualiser : aucun secret, rien d'effectif avant promotion par une action humaine hors session après

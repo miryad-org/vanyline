@@ -1,0 +1,151 @@
+# Solution Design: Agents externes dans la sandbox (ACP)
+
+## Résumé
+
+La Solution `app/acp` permet d'ouvrir, depuis l'écran d'une sandbox, une session avec un agent externe (claude, vibe,
+opencode, codex ou une commande libre) qui parle l'**Agent Client Protocol**. Le processus tourne dans la sandbox ; `app`
+est le client ACP : elle relaie le chat, enregistre la transcription et fournit à l'agent le `rhai_pad` du contexte de
+sandbox par MCP.
+
+## Problème et objectif
+
+L'utilisateur a des agents de code qu'il préfère, avec ses propres abonnements. Les utiliser aujourd'hui veut dire un
+terminal, hors du chat et de l'historique de vanyline, sans accès aux fonctions de l'application.
+
+## Périmètre et non-objectifs
+
+Couvert : déclaration des commandes d'agent, lancement dans la sandbox, relais, rendu dans le chat, historique, accès de
+l'agent au `rhai_pad`.
+
+Hors périmètre : livrer, installer, mettre à jour ou authentifier les clients d'agent ; ACP ailleurs que sur les écrans de
+sandbox ; ACP dans la CLI ; la demande de permission à l'utilisateur ; les transports ACP distants, encore en cours de
+spécification en amont.
+
+Source: user instruction, 2026-12-25
+
+## Contexte applicable du domaine
+
+- `app#DEC-9` : les agents externes sont l'exception au harnais lymaille.
+- `app#BR-2`, `sandbox#BR-9` : aucune approbation en cours de session, les effets sont bornés au pod.
+- `app#BR-3` : une session productive ne modifie pas la configuration.
+- `app#CON-2` : le navigateur ne voit pas le jeton de l'Owner.
+
+## Hypothèses, contraintes et dépendances
+
+- **CON-1:** ACP est du JSON-RPC sur l'entrée et la sortie standard du processus agent ; c'est le seul transport défini.
+    - **Source:** <https://agentclientprotocol.com/protocol/v2/transports>, consulté le 2026-12-25
+- **CON-2:** Le `rhai_pad` d'un contexte n'existe que dans `app`, qui assemble les sessions.
+    - **Source:** user instruction, 2026-12-25 ; `app/sessions`
+- **CON-3:** Les clients vivent dans le home de l'Owner ; les toolchains n'apportent que leur environnement d'exécution
+  (node en général, python pour vibe).
+    - **Source:** user instruction, 2026-12-25 ; ASSUMPTION : python pour vibe
+
+## Exigences fonctionnelles
+
+- **FR-1 - MUST:** L'utilisateur choisit, à l'ouverture d'une session de sandbox, l'agent de vanyline ou un agent externe
+  déclaré.
+    - **Source:** user instruction, 2026-12-25
+    - **Verified by:** `AC-1`
+- **FR-2 - MUST:** Une déclaration porte un nom, une commande, ses arguments et des variables d'environnement non
+  secrètes ; elle appartient à l'utilisateur. Des modèles préremplis sont proposés pour claude, vibe, opencode et codex, en
+  plus de la saisie libre.
+    - **Source:** user instruction, 2026-12-25 ; ASSUMPTION : déclaration dans la configuration d'`app`
+    - **Verified by:** `AC-1`
+- **FR-3 - MUST:** La sandbox lance la commande en argv, sans shell, dans le worktree, avec le `HOME` de l'Owner et les
+  répertoires d'exécutables du home ajoutés au `PATH`.
+    - **Source:** `CON-3`
+    - **Verified by:** `AC-2`
+- **FR-4 - MUST:** Une commande introuvable, une authentification manquante ou un processus qui meurt donnent un message à
+  identifiant unique qui nomme la cause et oriente vers le terminal de la sandbox.
+    - **Source:** `CON-3`
+    - **Verified by:** `AC-3`
+- **FR-5 - MUST:** `app` est le client ACP ; le flux passe `frontend` ↔ `app` ↔ sandbox. La sandbox ne fait que porter le
+  processus.
+    - **Source:** user instruction, 2026-12-25
+    - **Verified by:** `AC-4`
+- **FR-6 - MUST:** L'agent externe reçoit, par MCP, le `rhai_pad` du contexte de la sandbox, avec les mêmes droits et les
+  mêmes toolsets (personnels compris) qu'une session de l'agent de vanyline sur ce contexte.
+    - **Source:** user instruction, 2026-12-25
+    - **Verified by:** `AC-5`
+- **FR-7 - MUST:** Toute demande de permission de l'agent est accordée sans intervention ; l'action reste visible dans la
+  transcription.
+    - **Source:** user instruction, 2026-12-25
+    - **Verified by:** `AC-6`
+- **FR-8 - MUST:** La transcription est enregistrée par `app` et suit la liste, la recherche, les filtres et la purge des
+  autres sessions (`app/sessions#FR-19`, `FR-20`).
+    - **Source:** user instruction, 2026-12-25
+    - **Verified by:** `AC-7`
+- **FR-9 - MUST:** Fermer l'onglet n'interrompt pas un tour ; l'annuler l'interrompt ; la suspension de la sandbox termine
+  le processus et la transcription le dit.
+    - **Source:** ASSUMPTION : parité avec les sessions de vanyline
+    - **Verified by:** `AC-8`
+- **FR-10 - SHOULD:** Une session reprend son échange quand l'agent annonce savoir recharger une session ; sinon elle reste
+  lisible et une nouvelle session s'ouvre.
+    - **Source:** ASSUMPTION : capacité facultative du protocole
+
+## Sécurité
+
+- L'agent a, dans le pod, les accès du terminal de l'utilisateur : workspace, home, clé SSH. `FR-7` n'ajoute aucune borne ;
+  celles de `sandbox/threat-model` s'appliquent.
+- Par `rhai_pad`, l'agent agit avec les droits de l'utilisateur sur les fonctions du contexte, comme l'agent de vanyline.
+  La transcription et la sortie du processus externe sont des contenus non fiables.
+- Aucun jeton de l'utilisateur ni de l'Owner n'est donné au processus (`DEC-2`). Tout processus du pod peut atteindre le
+  pont MCP tant que la session est ouverte.
+- Les identifiants de l'agent restent dans le home, gérés par le client ; vanyline ne les lit ni ne les stocke.
+
+## Décisions
+
+- **DEC-1 - `app` relaie, contrairement au LSP**
+    - **Alternatives:** WebSocket direct navigateur ↔ sandbox par ticket (écarté : ni historique, ni `rhai_pad`).
+    - **Consequences:** `app` porte un chemin chaud de plus ; la limite à une réplique (`app/sessions#DEC-1`) s'applique.
+    - **Source:** user instruction, 2026-12-25
+- **DEC-2 - Le MCP redescend par la connexion du relais**
+    - **Context:** l'agent est dans le pod, `rhai_pad` dans `app` (`CON-2`).
+    - **Decision:** la sandbox donne à l'agent un serveur MCP en stdio, pont local dont les messages remontent à `app` par la
+      connexion qui porte l'ACP.
+    - **Alternatives:** MCP HTTP d'`app` avec un jeton court par session (écarté en proposition : ouvre un flux sandbox →
+      `app` et place un jeton dans le pod) ; MCP sur ACP (brouillon en amont).
+    - **Consequences:** aucune règle réseau ni secret en plus ; tous les agents ACP savent lancer un MCP en stdio
+      (ASSUMPTION : exigé par le protocole, à vérifier au spike).
+    - **Source:** ASSUMPTION : proposition de Claude, 2026-12-25
+- **DEC-3 - Les clients sont à la charge de l'utilisateur**
+    - **Source:** user instruction, 2026-12-25
+
+## Réalisation SpecDD
+
+Specs à écrire après le spike : sandbox (lancement du processus, route du relais, pont MCP), `app` (client ACP, stockage de
+la transcription, déclarations d'agents, exposition du `rhai_pad`), `packages/ui` et `frontend` (choix de l'agent, rendu).
+
+## Ordre de réalisation
+
+Dernier lot de la 0.2.0. Un spike est mené pendant les lots précédents : lancer un agent en stdio dans une sandbox, lui
+brancher un MCP par le pont, relever les messages réels de claude, vibe, opencode et codex.
+
+Source: user instruction, 2026-12-25 (dernier lot) ; ASSUMPTION : spike anticipé
+
+## Acceptation et vérification
+
+- **AC-1:** Une déclaration issue d'un modèle apparaît au choix sur l'écran d'une sandbox, pas sur les autres écrans.
+- **AC-2:** Un client installé dans le home se lance ; aucun argument n'est interprété par un shell.
+- **AC-3:** Une commande absente donne une erreur qui la nomme.
+- **AC-4:** Un message du chat atteint l'agent et sa réponse s'affiche au fil de l'eau.
+- **AC-5:** L'agent appelle une fonction d'un toolset du contexte par `rhai_pad` ; sans lien utilisateur↔Owner, l'appel est
+  refusé.
+- **AC-6:** Une écriture de fichier par l'agent ne demande rien et apparaît dans la transcription.
+- **AC-7:** La session externe est retrouvée par le filtre de sa sandbox, puis supprimée.
+- **AC-8:** Après rechargement de la page pendant un tour, la suite de la réponse arrive.
+
+## Open Issues
+
+- **OI-1:** Commandes exactes des modèles préremplis (adaptateur de claude et de codex, `vibe-acp`, `opencode acp`) :
+  à vérifier au spike.
+- **OI-2:** Stocker la transcription d'une session que lymaille ne conduit pas : table propre à `app`, ou extension du
+  magasin de miryad-core ? (`docs/chantier-0.2.0-miryad-core.md`). **TBD.**
+- **OI-3:** Exposer un `rhai_pad` hors d'une session lymaille : même amendement. **TBD.**
+- **OI-4:** Une sandbox sans toolchain node ou python ne peut pas exécuter la plupart des clients : avertir, ou tirer la
+  toolchain ? **TBD.**
+
+## Références
+
+- `dsd/app.md`, `dsd/app/sessions.md`, `dsd/sandbox.md`, `dsd/sandbox/threat-model.md`.
+- <https://agentclientprotocol.com>

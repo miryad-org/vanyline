@@ -180,6 +180,34 @@ Hors périmètre :
     - **Source:** user instruction, 2026-12-10 (parité) ; `DEC-13`
     - **Verified by:** `AC-10`
 
+- **FR-16 - MUST:** Une session de l'agent de vanyline ouverte sur une sandbox reçoit dans ses instructions le `AGENTS.md`
+  à la racine du worktree, lu à l'ouverture. Fichier absent : rien. Au-delà de 32 Kio, il est tronqué et la troncature est
+  dite.
+    - **Source:** user instruction, 2026-12-25 ; ASSUMPTION : racine seule, borne de 32 Kio
+    - **Verified by:** `AC-12`
+
+- **FR-17 - MUST:** Chaque utilisateur choisit son agent de configuration, son agent d'accueil, son agent de projet par
+  défaut et son agent de sandbox par défaut. Sans choix, l'agent du catalogue s'applique. L'agent de configuration est de
+  nature `Config`, les trois autres de nature `Work`.
+    - **Source:** user instruction, 2026-12-25
+    - **Verified by:** `AC-13`
+
+- **FR-18 - MUST:** Pour chaque projet, l'utilisateur peut choisir un agent de projet et un agent de sandbox, qui priment
+  sur ses défauts et ne valent que pour lui. Un agent choisi puis supprimé laisse la place au niveau suivant, en le disant.
+    - **Source:** user instruction, 2026-12-25 ; ASSUMPTION : repli
+    - **Verified by:** `AC-13`
+
+- **FR-19 - MUST:** Depuis la configuration, l'utilisateur liste ses sessions, les lit, les cherche et les filtre par
+  contexte (accueil, configuration, tel projet, telle sandbox). La recherche porte sur le titre et les messages.
+    - **Source:** user instruction, 2026-12-25 ; ASSUMPTION : portée de la recherche
+    - **Verified by:** `AC-14`
+
+- **FR-20 - MUST:** L'utilisateur supprime ses sessions, et elles seules : une, une sélection, ou celles plus vieilles
+  qu'une durée donnée. La suppression efface l'historique, demande confirmation et ne touche pas une session dont un tour
+  est actif.
+    - **Source:** user instruction, 2026-12-25 ; ASSUMPTION : sessions actives épargnées
+    - **Verified by:** `AC-15`
+
 ## Sécurité
 
 - **Autorité.** L'hôte tranche « cet utilisateur peut-il agir sur cet Owner ? » à chaque appel d'outil, sous le principal
@@ -339,6 +367,24 @@ Hors périmètre :
     - **Source:** user instruction, 2026-12-18
     - **Amendment (2026-12-24, user instruction):** an agent may delete a SANDBOX when nothing would be lost (clean worktree, nothing unpushed, state verifiable); projects stay a user-only action. Contract: `app/src/sessions/domain_module.sdd`.
 
+- **DEC-16 - Un agent personnel remplace l'agent fourni** (2026-12-25)
+    - **Context:** les prompts du catalogue portent des consignes (mémoire, syntaxe Rhai, skills).
+    - **Decision:** l'agent choisi par l'utilisateur remplace entièrement celui du catalogue ; rien n'est ajouté à son
+      prompt. Les toolsets restent ceux du contexte. Amende `DEC-6` : la table écran → agent donne le défaut.
+    - **Alternatives:** socle de consignes toujours présent ; consignes dans un skill (écartés).
+    - **Consequences:** un agent personnel sans ces consignes n'écrit pas la mémoire du projet de lui-même.
+    - **Source:** user instruction, 2026-12-25
+
+- **DEC-17 - On ne lit et ne purge que ses sessions** (2026-12-25)
+    - **Alternatives:** purge par âge par un administrateur (écartée).
+    - **Source:** user instruction, 2026-12-25
+
+- **DEC-18 - Les besoins en amont passent par miryad-core** (2026-12-25)
+    - **Context:** instructions ajoutées par l'hôte, agent personnel sur les contextes stockés, suppression, recherche et
+      filtre par contexte manquent en miryad-core 0.9.0.
+    - **Decision:** ils sont demandés en amont (`docs/chantier-0.2.0-miryad-core.md`) ; aucun contournement dans `app`.
+    - **Source:** ASSUMPTION : proposition de Claude, 2026-12-25
+
 ## Réalisation SpecDD
 
 Montée 0.5.0 (2026-12-10) : `app/src/sessions/toolsets.sdd` (neuve), `lib/src/sandbox_toolset.sdd` (neuve),
@@ -375,6 +421,14 @@ Specs du chantier initial :
 - **AC-10:** Chaque nom rendu par `tools/list` de la sandbox a une fonction de même nom dans le toolset de la sandbox, et
   inversement.
 
+- **AC-12:** Une session de sandbox suit une consigne écrite dans `AGENTS.md` ; sans le fichier, elle s'ouvre comme avant.
+- **AC-13:** Un agent de projet choisi pour un projet s'applique à lui seul et à son seul auteur ; les autres écrans gardent
+  le défaut.
+- **AC-14:** Le filtre par sandbox ne rend que ses sessions ; la recherche d'un mot d'un message retrouve la session ; rien
+  d'un autre utilisateur n'apparaît.
+- **AC-15:** Une session supprimée disparaît de la liste et son historique n'est plus lisible ; celle d'un autre répond
+  comme absente.
+
 ## Open Issues
 
 Aucun Open Issue bloquant. Ce qui était ouvert est tranché par `DEC-6` à `DEC-11` (écart `H_` sans type, contextes d'accueil et
@@ -383,6 +437,10 @@ de configuration, Matrix, tables du chat, jeton, nommage `H_`, clients Bearer). 
 
 - **OI-2 - TTL réel du jeton d'Owner** (`sandbox/access#OI-8`, 600 s observé contre 900 s demandé) : à relever, sans
   effet sur ces contrats.
+
+- **OI-3 - Injection par `AGENTS.md`:** le fichier vient du dépôt et entre dans les instructions d'une session dont les
+  toolsets agissent avec les droits de l'utilisateur. **TBD :** à traiter avec `sandbox#OI-3`.
+- **OI-4 - Droits d'un agent personnel sur un contexte stocké:** forme de l'amendement amont. **TBD.**
 
 ## Références
 

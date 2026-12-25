@@ -115,6 +115,8 @@ Non-objectifs :
 - **FR-18 - MUST:** Si une `base` est connue, le code neuf est le diff `git diff -U0` entre le merge-base de `base` et l'état du worktree, modifications non commitées incluses. La couverture et les issues y sont restreintes aux lignes ajoutées ou modifiées. Un échec ajoute un résultat `new-code` `errored` et laisse `new_code` à `None`.
     - **Source:** SpecDD /health/src/runner.sdd, Handles ; SpecDD /health/src/diff.sdd, Accepts et Returns ; Scenarios `code_neuf`, `code_neuf_inclut_le_non_committe`, `echec_du_diff`.
     - **Verified by:** `AC-17`
+- **Amendement 2026-12-25 :** `FR-19` s'étend à `ansible` (`sandbox/ansible#FR-6`).
+
 - **FR-19 - MUST:** Les presets couvrent `rust` (format, clippy, couverture avec tests), `js-ts` et `vue` (check, fournisseur de couverture, couverture par workspace npm), `python` (ruff, tests, couverture) et `dockerfile` (hadolint sur les fichiers suivis). Les commandes présentes dans `test.yml` (fmt, clippy) portent les mêmes drapeaux que la CI ; seul `--message-format=json` s'y ajoute.
     - **Source:** SpecDD /health/src/checks.sdd, Returns et Must ; Scenarios `preset_rust_complet`, `preset_ts_par_workspace`, `preset_python_et_dockerfile`, `clippy_memes_drapeaux_que_la_ci` ; SpecDD /health/src/lib.sdd, Structure.
     - **Verified by:** `AC-18`
