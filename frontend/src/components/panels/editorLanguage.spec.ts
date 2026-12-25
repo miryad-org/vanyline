@@ -103,6 +103,27 @@ describe('lspToolchainForPath', () => {
     expect(lspToolchainForPath('MAIN.PY')).toEqual({ toolchain: 'python', languageId: 'python' });
   });
 
+  // Scenario `chemin_ansible` (editorLanguage.sdd, règle 2) : chemin Ansible →
+  // ansible/ansible. Miroir de `toolchain_for_path_ansible` côté sandbox.
+  it.each([
+    ['roles/web/tasks/main.yml', { toolchain: 'ansible', languageId: 'ansible' }],
+    ['deploy/group_vars/all.yaml', { toolchain: 'ansible', languageId: 'ansible' }],
+    // Insensible à la casse, comme tout le reste de la table.
+    ['SITE.YML', { toolchain: 'ansible', languageId: 'ansible' }],
+  ])('%s → %s (chemin Ansible)', (path, expected) => {
+    expect(lspToolchainForPath(path)).toEqual(expected);
+  });
+
+  // Scenario `yaml_quelconque` : .yml/.yaml hors chemin Ansible → null.
+  // `roles/readme.md` : ni extension yml/yaml, la règle ne s'applique pas.
+  it.each([
+    ['.github/workflows/test.yml', null],
+    ['docker-compose.yaml', null],
+    ['roles/readme.md', null],
+  ])('%s → %s (yaml quelconque)', (path, expected) => {
+    expect(lspToolchainForPath(path)).toBe(expected);
+  });
+
   it('précédence du nom de base docker sur .py ; .pyc/.pyx hors service', () => {
     // Miroir sandbox : `Dockerfile.py` est docker/dockerfile, pas python (le
     // nom de base passe AVANT le switch d'extension — patron

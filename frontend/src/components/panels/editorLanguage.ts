@@ -49,14 +49,35 @@ const byExtension: Record<string, () => Extension> = {
  *  `toolchain_for_path` de la sandbox : rs (rust), ts/tsx/mts/cts +
  *  js/jsx/mjs/cjs + vue (node) + py/pyi (python), et Dockerfile/Containerfile
  *  (+ variantes) → docker/dockerfile évalués par nom de base (helper
- *  `dockerfileName`) AVANT le switch d'extension. `null` si non couvert (pas
- *  de LSP). */
+ *  `dockerfileName`) AVANT le switch d'extension. Les chemins Ansible
+ *  (.yml/.yaml sous `roles`/`playbooks`/`group_vars`/`host_vars`, ou nom de
+ *  base playbook) → ansible/ansible, après Dockerfile et avant les
+ *  extensions. `null` si non couvert (pas de LSP). */
 export function lspToolchainForPath(
   path: string | null,
 ): { toolchain: string; languageId: string } | null {
   if (!path) return null;
   if (dockerfileName(path)) {
     return { toolchain: 'docker', languageId: 'dockerfile' };
+  }
+  // Chemin Ansible (miroir `toolchain_for_path` : comparaison `endsWith` sur
+  // le chemin complet en minuscules, segments `/` exacts — pas de `includes`).
+  const lower = path.toLowerCase();
+  if (lower.endsWith('.yml') || lower.endsWith('.yaml')) {
+    const segments = lower.split('/');
+    const dirs = segments.slice(0, -1);
+    const ansibleDir = dirs.some((d) =>
+      d === 'roles' || d === 'playbooks' || d === 'group_vars' || d === 'host_vars',
+    );
+    const base = segments[segments.length - 1];
+    const playbookName =
+      base === 'site.yml' ||
+      base === 'site.yaml' ||
+      base === 'playbook.yml' ||
+      base === 'playbook.yaml';
+    if (ansibleDir || playbookName) {
+      return { toolchain: 'ansible', languageId: 'ansible' };
+    }
   }
   const ext = path.split('.').pop()?.toLowerCase();
   if (!ext) return null;
