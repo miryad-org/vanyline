@@ -308,6 +308,11 @@ Scenario: la barre des terminaux reste une cible et ne déborde pas
   Then la zone des onglets occupe toute la place restante avant « + » et ▼ (elle grandit et rétrécit, `flex: 1; min-width: 0`), même vide : toute cette zone
     accepte le dépôt ; au-delà de la largeur, les onglets défilent et « + » et ▼ restent visibles
 
+Scenario: le terminal remplit le panneau inférieur
+  Given le panneau inférieur ouvert avec un terminal
+  When il est mis en page
+  Then le corps des terminaux occupe toute la hauteur du panneau (`height: 100%` : son parent est un bloc, `flex` n'y donne aucune hauteur)
+
 Scenario: scinder et fermer le groupe
   Given deux onglets ouverts
   When l'un est déplacé à droite
@@ -333,6 +338,7 @@ Tasks:
   [x] 0.1.1 lot IDE-B se fait en deux temps : B1 deux groupes, menu contextuel, clavier, réordonnancement, glisser-déposer ; B2 terminal déplaçable sans redémarrage (`Teleport`).
   [x] 0.1.1 lot IDE-B : deux groupes, glisser-déposer, menu contextuel, terminaux mobiles par `Teleport`, tests d'abord.
   [x] 0.1.1 lot IDE-C : barre d'activité, ouverture des ressources en onglet, santé du code au menu, retrait de l'onglet « Workflows » du bas, tests d'abord.
+  [x] 0.1.1-alpha.3 le terminal du bas remplit son panneau (régression de l'alpha.2 vue au navigateur) ; test d'abord.
   [x] 0.1.1-alpha.2 panneau inférieur sur une rangée et « Vue d'ensemble » au menu « Affichage » (Scenario « le panneau inférieur tient sur une rangée », « panneau inférieur replié », « vue d'ensemble au menu »), tests d'abord.
   [x] 0.1.1-alpha.2 santé du code en onglet : la coquille fournit le contexte de données (Scenario « la santé du code en onglet lit les données de la sandbox »), test d'abord avec le vrai widget.
   [x] 0.1.1-alpha.2 glisser-déposer des terminaux dans les deux sens (les deux Scenario « sous-onglet de terminal » / « revient dans le panneau »), tests d'abord.

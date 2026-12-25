@@ -926,6 +926,12 @@ describe('IdeShell — panneau inférieur sur une rangée et « Vue d\'ensemble 
     expect(actions).toMatch(/flex:\s*none\b/);
   });
 
+  // Scenario: le terminal remplit le panneau inférieur. jsdom ne met rien en
+  // page : la règle de style est vérifiée dans la source du composant.
+  it('le corps des terminaux occupe toute la hauteur du panneau', () => {
+    expect(cssRule(ideShellSource, '.ide-shell__terminal-body')).toMatch(/height:\s*100%/);
+  });
+
   it('panneau inférieur replié : la barre et ses onglets restaient visibles ; un onglet de terminal ou « + » agrandit le panneau', async () => {
     const wrapper = await mountShell({ sandboxName: 'base', projectName: 'demo' });
 

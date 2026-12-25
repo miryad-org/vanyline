@@ -1358,6 +1358,9 @@ defineExpose({ closeFile: closeByPath, openDiff });
 }
 .ide-shell__terminal-body {
   flex: 1;
+  /* Le parent (`.ide-layout__bottom-panel`) est un bloc : sans hauteur
+     explicite, le corps reste haut de 0 px et le terminal d'une ligne. */
+  height: 100%;
   position: relative;
   min-height: 0;
   min-width: 0;
