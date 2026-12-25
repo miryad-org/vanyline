@@ -30,6 +30,7 @@ export function termPanelId(id: string): string {
 // `vanyline.assistant.open`, basculé par Ctrl+Alt+B (`toggle-assistant` d'`IdeLayout`).
 import {
   computed,
+  inject,
   nextTick,
   onBeforeUnmount,
   onMounted,
@@ -79,6 +80,7 @@ import { dirRootUri } from './panels/editorLanguage';
 import { useIdeDocuments } from './ideDocuments';
 import type { IdeDocument, IdeDocumentGroup, IdeOpenFn, IdeOpenKind } from './ideDocuments';
 import type { IdeBottomTab, IdeSidebarTab } from './ideLayoutState';
+import { UNSAVED_INPUT_KEY, type DeclarerSaisie } from '../uiActions';
 import { provideDashboardData } from './dashboards/useDashboardData';
 import { useSandboxState } from '../composables/useSandboxState';
 import { clearIdeActions, registerIdeActions, useIdeSession } from '../composables/useIdeSession';
@@ -180,6 +182,28 @@ function markDirty(id: string, value: boolean): void {
   } else {
     delete dirty[id];
   }
+  syncSaisieNonEnregistree();
+}
+
+// --- Saisie non enregistrée (ide.sdd, Scenario « un onglet modifié de l'IDE se
+// déclare ») -------------------------------------------------------------------------
+// Le port est FACULTATIF : absent, l'IDE fonctionne sans déclaration. Tant qu'au
+// moins un document ouvert est marqué modifié, le déclarant répond vrai ; quand le
+// dernier redevient propre (ou que la coquille est démontée), la déclaration est
+// retirée.
+
+const declarerSaisie = inject<DeclarerSaisie | null>(UNSAVED_INPUT_KEY, null);
+let retirerSaisie: (() => void) | null = null;
+
+/** Synchronise la déclaration avec le record « modifié » (idempotent). */
+function syncSaisieNonEnregistree(): void {
+  const yADocumentModifie = Object.keys(dirty).length > 0;
+  if (!yADocumentModifie) {
+    retirerSaisie?.();
+    retirerSaisie = null;
+    return;
+  }
+  if (retirerSaisie === null && declarerSaisie !== null) retirerSaisie = declarerSaisie(true);
 }
 
 // Fermer un document retire son état « modifié » (ide.sdd « Handles ») :
@@ -192,6 +216,8 @@ watch(
     for (const id of Object.keys(dirty)) {
       if (!open.has(id)) delete dirty[id];
     }
+    // Fermer un document modifié peut vider le record : la déclaration suit.
+    syncSaisieNonEnregistree();
   },
 );
 
@@ -846,6 +872,8 @@ onBeforeUnmount(() => {
   disposeLspClients(props.sandboxName);
   assistantObserver?.disconnect();
   assistantObserver = undefined;
+  retirerSaisie?.();
+  retirerSaisie = null;
 });
 
 // API exposée conservée d'avant : fermer le document d'un chemin (sans

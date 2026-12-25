@@ -73,5 +73,12 @@ Scenario: la liste de tâches ne fait pas de bruit
   When il arrive
   Then rien ne se passe et rien n'est journalisé
 
+Scenario: plusieurs écrans déclarent leur saisie
+  Given `declareUnsavedInput(estModifié)`, qui rend une fonction de retrait et remplace `setUnsavedInput`, fournie aux composants agnostiques sous la
+    clé d'injection `vanyline.unsavedInput`
+  When un `navigate` arrive alors qu'au moins un déclarant répond vrai
+  Then la confirmation est demandée ; aucun déclarant vrai, ou tous retirés : navigation directe
+
 Tasks:
+  [x] 0.1.1 déclaration de la saisie non enregistrée (Scenario ci-dessus), test d'abord.
   [x] `uiActions.ts`, `EphemeralOverlay.vue` et leurs tests.

@@ -40,5 +40,11 @@ Scenario: aucun profil
   When l'écran s'affiche
   Then message d'orientation vers Fournisseurs puis Profils
 
+Scenario: un profil choisi et non enregistré se déclare
+  Given un hôte qui fournit `vanyline.unsavedInput`
+  When l'administrateur choisit un autre profil, puis enregistre avec succès (ou revient au profil enregistré)
+  Then le déclarant répond vrai tant que le choix diffère du réglage enregistré, puis il est retiré ; il l'est aussi au démontage
+
 Tasks:
+  [x] 0.1.1 l'écran déclare sa saisie et la retire à l'enregistrement ; test d'abord.
   [x] Réécrire `GlobalSettingsScreen.vue` et son test sur `default_profile`.

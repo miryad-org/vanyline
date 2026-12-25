@@ -34,8 +34,6 @@ const assistantOpened = ref(false);
 let previousRoute: { name: RouteRecordName; params: RouteLocationNormalizedLoaded['params'] } | null = null;
 /** Le routeur installé par la racine de l'application (`App.vue`). */
 let installedRouter: Router | null = null;
-/** L'écran courant déclare-t-il une saisie non enregistrée (`Must`) ? */
-let unsavedInput = false;
 
 /** Avertissement au journal du frontend, SANS le contenu de la charge (`Handles` :
  *  « un avertissement au journal du frontend sans le contenu »). Le logger partagé du
@@ -81,11 +79,43 @@ function dismiss(): void {
 
 // --- Saisie non enregistrée (Must) ---------------------------------------------------
 
-/** Déclare une saisie non enregistrée sur l'écran courant : un `navigate` demande alors
- *  confirmation avant de quitter l'écran ; un refus annule la navigation (`Must`).
- *  Aucun écran ne l'appelle encore — le mécanisme attend leur adoption. */
-export function setUnsavedInput(declared: boolean): void {
-  unsavedInput = declared;
+/** Clé d'injection du déclarant de saisie non enregistrée (`uiActions.sdd`,
+ *  Scenario « plusieurs écrans déclarent leur saisie ») : la racine fournit
+ *  `declareUnsavedInput`, les composants agnostiques l'injectent. */
+export const UNSAVED_INPUT_KEY = 'vanyline.unsavedInput';
+
+/** Le port fourni sous `UNSAVED_INPUT_KEY` : appelé avec l'état de l'écran déclarant
+ *  (« vrai » tant qu'une saisie n'est pas enregistrée), il rend la fonction de retrait. */
+export type DeclarerSaisie = (estModifie: boolean) => () => void;
+
+/** Un déclarant inscrit au registre : l'écran qui a une saisie non enregistrée. */
+interface Declarant {
+  modifie: boolean;
+}
+
+/** Le registre des déclarants : plusieurs écrans peuvent déclarer ; un `navigate`
+ *  demande confirmation si AU MOINS UN répond vrai (`Must`). */
+const declarants = new Set<Declarant>();
+
+/** Déclare une saisie non enregistrée et rend la fonction de retrait (`Must`,
+ *  `uiActions.sdd`) : tant qu'au moins un déclarant répond vrai, un `navigate`
+ *  demande confirmation avant de quitter l'écran ; un refus annule la navigation.
+ *  Le retrait retire l'entrée du déclarant (idempotent) ; un déclarant met son état
+ *  à jour en retirant puis en redéclarant. Remplace `setUnsavedInput`. */
+export function declareUnsavedInput(estModifie: boolean): () => void {
+  const declarant: Declarant = { modifie: estModifie };
+  declarants.add(declarant);
+  return () => {
+    declarants.delete(declarant);
+  };
+}
+
+/** Au moins un déclarant répond-il vrai ? */
+function saisieNonEnregistree(): boolean {
+  for (const declarant of declarants) {
+    if (declarant.modifie) return true;
+  }
+  return false;
 }
 
 // --- Notification « Ouvert par l'assistant » (Handles) ------------------------------
@@ -140,8 +170,9 @@ function naviguer(payload: unknown): void {
   // Déjà sur cette route : rien (`Handles`).
   if (router.resolve(cible).fullPath === router.currentRoute.value.fullPath) return;
   // Un écran qui déclare une saisie non enregistrée demande confirmation ; un refus
-  // annule la navigation (`Must`).
-  if (unsavedInput && !window.confirm('Quitter l\'écran ? Une saisie n\'est pas enregistrée.')) {
+  // annule la navigation (`Must`). Aucun déclarant vrai, ou tous retirés : navigation
+  // directe.
+  if (saisieNonEnregistree() && !window.confirm('Quitter l\'écran ? Une saisie n\'est pas enregistrée.')) {
     return;
   }
   const actuelle = router.currentRoute.value;

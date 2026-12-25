@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { ApiError } from '../../api/client';
 import { listUserSecrets, removeUserSecret, setUserSecret } from '../../api/userSecretsClient';
 import type { UserSecretEntry } from '../../api/userSecretsClient';
+import { UNSAVED_INPUT_KEY, type DeclarerSaisie } from '../../uiActions';
 
 // Contrat : `app/src/user_secrets.sdd` (Scenario « section des paramètres » et
 // « la liste dit s'il existe une clé partagée », `Exposes`). Section « Mes jetons »
@@ -24,6 +25,36 @@ const actionError = ref<string | null>(null);
 /** Saisies en cours, par référence : champ en écriture seule, JAMAIS prérempli d'une
  *  valeur (le serveur n'en rend aucune). */
 const drafts = reactive<Record<string, string>>({});
+
+// --- Saisie non enregistrée (app/src/user_secrets.sdd, Scenario « un jeton saisi et
+// non enregistré se déclare ») ------------------------------------------------------
+// Le port est FACULTATIF : absent, la section fonctionne sans déclaration. Tant qu'un
+// brouillon de jeton est non vide, le déclarant répond vrai ; quand tous les
+// brouillons sont vides de nouveau (enregistrement, « Retirer », effacement manuel),
+// la déclaration est retirée — comme au démontage.
+
+const declarerSaisie = inject<DeclarerSaisie | null>(UNSAVED_INPUT_KEY, null);
+let retirerSaisie: (() => void) | null = null;
+
+/** Synchronise la déclaration avec les brouillons (idempotent). */
+function syncSaisie(): void {
+  const yASaisie = Object.values(drafts).some((value) => value !== '');
+  if (!yASaisie) {
+    retirerSaisie?.();
+    retirerSaisie = null;
+    return;
+  }
+  if (retirerSaisie === null && declarerSaisie !== null) retirerSaisie = declarerSaisie(true);
+}
+
+// Les mutations des brouillons (saisie, vidage après envoi ou retrait) passent par
+// ici ; le chargement initial (champ vide) ne déclare jamais.
+watch(drafts, syncSaisie);
+
+onBeforeUnmount(() => {
+  retirerSaisie?.();
+  retirerSaisie = null;
+});
 
 function describe(err: unknown): string {
   return err instanceof ApiError ? err.message : String(err);

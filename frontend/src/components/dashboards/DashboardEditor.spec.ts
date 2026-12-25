@@ -220,3 +220,92 @@ describe('DashboardEditor', () => {
     expect(editorDoc(wrapper)).toContain('globalThis.__PWNED__ = 1');
   });
 });
+
+// Scenario « un tableau en cours d'édition se déclare » (DashboardEditor.sdd) : le
+// déclarant `vanyline.unsavedInput` répond vrai jusqu'à l'enregistrement ou
+// l'annulation, et il est retiré au démontage. Clé reprise de
+// `frontend/src/uiActions.sdd`.
+describe('DashboardEditor — saisie non enregistrée', () => {
+  /** Port simulé : chaque déclaration ajoute une entrée, chaque retrait la retire. */
+  function fauxPort() {
+    const actifs = new Set<{ modifie: boolean }>();
+    const port = vi.fn((estModifie: boolean) => {
+      const entree = { modifie: estModifie };
+      actifs.add(entree);
+      return () => {
+        actifs.delete(entree);
+      };
+    });
+    return { port, actifs };
+  }
+
+  /** Au moins une entrée déclarée vraie ? */
+  function declare(actifs: Set<{ modifie: boolean }>): boolean {
+    for (const entree of actifs) if (entree.modifie) return true;
+    return false;
+  }
+
+  it('Scenario: un tableau en cours d\'édition se déclare — champ modifié : vrai jusqu\'à l\'enregistrement ou l\'annulation, retiré au démontage', async () => {
+    setupFetch((method, url) => {
+      if (method === 'POST' && url === '/api/v1/dashboards') {
+        return json(
+          {
+            id: 9,
+            screen: 'project/foo',
+            kind: 'custom',
+            title: 'Nouveau titre',
+            body: { layout: { columns: 12 }, widgets: [widget('w1')] },
+          },
+          201,
+        );
+      }
+      return undefined;
+    });
+    const { port, actifs } = fauxPort();
+    const wrapper = mount(DashboardEditor, {
+      props: { view: view({ widgets: [widget('w1')] }) },
+      global: { provide: { 'vanyline.unsavedInput': port } },
+    });
+
+    // Rien au montage : aucune saisie.
+    expect(port).not.toHaveBeenCalled();
+
+    // Titre modifié : le déclarant répond vrai.
+    setTitle(wrapper, 'Nouveau titre');
+    expect(port).toHaveBeenCalledWith(true);
+    expect(declare(actifs)).toBe(true);
+
+    // Widgets modifiés (éditeur CodeMirror) : toujours vrai (une seule déclaration).
+    setEditorDoc(wrapper, '[]');
+    expect(declare(actifs)).toBe(true);
+
+    // Enregistrement réussi : retrait.
+    await wrapper.get('[data-test="editor-save"]').trigger('click');
+    await settle();
+    expect(wrapper.emitted('saved')).toHaveLength(1);
+    expect(declare(actifs)).toBe(false);
+
+    // Nouvelle saisie puis annulation : retrait.
+    setTitle(wrapper, 'Encore');
+    expect(declare(actifs)).toBe(true);
+    await wrapper.get('[data-test="editor-cancel"]').trigger('click');
+    expect(declare(actifs)).toBe(false);
+
+    // Saisie en cours au démontage : retrait.
+    setEditorDoc(wrapper, '[{"id":"x","type":"markdown","config":{},"x":0,"y":0,"w":6,"h":4}]');
+    expect(declare(actifs)).toBe(true);
+    wrapper.unmount();
+    expect(declare(actifs)).toBe(false);
+  });
+
+  it('Scenario: un tableau en cours d\'édition se déclare — port absent : l\'éditeur fonctionne sans déclaration', async () => {
+    const wrapper = mount(DashboardEditor, {
+      props: { view: view({ widgets: [widget('w1')] }) },
+    });
+    setTitle(wrapper, 'Sans port');
+    setEditorDoc(wrapper, '[]');
+    // La saisie se fait normalement, aucune erreur.
+    expect(wrapper.get<HTMLInputElement>('[data-test="editor-title"]').element.value).toBe('Sans port');
+    expect(editorDoc(wrapper)).toBe('[]');
+  });
+});

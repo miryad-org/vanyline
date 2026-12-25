@@ -6,9 +6,9 @@ import App from './App.vue';
 import { routes } from './router';
 import EphemeralOverlay from './components/EphemeralOverlay.vue';
 import {
+  declareUnsavedInput,
   handleHostEvent,
   installUiActions,
-  setUnsavedInput,
   useAssistantNavigation,
   useEphemeralDashboard,
 } from './uiActions';
@@ -78,6 +78,22 @@ function testRouter(): Router {
   return createRouter({ history: createMemoryHistory(), routes });
 }
 
+/** Les retraits des déclarations faites par les tests : le registre du module est
+ *  partagé entre les tests, chacun retire les siens (avant et après). */
+const retraits: Array<() => void> = [];
+
+/** Déclare une saisie non enregistrée (`declareUnsavedInput`) en retenant le retrait
+ *  pour le nettoyage. */
+function declarer(estModifie: boolean): () => void {
+  const retirer = declareUnsavedInput(estModifie);
+  retraits.push(retirer);
+  return retirer;
+}
+
+function toutRetirer(): void {
+  retraits.splice(0).forEach((retirer) => retirer());
+}
+
 /** Monte la vraie App sur les vraies routes, routeur installé dans le module. */
 async function mountApp(start: string): Promise<{ wrapper: VueWrapper; router: Router }> {
   const router = testRouter();
@@ -92,14 +108,14 @@ async function mountApp(start: string): Promise<{ wrapper: VueWrapper; router: R
 describe('uiActions', () => {
   beforeEach(() => {
     localStorage.clear();
-    setUnsavedInput(false);
+    toutRetirer();
     useEphemeralDashboard().dismiss();
     useAssistantNavigation().goBack();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    setUnsavedInput(false);
+    toutRetirer();
   });
 
   // Scenario: navigation immédiate
@@ -136,7 +152,7 @@ describe('uiActions', () => {
     await router.push('/');
     await router.isReady();
 
-    setUnsavedInput(true);
+    declarer(true);
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
 
     handleHostEvent({ kind: 'navigate', payload: { to: 'settings' } });
@@ -159,6 +175,128 @@ describe('uiActions', () => {
 
     expect(confirmSpy).not.toHaveBeenCalled();
     expect(router.currentRoute.value.name).toBe('settings');
+
+    // Nettoyage : « Revenir » retire la notification (état du module partagé).
+    useAssistantNavigation().goBack();
+    await settle();
+  });
+
+  // Scenario: plusieurs écrans déclarent leur saisie
+  it('Scenario: plusieurs écrans déclarent leur saisie — au moins un déclarant vrai : la confirmation est demandée ; tous retirés : navigation directe', async () => {
+    const router = testRouter();
+    installUiActions(router);
+    await router.push('/');
+    await router.isReady();
+
+    declarer(false); // un écran sans saisie ne compte jamais
+    const vrai = declarer(true); // un écran avec une saisie non enregistrée
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+
+    handleHostEvent({ kind: 'navigate', payload: { to: 'settings' } });
+    await settle();
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(router.currentRoute.value.name).toBe('home'); // refus : la route ne change pas
+
+    // Le déclarant vrai est retiré : plus aucun déclarant vrai, navigation directe.
+    vrai();
+    handleHostEvent({ kind: 'navigate', payload: { to: 'settings' } });
+    await settle();
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1); // aucune nouvelle confirmation
+    expect(router.currentRoute.value.name).toBe('settings');
+
+    // Nettoyage : « Revenir » retire la notification (état du module partagé).
+    useAssistantNavigation().goBack();
+    await settle();
+  });
+
+  it('Scenario: plusieurs écrans déclarent leur saisie — aucun déclarant vrai : navigation directe sans confirmation', async () => {
+    const router = testRouter();
+    installUiActions(router);
+    await router.push('/');
+    await router.isReady();
+
+    declarer(false); // déclarer « non modifié » ne bloque jamais
+    const confirmSpy = vi.spyOn(window, 'confirm');
+
+    handleHostEvent({ kind: 'navigate', payload: { to: 'settings' } });
+    await settle();
+
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(router.currentRoute.value.name).toBe('settings');
+
+    // Nettoyage : « Revenir » retire la notification (état du module partagé).
+    useAssistantNavigation().goBack();
+    await settle();
+  });
+
+  // Scenario: plusieurs écrans déclarent leur saisie — chaîne RÉELLE : la racine fournit
+  // le port sous `vanyline.unsavedInput`, la VRAIE coque de configuration (liste,
+  // formulaire d'agent, client REST) se déclare, et un `navigate` reçu par le VRAI
+  // `handleHostEvent` demande confirmation. Seul `fetch` est mocké.
+  it('Scenario: plusieurs écrans déclarent leur saisie — un formulaire entamé de /settings demande confirmation sur navigate', async () => {
+    const paged = (items: unknown[]): unknown => ({
+      items,
+      page: 1,
+      per_page: 100,
+      total_items: items.length,
+      total_pages: 1,
+    });
+    setupFetch((method, url) => {
+      const base = url.split('?')[0];
+      if (method === 'GET' && base === '/api/v1/lymaille_agents') {
+        return json(
+          paged([
+            {
+              id: 1,
+              agent_id: 'mine',
+              kind: 'work',
+              profile: 'default',
+              definition: { id: 'mine', kind: 'work', profile: 'default' },
+              created_at: '2026-12-01T00:00:00Z',
+            },
+          ]),
+        );
+      }
+      if (
+        method === 'GET' &&
+        (base === '/api/v1/lymaille_toolsets' ||
+          base === '/api/v1/lymaille_catalog_toolsets' ||
+          base === '/api/v1/lymaille_catalog_agents')
+      ) {
+        return json(paged([]));
+      }
+      return undefined;
+    });
+    const { wrapper, router } = await mountApp('/settings');
+
+    // Ouvrir la liste « Agents » puis une ligne : le formulaire d'agent.
+    await wrapper.get('[data-screen="res:lymaille_agents"]').trigger('click');
+    await settle();
+    await wrapper.get('[data-testid="edit"]').trigger('click');
+    await settle();
+
+    // Un champ modifié : la coque se déclare auprès du port fourni par la racine.
+    await wrapper.get('#agent-prompt').setValue('saisie non enregistrée');
+    await settle();
+
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    handleHostEvent({ kind: 'navigate', payload: { to: 'home' } });
+    await settle();
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(router.currentRoute.value.name).toBe('settings'); // refus : on reste sur l'écran
+
+    // Annuler le formulaire : la déclaration est retirée, la navigation passe sans
+    // confirmation.
+    await wrapper.get('[data-testid="cancel"]').trigger('click');
+    await settle();
+    handleHostEvent({ kind: 'navigate', payload: { to: 'home' } });
+    await settle();
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1); // pas de nouvelle confirmation
+    expect(router.currentRoute.value.name).toBe('home');
 
     // Nettoyage : « Revenir » retire la notification (état du module partagé).
     useAssistantNavigation().goBack();

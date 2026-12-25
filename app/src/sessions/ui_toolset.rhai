@@ -22,6 +22,13 @@ fn open(choix) {
 /// (`layout` absent vaut la grille par défaut de la crate). Les cinq types acceptés :
 /// `bar`, `markdown`, `mermaid`, `pie`, `timeseries` — aucun widget scripté ni de
 /// domaine. Rendu `#{ shown, widgets }`.
+///
+/// `config` est une map Rhai, jamais une chaîne ; clés principales :
+/// `bar` et `pie` : `#{ title?, data: [#{ label, value }] }` ;
+/// `markdown` : `#{ text }` ;
+/// `mermaid` : `#{ title?, source }` ;
+/// `timeseries` : `#{ title?, unit?, series: [#{ name, points: [[t, v]] }] }`.
+/// Exemple complet : skill `vanyline-ui`.
 fn show_dashboard(tableau) {
     u::show_dashboard(tableau)
 }

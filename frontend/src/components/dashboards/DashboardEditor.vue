@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue';
+import { inject, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue';
 import { EditorView, basicSetup } from 'codemirror';
 import { EditorState } from '@codemirror/state';
 import { json } from '@codemirror/lang-json';
@@ -13,6 +13,7 @@ import {
   type DashboardClient,
 } from '../../api/dashboardClient';
 import { ResourceError } from '../../api/resourceClient';
+import { UNSAVED_INPUT_KEY, type DeclarerSaisie } from '../../uiActions';
 import { WIDGET_TYPES } from './widgetRegistry';
 
 /** Éditeur textuel d'un tableau (`DashboardEditor.sdd`, `DEC-6`) : titre et JSON des
@@ -42,6 +43,34 @@ const initialWidgets = JSON.stringify(props.view.widgets, null, 2);
 const error = ref<string | null>(null);
 const saving = ref(false);
 
+// --- Saisie non enregistrée (DashboardEditor.sdd, Scenario « un tableau en cours
+// d'édition se déclare ») ----------------------------------------------------------
+// Le port est FACULTATIF : absent, l'éditeur fonctionne sans déclaration. Une
+// saisie (titre ou JSON des widgets) déclare une fois ; l'enregistrement réussi ou
+// l'annulation retirent la déclaration, comme le démontage.
+
+const declarerSaisie = inject<DeclarerSaisie | null>(UNSAVED_INPUT_KEY, null);
+let retirerSaisie: (() => void) | null = null;
+
+/** Déclare la saisie non enregistrée (idempotent : une seule déclaration par
+ *  session d'édition). */
+function marqueSaisie(): void {
+  if (declarerSaisie === null || retirerSaisie !== null) return;
+  retirerSaisie = declarerSaisie(true);
+}
+
+/** Retire la déclaration (enregistrement réussi, annulation, démontage). */
+function effaceSaisie(): void {
+  retirerSaisie?.();
+  retirerSaisie = null;
+}
+
+/** Annulation : la saisie est jetée — la déclaration est retirée avant l'annonce. */
+function onCancel(): void {
+  effaceSaisie();
+  emit('cancel');
+}
+
 // --- Éditeur CodeMirror (JSON) ----------------------------------------------------
 
 const hostRef = useTemplateRef<HTMLElement>('host');
@@ -50,7 +79,17 @@ let view: EditorView | undefined;
 onMounted(() => {
   if (hostRef.value === null) return;
   view = new EditorView({
-    state: EditorState.create({ doc: initialWidgets, extensions: [basicSetup, json()] }),
+    state: EditorState.create({
+      doc: initialWidgets,
+      extensions: [
+        basicSetup,
+        json(),
+        // Toute modification du document (frappe ou transaction) déclare la saisie.
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged) marqueSaisie();
+        }),
+      ],
+    }),
     parent: hostRef.value,
   });
 });
@@ -58,6 +97,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   view?.destroy();
   view = undefined;
+  effaceSaisie();
 });
 
 function widgetsJson(): string {
@@ -94,6 +134,8 @@ async function save(): Promise<void> {
         ? await client.update(props.view.id, def)
         : await client.saveCustom(props.view, def);
     emit('saved', saved);
+    // Enregistré : la saisie n'est plus non enregistrée.
+    effaceSaisie();
   } catch (err) {
     if (isDuplicateCustom(err)) {
       const detail = err instanceof DashboardError || err instanceof ResourceError ? serverText(err) : String(err);
@@ -114,7 +156,7 @@ async function save(): Promise<void> {
     <header class="dashboard-editor__head">
       <label class="dashboard-editor__title-field">
         Titre
-        <input v-model="title" data-test="editor-title" class="dashboard-editor__title" />
+        <input v-model="title" data-test="editor-title" class="dashboard-editor__title" @input="marqueSaisie" />
       </label>
       <div class="dashboard-editor__actions">
         <button
@@ -126,7 +168,7 @@ async function save(): Promise<void> {
         >
           Enregistrer
         </button>
-        <button type="button" data-test="editor-cancel" class="de-btn" @click="emit('cancel')">
+        <button type="button" data-test="editor-cancel" class="de-btn" @click="onCancel">
           Annuler
         </button>
       </div>

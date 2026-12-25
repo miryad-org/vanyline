@@ -341,7 +341,12 @@ Scenario: disposition enregistrée par la 0.1.0
   Given une disposition mémorisée dont `bottom.tab` vaut `workflows`
   Then elle est relue : largeurs et replis conservés, seul l'onglet du bas retombe sur le terminal
 
+Scenario: un onglet modifié de l'IDE se déclare
+  Given un document marqué modifié
+  Then le déclarant `vanyline.unsavedInput` répond vrai tant qu'un document l'est, et il est retiré au démontage
+
 Tasks:
+  [x] 0.1.1 déclaration de la saisie non enregistrée (Scenario ci-dessus), test d'abord.
   [x] 0.1.1 conversion de la disposition 0.1.0 dans `ideLayoutState.ts` ; test d'abord.
   [x] 0.1.1 lot IDE-A : modèle des documents (kinds, groupes, déplacement, réordonnancement) dans `ideDocuments.ts`, tests d'abord.
   [x] 0.1.1 lot IDE-B se fait en deux temps : B1 deux groupes, menu contextuel, clavier, réordonnancement, glisser-déposer ; B2 terminal déplaçable sans redémarrage (`Teleport`).

@@ -43,5 +43,10 @@ Scenario: JSON illisible
   When l'utilisateur enregistre
   Then une erreur avant l'envoi, aucune requête
 
+Scenario: un tableau en cours d'édition se déclare
+  When un champ de l'éditeur est modifié
+  Then le déclarant `vanyline.unsavedInput` répond vrai jusqu'à l'enregistrement ou l'annulation, et il est retiré au démontage
+
 Tasks:
+  [x] 0.1.1 déclaration de la saisie non enregistrée (Scenario ci-dessus), test d'abord.
   [x] `DashboardEditor.vue` et ses tests (G7).

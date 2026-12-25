@@ -112,3 +112,52 @@ describe('GlobalSettingsScreen — default_profile', () => {
     expect(wrapper.find('select').exists()).toBe(false);
   });
 });
+
+// Scenario: un profil choisi et non enregistré se déclare
+describe('GlobalSettingsScreen — saisie non enregistrée', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('déclare le choix non enregistré et le retire à l’enregistrement', async () => {
+    let enregistre: string | null = null;
+    mockServer({
+      'GET /api/v1/lymaille_profiles': () => json(paged([QWEN, LENT])),
+      'GET /api/v1/app-settings': () =>
+        json(paged(enregistre === null ? [] : [{ id: 8, key: 'default_profile', value: { profile: enregistre } }])),
+      'POST /api/v1/app-settings': () => {
+        enregistre = 'qwen';
+        return json({ id: 8, key: 'default_profile', value: { profile: 'qwen' } }, 201);
+      },
+    });
+    let declarants = 0;
+    const declarer = () => {
+      declarants += 1;
+      return () => {
+        declarants -= 1;
+      };
+    };
+    const wrapper = mount(GlobalSettingsScreen, {
+      global: { provide: { 'vanyline.unsavedInput': declarer } },
+    });
+    await flush();
+    expect(declarants).toBe(0);
+
+    await wrapper.get('select[aria-label="Profil par défaut"]').setValue('qwen');
+    expect(declarants).toBe(1);
+
+    await wrapper.get('button').trigger('click');
+    await flush();
+    expect(wrapper.text()).toContain('Enregistré.');
+    expect(declarants).toBe(0);
+
+    await wrapper.get('select[aria-label="Profil par défaut"]').setValue('lent');
+    expect(declarants).toBe(1);
+    // Retour au profil enregistré : plus rien à protéger.
+    await wrapper.get('select[aria-label="Profil par défaut"]').setValue('qwen');
+    expect(declarants).toBe(0);
+    await wrapper.get('select[aria-label="Profil par défaut"]').setValue('lent');
+    wrapper.unmount();
+    expect(declarants).toBe(0);
+  });
+});

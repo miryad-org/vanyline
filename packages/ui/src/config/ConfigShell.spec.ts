@@ -281,3 +281,163 @@ describe('ConfigShell', () => {
     expect(vi.mocked(repo.create).mock.calls[0][0]).toBe('lymaille_catalog_agents');
   });
 });
+
+// Scenario « un formulaire entamé se déclare » (ConfigShell.sdd) : le port
+// `vanyline.unsavedInput` est FACULTATIF — absent, rien ne change. La coque déclare
+// auprès du port fourni par l'hôte (la racine du frontend, clé reprise de
+// `frontend/src/uiActions.sdd` — `packages/ui` n'en dépend pas) ; les retraits suivent
+// l'enregistrement, l'annulation, le changement d'écran et le démontage.
+describe('ConfigShell — saisie non enregistrée', () => {
+  /** Port simulé : chaque déclaration ajoute une entrée, chaque retrait la retire. */
+  function fauxPort() {
+    const actifs = new Set<{ modifie: boolean }>();
+    const port = vi.fn((estModifie: boolean) => {
+      const entree = { modifie: estModifie };
+      actifs.add(entree);
+      return () => {
+        actifs.delete(entree);
+      };
+    });
+    return { port, actifs };
+  }
+
+  /** Au moins une entrée déclarée vraie ? */
+  function declare(actifs: Set<{ modifie: boolean }>): boolean {
+    for (const entree of actifs) if (entree.modifie) return true;
+    return false;
+  }
+
+  /** Coque montée avec des slots contenant des champs et, optionnellement, le port. */
+  function monterCoque(repo: ResourceRepo = fakeRepo(), port?: unknown) {
+    const wrapper = mount(ConfigShell, {
+      props: { isAdmin: true },
+      slots: {
+        account: '<div data-testid="account-slot"><input data-testid="account-input" /></div>',
+        memory: '<div data-testid="memory-slot">Mémoire</div>',
+        global: '<div data-testid="global-slot"><input data-testid="global-input" /></div>',
+      },
+      attachTo: document.body,
+      global: {
+        provide: {
+          [RESOURCE_REPO_KEY]: repo,
+          ...(port !== undefined ? { 'vanyline.unsavedInput': port } : {}),
+        },
+      },
+    });
+    montes.push(wrapper);
+    return wrapper;
+  }
+
+  it('Scenario: un formulaire entamé se déclare — saisie d\'un formulaire : vrai, puis retrait à l\'annulation', async () => {
+    const { port, actifs } = fauxPort();
+    const wrapper = monterCoque(fakeRepo(), port);
+    await flushPromises();
+
+    // Ouvrir la liste « Agents » puis une ligne : le formulaire d'agent.
+    await wrapper.get('[data-screen="res:lymaille_agents"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="edit"]').trigger('click');
+    await flushPromises();
+
+    // Un champ modifié (événement `input`) : le déclarant répond vrai.
+    await wrapper.get('#agent-prompt').setValue('saisie');
+    expect(port).toHaveBeenCalledWith(true);
+    expect(declare(actifs)).toBe(true);
+
+    // Annulation : le déclarant est retiré.
+    await wrapper.get('[data-testid="cancel"]').trigger('click');
+    await flushPromises();
+    expect(declare(actifs)).toBe(false);
+  });
+
+  it('Scenario: un formulaire entamé se déclare — enregistrement et changement d\'écran retirent', async () => {
+    const repo = fakeRepo();
+    vi.mocked(repo.update).mockResolvedValue({
+      id: 1,
+      agent_id: 'mine',
+      kind: 'work',
+      profile: 'default',
+      definition: { id: 'mine', kind: 'work', profile: 'default', prompt: 'nouveau' },
+      created_at: '2026-12-01T00:00:00Z',
+    });
+    const { port, actifs } = fauxPort();
+    const wrapper = monterCoque(repo, port);
+    await flushPromises();
+
+    await wrapper.get('[data-screen="res:lymaille_agents"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="edit"]').trigger('click');
+    await flushPromises();
+
+    // Saisir puis enregistrer : retrait.
+    await wrapper.get('#agent-prompt').setValue('saisie');
+    expect(declare(actifs)).toBe(true);
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(repo.update).toHaveBeenCalledTimes(1);
+    expect(declare(actifs)).toBe(false);
+
+    // Rouvrir, saisir, changer d'écran : retrait.
+    await wrapper.get('[data-testid="edit"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('#agent-prompt').setValue('saisie 2');
+    expect(declare(actifs)).toBe(true);
+    await wrapper.get('[data-screen="memory"]').trigger('click');
+    await flushPromises();
+    expect(declare(actifs)).toBe(false);
+  });
+
+  it('Scenario: un formulaire entamé se déclare — les écrans de slot, le compte et les listes ne comptent pas', async () => {
+    const { port, actifs } = fauxPort();
+    const wrapper = monterCoque(fakeRepo(), port);
+    await flushPromises();
+
+    // Écran « Compte » (rendu par défaut) : la saisie du slot ne compte pas.
+    await wrapper.get('[data-testid="account-input"]').trigger('input');
+    expect(port).not.toHaveBeenCalled();
+
+    // Liste « Agents » : la recherche de la liste ne compte pas.
+    await wrapper.get('[data-screen="res:lymaille_agents"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="search"]').trigger('input');
+    expect(port).not.toHaveBeenCalled();
+
+    // Écran « Global » (administrateur) : l'écran se déclare lui-même.
+    await wrapper.get('[data-screen="res:app-settings"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="global-input"]').trigger('input');
+    expect(port).not.toHaveBeenCalled();
+    expect(declare(actifs)).toBe(false);
+  });
+
+  it('Scenario: un formulaire entamé se déclare — le retrait a lieu au démontage', async () => {
+    const { port, actifs } = fauxPort();
+    const wrapper = monterCoque(fakeRepo(), port);
+    await flushPromises();
+
+    await wrapper.get('[data-screen="res:lymaille_agents"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="edit"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('#agent-prompt').setValue('saisie');
+    expect(declare(actifs)).toBe(true);
+
+    wrapper.unmount();
+    montes.splice(montes.indexOf(wrapper), 1);
+    expect(declare(actifs)).toBe(false);
+  });
+
+  it('Scenario: un formulaire entamé se déclare — port absent : rien ne change', async () => {
+    const wrapper = monterCoque(); // aucun port fourni
+    await flushPromises();
+
+    await wrapper.get('[data-screen="res:lymaille_agents"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="edit"]').trigger('click');
+    await flushPromises();
+
+    // La saisie se fait normalement, aucune erreur.
+    await wrapper.get('#agent-prompt').setValue('saisie');
+    expect((wrapper.get('#agent-prompt').element as HTMLTextAreaElement).value).toBe('saisie');
+  });
+});

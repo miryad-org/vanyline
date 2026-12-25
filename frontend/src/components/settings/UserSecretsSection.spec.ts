@@ -176,3 +176,73 @@ describe('UserSecretsSection — Scenario « section des paramètres »', () => 
     expect(wrapper.get('[data-testid="us-state"]').text()).toBe('clé partagée');
   });
 });
+
+// Scenario « un jeton saisi et non enregistré se déclare »
+// (`app/src/user_secrets.sdd`) : un champ de jeton non vide déclare le port
+// `vanyline.unsavedInput` (clé reprise de `frontend/src/uiActions.sdd`), et il est
+// retiré au démontage.
+describe('UserSecretsSection — saisie non enregistrée', () => {
+  /** Port simulé : chaque déclaration ajoute une entrée, chaque retrait la retire. */
+  function fauxPort() {
+    const actifs = new Set<{ modifie: boolean }>();
+    const port = vi.fn((estModifie: boolean) => {
+      const entree = { modifie: estModifie };
+      actifs.add(entree);
+      return () => {
+        actifs.delete(entree);
+      };
+    });
+    return { port, actifs };
+  }
+
+  /** Au moins une entrée déclarée vraie ? */
+  function declare(actifs: Set<{ modifie: boolean }>): boolean {
+    for (const entree of actifs) if (entree.modifie) return true;
+    return false;
+  }
+
+  it('Scenario: un jeton saisi et non enregistré se déclare — champ non vide : vrai, retiré à l\'enregistrement et au démontage', async () => {
+    mockApi({
+      'GET /api/me/secrets': () =>
+        json([{ reference: REF, provider: 'Proxy malin', set: false, shared: true }]),
+      [`PUT /api/me/secrets/${REF}`]: () => new Response(null, { status: 204 }),
+    });
+    const { port, actifs } = fauxPort();
+    const wrapper = mount(UserSecretsSection, {
+      global: { provide: { 'vanyline.unsavedInput': port } },
+    });
+    await flush();
+
+    // Rien au montage : les champs sont vides.
+    expect(port).not.toHaveBeenCalled();
+
+    // Champ de jeton non vide : le déclarant répond vrai.
+    await wrapper.get('[data-testid="us-input"]').setValue('sk-saisi');
+    expect(port).toHaveBeenCalledWith(true);
+    expect(declare(actifs)).toBe(true);
+
+    // Enregistrement : le champ est vidé → retrait.
+    await wrapper.get('[data-testid="us-save"]').trigger('click');
+    await flush();
+    expect(declare(actifs)).toBe(false);
+
+    // Saisie en cours au démontage : retrait.
+    await wrapper.get('[data-testid="us-input"]').setValue('sk-autre');
+    expect(declare(actifs)).toBe(true);
+    wrapper.unmount();
+    expect(declare(actifs)).toBe(false);
+  });
+
+  it('Scenario: un jeton saisi et non enregistré se déclare — port absent : la section fonctionne sans déclaration', async () => {
+    mockApi({
+      'GET /api/me/secrets': () =>
+        json([{ reference: REF, provider: 'Proxy malin', set: false, shared: true }]),
+    });
+    const wrapper = mount(UserSecretsSection);
+    await flush();
+
+    // La saisie se fait normalement, aucune erreur.
+    await wrapper.get('[data-testid="us-input"]').setValue('sk-saisi');
+    expect((wrapper.get('[data-testid="us-input"]').element as HTMLInputElement).value).toBe('sk-saisi');
+  });
+});

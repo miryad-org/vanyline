@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Component } from 'vue';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { GROUPS, RESOURCES, visibleGroups } from './resources';
 import type { ConfigGroupId, ResourceEntry } from './resources';
 import ResourceListScreen from './ResourceListScreen.vue';
@@ -108,10 +108,53 @@ const formSession = ref(0);
  *  `Handles`). */
 const formStale = ref(false);
 
+// --- Saisie non enregistrée (ConfigShell.sdd, Scenario « un formulaire entamé se
+// déclare ») ---------------------------------------------------------------------
+// Le port est FACULTATIF : absent, rien ne change. L'hôte (la racine du frontend,
+// `frontend/src/uiActions.sdd`) fournit `declareUnsavedInput` sous
+// `vanyline.unsavedInput` ; `packages/ui` n'en dépend pas — la clé est reprise en
+// clair. Seul un formulaire de ressource ouvert compte :
+// l'écran « Compte » et les listes ne déclarent jamais.
+
+/** Clé d'injection du port facultatif (reprise de `frontend/src/uiActions.sdd`). */
+const UNSAVED_INPUT_KEY = 'vanyline.unsavedInput';
+
+/** Le port fourni sous `UNSAVED_INPUT_KEY` : appelé avec l'état de l'écran déclarant
+ *  (« vrai » tant qu'une saisie n'est pas enregistrée), il rend la fonction de
+ *  retrait. */
+type DeclarerSaisie = (estModifie: boolean) => () => void;
+
+const declarerSaisie = inject<DeclarerSaisie | null>(UNSAVED_INPUT_KEY, null);
+
+/** Le retrait courant (`null` : rien de déclaré). La coque déclare une fois par
+ *  session d'édition : l'enregistrement, l'annulation, le changement d'écran ou le
+ *  démontage retirent la déclaration. */
+let retirerSaisie: (() => void) | null = null;
+
+/** Déclare la saisie non enregistrée (idempotent dans une session). */
+function marqueSaisie(): void {
+  if (declarerSaisie === null || retirerSaisie !== null) return;
+  retirerSaisie = declarerSaisie(true);
+}
+
+/** Retire la déclaration (fin d'édition, changement d'écran, démontage). */
+function effaceSaisie(): void {
+  retirerSaisie?.();
+  retirerSaisie = null;
+}
+
+/** Événements `input`/`change` de la zone d'écran (délégation) : seul un
+ *  formulaire ouvert compte ; les écrans portés par un slot se déclarent
+ *  eux-mêmes. */
+function onSaisieEcran(): void {
+  if (form.value !== null) marqueSaisie();
+}
+
 function select(screen: ScreenRef): void {
   openId.value = screen.id;
   form.value = null;
   formStale.value = false;
+  effaceSaisie();
 }
 
 /** Ligne ouverte depuis la liste : le formulaire de la ressource. */
@@ -135,10 +178,13 @@ function onCreated(space: 'user' | 'catalog'): void {
   formSession.value += 1;
 }
 
-/** Fin d'édition : retour à la liste rechargée (état de navigation conservé). */
+/** Fin d'édition : retour à la liste rechargée (état de navigation conservé) et
+ *  retrait de la déclaration de saisie (l'enregistrement ou l'annulation clôt la
+ *  session d'édition). */
 function onFormDone(): void {
   form.value = null;
   formStale.value = false;
+  effaceSaisie();
   reloadKey.value += 1;
 }
 
@@ -191,7 +237,10 @@ onMounted(() => {
   window.addEventListener('resize', onResize);
   announce();
 });
-onBeforeUnmount(() => window.removeEventListener('resize', onResize));
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onResize);
+  effaceSaisie();
+});
 const narrow = computed(() => width.value < MD_MIN_WIDTH);
 const navOpen = ref(false);
 </script>
@@ -227,7 +276,7 @@ const navOpen = ref(false);
       </template>
     </nav>
 
-    <main class="config-screen" data-testid="screen-area">
+    <main class="config-screen" data-testid="screen-area" @input="onSaisieEcran" @change="onSaisieEcran">
       <p v-if="form !== null && formStale" class="form-stale" role="status">
         La configuration a changé : rouvrez avant d'enregistrer.
       </p>

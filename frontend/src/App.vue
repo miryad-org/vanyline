@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, provide, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { createApiClient } from './api/client';
 import type { ProjectInfo, SandboxInfo } from './components/dashboards/useDashboardData';
@@ -8,7 +8,13 @@ import AppNav from './components/shell/AppNav.vue';
 import MenuBar from './components/MenuBar.vue';
 import StatusBar from './components/StatusBar.vue';
 import EphemeralOverlay from './components/EphemeralOverlay.vue';
-import { installUiActions, useAssistantNavigation, useEphemeralDashboard } from './uiActions';
+import {
+  declareUnsavedInput,
+  installUiActions,
+  UNSAVED_INPUT_KEY,
+  useAssistantNavigation,
+  useEphemeralDashboard,
+} from './uiActions';
 
 const route = useRoute();
 const router = useRouter();
@@ -38,6 +44,10 @@ const ownsBottomBar = computed(() => route.name === 'sandbox-overview');
 /** Le routeur installé à la racine : `navigate` (événement d'hôte du chat) y pousse les
  *  destinations par leur nom, et le tableau jetable disparaît au changement de route. */
 installUiActions(router);
+/** Le déclarant de saisie non enregistrée est fourni à la racine (`uiActions.sdd`,
+ *  Scenario « plusieurs écrans déclarent leur saisie ») : les composants agnostiques
+ *  (coque de configuration) l'injectent sous `vanyline.unsavedInput`. */
+provide(UNSAVED_INPUT_KEY, declareUnsavedInput);
 const { dashboard: ephemeralDashboard, dismiss: dismissEphemeralDashboard } = useEphemeralDashboard();
 const { opened: assistantOpened, goBack: revenirArriere } = useAssistantNavigation();
 /** L'écran courant est un écran de tableau : le tableau jetable y est rendu par

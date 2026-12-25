@@ -175,7 +175,14 @@ Scenario: toutes les références suivent, chacune selon sa nature
   Given des `script_grants.toolsets` de types de contexte, des `toolsets` et `delegable` d'agents du catalogue ET d'agents privés
   Then les noms de toolsets suivent la carte des toolsets et les noms d'agents celle des agents, jamais une carte fusionnée
 
+Scenario: l'aide de show_dashboard dit la forme de chaque config
+  Given le toolset `G_ui`
+  Then la documentation de `show_dashboard` nomme pour chacun des cinq types les clés de `config` (`bar`/`pie` : `title?`, `data: [{label, value}]` ;
+    `markdown` : `text` ; `mermaid` : `title?`, `source` ; `timeseries` : `title?`, `unit?`, `series: [{name, points: [[t, v]]}]`), précise que
+    `config` est une map et non une chaîne, et renvoie au skill `vanyline-ui`
+
 Tasks:
+  [x] 0.1.1 aide de `show_dashboard` complète ; test d'abord.
   [x] 0.1.1 corrections de validation (mise à jour depuis 0.1.0) : ces trois Scenario, tests d'abord.
   [x] 0.1.1 noms courts des toolsets ET des agents, migration des définitions et références avant @publier_toolsets, skills (2026-12-24) : tests d'abord.
   [x] `publier_toolsets` sans `#[allow(clippy::too_many_lines)]` : extraire la construction des toolsets en helper(s) (aucune exemption ; aucune ligne ajoutée à la dette de `tooling.sdd`), décision 2026-12-20.

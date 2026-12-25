@@ -60,7 +60,14 @@ Scenario: la saisie survit à un rechargement
   When `reload()`
   Then la saisie est intacte et l'avis est affiché
 
+Scenario: un formulaire entamé se déclare
+  Given un hôte qui fournit `vanyline.unsavedInput` (facultatif : absent, rien ne change)
+  When l'utilisateur modifie un champ (événement `input` ou `change`) d'un formulaire de ressource (les écrans portés par un slot, « Global » compris, se déclarent eux-mêmes)
+  Then le déclarant répond vrai, jusqu'à l'enregistrement, l'annulation ou le changement d'écran ; l'écran « Compte » et les listes ne comptent pas ;
+    le déclarant est retiré au démontage
+
 Tasks:
+  [x] 0.1.1 déclaration de la saisie non enregistrée (Scenario ci-dessus), test d'abord.
   [x] Seconde passe (2026-12-11, tests d'abord) : `reload()` sans remonter le formulaire, prop `space`.
   [x] `open(name)` et `nav-change` (2026-12-11, test d'abord).
   [x] `ConfigShell.vue` réécrit sur `resources.ts` (les six anciens écrans sont retirés, D3 de la configuration) et ses tests.

@@ -435,8 +435,11 @@ function testRouter() {
 
 let current: VueWrapper | undefined;
 
-async function mountShell(props: { sandboxName: string; projectName?: string } = { sandboxName: 'foo' }) {
-  current = mount(IdeShell, { props, global: { plugins: [testRouter()] } });
+async function mountShell(
+  props: { sandboxName: string; projectName?: string } = { sandboxName: 'foo' },
+  provides: Record<string | symbol, unknown> = {},
+) {
+  current = mount(IdeShell, { props, global: { plugins: [testRouter()], provide: provides } });
   await flush();
   return current;
 }
@@ -557,6 +560,47 @@ describe('IdeShell — refonte sans bibliothèque de docking (ide.sdd)', () => {
     await flush();
     expect(tabs.findAll('.tab')).toHaveLength(1);
     expect(wrapper.findAllComponents(Editor)).toHaveLength(1);
+  });
+
+  // Scenario « un onglet modifié de l'IDE se déclare » (ide.sdd) : le déclarant
+  // `vanyline.unsavedInput` répond vrai tant qu'un document l'est, et il est retiré
+  // au démontage. Clé reprise de `frontend/src/uiActions.sdd`.
+  it('Scenario: un onglet modifié de l\'IDE se déclare — vrai tant qu\'un document l\'est, retiré au démontage', async () => {
+    const actifs = new Set<{ modifie: boolean }>();
+    const port = vi.fn((estModifie: boolean) => {
+      const entree = { modifie: estModifie };
+      actifs.add(entree);
+      return () => {
+        actifs.delete(entree);
+      };
+    });
+    const wrapper = await mountShell({ sandboxName: 'foo' }, { 'vanyline.unsavedInput': port });
+
+    // Ouvrir un fichier : aucune saisie, rien de déclaré.
+    captured.openFile!('src/main.rs');
+    await flush();
+    expect(port).not.toHaveBeenCalled();
+
+    // Le stub d'éditeur signale une écriture → document modifié : déclaré vrai.
+    const editorMain = wrapper
+      .findAllComponents(Editor)
+      .find((e) => e.props('path') === 'src/main.rs')!;
+    editorMain.vm.$emit('dirty', true);
+    await flush();
+    expect(port).toHaveBeenCalledWith(true);
+    expect(actifs.size).toBe(1);
+
+    // Le document redevient propre : retrait.
+    editorMain.vm.$emit('dirty', false);
+    await flush();
+    expect(actifs.size).toBe(0);
+
+    // Nouveau document modifié puis démontage : retrait.
+    editorMain.vm.$emit('dirty', true);
+    await flush();
+    expect(actifs.size).toBe(1);
+    wrapper.unmount();
+    expect(actifs.size).toBe(0);
   });
 
   it('open-diff crée un onglet « Diff · nom » avec le staged transmis', async () => {

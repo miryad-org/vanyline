@@ -5894,4 +5894,28 @@ mod tests {
             );
         }
     }
+
+    /// Scenario: `l'aide de show_dashboard dit la forme de chaque config`.
+    #[test]
+    fn l_aide_de_show_dashboard_dit_la_forme_de_chaque_config() {
+        let source = include_str!("ui_toolset.rhai");
+        let aide: String = source
+            .split("fn open(")
+            .nth(1)
+            .and_then(|reste| reste.split("fn show_dashboard(").next())
+            .expect("la documentation de show_dashboard précède la fonction")
+            .lines()
+            .filter_map(|ligne| ligne.trim().strip_prefix("///"))
+            .collect();
+        for attendu in [
+            "data: [#{ label, value }]",
+            "#{ text }",
+            "#{ title?, source }",
+            "series: [#{ name, points: [[t, v]] }]",
+            "jamais une chaîne",
+            "vanyline-ui",
+        ] {
+            assert!(aide.contains(attendu), "aide sans « {attendu} »");
+        }
+    }
 }

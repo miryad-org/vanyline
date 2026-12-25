@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ApiError } from '../../api/client';
 import {
   getDefaultProfile,
@@ -65,6 +65,22 @@ async function save() {
   }
 }
 
+// Saisie non enregistrée : le choix diffère du réglage enregistré (port
+// facultatif fourni par la racine, `uiActions.sdd`).
+const declarerSaisie = inject<((estModifie: boolean) => () => void) | null>('vanyline.unsavedInput', null);
+let retirerSaisie: (() => void) | null = null;
+
+function effaceSaisie(): void {
+  retirerSaisie?.();
+  retirerSaisie = null;
+}
+
+watch([selected, current], () => {
+  if (selected.value === (current.value?.value.profile ?? '')) effaceSaisie();
+  else if (retirerSaisie === null && declarerSaisie !== null) retirerSaisie = declarerSaisie(true);
+});
+
+onBeforeUnmount(effaceSaisie);
 onMounted(load);
 </script>
 
