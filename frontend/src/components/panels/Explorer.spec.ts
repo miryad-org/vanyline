@@ -1183,3 +1183,11 @@ describe('Explorer.vue — menu contextuel de la zone vide', () => {
     });
   });
 });
+
+// Scenario: une marge entre le bord et l'arbre (jsdom ne met rien en page : la
+// règle est lue dans la source).
+describe('marge de l\'arbre', () => {
+  it('le conteneur a 8 px à gauche', () => {
+    expect(explorerSource).toMatch(/\.explorer \{[^}]*padding: 6px 0 6px 8px;/);
+  });
+});

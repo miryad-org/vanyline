@@ -20,6 +20,7 @@ import ScreenContextBar from './ScreenContextBar.vue';
 import ContextActions from '../shell/ContextActions.vue';
 import AssistantPanel from '../shell/AssistantPanel.vue';
 import ChatWidget from './widgets/ChatWidget.vue';
+import { useEphemeralDashboard } from '../../uiActions';
 
 /** Écran d'un tableau de bord (`DashboardScreen.sdd`) : résout le tableau effectif de
  *  l'écran (`dashboardClient`), le rend par `DashboardRenderer`, et offre de le
@@ -37,8 +38,8 @@ const props = defineProps<{
   /** Identifiant du tableau complémentaire (scope `complementary`). */
   dashboardId?: number;
   /** Définition éphémère à rendre à la place des widgets de l'écran (`FR-9`) : jamais
-   *  écrite ni listée, elle disparaît au rechargement. Sa source (`useEphemeralDashboard`)
-   *  viendra avec le chantier des actions d'interface. */
+   *  écrite ni listée, elle disparaît au rechargement. Sa source (`useEphemeralDashboard`,
+   *  `../../uiActions.sdd`) alimente la prop quand l'appelant n'en impose pas une. */
   ephemeral?: DashboardView;
 }>();
 
@@ -46,6 +47,21 @@ const emit = defineEmits<{
   /** « Revenir au tableau » : l'appelant cesse de rendre le tableau éphémère. */
   'exit-ephemeral': [];
 }>();
+
+/** Source du tableau éphémère (`DashboardScreen.sdd`, « Tableau éphémère ») : la prop
+ *  `ephemeral` explicite, sinon le tableau jetable déposé par l'agent
+ *  (`useEphemeralDashboard`, `../../uiActions.sdd`). « Revenir au tableau » retire le
+ *  tableau jetable de l'état du module ; une prop imposée par l'appelant n'est pas
+ *  retirée ici. */
+const { dashboard: assistantDashboard, dismiss: dismissAssistantDashboard } = useEphemeralDashboard();
+const shownEphemeral = computed<DashboardView | undefined>(
+  () => props.ephemeral ?? assistantDashboard.value ?? undefined,
+);
+
+function exitEphemeral(): void {
+  emit('exit-ephemeral');
+  if (props.ephemeral === undefined) dismissAssistantDashboard();
+}
 
 /** Titre partagé du tableau complémentaire (shell.sdd « screenTitle ») : posé au
  *  chargement et après un renommage validé, retiré au démontage — `AppBreadcrumb`
@@ -216,9 +232,9 @@ async function confirmDelete(): Promise<void> {
 
 // --- Rendu ------------------------------------------------------------------------
 
-/** Tableau rendu : celui de la prop `ephemeral` à la place des widgets de l'écran,
- *  sinon le tableau résolu. */
-const displayed = computed<DashboardView | null>(() => props.ephemeral ?? view.value);
+/** Tableau rendu : l'éphémère affiché (prop ou tableau jetable de l'agent) à la place
+ *  des widgets de l'écran, sinon le tableau résolu. */
+const displayed = computed<DashboardView | null>(() => shownEphemeral.value ?? view.value);
 
 /** Le widget `chat` de l'écran (s'il y en a un dans le tableau résolu) : monté par
  *  l'écran dans un emplacement STABLE, jamais recréé quand le tableau éphémère arrive
@@ -419,9 +435,9 @@ const bodyStyle = computed(() => ({
       {{ actionError }}
     </p>
 
-    <div v-if="props.ephemeral !== undefined" data-test="ephemeral-bar" class="dashboard-screen__ephemeral">
+    <div v-if="shownEphemeral !== undefined" data-test="ephemeral-bar" class="dashboard-screen__ephemeral">
       <span>Dashboard éphémère — il disparaît au rechargement.</span>
-      <button type="button" data-test="btn-back-dashboard" class="ds-btn" @click="emit('exit-ephemeral')">
+      <button type="button" data-test="btn-back-dashboard" class="ds-btn" @click="exitEphemeral">
         Revenir au dashboard
       </button>
     </div>

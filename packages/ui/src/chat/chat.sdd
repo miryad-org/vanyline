@@ -125,6 +125,12 @@ Scenario: composition_ime
   When `Entrée` est pressé
   Then rien n'est envoyé
 
+Scenario: quitter_le_chat_n_annule_pas_le_tour
+  Given un tour en cours dans une session
+  When le composant de session est démonté (navigation, dont une ouverture demandée par l'agent, ou changement de conversation)
+  Then `port.cancel` n'est pas appelé et le flux continue d'être consommé : un événement d'hôte reçu ensuite est encore transmis ; seul « Arrêter »
+    annule un tour (défaut vu le 2026-12-25 : `G_ui::open` annulait le tour qui le demandait)
+
 Scenario: arret_du_tour
   Given un tour en cours (`streaming`)
   When la saisie est rendue
@@ -193,6 +199,7 @@ Scenario: script en échec relu (0.1.1)
   Then il est affiché comme en direct : en échec, avec sa durée
 
 Tasks:
+  [x] 0.1.1-alpha.4 le démontage n'annule pas le tour (Scenario « quitter_le_chat_n_annule_pas_le_tour »), test d'abord.
   [x] 0.1.1 affichage des événements `skill` et des échecs relus (miryad-core 0.9.0) : types régénérés, puis tests d'abord.
   [x] 0.1.1 correction : indicateur téléporté dans l'en-tête de l'hôte, retrait de l'en-tête propre à `ChatSession` ; tests d'abord.
   [x] 0.1.1 statistiques de session (2026-12-24) : tests d'abord. Limite assumée : les statistiques ne sont pas persistées, elles apparaissent au premier tour vécu.

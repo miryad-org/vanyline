@@ -31,6 +31,7 @@ Handles:
     autres écrans l'affichent dans `EphemeralOverlay`.
   Le tableau jetable disparaît au changement de route, à « Fermer » et au rechargement ; il n'est jamais stocké
     (ni API, ni `localStorage`).
+  `todo_changed` (événement d'hôte normal, traité ailleurs) est ignoré sans avertissement.
   Un `kind` inconnu ou une charge mal formée est ignoré, avec un avertissement au journal du frontend sans le contenu.
 
 Must:
@@ -67,5 +68,10 @@ Scenario: charge mal formée
   When il arrive
   Then rien ne se passe
 
+Scenario: la liste de tâches ne fait pas de bruit
+  Given un événement `todo_changed`
+  When il arrive
+  Then rien ne se passe et rien n'est journalisé
+
 Tasks:
-  [ ] `uiActions.ts`, `EphemeralOverlay.vue` et leurs tests.
+  [x] `uiActions.ts`, `EphemeralOverlay.vue` et leurs tests.

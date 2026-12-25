@@ -71,6 +71,10 @@ Scenario: menus_par_type
   When leur menu contextuel s'ouvre
   Then les entrées sont celles de « Exposes » ; « Renommer » d'un fichier ouvert ferme son onglet
 
+Scenario: une marge entre le bord et l'arbre
+  Given l'explorateur
+  Then le conteneur a 8 px de marge à gauche, pour que flèches et icônes ne touchent pas le bord (retour du 2026-12-25)
+
 Scenario: flèches et icônes dans la même colonne
   Given un dossier et un fichier de même niveau
   When l'arbre est affiché

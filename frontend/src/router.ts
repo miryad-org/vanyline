@@ -13,8 +13,10 @@ export const IDE_MIN_WIDTH = LG_MIN_WIDTH;
 
 /** Métadonnées de route (`vue-router`) : `dashboardScreen` marque les quatre écrans de
  *  tableau de bord (`router.sdd`, tâche « Navigation entre écrans ») — App.vue les clé par
- *  `route.fullPath` pour les remonter à chaque changement de requête ; les autres routes,
- *  IDE compris, ne sont jamais remontées par un changement de requête. */
+ *  `route.fullPath` pour les remonter à chaque changement de requête ; les autres routes ne
+ *  sont jamais remontées par un changement de requête (l'IDE, lui, est clé par le projet et
+ *  la sandbox de la route — `ide.sdd`, Scenario « changer de sandbox depuis l'IDE remonte la
+ *  coquille »). */
 declare module 'vue-router' {
   interface RouteMeta {
     /** Écran de tableau de bord : remonté à chaque changement de requête (App.vue). */

@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import type { UIMessageChunk } from 'ai';
+import type { lymaille } from '@vanyline/protocol';
 import ChatSession, { chatHeaderTarget } from './ChatSession.vue';
 import ChatMessageList from './ChatMessageList.vue';
+import { lymailleTransport, type LymailleChatPort } from './lymailleTransport';
+import type { HostEventNotice, SessionStreamItem } from './sessionEventsToUIStream';
 
 // Vrai `useChat` (contrairement à `ChatSession.spec.ts`, qui le mocke avec un
 // `ref` profond et ne peut donc pas voir un défaut de rafraîchissement) :
@@ -298,5 +301,147 @@ describe('ChatSession — statistiques de session', () => {
     ).not.toBe(0);
     // Toujours aucun titre « Assistant » de la session.
     expect(wrapper.text()).not.toContain('Assistant');
+  });
+});
+
+// Scenario: quitter_le_chat_n_annule_pas_le_tour (chat.sdd) — quitter le chat
+// (démontage du composant de session : navigation, dont une ouverture
+// demandée par l'agent, ou changement de conversation) N'ANNULE PAS le tour en
+// cours : `port.cancel` n'est pas appelé et le flux continue d'être consommé
+// — un événement d'hôte reçu après le démontage est encore transmis. Seul
+// « Arrêter » annule un tour (défaut vu le 2026-12-25 : `G_ui::open` annulait
+// le tour qui le demandait). Vrai `lymailleTransport` sur un port ouvert et
+// pilotable : le transport doublé des autres tests de ce fichier ne peut pas
+// voir cette chaîne (démontage → `stop()` → abort → `port.cancel`).
+describe('ChatSession — quitter le chat (quitter_le_chat_n_annule_pas_le_tour)', () => {
+  /** Flux d'événements de session ouvert et pilotable : `push` livre un
+   *  événement (mis en file si l'abonnement n'écoute pas encore), `close`
+   *  referme l'abonnement. Comme le serveur, le flux ne se clôture jamais de
+   *  lui-même : il reste ouvert tant que l'abonnement n'est pas abandonné. */
+  function controllableSessionStream() {
+    const queue: SessionStreamItem[] = [];
+    const waiters: Array<(result: IteratorResult<SessionStreamItem>) => void> = [];
+    let closed = false;
+    const deliver = (item: SessionStreamItem): void => {
+      const wait = waiters.shift();
+      if (wait !== undefined) wait({ done: false, value: item });
+      else queue.push(item);
+    };
+    const closeAll = (): void => {
+      closed = true;
+      while (waiters.length > 0) waiters.shift()!({ done: true, value: undefined });
+    };
+    return {
+      push(kind: lymaille.SessionEventKind): void {
+        deliver({
+          event: { session: 'conv-1', at: '2026-12-25T00:00:00Z', kind },
+        });
+      },
+      close: closeAll,
+      iterable: {
+        [Symbol.asyncIterator]() {
+          return {
+            next(): Promise<IteratorResult<SessionStreamItem>> {
+              if (queue.length > 0) {
+                return Promise.resolve({ done: false, value: queue.shift()! });
+              }
+              if (closed) return Promise.resolve({ done: true, value: undefined });
+              return new Promise((resolve) => {
+                waiters.push((result) => {
+                  if (result.done) closed = true;
+                  resolve(result);
+                });
+              });
+            },
+            return(): Promise<IteratorResult<SessionStreamItem>> {
+              // Abandon de l'abonnement (fermeture du flux) : plus rien à venir.
+              closeAll();
+              return Promise.resolve({ done: true, value: undefined });
+            },
+          };
+        },
+      },
+    };
+  }
+
+  /** Monte une session sur le VRAI `lymailleTransport` d'un port pilotable :
+   *  `cancelled` reçoit les identifiants annulés, `hostEvents` les événements
+   *  d'hôte transmis, `stream` le flux d'événements de session. */
+  function mountWithOpenPort() {
+    const stream = controllableSessionStream();
+    const cancelled: string[] = [];
+    const hostEvents: HostEventNotice[] = [];
+    const port: LymailleChatPort = {
+      sendMessage: async () => {},
+      cancel: async (id) => {
+        cancelled.push(id);
+      },
+      openEvents: (_id, signal) => {
+        // Le signal dado abandonne l'abonnement quand l'appelant annule.
+        signal.addEventListener('abort', () => stream.close(), { once: true });
+        return Promise.resolve(stream.iterable);
+      },
+    };
+    const transport = lymailleTransport(port, 'conv-1', {
+      onHostEvent: (host) => {
+        hostEvents.push(host);
+      },
+    });
+    const wrapper = mount(ChatSession, {
+      props: { conversationId: 'conv-1' },
+      global: {
+        provide: {
+          'vanyline.chatBackend': { loadMessages: async () => [] },
+          'vanyline.chatTransport': transport,
+        },
+        stubs: { ChatMarkdown: { props: ['text'], template: '<div class="md">{{ text }}</div>' } },
+      },
+    });
+    mounted.push(wrapper);
+    return { wrapper, stream, cancelled, hostEvents };
+  }
+
+  /** Ouvre un tour en cours : envoi depuis la saisie puis `turn_started`. */
+  async function startTurn(wrapper: VueWrapper, stream: ReturnType<typeof controllableSessionStream>) {
+    const textarea = wrapper.get('textarea');
+    await textarea.setValue('salut');
+    await textarea.trigger('keydown', { key: 'Enter' });
+    await settle();
+    stream.push({ type: 'turn_started', turn: 1 });
+    await settle();
+  }
+
+  it("le démontage n'annule pas le tour en cours et le flux continue d'être consommé", async () => {
+    const { wrapper, stream, cancelled, hostEvents } = mountWithOpenPort();
+    await settle();
+    await startTurn(wrapper, stream);
+
+    // When : le composant de session est démonté (navigation, ouverture
+    // demandée par l'agent, changement de conversation).
+    wrapper.unmount();
+
+    // Then : `port.cancel` n'est pas appelé…
+    expect(cancelled).toEqual([]);
+
+    // …et le flux continue d'être consommé : un événement d'hôte reçu après
+    // le démontage est encore transmis.
+    stream.push({ type: 'host', kind: 'open_request', payload: { id: 'req-1' } });
+    await settle();
+    expect(hostEvents).toEqual([{ kind: 'open_request', payload: { id: 'req-1' } }]);
+    expect(cancelled).toEqual([]);
+  });
+
+  it('« Arrêter » annule le tour en cours', async () => {
+    const { wrapper, stream, cancelled } = mountWithOpenPort();
+    await settle();
+    await startTurn(wrapper, stream);
+
+    // When : « Arrêter » (bouton du composer pendant le tour).
+    const stopButton = wrapper.get('button[aria-label="Arrêter"]');
+    await stopButton.trigger('click');
+    await settle();
+
+    // Then : le tour est annulé côté serveur — seul ce chemin annule.
+    expect(cancelled).toEqual(['conv-1']);
   });
 });

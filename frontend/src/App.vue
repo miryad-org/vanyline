@@ -1,28 +1,48 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { createApiClient } from './api/client';
 import type { ProjectInfo, SandboxInfo } from './components/dashboards/useDashboardData';
 import AppBreadcrumb from './components/AppBreadcrumb.vue';
 import AppNav from './components/shell/AppNav.vue';
 import MenuBar from './components/MenuBar.vue';
 import StatusBar from './components/StatusBar.vue';
+import EphemeralOverlay from './components/EphemeralOverlay.vue';
+import { installUiActions, useAssistantNavigation, useEphemeralDashboard } from './uiActions';
 
 const route = useRoute();
+const router = useRouter();
 const isIdeRoute = computed(() => route.name === 'ide');
-/** Clé de remontée des écrans de tableau (`router.sdd`, tâche « Navigation entre écrans ») :
+/** Clé de remontée des écrans (`router.sdd`, tâche « Navigation entre écrans » ;
+ *  `ide.sdd`, Scenario « changer de sandbox depuis l'IDE remonte la coquille ») :
  *  les quatre routes de tableau montent le même composant ; clées par `route.fullPath`, elles
  *  sont remontées à chaque changement de requête — tableau résolu, données et chat sont ceux
- *  de la nouvelle route. Les autres routes, IDE compris, ne sont jamais remontées par un
- *  changement de requête : leur clé vaut `undefined` (pas de clé). */
-const screenKey = computed(() =>
-  route.meta.dashboardScreen === true ? route.fullPath : undefined,
-);
+ *  de la nouvelle route. La route IDE est clée par le projet et la sandbox de la route :
+ *  passer d'une sandbox à l'autre remonte la coquille (connexions, contexte de données,
+ *  explorateur) ; un changement de la seule query (le fichier ouvert, `file=`) ne la
+ *  remonte pas. Les autres routes ne sont jamais remontées par un changement de requête :
+ *  leur clé vaut `undefined` (pas de clé). */
+const screenKey = computed(() => {
+  if (route.meta.dashboardScreen === true) return route.fullPath;
+  if (route.name === 'ide') return `ide:${route.params.projectName}:${route.params.sandboxName}`;
+  return undefined;
+});
 // Plus de "media-station" en dur : la barre d'état lit elle-même la sandbox de la
 // route (`GET /api/sandboxes/<nom>`), plus de prop `workspace` (ide.sdd, Scenario
 // « barre d'état sans valeur factice »).
 /** La vue de sandbox porte sa propre barre d'onglets mobile : celle du shell est retirée sous md. */
 const ownsBottomBar = computed(() => route.name === 'sandbox-overview');
+
+// --- Actions d'interface (`uiActions.sdd`) --------------------------------------------
+
+/** Le routeur installé à la racine : `navigate` (événement d'hôte du chat) y pousse les
+ *  destinations par leur nom, et le tableau jetable disparaît au changement de route. */
+installUiActions(router);
+const { dashboard: ephemeralDashboard, dismiss: dismissEphemeralDashboard } = useEphemeralDashboard();
+const { opened: assistantOpened, goBack: revenirArriere } = useAssistantNavigation();
+/** L'écran courant est un écran de tableau : le tableau jetable y est rendu par
+ *  l'écran lui-même (`DashboardScreen`), jamais dans la superposition. */
+const isDashboardScreen = computed(() => route.meta.dashboardScreen === true);
 
 // --- Rail : listes de projets et de sandboxes (layout.sdd, « Rail ») -------------------
 
@@ -80,6 +100,22 @@ onMounted(() => {
           <router-view :key="screenKey" />
         </div>
       </div>
+    </div>
+
+    <!-- Actions d'interface (`uiActions.sdd`) : le tableau jetable affiché par-dessus
+         les écrans qui ne sont pas des tableaux (paramètres, IDE), et la notification
+         « Ouvert par l'assistant » avec « Revenir ». Montées à la racine : au-dessus
+         de la coquille, quel que soit l'écran. -->
+    <EphemeralOverlay
+      v-if="ephemeralDashboard !== null && !isDashboardScreen"
+      :dashboard="ephemeralDashboard"
+      @close="dismissEphemeralDashboard"
+    />
+    <div v-if="assistantOpened" data-test="assistant-notification" class="assistant-notification" role="status">
+      <span>Ouvert par l'assistant</span>
+      <button type="button" data-test="btn-revenir" class="assistant-notification__btn" @click="revenirArriere">
+        Revenir
+      </button>
     </div>
   </UApp>
 </template>
@@ -154,6 +190,35 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   overflow: auto;
+}
+
+/* Notification « Ouvert par l'assistant » (`uiActions.sdd`) : au-dessus de la coquille,
+   en bas à droite ; la superposition du tableau jetable passe dessous. */
+.assistant-notification {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 1001;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+.assistant-notification__btn {
+  flex: none;
+  height: var(--ctl-h);
+  padding: 0 12px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
 }
 
 @media (max-width: 767px) {

@@ -34,7 +34,7 @@ export const chatHeaderTarget: InjectionKey<HTMLElement | Ref<HTMLElement | null
  *  ne sont pas persistées : elles apparaissent au premier tour vécu. Couleurs
  *  exclusivement par les jetons de `frontend/src/theme.css` (Must). Rien n'est
  *  journalisé. */
-import { computed, inject, isRef, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, isRef, nextTick, onMounted, ref, watch } from 'vue';
 import { useChat } from '@ai-sdk/vue';
 import type { UIMessageChunk } from 'ai';
 import type { ChatTransport, UIMessage, ChatBackend } from '../ports';
@@ -301,10 +301,6 @@ watch(
   },
   { deep: true },
 );
-
-onUnmounted(() => {
-  void stop();
-});
 
 onMounted(async () => {
   try {

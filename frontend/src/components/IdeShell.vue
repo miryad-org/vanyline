@@ -886,13 +886,13 @@ defineExpose({ closeFile: closeByPath, openDiff });
           <Workflow />
         </template>
         <template #sidebar-artifacts>
-          <ArtifactsWidget :project="projectName" />
+          <ArtifactsWidget class="ide-shell__side-widget" :project="projectName" />
         </template>
         <template #sidebar-feed>
-          <FeedWidget :project="projectName" />
+          <FeedWidget class="ide-shell__side-widget" :project="projectName" />
         </template>
         <template #sidebar-memory>
-          <MemoryWidget :project="projectName" />
+          <MemoryWidget class="ide-shell__side-widget" :project="projectName" />
         </template>
 
         <!-- Centre : rangée de DEUX barres d'onglets (groupes gauche et
@@ -1355,6 +1355,9 @@ defineExpose({ closeFile: closeByPath, openDiff });
 .ide-shell__terminal-close:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+.ide-shell__side-widget {
+  margin: 0 8px;
 }
 .ide-shell__terminal-body {
   flex: 1;

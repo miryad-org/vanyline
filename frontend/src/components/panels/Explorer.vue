@@ -335,7 +335,7 @@ defineExpose({
   min-height: 100%;
   overflow-y: auto;
   background: var(--surface);
-  padding: 6px 0;
+  padding: 6px 0 6px 8px;
 }
 .explorer-error {
   padding: 6px 12px;

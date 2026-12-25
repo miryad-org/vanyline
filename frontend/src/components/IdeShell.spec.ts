@@ -2256,3 +2256,39 @@ describe('IdeShell — deux groupes d\'onglets côte à côte', () => {
     expect(bars[1].props('group')).toBe('right');
   });
 });
+
+describe('IdeShell — les panneaux latéraux ne touchent pas le bord', () => {
+  /** Déclarations de la règle CSS d'un sélecteur dans une source `.vue`. */
+  function cssRule(source: string, selector: string): string {
+    const escaped = selector.replace(/\./g, '\\.');
+    const match = source.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+    expect(match, `la règle ${selector} doit exister dans la source`).not.toBeNull();
+    return match![1];
+  }
+
+  // Scenario « les panneaux latéraux ne touchent pas le bord » (ide.sdd) : les
+  // panneaux « Artefacts », « Flux » et « Mémoire » de la barre latérale ont
+  // chacun 8 px de marge à gauche et à droite. jsdom ne met rien en page : la
+  // marge se vérifie sur la règle CSS de la source (`.ide-shell__side-widget`)
+  // et sur la classe posée sur les trois widgets du gabarit — montés en
+  // permanence (`v-show`) dès qu'un projet est connu.
+  it('les panneaux « Artefacts », « Flux » et « Mémoire » ont 8 px de marge à gauche et à droite', async () => {
+    // La règle : 8 px à gauche et à droite (`margin: 0 8px`).
+    expect(cssRule(ideShellSource, '.ide-shell__side-widget')).toMatch(/margin:\s*0\s+8px\b/);
+
+    current = mount(IdeShell, {
+      props: { sandboxName: 'foo', projectName: 'demo' },
+      global: { plugins: [testRouter()] },
+    });
+    await flush();
+
+    // Les trois widgets portent la classe — et eux seuls.
+    const widgets = current.findAll('.ide-shell__side-widget');
+    expect(widgets).toHaveLength(3);
+    for (const stub of ['artifacts-widget-stub', 'feed-widget-stub', 'memory-widget-stub']) {
+      expect(current.get(`.${stub}`).classes(), `le widget ${stub} porte la classe`).toContain(
+        'ide-shell__side-widget',
+      );
+    }
+  });
+});

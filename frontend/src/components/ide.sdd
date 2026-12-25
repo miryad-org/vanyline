@@ -313,6 +313,15 @@ Scenario: le terminal remplit le panneau inférieur
   When il est mis en page
   Then le corps des terminaux occupe toute la hauteur du panneau (`height: 100%` : son parent est un bloc, `flex` n'y donne aucune hauteur)
 
+Scenario: les panneaux latéraux ne touchent pas le bord
+  Given les panneaux « Artefacts », « Flux » et « Mémoire » de la barre latérale
+  Then chacun a 8 px de marge à gauche et à droite
+
+Scenario: changer de sandbox depuis l'IDE remonte la coquille
+  Given l'IDE de la sandbox `a`
+  When la route devient l'IDE de la sandbox `b` (par exemple `navigate` de l'agent)
+  Then la coquille est remontée pour `b` (connexions, contexte de données, explorateur) ; un changement de la seule query ne la remonte pas
+
 Scenario: scinder et fermer le groupe
   Given deux onglets ouverts
   When l'un est déplacé à droite

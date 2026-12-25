@@ -320,7 +320,9 @@ describe('ChatSession — mise en page', () => {
 
 describe('ChatSession — branchement de la saisie', () => {
   // Le `submit` de ChatComposer envoie le texte ; pendant un tour le bouton
-  // devient « Arrêter » et émet `stop` ; le démontage arrête le tour.
+  // devient « Arrêter » et émet `stop`. Le démontage N'annule PAS le tour
+  // (Scenario `quitter_le_chat_n_annule_pas_le_tour` : seul « Arrêter »
+  // annule — la chaîne complète est couverte dans `ChatSession.stream.spec.ts`).
   it('Entrée envoie le texte via sendMessage', async () => {
     const { wrapper, chat } = mountSession();
     await flush();
@@ -346,11 +348,13 @@ describe('ChatSession — branchement de la saisie', () => {
     expect(chat.stop).toHaveBeenCalledTimes(1);
   });
 
-  it('le démontage arrête le tour en cours', async () => {
+  // Scenario `quitter_le_chat_n_annule_pas_le_tour` (chat.sdd) : le démontage
+  // ne rappelle PAS `stop` — seul le bouton « Arrêter » annule un tour.
+  it("le démontage n'annule pas le tour en cours", async () => {
     const { wrapper, chat } = mountSession();
     await flush();
 
     wrapper.unmount();
-    expect(chat.stop).toHaveBeenCalledTimes(1);
+    expect(chat.stop).not.toHaveBeenCalled();
   });
 });

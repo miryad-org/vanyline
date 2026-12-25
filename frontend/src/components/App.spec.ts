@@ -1,5 +1,5 @@
 import { createMemoryHistory, createRouter } from 'vue-router';
-import { defineComponent } from 'vue';
+import { defineComponent, h, onUnmounted } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DashboardView } from '@vanyline/protocol';
@@ -305,6 +305,61 @@ describe('App', () => {
     const resolves = spy.mock.calls.filter(([url]) => String(url).startsWith('/api/dashboards/resolve'));
     expect(resolves).toHaveLength(3);
     spy.mockRestore();
+  });
+
+  // Scenario « changer de sandbox depuis l'IDE remonte la coquille » (ide.sdd) :
+  // la route IDE est clée par le projet et la sandbox de la route (pas par la
+  // requête) — passer de la sandbox `a` à la sandbox `b` remonte la coquille
+  // (connexions, contexte de données, explorateur) ; un changement de la seule
+  // query (le fichier ouvert, `file=`) ne la remonte pas.
+  it("Scenario: changer de sandbox depuis l'IDE remonte la coquille ; un changement de la seule query ne la remonte pas", async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => json({}));
+
+    const mounts: string[] = [];
+    const unmounts: string[] = [];
+    const IdeStub = defineComponent({
+      name: 'IdeStub',
+      props: { projectName: String, sandboxName: String },
+      setup(props) {
+        mounts.push(`${props.projectName}/${props.sandboxName}`);
+        onUnmounted(() => {
+          unmounts.push(`${props.projectName}/${props.sandboxName}`);
+        });
+        return () => h('div', { class: 'ide-stub' }, `IdeShell ${props.sandboxName}`);
+      },
+    });
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/p/:projectName/s/:sandboxName', name: 'ide', component: IdeStub, props: true },
+        { path: '/:pathMatch(.*)*', component: { template: '<div/>' } },
+      ],
+    });
+    const wrapper = mount(App, { global: { plugins: [router] } });
+    try {
+      await router.push('/p/foo/s/a');
+      await router.isReady();
+      await settle();
+      expect(mounts, 'la coquille de `a` est montée').toEqual(['foo/a']);
+
+      // Un changement de la seule query (le fichier ouvert) : la coquille n'est
+      // PAS remontée — c'est la même instance.
+      await router.push('/p/foo/s/a?file=src/main.rs');
+      await settle();
+      expect(mounts, 'la query seule ne remonte pas la coquille').toEqual(['foo/a']);
+      expect(unmounts, 'aucun démontage pour la query seule').toEqual([]);
+
+      // Passage à une autre sandbox : la coquille EST remontée pour `b`
+      // (nouvelle instance, l'ancienne démontée).
+      await router.push('/p/foo/s/b');
+      await settle();
+      expect(mounts, 'passer de `a` à `b` remonte la coquille').toEqual(['foo/a', 'foo/b']);
+      expect(unmounts, 'la coquille de `a` est démontée').toEqual(['foo/a']);
+      expect(wrapper.get('.ide-stub').text()).toBe('IdeShell b');
+    } finally {
+      wrapper.unmount();
+      vi.restoreAllMocks();
+    }
   });
 
   afterEach(() => {

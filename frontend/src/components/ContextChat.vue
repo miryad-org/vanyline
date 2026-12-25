@@ -13,6 +13,7 @@ import {
   type ContextData,
   type ContextKind,
 } from '../api/contextChatBackend';
+import { handleHostEvent } from '../uiActions';
 
 const props = withDefaults(
   defineProps<{ kind: ContextKind; data?: ContextData; session?: string | null }>(),
@@ -48,14 +49,10 @@ const backend = ref(contextChatBackend(props.kind, props.data));
 /** Transport courant, lié à `transportSessionId`. */
 const transport = ref<ChatTransport<UIMessage> | null>(null);
 
-/** Événements d'hôte du flux : destination `handleHostEvent` (`../uiActions.sdd`).
- *  Ce module n'existe pas encore (tâche ultérieure) : les événements d'hôte sont
- *  reçus sans effet — le chat continue, jamais d'erreur. */
-function handleHostEvent(_host: { kind: string; payload: unknown }): void {
-  // Brancher `handleHostEvent` de `frontend/src/uiActions.ts` dès que ce module
-  // existe (spec `frontend/src/uiActions.sdd`).
-}
-
+/** Événements d'hôte du flux : passés tels quels à `handleHostEvent` de
+ *  `../uiActions.sdd` — navigation immédiate et tableau jetable (`ContextChat.sdd`,
+ *  `Handles`). Le module n'agit que sur le flux EN DIRECT : rien n'est rejoué depuis
+ *  l'historique (`uiActions.sdd`, `Must`). */
 function bindTransport(id: string): void {
   transportSessionId.value = id;
   transport.value = lymailleTransport(port, id, { onHostEvent: handleHostEvent });

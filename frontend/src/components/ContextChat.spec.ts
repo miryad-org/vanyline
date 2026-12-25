@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMemoryHistory, createRouter } from 'vue-router';
 import { mount } from '@vue/test-utils';
 import type { lymaille } from '@vanyline/protocol';
 import { ChatWindow } from '@vanyline/ui';
 import ContextChat from './ContextChat.vue';
+import { routes as appRoutes } from '../router';
+import { installUiActions } from '../uiActions';
 
 // Un test par Scenario de ContextChat.sdd — taggé par son titre.
 // Le composant passe exclusivement par `./api/` : le stub porte le `fetch`
@@ -68,6 +71,20 @@ function turnSse(sessionId: string, text: string): string {
     '',
     'event: turn_ended',
     `data: {"session":"${sessionId}","at":"2026-12-01T00:00:02Z","kind":{"type":"turn_ended","turn":1,"outcome":"valid","response":"${text}"}}`,
+    '',
+    '',
+  ].join('\n');
+}
+
+/** Trames SSE d'un événement d'hôte (module `ui` de l'app, `ui_module.sdd`) suivi
+ *  de la fin du tour. */
+function hostSse(sessionId: string, kind: string, payload: unknown): string {
+  return [
+    'event: host',
+    `data: {"session":"${sessionId}","at":"2026-12-01T00:00:01Z","kind":{"type":"host","kind":"${kind}","payload":${JSON.stringify(payload)}}}`,
+    '',
+    'event: turn_ended',
+    `data: {"session":"${sessionId}","at":"2026-12-01T00:00:02Z","kind":{"type":"turn_ended","turn":1,"outcome":"valid","response":""}}`,
     '',
     '',
   ].join('\n');
@@ -342,5 +359,33 @@ describe('ContextChat', () => {
     expect(root.attributes('style')).toBeUndefined();
     // Garde anti-vacuité : le chat est bien rendu dans la racine.
     expect(wrapper.findComponent(ChatWindow).exists()).toBe(true);
+  });
+
+  // Handles de ContextChat.sdd : les événements d'hôte du flux (`onHostEvent` du
+  // transport) sont passés à `handleHostEvent` (`../uiActions.sdd`). Bout en bout :
+  // le VRAI ContextChat, le VRAI transport lymaille, un événement d'hôte `navigate`
+  // dans le flux EN DIRECT — l'écran change sans clic (Scenario « navigation
+  // immédiate » de uiActions.sdd). Un handler non branché fait échouer ce test :
+  // la route ne change jamais.
+  it('les_evenements_hote_du_flux_sont_passes_a_uiActions', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: appRoutes });
+    installUiActions(router);
+    await router.push('/');
+    await router.isReady();
+
+    on('GET', /\/events$/, () => sse(hostSse('sess-1', 'navigate', { to: 'project', project: 'web' })));
+
+    const wrapper = mount(ContextChat, { props: { kind: 'project', data: { project_name: 'demo' } } });
+    await settle();
+
+    // Garde anti-vacuité : une session est ouverte et le tour peut être envoyé.
+    expect(wrapper.findComponent(ChatWindow).exists()).toBe(true);
+
+    await wrapper.find('textarea').setValue('ouvre le projet web');
+    await wrapper.find('form').trigger('submit');
+    await settle();
+
+    expect(router.currentRoute.value.name).toBe('project');
+    expect(router.currentRoute.value.params.projectName).toBe('web');
   });
 });
