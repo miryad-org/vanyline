@@ -31,6 +31,26 @@ const PROVIDER_SCHEMA: FieldSchemaMap = {
 /** Types connus (proposition d'UI ; le texte libre reste possible pour un autre). */
 const KNOWN_KINDS = ['openai', 'ollama', 'vllm'];
 
+/** Modes d'authentification (`ProviderForm.sdd`, Scenario « les trois modes ») :
+ *  `none` (aucune), `shared` (clé partagée — seule mode qui affiche la référence,
+ *  obligatoire), `byot` (jeton fourni par chaque utilisateur — référence dérivée du
+ *  nom, `VNL_SECRET_BYOT_…`, rien à saisir). */
+type AuthMode = 'none' | 'shared' | 'byot';
+
+/** Mode dérivé de `auth` de la ligne à l'ouverture : pas de référence → `none`,
+ *  référence `VNL_SECRET_BYOT_…` → `byot`, toute autre référence → `shared`. */
+function modeFromAuth(value: string): AuthMode {
+  if (value === '') return 'none';
+  if (value.startsWith('VNL_SECRET_BYOT_')) return 'byot';
+  return 'shared';
+}
+
+/** Référence du mode « jeton fourni par chaque utilisateur » : `VNL_SECRET_BYOT_` suivi du
+ *  nom en majuscules, tout caractère hors A-Z 0-9 remplacé par `_` (sans rien à saisir). */
+function byotAuth(name: string): string {
+  return `VNL_SECRET_BYOT_${name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+}
+
 function refusalMessage(e: unknown): string {
   const err = e as { status?: number; code?: string; message?: string } | null;
   if (err?.status === 403) return `Droits insuffisants — ${err.message ?? 'refusé par le serveur'}`;
@@ -44,6 +64,7 @@ const name = ref(String(props.row?.name ?? prov0.name ?? ''));
 const kind = ref(String(prov0.kind ?? 'openai'));
 const address = ref(String(prov0.address ?? ''));
 const auth = ref(typeof prov0.auth === 'string' ? (prov0.auth as string) : '');
+const authMode = ref<AuthMode>(modeFromAuth(auth.value));
 const level = ref<'user' | 'shared'>(prov0.level === 'shared' ? 'shared' : 'user');
 
 const error = ref<string | null>(null);
@@ -68,13 +89,23 @@ async function listModels(): Promise<void> {
 }
 
 /** Définition (`lymaille::Provider`) reconstruite depuis le formulaire : références seules, `auth`
- *  vidé est transmis vidé (`null`). */
+ *  vidé est transmis vidé (`null`). En mode « jeton fourni par chaque utilisateur », `auth` est
+ *  dérivé du nom (`VNL_SECRET_BYOT_…`) UNIQUEMENT s'il n'est pas déjà une référence BYOT — une
+ *  référence déjà posée est conservée telle quelle, même si elle ne correspond pas au nom : la
+ *  redériver rendrait orphelins les jetons déjà posés (`ProviderForm.sdd`, Scenario « les trois
+ *  modes d'authentification ») ; en mode « aucune », il est vidé. */
 function buildEditedProvider(): Record<string, unknown> {
+  const authValue =
+    authMode.value === 'byot' && !auth.value.startsWith('VNL_SECRET_BYOT_')
+      ? byotAuth(name.value)
+      : authMode.value === 'none'
+        ? ''
+        : auth.value;
   return {
     name: name.value,
     kind: kind.value,
     address: address.value,
-    auth: auth.value === '' ? null : auth.value,
+    auth: authValue === '' ? null : authValue,
     level: level.value,
   };
 }
@@ -82,10 +113,20 @@ function buildEditedProvider(): Record<string, unknown> {
 async function save(): Promise<void> {
   error.value = null;
   // La référence de secret nomme une variable `VNL_SECRET_…` de l'application :
-  // un autre nom est refusé avant l'envoi (ProviderForm.sdd `Handles`).
-  if (auth.value !== '' && !auth.value.startsWith('VNL_SECRET_')) {
-    error.value = 'Référence du secret : un nom de variable `VNL_SECRET_…` de l\'application est attendu.';
-    return;
+  // obligatoire en mode « Clé partagée », un autre nom est refusé avant l'envoi
+  // (ProviderForm.sdd `Handles`). Le préfixe `VNL_SECRET_BYOT_` est réservé au
+  // mode « Jeton de chaque utilisateur » (Scenario « un préfixe réservé refusé
+  // en clé partagée ») : refusé avant tout envoi, le message nomme le mode.
+  if (authMode.value === 'shared') {
+    if (auth.value.startsWith('VNL_SECRET_BYOT_')) {
+      error.value =
+        'Le préfixe `VNL_SECRET_BYOT_` est réservé au mode « Jeton de chaque utilisateur » : en mode « Clé partagée », saisissez une référence `VNL_SECRET_…` sans ce préfixe.';
+      return;
+    }
+    if (!auth.value.startsWith('VNL_SECRET_')) {
+      error.value = 'Référence du secret obligatoire : un nom de variable `VNL_SECRET_…` de l\'application est attendu.';
+      return;
+    }
   }
   const edited = buildEditedProvider();
   try {
@@ -130,7 +171,23 @@ async function save(): Promise<void> {
       <input id="provider-address" v-model="address" class="field-input" type="text" placeholder="https://…" />
     </Field>
 
-    <Field label="Référence du secret (variable VNL_SECRET_…, nom jamais la clé)">
+    <Field label="Authentification">
+      <select id="provider-auth-mode" v-model="authMode" class="field-input">
+        <option value="none">Aucune</option>
+        <option value="shared">Clé partagée (variable de l'application)</option>
+        <option value="byot">Jeton de chaque utilisateur</option>
+      </select>
+    </Field>
+    <p v-if="authMode === 'byot'" class="hint">
+      Chaque utilisateur fournit son propre jeton — référence dérivée du nom :
+      <code>{{ auth.startsWith('VNL_SECRET_BYOT_') ? auth : byotAuth(name) }}</code>. Rien à saisir.
+    </p>
+    <p v-else-if="authMode === 'shared'" class="hint">
+      La clé partagée de l'application sert de repli ; chaque utilisateur peut fournir le
+      sien dans « Mes jetons » des paramètres.
+    </p>
+
+    <Field v-if="authMode === 'shared'" label="Référence du secret (variable VNL_SECRET_…, nom jamais la clé)">
       <input id="provider-auth" v-model="auth" class="field-input" type="text" placeholder="VNL_SECRET_…" />
     </Field>
 

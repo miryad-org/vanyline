@@ -144,6 +144,148 @@ describe('ProviderForm', () => {
     });
   });
 
+  // Task 0.1.1-alpha.2 « sélecteur d'authentification à trois modes » : Scenarios
+  // « jeton fourni par chaque utilisateur » et « les trois modes d'authentification ».
+
+  it('jeton fourni par chaque utilisateur : auth dérivé du nom, aucun champ de référence affiché', async () => {
+    const repo = fakeRepo();
+    vi.mocked(repo.create).mockResolvedValue(providerRow());
+    const createMock = vi.mocked(repo.create);
+
+    const creation = monter(repo);
+    await flushPromises();
+    await creation.get('#provider-name').setValue('smart-proxy');
+    await creation.get('#provider-kind').setValue('openai');
+    await creation.get('#provider-address').setValue('https://proxy.example.test/v1');
+    await creation.get('#provider-auth-mode').setValue('byot');
+    await flushPromises();
+
+    // Aucun champ de référence n'est affiché en mode « Jeton de chaque utilisateur ».
+    expect(creation.find('#provider-auth').exists()).toBe(false);
+
+    await creation.get('form').trigger('submit');
+    await flushPromises();
+
+    expect(createMock).toHaveBeenCalledTimes(1);
+    const [resource, body] = createMock.mock.calls[0] as [string, Record<string, unknown>];
+    expect(resource).toBe('lymaille_providers');
+    // Nom en majuscules, tout caractère hors A-Z 0-9 remplacé par `_` — rien à saisir.
+    expect(body.provider).toMatchObject({ auth: 'VNL_SECRET_BYOT_SMART_PROXY' });
+  });
+
+  it('les trois modes d\'authentification : sélecteur dérivé de auth, champ de référence seul en mode partagé', async () => {
+    // Trois lignes : sans auth, avec VNL_SECRET_X, avec VNL_SECRET_BYOT_X.
+    const sans = monter(fakeRepo(), {
+      row: providerRow({
+        provider: { name: 'moteur', kind: 'openai', address: 'https://api.example.test/v1', auth: null, level: 'user' },
+      }),
+    });
+    const partagee = monter(fakeRepo(), { row: providerRow() });
+    const jeton = monter(fakeRepo(), {
+      row: providerRow({
+        provider: { name: 'moteur', kind: 'openai', address: 'https://api.example.test/v1', auth: 'VNL_SECRET_BYOT_MOTEUR', level: 'user' },
+      }),
+    });
+    await flushPromises();
+
+    // Libellés du sélecteur « Authentification ».
+    const libelles = sans.findAll('#provider-auth-mode option').map((option) => option.text());
+    expect(libelles).toEqual([
+      'Aucune',
+      'Clé partagée (variable de l\'application)',
+      'Jeton de chaque utilisateur',
+    ]);
+
+    // Valeur du sélecteur dérivée de `auth` de la ligne à l'ouverture.
+    expect((sans.get('#provider-auth-mode').element as HTMLSelectElement).value).toBe('none');
+    expect((partagee.get('#provider-auth-mode').element as HTMLSelectElement).value).toBe('shared');
+    expect((jeton.get('#provider-auth-mode').element as HTMLSelectElement).value).toBe('byot');
+
+    // Seul le mode « Clé partagée » affiche le champ de référence.
+    expect(sans.find('#provider-auth').exists()).toBe(false);
+    expect(partagee.find('#provider-auth').exists()).toBe(true);
+    expect((partagee.get('#provider-auth').element as HTMLInputElement).value).toBe('VNL_SECRET_INFERENCE_API_KEY');
+    expect(jeton.find('#provider-auth').exists()).toBe(false);
+  });
+
+  it('enregistrer sans toucher au mode conserve auth tel quel ; la référence est obligatoire en mode partagé', async () => {
+    const updateMock = vi.fn().mockResolvedValue({});
+    const repo = fakeRepo({ update: updateMock });
+
+    // Ligne BYOT dont la référence ne correspond PAS au nom, mode non touché :
+    // `auth` est conservé tel quel — la redériver du nom rendrait orphelins les
+    // jetons déjà posés (ProviderForm.sdd, Scenario « les trois modes
+    // d'authentification »). Un nom correspondant masquerait le défaut.
+    const row = providerRow({
+      provider: { name: 'moteur', kind: 'openai', address: 'https://api.example.test/v1', auth: 'VNL_SECRET_BYOT_AUTRE', level: 'user' },
+    });
+    const modification = monter(repo, { row });
+    await flushPromises();
+    await modification.get('#provider-address').setValue('https://v2.example.test');
+    await modification.get('form').trigger('submit');
+    await flushPromises();
+
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    const [resourceUpdate, id, patch] = updateMock.mock.calls[0] as [string, number, Record<string, unknown>];
+    expect(resourceUpdate).toBe('lymaille_providers');
+    expect(id).toBe(8);
+    expect(patch.provider).toMatchObject({ auth: 'VNL_SECRET_BYOT_AUTRE' });
+
+    // Mode « Clé partagée » sans référence : obligatoire — rien n'est envoyé.
+    const createMock = vi.fn().mockResolvedValue(providerRow());
+    const creation = monter(fakeRepo({ create: createMock }));
+    await flushPromises();
+    await creation.get('#provider-name').setValue('sans-reference');
+    await creation.get('#provider-kind').setValue('openai');
+    await creation.get('#provider-address').setValue('https://api.example.test/v1');
+    await creation.get('#provider-auth-mode').setValue('shared');
+    await creation.get('form').trigger('submit');
+    await flushPromises();
+
+    expect(createMock).not.toHaveBeenCalled();
+    expect(creation.get('[role="alert"]').text()).toContain('VNL_SECRET_');
+  });
+
+  // Scenario « un préfixe réservé refusé en clé partagée » : la référence
+  // `VNL_SECRET_BYOT_…` nomme le jeton dérivé du mode « Jeton de chaque
+  // utilisateur » ; en mode « Clé partagée », elle est refusée avant tout
+  // envoi, avec un message qui nomme le mode.
+  it('un préfixe réservé refusé en clé partagée : rien n\'est envoyé, le message nomme le mode « Jeton de chaque utilisateur »', async () => {
+    const repo = fakeRepo();
+    const createMock = vi.mocked(repo.create);
+    const updateMock = vi.mocked(repo.update);
+    updateMock.mockResolvedValue({});
+
+    // Saisie en mode « Clé partagée » : la référence commence par
+    // `VNL_SECRET_BYOT_` — refus avant tout envoi.
+    const creation = monter(repo);
+    await flushPromises();
+    await creation.get('#provider-name').setValue('nouveau');
+    await creation.get('#provider-kind').setValue('openai');
+    await creation.get('#provider-address').setValue('https://api.example.test/v1');
+    await creation.get('#provider-auth-mode').setValue('shared');
+    await creation.get('#provider-auth').setValue('VNL_SECRET_BYOT_X');
+    await creation.get('form').trigger('submit');
+    await flushPromises();
+
+    expect(createMock).not.toHaveBeenCalled();
+    const message = creation.get('[role="alert"]').text();
+    expect(message).toContain('Jeton de chaque utilisateur');
+
+    // Ligne BYOT passée en « Clé partagée » : même refus avant envoi.
+    const row = providerRow({
+      provider: { name: 'moteur', kind: 'openai', address: 'https://api.example.test/v1', auth: 'VNL_SECRET_BYOT_MOTEUR', level: 'user' },
+    });
+    const modification = monter(repo, { row });
+    await flushPromises();
+    await modification.get('#provider-auth-mode').setValue('shared');
+    await modification.get('form').trigger('submit');
+    await flushPromises();
+
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(modification.get('[role="alert"]').text()).toContain('Jeton de chaque utilisateur');
+  });
+
   // Task « Référence de secret au préfixe VNL_SECRET_ (2026-12-11, test d'abord) » :
   // la référence nomme une variable VNL_SECRET_… de l'application ; un autre nom
   // est refusé avant l'envoi (ProviderForm.sdd `Handles`).
@@ -154,12 +296,14 @@ describe('ProviderForm', () => {
     const createMock = vi.mocked(repo.create);
     const updateMock = vi.mocked(repo.update);
 
-    // Création avec une référence sans le préfixe : refus avant envoi.
+    // Création avec une référence sans le préfixe : refus avant envoi (le champ de
+    // référence n'existe qu'en mode « Clé partagée »).
     const creation = monter(repo);
     await flushPromises();
     await creation.get('#provider-name').setValue('nouveau');
     await creation.get('#provider-kind').setValue('ollama');
     await creation.get('#provider-address').setValue('https://ollama.example.test');
+    await creation.get('#provider-auth-mode').setValue('shared');
     await creation.get('#provider-auth').setValue('COOKIE_SECRET');
     await creation.get('form').trigger('submit');
     await flushPromises();

@@ -119,14 +119,17 @@ pub async fn handler_provider_models(
     Path(id): Path<i32>,
 ) -> Result<Json<ModelsResponse>, AppError> {
     exiger_admin(&state, &user).await?;
-    let models = match tokio::time::timeout(PROBE_TIMEOUT, sonder_fournisseur(&state, id)).await {
-        Ok(resultat) => resultat?,
-        Err(_ecoule) => {
-            // Phrase fixe : ni URL de la cible, ni corps, ni secret dans le journal.
-            tracing::warn!("sonde fournisseur : délai de dix secondes dépassé");
-            return Err(AppError::ProbeTimedOut);
-        }
-    };
+    let models =
+        match tokio::time::timeout(PROBE_TIMEOUT, sonder_fournisseur(&state, id, &user.subject))
+            .await
+        {
+            Ok(resultat) => resultat?,
+            Err(_ecoule) => {
+                // Phrase fixe : ni URL de la cible, ni corps, ni secret dans le journal.
+                tracing::warn!("sonde fournisseur : délai de dix secondes dépassé");
+                return Err(AppError::ProbeTimedOut);
+            }
+        };
     Ok(Json(ModelsResponse { models }))
 }
 
@@ -148,9 +151,16 @@ pub async fn handler_mcp_tools(
     Ok(Json(tools))
 }
 
-/// Corps de la sonde fournisseur : définition, type, secret résolu AVANT le réseau,
-/// puis `GET {address}/models` sans suivre les redirections et borné en taille.
-async fn sonder_fournisseur(state: &AppState, id: i32) -> Result<Vec<String>, AppError> {
+/// Corps de la sonde fournisseur : définition, type, secret résolu AVANT le réseau
+/// (`resolve_for` avec le sujet de l'APPELANT — `./user_secrets.sdd` Scenario `essayer un
+/// fournisseur à jeton personnel` : un jeton personnel posé par l'appelant, y compris une
+/// référence `VNL_SECRET_BYOT_` sans repli environnement, est employé), puis
+/// `GET {address}/models` sans suivre les redirections et borné en taille.
+async fn sonder_fournisseur(
+    state: &AppState,
+    id: i32,
+    sujet: &str,
+) -> Result<Vec<String>, AppError> {
     use miryad_core::lymaille::definitions::provider;
 
     let ligne = provider::Entity::find_by_id(id)
@@ -173,18 +183,23 @@ async fn sonder_fournisseur(state: &AppState, id: i32) -> Result<Vec<String>, Ap
             AppError::InternalError("probe provider definition unreadable".to_string())
         })?;
     // Le secret est résolu par l'hôte AVANT tout appel réseau (Scenario `secret non
-    // résolu` : cible injoignable + secret absent ⇒ le 422, jamais le 502).
-    let secret =
-        match moteur.auth() {
-            Some(nom) => Some(crate::secrets::AppSecretResolver.resolve(nom).map_err(
-                |_cause| {
+    // résolu` : cible injoignable + secret absent ⇒ le 422, jamais le 502). Le jeton
+    // personnel de l'APPELANT prime (`resolve_for`, `./user_secrets.sdd` Scenario
+    // `essayer un fournisseur à jeton personnel`) ; une référence `VNL_SECRET_BYOT_`
+    // sans jeton posé rend le 422, jamais la variable d'environnement.
+    let secret = match moteur.auth() {
+        Some(nom) => Some(
+            crate::secrets::AppSecretResolver
+                .resolve_for(nom, sujet)
+                .await
+                .map_err(|_cause| {
                     // Le NOM du secret est nommé, jamais sa valeur.
                     tracing::warn!("sonde fournisseur : référence de secret non résolue");
                     AppError::ProbeSecretUnresolved(nom.to_string())
-                },
-            )?),
-            None => None,
-        };
+                })?,
+        ),
+        None => None,
+    };
     let client = reqwest::Client::builder()
         // Aucune redirection n'est suivie (`Must not`) : une 3xx rend le 502 et le
         // second hôte ne reçoit rien.
@@ -914,6 +929,87 @@ mod tests {
         assert!(
             !journal_texte.contains(SECRET_VALEUR),
             "le journal ne doit pas porter le secret : {journal_texte}"
+        );
+    }
+
+    /// Nom COMPLET du test de la sonde à jeton personnel (relancé dans un processus fils —
+    /// le registre [`MAGASIN`] des jetons personnels est processus-global : configuré dans
+    /// le fils, sur sa propre base ; même pattern que `TEST_FUITE`).
+    const TEST_FUITE_BYOT: &str = "api::probes::tests::essayer_un_fournisseur_a_jeton_personnel";
+
+    /// Scenario: `essayer un fournisseur à jeton personnel` (`./user_secrets.sdd`) — un
+    /// administrateur qui a posé son jeton pour un fournisseur `VNL_SECRET_BYOT_` : la
+    /// sonde emploie SON jeton (`resolve_for` avec son sujet), jamais la variable
+    /// d'environnement du même nom.
+    ///
+    /// Relancé dans un processus fils porteur de la variable d'environnement (le processus
+    /// de test ne mute jamais son environnement — harnais `unsafe_code`).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn essayer_un_fournisseur_a_jeton_personnel() {
+        const REF_BYOT: &str = "VNL_SECRET_BYOT_SONDE_PERSONNEL";
+        const VALEUR_ENV: &str = "sk-de-l-environnement-ne-doit-sonder";
+        const VALEUR_ADMIN: &str = "sk-jeton-personnel-de-l-admin";
+        if std::env::var(MARQUEUR_FILS).is_ok() {
+            run_byot_personnel(REF_BYOT, VALEUR_ADMIN).await;
+            return;
+        }
+        let sortie =
+            tokio::process::Command::new(std::env::current_exe().expect("binaire de test"))
+                .arg("--exact")
+                .arg(TEST_FUITE_BYOT)
+                .env(MARQUEUR_FILS, "1")
+                .env(REF_BYOT, VALEUR_ENV)
+                .output()
+                .await
+                .expect("le fils se lance");
+        assert!(
+            sortie.status.success(),
+            "la sonde à jeton personnel doit réussir dans le fils : {}",
+            String::from_utf8_lossy(&sortie.stderr)
+        );
+    }
+
+    /// Corps du Scenario exécuté dans le fils : le magasin des jetons personnels y est
+    /// configuré sur la base de l'état, l'admin y pose son jeton, puis la sonde doit
+    /// l'employer (et non la variable d'environnement du même nom).
+    async fn run_byot_personnel(reference: &str, valeur_admin: &str) {
+        let state = test_state().await;
+        crate::user_secrets::configurer(state.auth.db.clone(), &state.config.cookie_secret)
+            .expect("le magasin des jetons se configure");
+        crate::user_secrets::magasin()
+            .expect("le magasin se lit")
+            .poser("sub-admin", reference, valeur_admin)
+            .await
+            .expect("le jeton de l'admin se pose");
+        let cible = demarrer_fournisseur(ModeFournisseur::Modeles).await;
+        let identifiant = semer_fournisseur(
+            &state.auth.db,
+            "sonde-byot",
+            "openai",
+            &cible.adresse,
+            Some(reference),
+        )
+        .await;
+        let cookie = session_cookie(&state, "sub-admin", true).await;
+        let app = monter(state);
+
+        let uri = format!("/api/v1/probes/providers/{identifiant}/models");
+        let (statut, corps) = sonder(&app, &cookie, &uri).await;
+        assert_eq!(statut, StatusCode::OK, "corps : {corps}");
+        let valeur: serde_json::Value = serde_json::from_str(&corps).expect("corps JSON");
+        assert_eq!(
+            valeur["models"],
+            serde_json::json!(["modele-a", "modele-b"]),
+            "les modèles annoncés par la cible"
+        );
+
+        // La sonde emploie le jeton de l'APPELANT — pas la variable d'environnement.
+        let vues = cible.requetes();
+        assert_eq!(vues.len(), 1, "une seule requête vers la cible");
+        assert_eq!(
+            vues[0].as_deref(),
+            Some(format!("Bearer {valeur_admin}").as_str()),
+            "le jeton personnel de l'appelant est présenté en Bearer"
         );
     }
 

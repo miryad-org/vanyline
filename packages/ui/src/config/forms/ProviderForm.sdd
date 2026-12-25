@@ -33,6 +33,22 @@ Must:
 Must not:
   Contourner le dépôt injecté (aucun `fetch`).
 
+Scenario: jeton fourni par chaque utilisateur
+  Given le formulaire d'un fournisseur nommé `smart-proxy`
+  When l'administrateur choisit l'authentification « Jeton de chaque utilisateur » et enregistre
+  Then `auth` vaut `VNL_SECRET_BYOT_SMART_PROXY` (nom en majuscules, tout caractère hors A-Z 0-9 remplacé par `_`), sans rien à saisir ; aucun champ de référence n'est affiché
+
+Scenario: les trois modes d'authentification
+  Given des fournisseurs sans `auth`, avec `VNL_SECRET_X`, et avec `VNL_SECRET_BYOT_X`
+  When chacun est ouvert
+  Then le sélecteur « Authentification » vaut « Aucune », « Clé partagée (variable de l'application) » (seul mode qui affiche le champ de référence, obligatoire) et « Jeton de chaque utilisateur » ; enregistrer sans toucher au mode conserve `auth` tel quel, y compris une référence `VNL_SECRET_BYOT_AUTRE` qui ne correspond pas au nom (la dériver à
+    nouveau rendrait orphelins les jetons déjà posés)
+
+Scenario: un préfixe réservé refusé en clé partagée
+  Given le mode « Clé partagée »
+  When la référence saisie commence par `VNL_SECRET_BYOT_` et qu'on enregistre
+  Then le formulaire refuse avant tout envoi, avec un message qui nomme le mode « Jeton de chaque utilisateur"
+
 Scenario: aucun champ de clé
   Given le formulaire d'un fournisseur
   When il s'affiche
@@ -54,5 +70,6 @@ Scenario: référence sans le préfixe
   Then rien n'est envoyé et un message demande un nom `VNL_SECRET_…`
 
 Tasks:
+  [x] 0.1.1-alpha.2 sélecteur d'authentification à trois modes ; tests d'abord.
   [x] Référence de secret au préfixe `VNL_SECRET_` (2026-12-11, test d'abord).
   [x] `ProviderForm.vue` et ses tests (un test par Scenario).

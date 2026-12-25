@@ -40,7 +40,7 @@ import {
   useTemplateRef,
   watch,
 } from 'vue';
-import { RouterLink, useRoute, useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import type {
   Workflow as WorkflowDefinition,
   WorkflowCreate,
@@ -79,6 +79,7 @@ import { dirRootUri } from './panels/editorLanguage';
 import { useIdeDocuments } from './ideDocuments';
 import type { IdeDocument, IdeDocumentGroup, IdeOpenFn, IdeOpenKind } from './ideDocuments';
 import type { IdeBottomTab, IdeSidebarTab } from './ideLayoutState';
+import { provideDashboardData } from './dashboards/useDashboardData';
 import { useSandboxState } from '../composables/useSandboxState';
 import { clearIdeActions, registerIdeActions, useIdeSession } from '../composables/useIdeSession';
 
@@ -93,6 +94,12 @@ provide('sandbox-fs', fsClient);
 provide('sandbox-name', props.sandboxName);
 // Projet de la sandbox : le panneau « Workflows » liste les workflows du projet (ide.sdd).
 provide('project-name', computed(() => props.projectName ?? ''));
+
+// Contexte de données des widgets de tableau (ide.sdd, Scenario « la santé du
+// code en onglet lit les données de la sandbox ») : le vrai `CodeHealthWidget`
+// lit sa santé via `useDashboardData()` — la coquille fournit elle-même le
+// contexte (projet/sandbox de l'IDE), comme les écrans de tableau.
+provideDashboardData({ project: props.projectName, sandbox: props.sandboxName });
 
 const fsVersion = ref(0);
 function notifyFsChange() { fsVersion.value++; }
@@ -457,6 +464,22 @@ function addTerminal(): void {
   activeTerminalId.value = `terminal:${terminalCount}`;
 }
 
+/** Active le sous-onglet d'un terminal du panneau inférieur ET agrandit le
+ *  panneau (ide.sdd 0.1.1-alpha.2, Scenario « panneau inférieur replié » :
+ *  « activer un onglet de terminal ou « + » agrandit le panneau »). */
+function activateBottomTerminal(id: string): void {
+  activeTerminalId.value = id;
+  layoutRef.value?.showBottom('terminal');
+}
+
+/** Le « + » de la barre du panneau inférieur (et l'action `newTerminal` du
+ *  menu « Affichage ») : ouvre un nouveau terminal et agrandit le panneau
+ *  (ide.sdd 0.1.1-alpha.2, Scenario « panneau inférieur replié »). */
+function addTerminalAndExpand(): void {
+  addTerminal();
+  layoutRef.value?.showBottom('terminal');
+}
+
 /** Ferme un terminal — jamais le dernier (« il y en a toujours au moins un »). */
 function closeTerminal(id: string): void {
   if (terminalDocuments.value.length <= 1) return;
@@ -489,6 +512,29 @@ function onDocumentMove(id: string, group: IdeDocumentGroup, index?: number): vo
   } else if (activeTerminalId.value === id) {
     syncActiveTerminal();
   }
+}
+
+/** Début du drag d'un sous-onglet de terminal : id du document dans le
+ *  `dataTransfer` — même contrat que les onglets d'`IdeTabs` (lecture au dépôt,
+ *  y compris sur l'AUTRE barre). Le sous-onglet se glisse alors dans la barre
+ *  d'onglets d'un groupe (ide.sdd, Scenario « un sous-onglet de terminal se
+ *  glisse dans l'éditeur ») ; le Teleport déplace l'élément sans le remonter. */
+function onTerminalDragStart(doc: IdeDocument, event: DragEvent): void {
+  event.dataTransfer?.setData('text/plain', doc.id);
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+}
+
+/** Dépôt sur la barre de sous-onglets du panneau inférieur : le document glissé
+ *  (id dans le `dataTransfer`, posé par le drag d'un onglet d'`IdeTabs`) y
+ *  revient et redevient le sous-onglet actif — les terminaux seulement ; un
+ *  autre document déposé au même endroit ne bouge pas (garde de `moveTo`,
+ *  ide.sdd, Scenario « un terminal de l'éditeur revient dans le panneau par
+ *  glisser-déposer »). */
+function onBottomBarDrop(event: DragEvent): void {
+  const id = event.dataTransfer?.getData('text/plain');
+  if (!id) return;
+  event.preventDefault();
+  onDocumentMove(id, 'bottom');
 }
 
 /** Entrées du menu contextuel d'un sous-onglet de terminal : le terminal peut
@@ -568,12 +614,12 @@ function onTerminalTablistKeydown(event: KeyboardEvent): void {
     case 'ArrowRight':
       event.preventDefault();
       focusTerminalTabAt(index + 1);
-      activeTerminalId.value = entries[(index + 1) % count].id;
+      activateBottomTerminal(entries[(index + 1) % count].id);
       break;
     case 'ArrowLeft':
       event.preventDefault();
       focusTerminalTabAt(index - 1);
-      activeTerminalId.value = entries[(index - 1 + count) % count].id;
+      activateBottomTerminal(entries[(index - 1 + count) % count].id);
       break;
     case 'Home':
       event.preventDefault();
@@ -589,7 +635,7 @@ function onTerminalTablistKeydown(event: KeyboardEvent): void {
       // pas de double action quand le focus est sur le bouton de fermeture.
       if (target.closest('button') !== null) return;
       event.preventDefault();
-      activeTerminalId.value = currentId;
+      activateBottomTerminal(currentId);
       break;
     case 'Delete':
       event.preventDefault();
@@ -711,6 +757,19 @@ const layoutRef = useTemplateRef<{
   showBottom(tab: IdeBottomTab): void;
 } | null>('layoutRef');
 
+/** Mène à la vue d'ensemble de la sandbox courante (action `showOverview` du
+ *  menu « Affichage », ide.sdd 0.1.1-alpha.2, Scenario `vue d'ensemble au
+ *  menu`). Sans projet connu, l'action n'est pas enregistrée — cette garde ne
+ *  fait que la rappeler. */
+function openSandboxOverview(): void {
+  const projectName = props.projectName;
+  if (projectName === undefined) return;
+  router.push({
+    name: 'sandbox-overview',
+    params: { projectName, sandboxName: props.sandboxName },
+  });
+}
+
 onMounted(() => {
   // Raccourcis écoutés sur le `document` tant que l'IDE est monté (ide.sdd
   // « Raccourcis ») : jamais sur la seule racine — un focus tombé sur `body`
@@ -725,15 +784,19 @@ onMounted(() => {
       if (id) close(id);
     },
     openExplorer: () => layoutRef.value?.showSidebar('files'),
-    newTerminal: () => {
-      addTerminal();
-      layoutRef.value?.showBottom('terminal');
-    },
+    newTerminal: () => addTerminalAndExpand(),
     toggleAssistant,
     // Lot IDE-C (ide.sdd 0.1.1, Scenario `santé du code en onglet`) : le menu
     // « Affichage » → « Santé du code » ouvre le widget de santé de la sandbox
     // dans un onglet du centre (jamais de doublon).
     showCodeHealth: () => openHealth(props.sandboxName, 'Santé du code'),
+    // Tâche 0.1.1-alpha.2 (ide.sdd, Scenario `vue d'ensemble au menu`) :
+    // l'entrée « Vue d'ensemble » du menu « Affichage » mène à la vue
+    // d'ensemble de la sandbox. Enregistrée SEULEMENT quand la sandbox est
+    // rattachée à un projet connu — sans projet, l'entrée est absente du menu.
+    ...(props.projectName === undefined
+      ? {}
+      : { showOverview: () => openSandboxOverview() }),
   });
 
   openSandboxWs(props.sandboxName, '/ws/fs')
@@ -1003,103 +1066,109 @@ defineExpose({ closeFile: closeByPath, openDiff });
           </div>
         </template>
 
-        <!-- Panneau inférieur — onglet Terminal : sous-onglets (même structure
+        <!-- Panneau inférieur — UNE SEULE rangée d'en-tête (ide.sdd
+             0.1.1-alpha.2, Scenario « le panneau inférieur tient sur une
+             rangée ») : les sous-onglets des terminaux vivent dans le slot
+             `bottom-tabs` (dans la barre d'`IdeLayout`, à gauche des
+             actions), pas au-dessus du panneau. Même structure
              d'accessibilité qu'IdeTabs, ide.sdd « Accessibilité des onglets » :
              le `role="tab"` (titre) et le bouton de fermeture sont FRÈRES — le
              bouton n'est jamais imbriqué dans le rôle tab), au moins un en
              permanence, et « Déplacer dans l'éditeur » au menu contextuel
-             (lot IDE-B2). Le registre des terminaux (bas du slot) les monte
-             UNE SEULE FOIS et téléporte chaque élément dans la zone de son
-             emplacement. -->
-        <template #bottom-terminal>
-          <div class="ide-shell__terminals">
-            <div
-              ref="terminalTablistRef"
-              class="ide-shell__terminal-tabs"
-              role="tablist"
-              aria-label="Terminaux"
-              @keydown="onTerminalTablistKeydown"
+             (lot IDE-B2). La tablist porte aussi le dépôt des onglets de
+             terminaux qui reviennent du centre. -->
+        <template #bottom-tabs>
+          <div
+            ref="terminalTablistRef"
+            class="ide-shell__terminal-tabs"
+            role="tablist"
+            aria-label="Terminaux"
+            @keydown="onTerminalTablistKeydown"
+            @dragover.prevent
+            @drop="onBottomBarDrop"
+          >
+            <!-- Un conteneur par terminal du panneau inférieur : le
+                 `role="tab"` (titre) et le bouton de fermeture sont FRÈRES
+                 (spec « Accessibilité des onglets »). -->
+            <ContextMenu
+              v-for="(entry, index) in bottomTerminals"
+              :key="entry.id"
+              :entries="terminalSubTabEntries(entry)"
             >
-              <!-- Un conteneur par terminal du panneau inférieur : le
-                   `role="tab"` (titre) et le bouton de fermeture sont FRÈRES
-                   (spec « Accessibilité des onglets »). -->
-              <ContextMenu
-                v-for="(entry, index) in bottomTerminals"
-                :key="entry.id"
-                :entries="terminalSubTabEntries(entry)"
+              <div
+                class="ide-shell__terminal-item"
+                :data-terminal-id="entry.id"
+                draggable="true"
+                @dragstart="onTerminalDragStart(entry, $event)"
               >
-                <div class="ide-shell__terminal-item" :data-terminal-id="entry.id">
-                  <div
-                    role="tab"
-                    class="ide-shell__terminal-tab"
-                    :aria-selected="entry.id === activeTerminalId"
-                    :aria-controls="termPanelId(entry.id)"
-                    :tabindex="terminalTabIndexFor(index)"
-                    @click="activeTerminalId = entry.id"
-                  >
-                    {{ entry.title }}
-                  </div>
-                  <button
-                    type="button"
-                    class="ide-shell__terminal-close"
-                    :aria-label="`Fermer ${entry.title}`"
-                    :tabindex="entry.id === activeTerminalId ? 0 : -1"
-                    @click.stop="closeTerminal(entry.id)"
-                  >
-                    ✕
-                  </button>
+                <div
+                  role="tab"
+                  class="ide-shell__terminal-tab"
+                  :aria-selected="entry.id === activeTerminalId"
+                  :aria-controls="termPanelId(entry.id)"
+                  :tabindex="terminalTabIndexFor(index)"
+                  @click="activateBottomTerminal(entry.id)"
+                >
+                  {{ entry.title }}
                 </div>
-              </ContextMenu>
-            </div>
-            <div id="ide-bottom-terminal-body" ref="bottomBodyEl" class="ide-shell__terminal-body">
-              <!-- Registre des terminaux (lot IDE-B2) : chaque terminal est
-                   monté UNE SEULE FOIS ; son élément est téléporté dans la
-                   zone de son emplacement — le corps du panneau inférieur, ou
-                   la zone des documents du centre. Un déplacement ne le remonte
-                   jamais : il garde sa connexion /ws/terminal et son shell
-                   (ide.sdd « Déplacer ne remonte JAMAIS le contenu »). Le
-                   Teleport n'est monté que lorsque sa cible est rendue ;
-                   l'élément porte le `role="tabpanel"` pointé par l'onglet de
-                   sa zone (docPanelId dans le centre, ide-term-<clé> dans le
-                   panneau inférieur). -->
-              <template v-for="term in terminalDocuments" :key="term.id">
-                <Teleport v-if="terminalTarget(term) !== null" :to="terminalTarget(term)!">
-                  <div
-                    v-show="
-                      term.group === 'bottom'
-                        ? term.id === activeTerminalId
-                        : isActiveInGroup(term)
-                    "
-                    class="ide-shell__terminal"
-                    :style="{ gridColumn: gridColumnFor(term.group) }"
-                    role="tabpanel"
-                    :id="term.group === 'bottom' ? termPanelId(term.id) : docPanelId(term.id)"
-                    :aria-label="term.title"
-                  >
-                    <Terminal />
-                  </div>
-                </Teleport>
-              </template>
-            </div>
+                <button
+                  type="button"
+                  class="ide-shell__terminal-close"
+                  :aria-label="`Fermer ${entry.title}`"
+                  :tabindex="entry.id === activeTerminalId ? 0 : -1"
+                  @click.stop="closeTerminal(entry.id)"
+                >
+                  ✕
+                </button>
+              </div>
+            </ContextMenu>
           </div>
         </template>
 
-        <!-- Actions du panneau inférieur : lien vers la vue d'ensemble de la
-             sandbox (ide.sdd « Garde » — les deux écrans restent accessibles
-             l'un depuis l'autre) et nouveau terminal. -->
+        <!-- Corps du panneau inférieur : le registre des terminaux (lot
+             IDE-B2) monte chaque terminal UNE SEULE FOIS et téléporte son
+             élément dans la zone de son emplacement — le corps du panneau
+             inférieur, ou la zone des documents du centre. Un déplacement ne
+             le remonte jamais : il garde sa connexion /ws/terminal et son
+             shell (ide.sdd « Déplacer ne remonte JAMAIS le contenu »). Le
+             Teleport n'est monté que lorsque sa cible est rendue ; l'élément
+             porte le `role="tabpanel"` pointé par l'onglet de sa zone
+             (docPanelId dans le centre, ide-term-<clé> dans le panneau
+             inférieur). -->
+        <template #bottom-terminal>
+          <div id="ide-bottom-terminal-body" ref="bottomBodyEl" class="ide-shell__terminal-body">
+            <template v-for="term in terminalDocuments" :key="term.id">
+              <Teleport v-if="terminalTarget(term) !== null" :to="terminalTarget(term)!">
+                <div
+                  v-show="
+                    term.group === 'bottom'
+                      ? term.id === activeTerminalId
+                      : isActiveInGroup(term)
+                  "
+                  class="ide-shell__terminal"
+                  :style="{ gridColumn: gridColumnFor(term.group) }"
+                  role="tabpanel"
+                  :id="term.group === 'bottom' ? termPanelId(term.id) : docPanelId(term.id)"
+                  :aria-label="term.title"
+                >
+                  <Terminal />
+                </div>
+              </Teleport>
+            </template>
+          </div>
+        </template>
+
+        <!-- Actions du panneau inférieur : nouveau terminal (« + », en fin
+             de barre avant le bouton replier/agrandir — ide.sdd 0.1.1-alpha.2
+             « le panneau inférieur tient sur une rangée »). L'accès à la vue
+             d'ensemble de la sandbox est au menu « Affichage » (action
+             `showOverview`, Scenario `vue d'ensemble au menu`). -->
         <template #bottom-actions>
-          <RouterLink
-            v-if="projectName"
-            class="ide-shell__overview-link"
-            :to="{ name: 'sandbox-overview', params: { projectName, sandboxName } }"
-          >
-            Vue d'ensemble
-          </RouterLink>
           <button
             type="button"
             class="ide-shell__new-terminal"
             aria-label="Nouveau terminal"
-            @click="addTerminal"
+            @click="addTerminalAndExpand"
           >
             +
           </button>
@@ -1158,22 +1227,6 @@ defineExpose({ closeFile: closeByPath, openDiff });
 .ide-shell__body > .ide-layout {
   flex: 1 1 auto;
   min-width: 0;
-}
-
-/* Lien vers la vue d'ensemble de la sandbox (zone d'actions du panneau
-   inférieur). Couleurs exclusivement par les jetons de theme.css. */
-.ide-shell__overview-link {
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--muted);
-  font-size: 12px;
-  text-decoration: none;
-  white-space: nowrap;
-}
-.ide-shell__overview-link:hover {
-  color: var(--text);
-  border-color: var(--accent);
 }
 
 /* --- Centre --- */
@@ -1244,18 +1297,21 @@ defineExpose({ closeFile: closeByPath, openDiff });
 }
 
 /* --- Panneau inférieur : terminaux --- */
-.ide-shell__terminals {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  min-width: 0;
-}
+/* Les sous-onglets vivent dans la barre du panneau inférieur (slot
+   `bottom-tabs` d'`IdeLayout` — ide.sdd 0.1.1-alpha.2 « le panneau inférieur
+   tient sur une rangée ») : pas de bordure propre, la barre porte la sienne.
+   La zone des onglets occupe toute la place restante avant « + » et ▼ : elle
+   grandit et rétrécit (même vide, toute la zone accepte le dépôt) et défile
+   en débordement — « + » et ▼ restent visibles (ide.sdd, Scenario « la barre
+   des terminaux reste une cible et ne déborde pas »). */
 .ide-shell__terminal-tabs {
-  flex: none;
+  flex: 1;
+  /* La barre centre ses enfants : vide, la zone resterait haute de 0 px. */
+  align-self: stretch;
+  min-height: 28px;
+  min-width: 0;
   display: flex;
   align-items: stretch;
-  border-bottom: 1px solid var(--border);
   overflow-x: auto;
 }
 .ide-shell__terminal-item {

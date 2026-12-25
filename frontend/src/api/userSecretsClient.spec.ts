@@ -4,8 +4,9 @@ import { listUserSecrets, removeUserSecret, setUserSecret } from './userSecretsC
 
 // Contrat : `app/src/user_secrets.sdd` (`Exposes`), partie client du frontend. fetch est
 // remplacé par route (méthode + URL exacte), comme dans appSettingsClient.spec.ts :
-// `GET /api/me/secrets` (références visibles avec nom de fournisseur et `set`, jamais de
-// valeur), `PUT /api/me/secrets/{reference}` (`{ "value": … }`), `DELETE` (retrait).
+// `GET /api/me/secrets` (références visibles avec nom de fournisseur, `set` et `shared`,
+// jamais de valeur), `PUT /api/me/secrets/{reference}` (`{ "value": … }`), `DELETE`
+// (retrait).
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -26,8 +27,8 @@ afterEach(() => {
 describe('userSecretsClient — app/src/user_secrets.sdd (Exposes)', () => {
   it('listUserSecrets : GET /api/me/secrets rend les entrées (jamais de valeur)', async () => {
     const entries = [
-      { reference: 'VNL_SECRET_PROXY', provider: 'Proxy malin', set: false },
-      { reference: 'VNL_SECRET_OPENAI', provider: 'OpenAI', set: true },
+      { reference: 'VNL_SECRET_PROXY', provider: 'Proxy malin', set: false, shared: true },
+      { reference: 'VNL_SECRET_OPENAI', provider: 'OpenAI', set: true, shared: false },
     ];
     const spy = mockServer({ 'GET /api/me/secrets': () => json(entries) });
     await expect(listUserSecrets(createApiClient())).resolves.toEqual(entries);

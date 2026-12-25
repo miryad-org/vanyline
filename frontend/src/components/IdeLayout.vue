@@ -119,11 +119,6 @@ const activeTab = computed<IdeSidebarTab>(() => {
   return visibleEntries.value.some((entry) => entry.tab === tab) ? tab : 'files';
 });
 
-/** Panneau inférieur : les terminaux seuls (ide.sdd 0.1.1 — l'onglet
- *  « Workflows » a été retiré, les workflows vivent dans la barre
- *  d'activité). */
-const BOTTOM_TABS = [{ id: 'terminal', label: 'TERMINAL' }] as const;
-
 // --- Mesure du centre (bornes du panneau inférieur) --------------------------
 
 const centerEl = ref<HTMLElement | null>(null);
@@ -490,26 +485,13 @@ defineExpose({ toggleSidebar, toggleBottom, showBottom, showSidebar });
         :style="state.bottom.collapsed ? undefined : { height: `${state.bottom.height}px` }"
       >
         <div class="ide-layout__bottom-bar">
-          <div
-            class="ide-layout__bottom-tabs"
-            role="tablist"
-            aria-orientation="horizontal"
-            aria-label="Panneau inférieur"
-          >
-            <button
-              v-for="tab in BOTTOM_TABS"
-              :key="tab.id"
-              type="button"
-              class="ide-layout__bottom-tab"
-              role="tab"
-              :id="`ide-bottom-tab-${tab.id}`"
-              :aria-selected="state.bottom.tab === tab.id"
-              :aria-controls="`ide-bottom-panel-${tab.id}`"
-              @click="showBottom(tab.id)"
-            >
-              {{ tab.label }}
-            </button>
-          </div>
+          <!-- UNE SEULE rangée d'en-tête (ide.sdd 0.1.1-alpha.2, Scenario
+               « le panneau inférieur tient sur une rangée ») : les onglets des
+               terminaux viennent du slot `bottom-tabs` (rendus par `IdeShell`,
+               à gauche des actions), puis « + » et le bouton replier/agrandir.
+               Aucun onglet de panneau propre à la coquille : la barre reste
+               visible panneau replié. -->
+          <slot name="bottom-tabs" />
           <div class="ide-layout__bottom-actions">
             <slot name="bottom-actions" />
           </div>
@@ -528,8 +510,8 @@ defineExpose({ toggleSidebar, toggleBottom, showBottom, showSidebar });
             v-show="state.bottom.tab === 'terminal'"
             class="ide-layout__bottom-panel"
             role="tabpanel"
-            :id="`ide-bottom-panel-terminal`"
-            aria-labelledby="ide-bottom-tab-terminal"
+            id="ide-bottom-panel-terminal"
+            aria-label="Terminal"
           >
             <SlotBoundary>
               <slot name="bottom-terminal" />
@@ -668,35 +650,11 @@ defineExpose({ toggleSidebar, toggleBottom, showBottom, showSidebar });
   padding: 0 8px;
   border-bottom: 1px solid var(--border);
 }
-.ide-layout__bottom-tabs {
-  display: flex;
-  align-items: stretch;
-}
-.ide-layout__bottom-tab {
-  padding: 8px 10px;
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-  cursor: pointer;
-}
-.ide-layout__bottom-tab:hover {
-  color: var(--text);
-}
-.ide-layout__bottom-tab[aria-selected='true'] {
-  color: var(--text);
-  border-bottom-color: var(--accent);
-}
-.ide-layout__bottom-tab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
+/* C'est la zone des onglets (slot `bottom-tabs`) qui prend la place restante
+   avant « + » et ▼ : les actions ne grandissent pas (ide.sdd, Scenario « la
+   barre des terminaux reste une cible et ne déborde pas »). */
 .ide-layout__bottom-actions {
-  flex: 1;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: flex-end;

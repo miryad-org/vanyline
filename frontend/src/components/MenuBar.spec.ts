@@ -137,6 +137,66 @@ describe('MenuBar', () => {
     expect(showCodeHealth).toHaveBeenCalledTimes(1);
   });
 
+  // Tâche 0.1.1-alpha.2 (ide.sdd, Scenario `vue d'ensemble au menu`) : le menu
+  // « Affichage » porte « Vue d'ensemble », qui mène à la route
+  // `sandbox-overview` — l'entrée n'existe que si l'IDE courant a enregistré
+  // l'action `showOverview` (IdeShell ne l'enregistre que pour une sandbox
+  // rattachée à un projet connu ; sans projet, l'entrée est absente).
+  async function openMenu(wrapper: ReturnType<typeof mount>, menuLabel: string) {
+    const trigger = wrapper.find(`[data-value="${menuLabel}"]`);
+    expect(trigger.exists()).toBe(true);
+    trigger.element.dispatchEvent(
+      new PointerEvent('pointerdown', { button: 0, bubbles: true, cancelable: true }),
+    );
+    await wrapper.vm.$nextTick();
+    await new Promise((r) => setTimeout(r, 0));
+    return [...document.querySelectorAll('[role="menuitem"]')];
+  }
+
+  it('vue d\'ensemble au menu : l\'entrée appelle ideActions.showOverview', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/start', component: { template: '<div>Start</div>' } }],
+    });
+    const wrapper = mount(MenuBar, { global: { plugins: [router] } });
+    await router.push('/start');
+    await router.isReady();
+
+    const showOverview = vi.fn();
+    registerIdeActions({ showOverview });
+
+    try {
+      await openMenuAndClick(wrapper, 'Affichage', 'Vue d\'ensemble');
+      expect(showOverview).toHaveBeenCalledTimes(1);
+    } finally {
+      // Pas de portail de menu laissé derrière ce test (téléporté dans body).
+      wrapper.unmount();
+    }
+  });
+
+  it('vue d\'ensemble au menu : sans projet connu (aucune action showOverview), l\'entrée est absente', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/start', component: { template: '<div>Start</div>' } }],
+    });
+    const wrapper = mount(MenuBar, { global: { plugins: [router] } });
+    await router.push('/start');
+    await router.isReady();
+
+    try {
+      // Aucune action `showOverview` enregistrée (pas d'IDE, ou IDE sans projet
+      // connu) : l'entrée « Vue d'ensemble » ne figure pas au menu.
+      const items = await openMenu(wrapper, 'Affichage');
+      expect(items.some((el) => el.textContent?.includes('Vue d\'ensemble'))).toBe(false);
+      // Les autres entrées du menu restent présentes.
+      expect(items.some((el) => el.textContent?.includes('Santé du code'))).toBe(true);
+    } finally {
+      // Le menu ouvert est téléporté dans `document.body` : le démonter ici
+      // pour ne pas laisser de portail derrière ce test.
+      wrapper.unmount();
+    }
+  });
+
   // Scenario: nouvelle session depuis le menu (panels/Chat.sdd)
   it('nouvelle_session_depuis_le_menu', async () => {
     let createdBody: Record<string, unknown> | undefined;

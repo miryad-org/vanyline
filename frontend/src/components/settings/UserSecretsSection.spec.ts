@@ -33,7 +33,8 @@ afterEach(() => {
 describe('UserSecretsSection — Scenario « section des paramètres »', () => {
   it('liste le fournisseur avec un champ en écriture seule, l\'état « clé partagée » et « Retirer »', async () => {
     const spy = mockApi({
-      'GET /api/me/secrets': () => json([{ reference: REF, provider: 'Proxy malin', set: false }]),
+      'GET /api/me/secrets': () =>
+        json([{ reference: REF, provider: 'Proxy malin', set: false, shared: true }]),
     });
     const wrapper = mount(UserSecretsSection);
     await flush();
@@ -51,7 +52,8 @@ describe('UserSecretsSection — Scenario « section des paramètres »', () => 
 
   it('état « défini » quand la valeur est posée', async () => {
     mockApi({
-      'GET /api/me/secrets': () => json([{ reference: REF, provider: 'Proxy malin', set: true }]),
+      'GET /api/me/secrets': () =>
+        json([{ reference: REF, provider: 'Proxy malin', set: true, shared: true }]),
     });
     const wrapper = mount(UserSecretsSection);
     await flush();
@@ -60,9 +62,24 @@ describe('UserSecretsSection — Scenario « section des paramètres »', () => 
     expect(wrapper.get('[data-testid="us-state"]').text()).toBe('défini');
   });
 
+  // Scenario « la liste dit s'il existe une clé partagée » (`app/src/user_secrets.sdd`,
+  // 2026-12-25) : « Mes jetons » affiche « défini », « clé partagée » (`shared`) ou
+  // « à fournir » (aucune clé partagée — fournisseur à jeton personnel).
+  it('état « à fournir » quand aucune clé partagée n\'existe', async () => {
+    mockApi({
+      'GET /api/me/secrets': () =>
+        json([{ reference: 'VNL_SECRET_BYOT_SMART_PROXY', provider: 'Smart proxy', set: false, shared: false }]),
+    });
+    const wrapper = mount(UserSecretsSection);
+    await flush();
+
+    expect(wrapper.get('[data-testid="us-state"]').text()).toBe('à fournir');
+  });
+
   it('« Retirer » : DELETE de la référence, retour à « clé partagée »', async () => {
     const spy = mockApi({
-      'GET /api/me/secrets': () => json([{ reference: REF, provider: 'Proxy malin', set: true }]),
+      'GET /api/me/secrets': () =>
+        json([{ reference: REF, provider: 'Proxy malin', set: true, shared: true }]),
       [`DELETE /api/me/secrets/${REF}`]: () => new Response(null, { status: 204 }),
     });
     const wrapper = mount(UserSecretsSection);
@@ -82,7 +99,8 @@ describe('UserSecretsSection — Scenario « section des paramètres »', () => 
 
   it('poser une valeur : PUT { value }, état « défini », champ vidé (la valeur ne reste pas)', async () => {
     const spy = mockApi({
-      'GET /api/me/secrets': () => json([{ reference: REF, provider: 'Proxy malin', set: false }]),
+      'GET /api/me/secrets': () =>
+        json([{ reference: REF, provider: 'Proxy malin', set: false, shared: true }]),
       [`PUT /api/me/secrets/${REF}`]: () => new Response(null, { status: 204 }),
     });
     const wrapper = mount(UserSecretsSection);
@@ -103,7 +121,8 @@ describe('UserSecretsSection — Scenario « section des paramètres »', () => 
 
   it('« Enregistrer » désactivé sur une saisie vide : rien n\'est envoyé', async () => {
     const spy = mockApi({
-      'GET /api/me/secrets': () => json([{ reference: REF, provider: 'Proxy malin', set: false }]),
+      'GET /api/me/secrets': () =>
+        json([{ reference: REF, provider: 'Proxy malin', set: false, shared: true }]),
     });
     const wrapper = mount(UserSecretsSection);
     await flush();
@@ -121,7 +140,7 @@ describe('UserSecretsSection — Scenario « section des paramètres »', () => 
       'GET /api/me/secrets': () =>
         firstPass
           ? json({ error: 'VNL-SEC-001: indisponible' }, 500)
-          : json([{ reference: REF, provider: 'Proxy malin', set: false }]),
+          : json([{ reference: REF, provider: 'Proxy malin', set: false, shared: true }]),
     });
     const wrapper = mount(UserSecretsSection);
     await flush();
@@ -140,7 +159,8 @@ describe('UserSecretsSection — Scenario « section des paramètres »', () => 
 
   it('refus du serveur à la pose : role="alert", état inchangé (le serveur fait foi)', async () => {
     mockApi({
-      'GET /api/me/secrets': () => json([{ reference: REF, provider: 'Proxy malin', set: false }]),
+      'GET /api/me/secrets': () =>
+        json([{ reference: REF, provider: 'Proxy malin', set: false, shared: true }]),
       [`PUT /api/me/secrets/${REF}`]: () => json({ error: 'VNL-SEC-002: référence refusée' }, 422),
     });
     const wrapper = mount(UserSecretsSection);

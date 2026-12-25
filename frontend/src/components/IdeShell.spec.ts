@@ -36,6 +36,7 @@ import WorkflowEditor from './workflows/WorkflowEditor.vue';
 import CodeHealthWidget from './dashboards/widgets/CodeHealthWidget.vue';
 import { clearIdeActions, registerIdeActions, useIdeSession } from '../composables/useIdeSession';
 import ideShellSource from './IdeShell.vue?raw';
+import ideLayoutSource from './IdeLayout.vue?raw';
 
 // --- Mocks des dépendances d'infra et des modules lourds ----------------------
 
@@ -90,6 +91,14 @@ const { sandboxPhases } = await vi.hoisted(async () => {
 
 vi.mock('../composables/useSandboxState', () => ({
   useSandboxState: () => ({ phases: sandboxPhases, connected: { value: true } }),
+  // Exports consommés par `provideDashboardData` (monté par IdeShell depuis
+  // 0.1.1-alpha.2 — Scenario « la santé du code en onglet lit les données de
+  // la sandbox ») : le store s'inscrit aux rafraîchissements projet/sandbox.
+  sandboxPhases,
+  registerRefresh: vi.fn(),
+  unregisterRefresh: vi.fn(),
+  registerProjectRefresh: vi.fn(),
+  unregisterProjectRefresh: vi.fn(),
 }));
 
 // --- Valeurs capturées par les stubs ------------------------------------------
@@ -406,9 +415,10 @@ function pressOnDocument(key: string, init: KeyboardEventInit = {}): void {
   );
 }
 
-// Routeur mémoire : le lien « Vue d'ensemble » de la zone d'actions est un
-// RouterLink vers `sandbox-overview` (router.ts) ; les tests montent donc
-// IdeShell avec un routeur minimal reprenant ces deux routes.
+// Routeur mémoire : l'action `showOverview` (menu « Affichage » → « Vue
+// d'ensemble », ide.sdd 0.1.1-alpha.2) mène à la route `sandbox-overview`
+// (router.ts) ; les tests montent donc IdeShell avec un routeur minimal
+// reprenant ces deux routes.
 function testRouter() {
   return createRouter({
     history: createMemoryHistory(),
@@ -834,16 +844,137 @@ describe('IdeShell — assistant et raccourcis (tâche D8)', () => {
     expect(localStorage.getItem('vanyline.assistant.open')).toBe('true');
   });
 
-  it('lien vers la vue d\'ensemble de la sandbox (route sandbox-overview) dans la zone d\'actions', async () => {
+  // Tâche 0.1.1-alpha.2 (ide.sdd, Scenario `vue d'ensemble au menu`) : le lien
+  // « Vue d'ensemble » de la zone d'actions du panneau inférieur est RETIRÉ —
+  // l'accès à la vue d'ensemble passe au menu « Affichage ». Les contrats du
+  // menu (MenuBar) et de la navigation (action `showOverview`) sont testés
+  // ci-dessous et dans `MenuBar.spec.ts`.
+});
+
+// --- Tâche 0.1.1-alpha.2 (ide.sdd, Scenarios « le panneau inférieur tient
+//     sur une rangée », « panneau inférieur replié », « vue d'ensemble au
+//     menu ») : UNE SEULE rangée d'en-tête pour le panneau inférieur — les
+//     onglets des terminaux (slot `bottom-tabs` d'`IdeLayout`), puis « + » et
+//     le bouton replier/agrandir ; aucun onglet de panneau « Terminal » au-
+//     dessus, aucun lien « Vue d'ensemble » dans la barre. Replié, la barre et
+//     ses onglets restent visibles ; activer un onglet de terminal ou « + »
+//     agrandit le panneau.
+
+describe('IdeShell — panneau inférieur sur une rangée et « Vue d\'ensemble » au menu (0.1.1-alpha.2)', () => {
+  /** Vrai si l'élément est masqué (`v-show` pose `display: none`). */
+  function isHidden(el: Element): boolean {
+    return (el.getAttribute('style') ?? '').includes('display: none');
+  }
+
+  it('le panneau inférieur tient sur une rangée : onglets de terminaux, « + » et ▼ dans la barre ; ni onglet « Terminal » de panneau, ni lien « Vue d\'ensemble »', async () => {
+    const wrapper = await mountShell({ sandboxName: 'base', projectName: 'demo' });
+
+    // La barre du panneau inférieur porte les onglets de terminaux (slot
+    // `bottom-tabs`, dans la barre et non au-dessus du panneau), « + » et le
+    // bouton replier/agrandir.
+    const bar = wrapper.get('.ide-layout__bottom-bar');
+    expect(bar.find('.ide-shell__terminal-tabs').exists()).toBe(true);
+    expect(bar.find('button[aria-label="Nouveau terminal"]').exists()).toBe(true);
+    expect(bar.find('.ide-layout__bottom-toggle').exists()).toBe(true);
+
+    // Aucun onglet de panneau « Terminal » au-dessus : la barre d'`IdeLayout`
+    // ne rend plus ses onglets propres.
+    expect(wrapper.findAll('.ide-layout__bottom-tab')).toHaveLength(0);
+    expect(
+      wrapper.findAll('[role="tab"]').some((t) => t.text() === 'TERMINAL'),
+    ).toBe(false);
+
+    // Aucun lien « Vue d'ensemble » dans l'IDE (l'accès est au menu).
+    expect(wrapper.findAll('a').some((a) => a.text() === "Vue d'ensemble")).toBe(false);
+  });
+
+  // Scenario « la barre des terminaux reste une cible et ne déborde pas » :
+  // jsdom n'a pas de mise en page — le contrat de la rangée se vérifie sur les
+  // règles CSS des sources des deux composants : la zone des onglets
+  // (`.ide-shell__terminal-tabs`, le tablist qui porte déjà le dépôt des
+  // terminaux) occupe toute la place restante avant « + » et ▼ — elle grandit
+  // et rétrécit (`flex: 1; min-width: 0`), même vide — et défile en
+  // débordement ; les actions de la barre ne prennent plus cette place.
+
+  /** Déclarations de la règle CSS d'un sélecteur dans une source `.vue`. */
+  function cssRule(source: string, selector: string): string {
+    const escaped = selector.replace(/\./g, '\\.');
+    const match = source.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+    expect(match, `la règle ${selector} doit exister dans la source`).not.toBeNull();
+    return match![1];
+  }
+
+  it('la barre des terminaux reste une cible et ne déborde pas : la zone des onglets prend la place restante (flex: 1, min-width: 0, défilement) ; « + » et ▼ ne rétrécissent pas avec elle', () => {
+    const tabs = cssRule(ideShellSource, '.ide-shell__terminal-tabs');
+    // La zone des onglets occupe toute la place restante avant « + » et ▼ :
+    // elle grandit et rétrécit — même vide, toute la zone accepte le dépôt
+    // (le tablist porte `@dragover`/`@drop`, testé plus haut).
+    expect(tabs).toMatch(/flex:\s*1\b/);
+    expect(tabs).toMatch(/min-width:\s*0\b/);
+    expect(tabs).not.toMatch(/flex:\s*none\b/);
+    // Au-delà de la largeur, les onglets défilent : la zone ne pousse pas la
+    // barre, « + » et ▼ restent visibles.
+    expect(tabs).toMatch(/overflow-x:\s*auto\b/);
+    // Vide, la zone garde une hauteur : la barre est centrée verticalement.
+    expect(tabs).toMatch(/align-self:\s*stretch\b/);
+    expect(tabs).toMatch(/min-height:\s*28px/);
+
+    // C'est la zone des onglets qui prend la place, pas les actions (« + ») :
+    // `.ide-layout__bottom-actions` ne grandit plus.
+    const actions = cssRule(ideLayoutSource, '.ide-layout__bottom-actions');
+    expect(actions).not.toMatch(/flex:\s*1\b/);
+    expect(actions).toMatch(/flex:\s*none\b/);
+  });
+
+  it('panneau inférieur replié : la barre et ses onglets restaient visibles ; un onglet de terminal ou « + » agrandit le panneau', async () => {
+    const wrapper = await mountShell({ sandboxName: 'base', projectName: 'demo' });
+
+    // Repli par le bouton ▼.
+    wrapper.get('.ide-layout__bottom-toggle').trigger('click');
+    await flush();
+    expect(isHidden(wrapper.get('.ide-layout__bottom-body').element)).toBe(true);
+
+    // Replié, la barre et ses onglets restaient visibles.
+    const bar = wrapper.get('.ide-layout__bottom-bar');
+    expect(isHidden(bar.element)).toBe(false);
+    expect(bar.find('.ide-shell__terminal-tabs').exists()).toBe(true);
+    expect(bar.find('button[aria-label="Nouveau terminal"]').exists()).toBe(true);
+
+    // Activer un onglet de terminal agrandit le panneau.
+    wrapper.get('.ide-shell__terminal-tab').trigger('click');
+    await flush();
+    expect(isHidden(wrapper.get('.ide-layout__bottom-body').element)).toBe(false);
+
+    // Repli de nouveau, puis « + » : le panneau se rouvre (et le terminal est
+    // créé — activer « + » agrandit le panneau).
+    wrapper.get('.ide-layout__bottom-toggle').trigger('click');
+    await flush();
+    expect(isHidden(wrapper.get('.ide-layout__bottom-body').element)).toBe(true);
+    wrapper.get('button[aria-label="Nouveau terminal"]').trigger('click');
+    await flush();
+    expect(isHidden(wrapper.get('.ide-layout__bottom-body').element)).toBe(false);
+  });
+
+  it('vue d\'ensemble au menu : l\'action showOverview enregistrée mène à la route sandbox-overview', async () => {
+    const router = testRouter();
     current = mount(IdeShell, {
       props: { sandboxName: 'base', projectName: 'demo' },
-      global: { plugins: [testRouter()] },
+      global: { plugins: [router] },
     });
     await flush();
 
-    const link = current.findAll('a').find((a) => a.text() === "Vue d'ensemble");
-    expect(link).toBeTruthy();
-    expect(link!.attributes('href')).toBe('/p/demo/s/base/overview');
+    // Une sandbox rattachée à un projet connu : l'action est enregistrée et
+    // mène à la vue d'ensemble de la sandbox.
+    const showOverview = useIdeSession().ideActions.value.showOverview;
+    expect(showOverview).toBeTypeOf('function');
+    showOverview!();
+    await flush();
+    expect(router.currentRoute.value.path).toBe('/p/demo/s/base/overview');
+  });
+
+  it('vue d\'ensemble au menu : sans projet connu, aucune action showOverview (entrée absente du menu)', async () => {
+    await mountShell({ sandboxName: 'base' });
+    expect(useIdeSession().ideActions.value.showOverview).toBeUndefined();
   });
 });
 
@@ -1522,9 +1653,11 @@ describe('IdeShell — ressources en onglets (lot IDE-C, ide.sdd 0.1.1)', () => 
     expect(
       wrapper.findAll('.ide-layout__activity [role="tab"]').map((t) => t.attributes('aria-label')),
     ).toEqual(['Fichiers', 'Git', 'Workflows', 'Artefacts', 'Flux', 'Mémoire']);
-    // Le panneau inférieur ne porte plus que des terminaux.
+    // Le panneau inférieur ne porte plus que des terminaux — et depuis la
+    // 0.1.1-alpha.2, plus aucun onglet de panneau « Terminal » : la barre est
+    // une seule rangée (slot `bottom-tabs` d'`IdeLayout`).
     expect(wrapper.find('#ide-bottom-tab-workflows').exists()).toBe(false);
-    expect(wrapper.findAll('.ide-layout__bottom-tab')).toHaveLength(1);
+    expect(wrapper.findAll('.ide-layout__bottom-tab')).toHaveLength(0);
 
     // Sans projet connu : les quatre entrées projet sont absentes.
     wrapper.unmount();
@@ -1795,6 +1928,156 @@ describe('IdeShell — un terminal monte dans l\'éditeur sans redémarrer (lot 
     const items = wrapper.findAll('.ide-shell__terminal-item');
     expect(items).toHaveLength(1);
     expect(items[0].text()).toContain('Terminal 2');
+  });
+});
+
+// --- Glisser-déposer des terminaux dans les deux sens
+// (ide.sdd 0.1.1-alpha.2, Scenarios « un sous-onglet de terminal se glisse
+// dans l'éditeur » / « un terminal de l'éditeur revient dans le panneau par
+// glisser-déposer ») : le sous-onglet d'un terminal se glisse sur la barre
+// d'onglets d'un groupe, et son onglet se dépose sur la barre de sous-onglets
+// du panneau inférieur — SANS remontage (même élément téléporté, même
+// connexion). Un onglet de fichier déposé sur le panneau inférieur ne bouge
+// pas (le panneau est réservé aux terminaux).
+
+/** `dataTransfer` minimal contrôlable (jsdom n'implémente pas `DataTransfer` —
+ *  même aide que `IdeTabs.spec.ts`). */
+function createDataTransfer(): DataTransfer {
+  const store = new Map<string, string>();
+  return {
+    setData: (format: string, value: string) => store.set(format, value),
+    getData: (format: string) => store.get(format) ?? '',
+    effectAllowed: 'none',
+    dropEffect: 'none',
+  } as unknown as DataTransfer;
+}
+
+/** Événement de drag porteur d'un `dataTransfer` contrôlable. */
+function dragEvent(type: string, dataTransfer: DataTransfer): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+  return event;
+}
+
+describe('IdeShell — glisser-déposer des terminaux dans les deux sens (ide.sdd 0.1.1-alpha.2)', () => {
+  // Montage attaché au document : le portail du menu contextuel (reka-ui) vit
+  // dans `document.body`, comme les tests d'accessibilité de la tâche F3.
+  async function mountShellAttached(): Promise<VueWrapper> {
+    current = mount(IdeShell, {
+      props: { sandboxName: 'foo' },
+      global: { plugins: [testRouter()] },
+      attachTo: document.body,
+    });
+    await flush();
+    return current;
+  }
+
+  afterEach(() => {
+    if (current?.exists()) current.unmount();
+    current = undefined;
+    document.body.innerHTML = '';
+  });
+
+  /** Ouvre le menu contextuel d'un élément (contextmenu sur l'élément) : le
+   *  portail de reka-ui téléporte les items dans `document.body`. */
+  async function openMenuOn(selector: string): Promise<void> {
+    current!.get(selector).element.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+    );
+    await flush();
+  }
+
+  /** Clique l'item de menu dont le libellé contient `label`. */
+  async function clickMenuItem(label: string): Promise<void> {
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (el) => (el.textContent ?? '').includes(label),
+    );
+    expect(item, `un item « ${label} » doit exister`).toBeTruthy();
+    item!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await flush();
+  }
+
+  it('un sous-onglet de terminal se glisse dans l\'éditeur : déposé sur la barre d\'un groupe, il y devient un onglet, sans remontage', async () => {
+    const wrapper = await mountShellAttached();
+
+    // Given un terminal dans le panneau inférieur et un fichier ouvert.
+    captured.openFile!('src/main.rs');
+    await flush();
+    const instance = wrapper.findComponent(Terminal).vm;
+    expect(terminalMounts.count).toBe(1);
+    // L'élément téléporté du terminal (même nœud DOM après le déplacement).
+    const termEl = wrapper.get('.ide-shell__terminal').element;
+
+    // When son sous-onglet est glissé sur la barre d'onglets d'un groupe et
+    // déposé (le drag porte l'id du document dans le `dataTransfer`).
+    const dt = createDataTransfer();
+    wrapper.get('.ide-shell__terminal-item').element.dispatchEvent(dragEvent('dragstart', dt));
+    const bar = wrapper.get('.ide-tabs');
+    bar.element.dispatchEvent(dragEvent('dragover', dt));
+    bar.element.dispatchEvent(dragEvent('drop', dt));
+    await flush();
+
+    // Then le terminal est un onglet de ce groupe…
+    expect(wrapper.findComponent(IdeTabs).find('[data-doc-id="terminal:1"]').exists()).toBe(true);
+    expect(wrapper.find(`.ide-shell__documents #${docPanelId('terminal:1')}`).exists()).toBe(true);
+    // …sans remontage : même instance de composant, même élément (téléporté
+    // dans la zone d'édition), donc une seule connexion /ws/terminal.
+    expect(wrapper.findComponent(Terminal).vm).toBe(instance);
+    expect(terminalMounts.count).toBe(1);
+    expect(wrapper.find('.ide-shell__documents').element.contains(termEl)).toBe(true);
+    expect(wrapper.find('#ide-bottom-terminal-body .ide-shell__terminal').exists()).toBe(false);
+  });
+
+  it('un terminal de l\'éditeur revient dans le panneau par glisser-déposer : déposé sur la barre de sous-onglets, il redevient le sous-onglet actif, sans remontage ; un onglet de fichier déposé au même endroit ne bouge pas', async () => {
+    const wrapper = await mountShellAttached();
+
+    // Given un terminal en onglet dans un groupe (déplacé par le menu
+    // contextuel — le glisser-déposer sens inverse est testé ci-dessus).
+    await openMenuOn('.ide-shell__terminal-item');
+    await clickMenuItem('Déplacer dans l\'éditeur');
+    const instance = wrapper.findComponent(Terminal).vm;
+    expect(terminalMounts.count).toBe(1);
+    const termEl = wrapper.get('.ide-shell__terminal').element;
+
+    // When son onglet est glissé depuis la barre et déposé sur la barre de
+    // sous-onglets du panneau inférieur.
+    const dt = createDataTransfer();
+    wrapper
+      .get('.ide-tabs__item[data-doc-id="terminal:1"]')
+      .element.dispatchEvent(dragEvent('dragstart', dt));
+    const bottomBar = wrapper.get('.ide-shell__terminal-tabs');
+    bottomBar.element.dispatchEvent(dragEvent('dragover', dt));
+    bottomBar.element.dispatchEvent(dragEvent('drop', dt));
+    await flush();
+
+    // Then il redevient le sous-onglet actif du panneau, sans remontage :
+    // même instance, même élément (de retour dans le corps du panneau), son
+    // sous-onglet est sélectionné, plus d'onglet dans le groupe.
+    expect(wrapper.findComponent(Terminal).vm).toBe(instance);
+    expect(terminalMounts.count).toBe(1);
+    expect(wrapper.find('.ide-shell__terminal-body').element.contains(termEl)).toBe(true);
+    expect(wrapper.find('#ide-bottom-terminal-body .ide-shell__terminal').exists()).toBe(true);
+    expect(wrapper.find(`.ide-shell__documents #${docPanelId('terminal:1')}`).exists()).toBe(false);
+    const item = wrapper.get('.ide-shell__terminal-item[data-terminal-id="terminal:1"]');
+    expect(item.find('.ide-shell__terminal-tab[aria-selected="true"]').exists()).toBe(true);
+
+    // Un onglet de fichier déposé au même endroit ne bouge pas : le panneau
+    // inférieur est réservé aux terminaux (garde du modèle).
+    captured.openFile!('src/main.rs');
+    await flush();
+    const dt2 = createDataTransfer();
+    wrapper
+      .get('.ide-tabs__item[data-doc-id="editor:src/main.rs"]')
+      .element.dispatchEvent(dragEvent('dragstart', dt2));
+    bottomBar.element.dispatchEvent(dragEvent('dragover', dt2));
+    bottomBar.element.dispatchEvent(dragEvent('drop', dt2));
+    await flush();
+
+    expect(wrapper.findComponent(IdeTabs).find('[data-doc-id="editor:src/main.rs"]').exists()).toBe(true);
+    // Le panneau inférieur n'a toujours que le sous-onglet du terminal.
+    const items = wrapper.findAll('.ide-shell__terminal-item');
+    expect(items).toHaveLength(1);
+    expect(items[0].attributes('data-terminal-id')).toBe('terminal:1');
   });
 });
 

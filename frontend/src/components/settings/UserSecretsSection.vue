@@ -4,12 +4,13 @@ import { ApiError } from '../../api/client';
 import { listUserSecrets, removeUserSecret, setUserSecret } from '../../api/userSecretsClient';
 import type { UserSecretEntry } from '../../api/userSecretsClient';
 
-// Contrat : `app/src/user_secrets.sdd` (Scenario « section des paramètres », `Exposes`).
-// Section « Mes jetons » des paramètres : l'utilisateur pose SON jeton pour les
-// fournisseurs qui nomment une référence `VNL_SECRET_…` ; sans valeur posée, la clé
-// partagée de l'application (variable d'environnement) sert de repli. La valeur ne
-// revient jamais : le champ est en écriture seule et vidé après envoi ; l'état rendu est
-// « défini » (valeur posée) ou « clé partagée » (repli). Toutes les requêtes passent par
+// Contrat : `app/src/user_secrets.sdd` (Scenario « section des paramètres » et
+// « la liste dit s'il existe une clé partagée », `Exposes`). Section « Mes jetons »
+// des paramètres : l'utilisateur pose SON jeton pour les fournisseurs qui nomment une
+// référence `VNL_SECRET_…`. L'état rendu est « défini » (valeur posée), « clé partagée »
+// (`shared` : repli disponible) ou « à fournir » (fournisseur à jeton personnel, aucune
+// clé partagée — la valeur posée est la seule possible). La valeur ne revient jamais :
+// le champ est en écriture seule et vidé après envoi. Toutes les requêtes passent par
 // `userSecretsClient.ts` ; le serveur fait foi de l'état.
 
 /** Entrées rendues : les références des fournisseurs visibles (jamais de valeur). */
@@ -26,6 +27,14 @@ const drafts = reactive<Record<string, string>>({});
 
 function describe(err: unknown): string {
   return err instanceof ApiError ? err.message : String(err);
+}
+
+/** Libellé d'état (Scenario « la liste dit s'il existe une clé partagée ») : « défini »
+ *  quand la valeur est posée, « clé partagée » quand une clé partagée existe (`shared`),
+ *  « à fournir » sinon (fournisseur à jeton personnel). */
+function stateLabel(entry: UserSecretEntry): string {
+  if (entry.set) return 'défini';
+  return entry.shared ? 'clé partagée' : 'à fournir';
 }
 
 /** (Re)charge la liste ; seule source de vérité : le serveur. */
@@ -62,8 +71,8 @@ async function save(entry: UserSecretEntry): Promise<void> {
   }
 }
 
-/** « Retirer » : retire la valeur de l'utilisateur (`DELETE`) ; la variable
- *  d'environnement redevient le repli — l'état passe à « clé partagée ». */
+/** « Retirer » : retire la valeur de l'utilisateur (`DELETE`) ; l'état suit — « clé
+ *  partagée » si la variable d'environnement est définie (`shared`), « à fournir » sinon. */
 async function remove(entry: UserSecretEntry): Promise<void> {
   actionError.value = null;
   try {
@@ -107,7 +116,7 @@ onMounted(load);
             :class="{ 'us__state--set': entry.set }"
             data-testid="us-state"
           >
-            {{ entry.set ? 'défini' : 'clé partagée' }}
+            {{ stateLabel(entry) }}
           </span>
         </div>
         <div class="us__row-actions">

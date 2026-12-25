@@ -53,8 +53,10 @@ Exposes:
     (2) CENTRE : barre d'onglets des documents ouverts (éditeurs `editor:<chemin>` et diffs `diff:<chemin>`, marque de modification, bouton de
         fermeture, menu contextuel maison `ContextMenu` : Fermer, Fermer les autres, Fermer tout, Copier le chemin) puis le document actif ;
         état vide (« Ouvrez un fichier depuis l'explorateur ») sans onglet ;
-    (3) PANNEAU INFÉRIEUR sous le centre, à onglets : « Terminal » (un ou plusieurs terminaux, sous-onglets et « + », comme aujourd'hui) et
-        « Workflows » (`panels/Workflow.vue`) ; repliable ;
+    (3) PANNEAU INFÉRIEUR sous le centre : les terminaux ; repliable. UNE SEULE rangée d'en-tête (retour du 2026-12-25) : les onglets des terminaux, puis en
+        fin de barre « + » et le bouton replier/agrandir (▼/▲) ; aucun onglet de panneau « Terminal » au-dessus. La barre reste visible panneau replié, et activer
+        un onglet de terminal ou « + » agrandit le panneau. `IdeLayout` expose pour cela le slot `bottom-tabs` (dans la barre, à gauche de `bottom-actions`) ;
+        l'accès à la vue d'ensemble passe au menu « Affichage » ;
     (4) COLONNE D'ASSISTANT à droite : l'`AssistantPanel` du shell (redimensionnable, plein largeur, fermable) qui enveloppe `Chat.vue`
         (le chat du contexte sandbox, `./panels/Chat.sdd`). Plein largeur : il couvre les trois autres régions, qui restent montées.
     Les régions sont séparées par des séparateurs (`IdeSplitter`) : `role="separator"` avec `aria-orientation`, `aria-valuenow`, focusable ;
@@ -66,7 +68,7 @@ Exposes:
   Fidélité à VS Code (la liste fait foi pour la recette au navigateur) : barre d'activité de 48 px, icônes de 24 px, entrée active marquée par un liseré de 2 px `--accent` du côté du contenu ;
     en-tête de la barre latérale en capitales de 11 px (« EXPLORATEUR », « CONTRÔLE DE CODE SOURCE ») avec ses actions à droite ; onglets de documents de 35 px, à fond `--surface-2` quand actifs,
     bouton de fermeture visible sur l'onglet actif et au survol, point de modification à sa place ; fil d'Ariane du fichier (chemin segmenté) au-dessus de l'éditeur ; panneau inférieur dont les
-    onglets sont des capitales de 11 px (« TERMINAL », « WORKFLOWS ») avec « + », agrandir/réduire et fermer à droite ; séparateurs de 1 px à zone de préhension de 4–6 px qui se colorent en
+    onglets sont des capitales de 11 px des terminaux avec « + » et agrandir/réduire à droite ; séparateurs de 1 px à zone de préhension de 4–6 px qui se colorent en
     `--accent` au survol et au glissement ; barre d'état de 22 px sur toute la largeur ; l'assistant occupe la barre latérale secondaire (à droite), comme le chat de VS Code. Les noms de
     l'explorateur et de Git gardent leur vocabulaire actuel (« Fichiers », « Git ») dans les `aria-label`.
   Documents (`ideDocuments.ts`, logique pure sans DOM) : `useIdeDocuments()` tient la liste ordonnée des documents ouverts `{ id, kind: 'editor'|'diff', path, staged?, title }`
@@ -96,7 +98,7 @@ Exposes:
     { height, tab, collapsed } }` ; les largeurs de l'assistant utilisent les clés du shell. Une valeur absente, illisible, de version
     inconnue (dont l'ancien format dockview) ou hors bornes vaut la disposition par défaut, jamais une erreur ; les écritures sont
     temporisées (anti-rebond). Les documents ouverts ne sont pas persistés (v1).
-  Raccourcis : `Ctrl+B` replie/rouvre la barre latérale, ``Ctrl+` `` le panneau inférieur (ouvre l'onglet Terminal), `Ctrl+Alt+B` la colonne
+  Raccourcis : `Ctrl+B` replie/rouvre la barre latérale, ``Ctrl+` `` le panneau inférieur (montre les terminaux), `Ctrl+Alt+B` la colonne
     d'assistant (celle de VS Code pour la barre latérale secondaire), `Ctrl+S` enregistre le document actif, `Ctrl+W` ferme l'onglet ; les entrées du menu « Affichage » font de même. Les raccourcis sont écoutés sur le `document` tant que l'IDE est monté (jamais sur la seule racine de l'IDE : un focus tombé sur `body`, par exemple après le repli de la barre latérale qui contenait l'élément focalisé, ne doit pas les désactiver) et l'écouteur est retiré au démontage ; ils s'ignorent quand un champ de saisie hors éditeur a le focus, ou quand une boîte de dialogue modale est ouverte. Ils ne s'appliquent pas quand le focus est dans une saisie hors de l'éditeur.
   Panneau « Workflows » (`panels/Workflow.vue`) : (1) workflows de portée sandbox du projet, lancement sur la sandbox courante (`LaunchDialog`,
     sandbox imposée) ; (2) runs de cette sandbox (`RunList`, 14 jours, 50 au plus) avec accès au détail (`RunDetail`).
@@ -143,7 +145,7 @@ Must not:
 Scenario: trois_zones_au_chargement
   Given l'IDE d'une sandbox `Running` sans disposition mémorisée, à 1440 px
   When il s'affiche
-  Then la barre d'activité (Fichiers actif), l'explorateur, l'état vide du centre, le panneau inférieur (onglet Terminal) et la colonne d'assistant sont présents, et aucun
+  Then la barre d'activité (Fichiers actif), l'explorateur, l'état vide du centre, le panneau inférieur (ses terminaux) et la colonne d'assistant sont présents, et aucun
     élément ne dépasse la fenêtre
 
 Scenario: ancien_format_ignore
@@ -269,6 +271,43 @@ Scenario: santé du code en onglet
   When « Affichage » puis « Santé du code »
   Then un onglet `health` affiche le widget de santé de la sandbox
 
+Scenario: la santé du code en onglet lit les données de la sandbox
+  Given l'IDE de la sandbox `sb` du projet `foo`, avec le vrai widget de santé (non substitué)
+  When « Affichage » puis « Santé du code »
+  Then le widget lit `GET /api/sandboxes/sb/code-health` et aucune « Panneau indisponible » n'est affichée : la coquille fournit elle-même le contexte de données
+    (`provideDashboardData({ project, sandbox })`, ./dashboards/useDashboardData.sdd) que les widgets attendent
+
+Scenario: un sous-onglet de terminal se glisse dans l'éditeur
+  Given un terminal dans le panneau inférieur et un fichier ouvert
+  When son sous-onglet est glissé sur la barre d'onglets d'un groupe et déposé
+  Then le terminal est un onglet de ce groupe, sans remontage (même élément, même connexion)
+
+Scenario: un terminal de l'éditeur revient dans le panneau par glisser-déposer
+  Given un terminal en onglet dans un groupe
+  When son onglet est déposé sur la barre de sous-onglets du panneau inférieur
+  Then il redevient le sous-onglet actif du panneau, sans remontage ; un onglet de fichier déposé au même endroit ne bouge pas
+
+Scenario: le panneau inférieur tient sur une rangée
+  Given l'IDE d'une sandbox d'un projet connu
+  When la coquille est rendue
+  Then la barre du panneau inférieur porte les onglets de terminaux, « + » et ▼ ; il n'y a ni onglet « Terminal » de panneau ni lien « Vue d'ensemble » dans cette barre
+
+Scenario: panneau inférieur replié
+  Given le panneau replié
+  When un onglet de terminal ou « + » est activé
+  Then le panneau se rouvre ; replié, la barre et ses onglets restaient visibles
+
+Scenario: vue d'ensemble au menu
+  Given l'IDE d'une sandbox d'un projet connu, puis d'une sandbox sans projet connu
+  When « Affichage » est ouvert
+  Then l'entrée « Vue d'ensemble » mène à la route `sandbox-overview` dans le premier cas, et est absente ou désactivée dans le second
+
+Scenario: la barre des terminaux reste une cible et ne déborde pas
+  Given le seul terminal déplacé dans l'éditeur, puis beaucoup de terminaux dans le panneau
+  When la barre du panneau est mise en page
+  Then la zone des onglets occupe toute la place restante avant « + » et ▼ (elle grandit et rétrécit, `flex: 1; min-width: 0`), même vide : toute cette zone
+    accepte le dépôt ; au-delà de la largeur, les onglets défilent et « + » et ▼ restent visibles
+
 Scenario: scinder et fermer le groupe
   Given deux onglets ouverts
   When l'un est déplacé à droite
@@ -294,6 +333,9 @@ Tasks:
   [x] 0.1.1 lot IDE-B se fait en deux temps : B1 deux groupes, menu contextuel, clavier, réordonnancement, glisser-déposer ; B2 terminal déplaçable sans redémarrage (`Teleport`).
   [x] 0.1.1 lot IDE-B : deux groupes, glisser-déposer, menu contextuel, terminaux mobiles par `Teleport`, tests d'abord.
   [x] 0.1.1 lot IDE-C : barre d'activité, ouverture des ressources en onglet, santé du code au menu, retrait de l'onglet « Workflows » du bas, tests d'abord.
+  [x] 0.1.1-alpha.2 panneau inférieur sur une rangée et « Vue d'ensemble » au menu « Affichage » (Scenario « le panneau inférieur tient sur une rangée », « panneau inférieur replié », « vue d'ensemble au menu »), tests d'abord.
+  [x] 0.1.1-alpha.2 santé du code en onglet : la coquille fournit le contexte de données (Scenario « la santé du code en onglet lit les données de la sandbox »), test d'abord avec le vrai widget.
+  [x] 0.1.1-alpha.2 glisser-déposer des terminaux dans les deux sens (les deux Scenario « sous-onglet de terminal » / « revient dans le panneau »), tests d'abord.
   [x] Ouvrir à une position (`file`, `line`) (2026-12-24) : tests des Scenario d'abord, puis le code.
   [x] Retours UI 2026-12-24, lot C : tests des Scenario ci-dessus d'abord, puis le code.
   [ ] Spec à RELIRE par le développeur principal avant toute implémentation (réécriture du 2026-12-19 ; les choix marqués `[?]` ci-dessous sont à trancher).

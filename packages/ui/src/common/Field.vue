@@ -5,7 +5,13 @@ defineProps<{ label: string; topAlign?: boolean }>();
 <template>
   <label class="field" :class="{ 'field--top': topAlign }">
     <span class="field-label">{{ label }}</span>
-    <slot />
+    <!-- Tout le contenu du slot tient dans UN conteneur en seconde colonne
+         (Field.sdd, Must « plusieurs éléments s'y empilent, aucun ne retombe
+         sous le libellé ») : sans lui, chaque élément du slot devenait un
+         enfant direct de la grille `.field` et retombait sous le libellé. -->
+    <div class="field-content">
+      <slot />
+    </div>
   </label>
 </template>
 
@@ -22,6 +28,12 @@ defineProps<{ label: string; topAlign?: boolean }>();
 }
 .field.field--top {
   align-items: start;
+}
+
+.field-content {
+  /* Le conteneur peut rétrécir (Field.sdd, Must) : les contrôles qu'il
+     contient occupent sa largeur. */
+  min-width: 0;
 }
 
 .field-label {

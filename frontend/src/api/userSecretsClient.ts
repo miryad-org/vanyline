@@ -7,12 +7,14 @@ import type { ApiClient } from './client';
  *  a posé une valeur (`set`). Toute requête de la section « Mes jetons » passe ici. */
 
 /** Un fournisseur visible qui nomme une référence : sa référence (`VNL_SECRET_…`), son
- *  nom, et si l'utilisateur a posé SA valeur (`false` : la variable d'environnement de
- *  l'administration sert de repli — « clé partagée »). */
+ *  nom, si l'utilisateur a posé SA valeur (`set`), et si une clé partagée existe
+ *  (`shared` : la variable d'environnement de l'administration est définie — un
+ *  fournisseur à jeton personnel `VNL_SECRET_BYOT_…` n'en a pas : `false`). */
 export interface UserSecretEntry {
   reference: string;
   provider: string;
   set: boolean;
+  shared: boolean;
 }
 
 /** Les références des fournisseurs visibles (`GET /api/me/secrets`) — jamais de valeur. */

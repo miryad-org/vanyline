@@ -30,6 +30,11 @@ use miryad_core::auth::AuthUser;
 /// Borne de la valeur (`./user_secrets.sdd` `Must` : non vide, 4096 octets au plus).
 pub(crate) const VALEUR_MAX_OCTETS: usize = 4096;
 
+/// Préfixe des références au jeton personnel OBLIGATOIRE : jamais résolues par
+/// l'environnement (`./user_secrets.sdd`, décision du 2026-12-25 — la variable d'un même
+/// nom, si elle existe, est ignorée ; sans jeton posé, la référence reste non résolue).
+pub(crate) const SECRET_BYOT_PREFIX: &str = "VNL_SECRET_BYOT_";
+
 /// Erreur du magasin — aucune erreur ne porte la valeur (`./user_secrets.sdd` `Must not`).
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Erreur {
@@ -253,6 +258,10 @@ struct Entree {
     /// L'appelant a posé sa valeur ; `false` : le repli est la variable d'environnement
     /// de l'administration (« clé partagée »).
     set: bool,
+    /// Une clé partagée existe pour cette référence : la variable d'environnement du
+    /// même nom est définie ET la référence n'est pas `VNL_SECRET_BYOT_` (jamais de
+    /// repli environnement — `./user_secrets.sdd`, décision du 2026-12-25).
+    shared: bool,
 }
 
 /// Corps de `PUT /api/me/secrets/{reference}` (`Exposes` : `{ "value": … }`) —
@@ -294,8 +303,8 @@ pub(crate) fn router() -> Router<AppState> {
 }
 
 /// `GET /api/me/secrets` — les références des fournisseurs visibles (préfixe
-/// [`SECRET_PREFIX`]) avec le nom de ces fournisseurs et `set` ; jamais de valeur
-/// (`Exposes`, `Must not`).
+/// [`SECRET_PREFIX`]) avec le nom de ces fournisseurs, `set` et `shared` ; jamais de
+/// valeur (`Exposes`, `Must not`).
 pub(crate) async fn lister(State(state): State<AppState>, user: AuthUser) -> Response {
     let Some(magasin) = magasin() else {
         return magasin_absent();
@@ -306,6 +315,12 @@ pub(crate) async fn lister(State(state): State<AppState>, user: AuthUser) -> Res
     };
     let mut entrees = Vec::with_capacity(visibles.len());
     for (reference, fournisseur) in visibles {
+        // `shared` : la variable d'environnement du même nom est définie ET la
+        // référence n'est pas `VNL_SECRET_BYOT_` — une référence BYOT n'a jamais de
+        // clé partagée (aucun repli environnement, `./user_secrets.sdd`). Seule la
+        // PRÉSENCE de la variable est sondée : sa valeur n'est jamais lue.
+        let partagee = !reference.starts_with(SECRET_BYOT_PREFIX)
+            && std::env::var_os(&reference).is_some_and(|v| !v.is_empty());
         // `set` : la valeur de l'appelant déchiffre (`lire` compte une valeur
         // indéchiffrable comme absente — `Must`).
         match magasin.lire(&user.subject, &reference).await {
@@ -313,6 +328,7 @@ pub(crate) async fn lister(State(state): State<AppState>, user: AuthUser) -> Res
                 reference,
                 provider: fournisseur,
                 set: valeur.is_some(),
+                shared: partagee,
             }),
             Err(erreur) => return reponse_erreur(&erreur),
         }
@@ -919,6 +935,156 @@ mod tests {
             "{quoi} : fils en échec, statut {:?}, stdout :\n{stdout}\nstderr :\n{stderr}",
             sortie.status.code(),
         );
+    }
+
+    /// Scenario: `jeton propre à chaque utilisateur, sans variable d'environnement` — une
+    /// référence `VNL_SECRET_BYOT_` dont la variable d'environnement du même nom est
+    /// définie : résolue pour un utilisateur qui n'a rien posé, puis pour un qui a posé sa
+    /// valeur. Le premier obtient `SecretUnresolved` (JAMAIS la variable d'environnement,
+    /// même si la lecture en base échoue), le second sa valeur. `resolve` seule ne lit
+    /// jamais l'environnement pour une telle référence.
+    ///
+    /// Relancé dans un processus fils porteur de la variable (même pattern que
+    /// `chacun_sa_cle`) ; la panne de base est simulée par la fermeture de la connexion
+    /// partagée avec le magasin (`close_by_ref` : le pool est partagé par tous les clones).
+    #[tokio::test]
+    async fn jeton_byot_sans_repli_environnement() {
+        const REF_BYOT: &str = "VNL_SECRET_BYOT_SMART_PROXY";
+        const VALEUR_ENV: &str = "sk-de-l-environnement-ne-doit-sortir";
+        const VALEUR_ALICE: &str = "sk-alice-byot";
+        match std::env::var(MARQUEUR_FILS).ok().as_deref() {
+            Some("fils") => {
+                assert_eq!(
+                    std::env::var(REF_BYOT).expect("prérequis du Scenario"),
+                    VALEUR_ENV
+                );
+                let db = real_db().await;
+                configurer(db.clone(), SECRET).expect("le magasin se configure");
+                let magasin = magasin().expect("le magasin se lit");
+                let resolveur = crate::secrets::AppSecretResolver;
+
+                // `resolve` seule ne lit jamais l'environnement pour une référence BYOT.
+                let seule = resolveur
+                    .resolve(REF_BYOT)
+                    .expect_err("une référence BYOT n'a jamais de repli environnement");
+                assert!(
+                    matches!(seule, LymailleError::SecretUnresolved(ref r) if r == REF_BYOT),
+                    "SecretUnresolved({REF_BYOT}) attendu, obtenu : {seule:?}"
+                );
+
+                // Un utilisateur qui n'a rien posé : `SecretUnresolved`, jamais la variable.
+                let absent = resolveur
+                    .resolve_for(REF_BYOT, "bob")
+                    .await
+                    .expect_err("Bob n'a rien posé : pas de repli environnement");
+                assert!(
+                    matches!(absent, LymailleError::SecretUnresolved(ref r) if r == REF_BYOT),
+                    "SecretUnresolved({REF_BYOT}) attendu, obtenu : {absent:?}"
+                );
+
+                // Un utilisateur qui a posé sa valeur : sa valeur.
+                magasin
+                    .poser("alice", REF_BYOT, VALEUR_ALICE)
+                    .await
+                    .expect("la valeur d'Alise se pose");
+                let alice = resolveur
+                    .resolve_for(REF_BYOT, "alice")
+                    .await
+                    .expect("la valeur d'Alise se résout");
+                assert_eq!(&**alice, VALEUR_ALICE);
+
+                // Même si la lecture en base échoue (connexion fermée) : jamais la
+                // variable d'environnement.
+                db.close_by_ref()
+                    .await
+                    .expect("la connexion partagée se ferme");
+                let panne = resolveur
+                    .resolve_for(REF_BYOT, "carla")
+                    .await
+                    .expect_err("panne de base : pas de repli environnement");
+                assert!(
+                    matches!(panne, LymailleError::SecretUnresolved(ref r) if r == REF_BYOT),
+                    "SecretUnresolved({REF_BYOT}) attendu, obtenu : {panne:?}"
+                );
+            }
+            None => assert_fils_ok(
+                &relancer(
+                    "jeton_byot_sans_repli_environnement",
+                    &[(REF_BYOT, VALEUR_ENV)],
+                ),
+                "jeton BYOT sans repli",
+            ),
+            Some(autre) => panic!("mode fils inattendu : {autre}"),
+        }
+    }
+
+    /// Scenario: `la liste dit s'il existe une clé partagée` — un fournisseur à référence
+    /// partagée dont la variable est définie, un dont la variable manque, et un
+    /// `VNL_SECRET_BYOT_` : chaque entrée de `GET /api/me/secrets` porte `shared` — vrai
+    /// seulement pour la première (la variable existe ET la référence n'est pas BYOT).
+    ///
+    /// Relancé dans un processus fils porteur de la variable de la référence partagée.
+    #[tokio::test]
+    async fn la_liste_dit_une_cle_partagee() {
+        const REF_PARTAGEE: &str = "VNL_SECRET_LISTE_PARTAGEE";
+        const REF_ABSENTE: &str = "VNL_SECRET_LISTE_ABSENTE";
+        const REF_BYOT: &str = "VNL_SECRET_BYOT_LISTE";
+        const REF_VIDE: &str = "VNL_SECRET_LISTE_VIDE";
+        const VALEUR_ENV: &str = "sk-cle-partagee-de-l-admin";
+        match std::env::var(MARQUEUR_FILS).ok().as_deref() {
+            Some("fils") => {
+                assert_eq!(
+                    std::env::var(REF_PARTAGEE).expect("prérequis du Scenario"),
+                    VALEUR_ENV
+                );
+                let db = real_db().await;
+                configurer(db.clone(), SECRET).expect("le magasin se configure");
+                semer_fournisseur(&db, "fournisseur-liste-partagee", Some(REF_PARTAGEE)).await;
+                semer_fournisseur(&db, "fournisseur-liste-absente", Some(REF_ABSENTE)).await;
+                semer_fournisseur(&db, "fournisseur-liste-byot", Some(REF_BYOT)).await;
+                semer_fournisseur(&db, "fournisseur-liste-vide", Some(REF_VIDE)).await;
+
+                let resp = routeur(&db)
+                    .oneshot(requete(
+                        Method::GET,
+                        "/api/me/secrets",
+                        &cookie_session("alice-liste"),
+                        None,
+                    ))
+                    .await
+                    .expect("la requête aboutit");
+                assert_eq!(resp.status(), StatusCode::OK);
+                let texte = corps_texte(resp).await;
+                assert_eq!(
+                    entree_de(&texte, REF_PARTAGEE)["shared"],
+                    serde_json::json!(true),
+                    "variable définie et référence non BYOT : clé partagée"
+                );
+                assert_eq!(
+                    entree_de(&texte, REF_ABSENTE)["shared"],
+                    serde_json::json!(false),
+                    "variable manquante : pas de clé partagée"
+                );
+                assert_eq!(
+                    entree_de(&texte, REF_BYOT)["shared"],
+                    serde_json::json!(false),
+                    "une référence BYOT n'a jamais de clé partagée"
+                );
+                assert_eq!(
+                    entree_de(&texte, REF_VIDE)["shared"],
+                    serde_json::json!(false),
+                    "variable définie mais vide : pas de clé partagée"
+                );
+            }
+            None => assert_fils_ok(
+                &relancer(
+                    "la_liste_dit_une_cle_partagee",
+                    &[(REF_PARTAGEE, VALEUR_ENV), (REF_VIDE, "")],
+                ),
+                "liste et clé partagée",
+            ),
+            Some(autre) => panic!("mode fils inattendu : {autre}"),
+        }
     }
 
     // ——— Routes HTTP `GET`/`PUT`/`DELETE /api/me/secrets` ———

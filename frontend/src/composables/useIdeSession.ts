@@ -14,6 +14,12 @@ export interface IdeActions {
    *  (`ide.sdd` 0.1.1, Scenario `santé du code en onglet` ; menu « Affichage »
    *  → « Santé du code » ; enregistrée par `IdeShell.vue`). */
   showCodeHealth?: () => void;
+  /** Mène à la vue d'ensemble de la sandbox courante (`ide.sdd`
+   *  0.1.1-alpha.2, Scenario `vue d'ensemble au menu` ; menu « Affichage » →
+   *  « Vue d'ensemble » ; enregistrée par `IdeShell.vue` SEULEMENT quand la
+   *  sandbox est rattachée à un projet connu — sans projet, l'entrée est
+   *  absente du menu). */
+  showOverview?: () => void;
 }
 
 /** Singleton partagé — pont entre le menu global (`MenuBar.vue`, monté une

@@ -70,7 +70,7 @@ miryad-core = { version = "0.9.0", default-features = false, features = [
 # le même, une seule et même identité du type dans le trait) et @Zeroizing du jeton MCP
 # (`McpGrant.token`). Aucune dépendance nouvelle au graphe : les deux crates venaient déjà
 # via miryad-core.
-lymaille = "0.7.5"
+lymaille = "0.7.6"
 zeroize = "1"
 # Jetons personnels (`app/src/user_secrets.sdd`, tâche 0.1.1) : AES-256-GCM + HKDF +
 # nonce aléatoire — le provider crypto déjà dans le graphe résolu (rustls `ring`),

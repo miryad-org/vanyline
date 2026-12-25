@@ -62,7 +62,11 @@ const BoomPanel = defineComponent({
  *  Lot IDE-C (ide.sdd 0.1.1) : les quatre nouveaux onglets de la barre
  *  d'activité ont leur slot de panneau (`sidebar-workflows`,
  *  `sidebar-artifacts`, `sidebar-feed`, `sidebar-memory`) ; le panneau
- *  inférieur n'a plus de slot `bottom-workflows`. */
+ *  inférieur n'a plus de slot `bottom-workflows`.
+ *  0.1.1-alpha.2 (ide.sdd, Scenario « le panneau inférieur tient sur une
+ *  rangée ») : les onglets du panneau inférieur vivent dans le slot
+ *  `bottom-tabs`, rendu DANS la barre (à gauche de `bottom-actions`) — la
+ *  coquille ne rend plus d'onglet de panneau « Terminal » propre. */
 function defaultSlots(counter: MountCounter = { mounts: 0 }) {
   const Terminal = makeCountedTerminal(counter);
   return {
@@ -73,6 +77,7 @@ function defaultSlots(counter: MountCounter = { mounts: 0 }) {
     'sidebar-feed': () => h('div', { class: 'fake-feed' }, 'flux'),
     'sidebar-memory': () => h('div', { class: 'fake-memory' }, 'mémoire'),
     center: () => h('div', { class: 'fake-center' }, 'centre'),
+    'bottom-tabs': () => h('div', { class: 'fake-bottom-tabs' }, 'onglets du bas'),
     'bottom-terminal': () => h(Terminal),
     'bottom-actions': () => h('button', { type: 'button', class: 'fake-plus' }, '+'),
   };
@@ -143,13 +148,6 @@ function bottomPanelOf(wrapper: LayoutWrapper, nodeClass: string): DOMWrapper<El
   return panel!;
 }
 
-/** Onglet (role=tab) dont le texte visible est donné. */
-function tabByText(wrapper: LayoutWrapper, text: string): DOMWrapper<Element> {
-  const tab = wrapper.findAll('[role="tab"]').find((t) => t.text() === text);
-  expect(tab, `l'onglet « ${text} » doit exister`).toBeDefined();
-  return tab!;
-}
-
 /** Séparateur vertical (barre latérale) en tant que composant. */
 function verticalSplitter(wrapper: LayoutWrapper) {
   const splitter = wrapper
@@ -173,7 +171,7 @@ afterEach(() => {
 });
 
 describe('trois zones au chargement (Scenario trois_zones_au_chargement)', () => {
-  it('barre d\'activité (Fichiers actif), panneau Fichiers, centre, panneau inférieur (onglet Terminal) et slot bottom-actions présents', () => {
+  it('barre d\'activité (Fichiers actif), panneau Fichiers, centre, panneau inférieur (une rangée : slot bottom-tabs, terminal, « + ») présents', () => {
     const counter: MountCounter = { mounts: 0 };
     const wrapper = mountLayout(defaultSlots(counter));
 
@@ -195,16 +193,17 @@ describe('trois zones au chargement (Scenario trois_zones_au_chargement)', () =>
     // Centre.
     expect(wrapper.find('.fake-center').exists()).toBe(true);
 
-    // Panneau inférieur : un seul onglet — Terminal (actif), terminal monté.
-    // Lot IDE-C (ide.sdd 0.1.1) : l'onglet « Workflows » du panneau inférieur
-    // est retiré (les workflows vivent dans la barre d'activité).
-    expect(tabByText(wrapper, 'TERMINAL').attributes('aria-selected')).toBe('true');
-    expect(wrapper.findAll('.ide-layout__bottom-tab')).toHaveLength(1);
-    expect(
-      wrapper.findAll('.ide-layout__bottom-tab').some((t) => t.text() === 'WORKFLOWS'),
-    ).toBe(false);
+    // Panneau inférieur — UNE SEULE rangée d'en-tête (ide.sdd 0.1.1-alpha.2,
+    // Scenario « le panneau inférieur tient sur une rangée ») : les onglets
+    // viennent du slot `bottom-tabs` (dans la barre), l'onglet de panneau
+    // « Terminal » a disparu, le terminal est monté, « + » et le bouton
+    // replier/agrandir sont dans la barre.
+    const bar = wrapper.get('.ide-layout__bottom-bar');
+    expect(bar.find('.fake-bottom-tabs').exists()).toBe(true);
+    expect(bar.find('.fake-plus').exists()).toBe(true);
+    expect(bar.find('.ide-layout__bottom-toggle').exists()).toBe(true);
+    expect(wrapper.findAll('.ide-layout__bottom-tab')).toHaveLength(0);
     expect(wrapper.find('.fake-terminal').exists()).toBe(true);
-    expect(wrapper.find('.fake-plus').exists()).toBe(true);
   });
 
   it('en-têtes de la barre latérale en capitales : « EXPLORATEUR » et « CONTRÔLE DE CODE SOURCE »', () => {
@@ -434,8 +433,10 @@ describe('panneau inférieur (Scenarios panneau_inferieur_replie et raccourcis)'
 
   // Lot IDE-C (ide.sdd 0.1.1) : l'onglet « Workflows » du panneau inférieur a
   // été retiré — un état mémorisé avant la refonte (bottom.tab « workflows »)
-  // retombe sur le défaut : Terminal actif, un seul onglet en bas.
-  it('un bottom.tab « workflows » mémorisé avant la refonte → Terminal actif au chargement', () => {
+  // retombe sur le défaut : le panneau inférieur affiche son terminal.
+  // 0.1.1-alpha.2 : plus d'onglet de panneau « Terminal » — la rangée est
+  // unique (slot `bottom-tabs`).
+  it('un bottom.tab « workflows » mémorisé avant la refonte → terminal affiché au chargement', () => {
     localStorage.setItem(
       layoutStorageKey(SANDBOX),
       JSON.stringify({
@@ -447,22 +448,20 @@ describe('panneau inférieur (Scenarios panneau_inferieur_replie et raccourcis)'
     const counter: MountCounter = { mounts: 0 };
     const wrapper = mountLayout(defaultSlots(counter));
 
-    expect(tabByText(wrapper, 'TERMINAL').attributes('aria-selected')).toBe('true');
-    expect(wrapper.findAll('.ide-layout__bottom-tab')).toHaveLength(1);
+    expect(wrapper.findAll('.ide-layout__bottom-tab')).toHaveLength(0);
     expect(isHidden(bottomPanelOf(wrapper, 'fake-terminal'))).toBe(false);
   });
 
-  it('showBottom(terminal) exposé : sélectionne l\'onglet et déplie le panneau', async () => {
+  it('showBottom(terminal) exposé : déplie le panneau', async () => {
     const counter: MountCounter = { mounts: 0 };
     const wrapper = mountLayout(defaultSlots(counter));
 
-    // Repli par le bouton, puis showBottom rouvre sur l'onglet Terminal.
+    // Repli par le bouton, puis showBottom rouvre le panneau.
     wrapper.get('.ide-layout__bottom-toggle').trigger('click');
     await nextTick();
     expect(isHidden(bottomBody(wrapper))).toBe(true);
     wrapper.vm.showBottom('terminal');
     await nextTick();
-    expect(tabByText(wrapper, 'TERMINAL').attributes('aria-selected')).toBe('true');
     expect(isHidden(bottomBody(wrapper))).toBe(false);
   });
 
@@ -496,15 +495,33 @@ describe('panneau inférieur (Scenarios panneau_inferieur_replie et raccourcis)'
     expect(isHidden(bottomBody(wrapper))).toBe(false);
   });
 
-  it('panneau inférieur : role=tablist/tab/tabpanel — un seul onglet (Terminal, lot IDE-C)', () => {
+  // Tâche 0.1.1-alpha.2 (ide.sdd, Scenario « le panneau inférieur tient sur
+  // une rangée ») : la barre du panneau inférieur est UNE rangée — le slot
+  // `bottom-tabs` y est rendu (à gauche des actions), le bouton
+  // replier/agrandir ferme la rangée, et la coquille ne rend plus d'onglet de
+  // panneau propre (ni role=tablist propre, ni onglet « Terminal »). Les
+  // onglets de terminaux (rendus par IdeShell dans le slot) portent le
+  // role=tablist — cf. IdeShell.spec.ts.
+  it('panneau inférieur : UNE rangée — slot bottom-tabs dans la barre, avant les actions ; aucun onglet de panneau propre', () => {
     const counter: MountCounter = { mounts: 0 };
     const wrapper = mountLayout(defaultSlots(counter));
-    const terminal = tabByText(wrapper, 'TERMINAL');
-    expect(terminal.attributes('role')).toBe('tab');
-    expect(terminal.attributes('aria-selected')).toBe('true');
-    const tablist = wrapper.find('[aria-label="Panneau inférieur"]');
-    expect(tablist.exists()).toBe(true);
-    expect(tablist.attributes('role')).toBe('tablist');
+    const bar = wrapper.get('.ide-layout__bottom-bar');
+
+    expect(bar.find('.fake-bottom-tabs').exists()).toBe(true);
+    expect(bar.find('.ide-layout__bottom-actions').exists()).toBe(true);
+    expect(bar.find('.ide-layout__bottom-toggle').exists()).toBe(true);
+
+    // Dans la barre : les onglets avant les actions, le bouton en fin de barre.
+    const barChildren = [...bar.element.children];
+    expect(barChildren.indexOf(bar.get('.fake-bottom-tabs').element)).toBeLessThan(
+      barChildren.indexOf(bar.get('.ide-layout__bottom-actions').element),
+    );
+    expect(barChildren[barChildren.length - 1]).toBe(bar.get('.ide-layout__bottom-toggle').element);
+
+    // Aucun onglet de panneau propre : pas de role=tablist dans la barre et
+    // plus d'élément `.ide-layout__bottom-tab`.
+    expect(bar.find('[role="tablist"]').exists()).toBe(false);
+    expect(wrapper.findAll('.ide-layout__bottom-tab')).toHaveLength(0);
   });
 });
 
@@ -682,7 +699,7 @@ describe('persistance via ideLayoutState.ts (loadLayout au setup, saveLayout deb
 
     expect(wrapper.get('[aria-label="Mémoire"]').attributes('aria-selected')).toBe('true');
     expect(isHidden(sidebarPanelOf(wrapper, 'fake-memory'))).toBe(false);
-    expect(tabByText(wrapper, 'TERMINAL').attributes('aria-selected')).toBe('true');
+    expect(isHidden(bottomBody(wrapper))).toBe(false);
     expect(wrapper.get('.ide-layout__sidebar').attributes('style')).toContain('300px');
   });
 
@@ -807,10 +824,12 @@ describe('ancien format ignoré (Scenario ancien_format_ignore)', () => {
     const counter: MountCounter = { mounts: 0 };
     const wrapper = mountLayout(defaultSlots(counter));
 
-    // Défaut : 260 px, Fichiers actif, Terminal actif.
+    // Défaut : 260 px, Fichiers actif, panneau inférieur déplié (une rangée —
+    // plus d'onglet de panneau « Terminal », ide.sdd 0.1.1-alpha.2).
     expect(wrapper.get('.ide-layout__sidebar').attributes('style')).toContain('260px');
     expect(wrapper.get('[aria-label="Fichiers"]').attributes('aria-selected')).toBe('true');
-    expect(tabByText(wrapper, 'TERMINAL').attributes('aria-selected')).toBe('true');
+    expect(isHidden(bottomBody(wrapper))).toBe(false);
+    expect(wrapper.findAll('.ide-layout__bottom-tab')).toHaveLength(0);
     expect(errorSpy).not.toHaveBeenCalled();
     expect(warnSpy).not.toHaveBeenCalled();
   });

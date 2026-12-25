@@ -1,0 +1,18 @@
+Spec: Field — champ de formulaire à libellé
+Platform: TypeScript/@vanyline/ui
+Purpose:
+  Présenter un libellé à gauche et son contenu à droite dans les formulaires de configuration.
+Owns:
+  ./Field.vue
+Exposes:
+  Props `label: string`, `topAlign?: boolean` ; slot par défaut (le ou les contrôles, avec leurs aides).
+Must:
+  Tout le contenu du slot tient dans UN conteneur `.field-content`, en seconde colonne : plusieurs éléments s'y empilent, aucun ne retombe sous le libellé
+  (constaté le 2026-12-25 avec plusieurs skills d'un toolset).
+  Le conteneur peut rétrécir (`min-width: 0`) et les contrôles occupent sa largeur.
+Scenario: plusieurs éléments restent dans la colonne du contenu
+  Given un champ dont le slot porte deux blocs et un bouton
+  When il est rendu
+  Then les trois sont enfants de `.field-content`, et le champ n'a que deux enfants : le libellé et ce conteneur
+Tasks:
+  [x] 0.1.1-alpha.2 conteneur de contenu ; test d'abord.

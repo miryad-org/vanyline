@@ -11,15 +11,24 @@ pub(crate) const SECRET_PREFIX: &str = "VNL_SECRET_";
 /// L'unique résolveur de secrets de l'app (`./secrets.sdd` `Must`) : n'accepte que les
 /// références au préfixe [`SECRET_PREFIX`] portant au moins un caractère après, déléguées à
 /// `EnvSecretResolver` de miryad-core (comparaison exacte : sensible à la casse, aucun
-/// rognage) ; toute autre référence est refusée SANS lire l'environnement. Aucune valeur
-/// n'est journalisée. `resolve_for` (`./user_secrets.sdd` `Must`) donne d'abord la parole
-/// au jeton personnel du `subject`, la variable d'environnement restant le repli.
+/// rognage) ; toute autre référence est refusée SANS lire l'environnement. Les références
+/// au préfixe `VNL_SECRET_BYOT_` (`SECRET_BYOT_PREFIX` de `./user_secrets.rs`,
+/// `./user_secrets.sdd`, décision du 2026-12-25) ne sont JAMAIS résolues par
+/// l'environnement — même nom de variable défini ou non, même si la base échoue. Aucune
+/// valeur n'est journalisée. `resolve_for` (`./user_secrets.sdd` `Must`) donne d'abord la
+/// parole au jeton personnel du `subject`, la variable d'environnement restant le repli
+/// (sauf pour une référence BYOT : aucun repli).
 #[derive(Debug, Default, Clone)]
 pub(crate) struct AppSecretResolver;
 
 #[async_trait::async_trait]
 impl SecretResolver for AppSecretResolver {
     fn resolve(&self, reference: &str) -> Result<Zeroizing<String>, LymailleError> {
+        // Une référence BYOT (`./user_secrets.sdd`) ne se résout que par le jeton
+        // personnel : l'environnement n'est jamais lu pour elle.
+        if reference.starts_with(crate::user_secrets::SECRET_BYOT_PREFIX) {
+            return Err(LymailleError::SecretUnresolved(reference.to_string()));
+        }
         match reference.strip_prefix(SECRET_PREFIX) {
             Some(reste) if !reste.is_empty() => {
                 miryad_core::lymaille::EnvSecretResolver.resolve(reference)
@@ -36,11 +45,34 @@ impl SecretResolver for AppSecretResolver {
     /// (`VNL-APP-USEC-003` journalisé sans la valeur) ; une panne de base
     /// (`VNL-APP-USEC-004` journalisée) retombe sur l'environnement — un tour interactif ne
     /// échoue pas pour une lecture. Aucune valeur ne transite par ces journaux.
+    ///
+    /// Exception BYOT (`./user_secrets.sdd`, décision du 2026-12-25) : une référence au
+    /// préfixe `VNL_SECRET_BYOT_` n'a AUCUN repli environnement — ni si le jeton est
+    /// absent, ni si la lecture en base échoue : `SecretUnresolved` dans les deux cas.
     async fn resolve_for(
         &self,
         reference: &str,
         subject: &str,
     ) -> Result<Zeroizing<String>, LymailleError> {
+        // Jeton personnel OBLIGATOIRE : jamais la variable d'environnement du même nom,
+        // même si la base est en panne (Scenario `jeton propre à chaque utilisateur,
+        // sans variable d'environnement`).
+        if reference.starts_with(crate::user_secrets::SECRET_BYOT_PREFIX) {
+            if let Some(magasin) = crate::user_secrets::magasin() {
+                match magasin.lire(subject, reference).await {
+                    Ok(Some(valeur)) => return Ok(valeur),
+                    // Absente (ou indéchiffrable — journalisée là sans la valeur) :
+                    // pas de repli environnement pour une référence BYOT.
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!(
+                        "VNL-APP-USEC-004: lecture du jeton personnel de {subject} pour \
+                         {reference} impossible ({e}) ; aucune référence BYOT n'a de repli \
+                         environnement"
+                    ),
+                }
+            }
+            return Err(LymailleError::SecretUnresolved(reference.to_string()));
+        }
         let personnelle = reference
             .strip_prefix(SECRET_PREFIX)
             .filter(|reste| !reste.is_empty())

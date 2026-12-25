@@ -9,7 +9,7 @@ import {
   MenubarSeparator,
 } from 'reka-ui';
 import { useRoute, useRouter } from 'vue-router';
-import { watch } from 'vue';
+import { computed, watch } from 'vue';
 import { contextChatBackend } from '../api/contextChatBackend';
 import { useIdeSession } from '../composables/useIdeSession';
 import { useSandboxChatData } from '../composables/useSandboxChatData';
@@ -27,6 +27,7 @@ interface Item {
     | 'open-explorer'
     | 'new-terminal'
     | 'show-code-health'
+    | 'show-overview'
     | 'find-in-active-file'
     | 'replace-in-active-file';
 }
@@ -95,7 +96,11 @@ async function startAgentSession(): Promise<void> {
 // Uniquement les entrées réellement câblées (un `action` géré par onSelect) —
 // pas d'items décoratifs qui ne font rien au clic. Menu "Aide" supprimé en
 // entier : aucune de ses entrées n'a jamais eu de handler.
-const menus: { label: string; items: (Item | Sep)[] }[] = [
+// « Vue d'ensemble » (ide.sdd 0.1.1-alpha.2, Scenario `vue d'ensemble au
+// menu`) : n'existe que si l'IDE courant a enregistré l'action `showOverview`
+// — `IdeShell` ne l'enregistre que pour une sandbox rattachée à un projet
+// connu ; sans projet, l'entrée est absente.
+const menus = computed<{ label: string; items: (Item | Sep)[] }[]>(() => [
   {
     label: 'Fichier',
     items: [
@@ -121,6 +126,12 @@ const menus: { label: string; items: (Item | Sep)[] }[] = [
       // Lot IDE-C (ide.sdd 0.1.1, Scenario `santé du code en onglet`) : ouvre
       // le widget de santé de la sandbox dans un onglet du centre.
       { label: 'Santé du code', action: 'show-code-health' },
+      // Tâche 0.1.1-alpha.2 (ide.sdd, Scenario `vue d'ensemble au menu`) :
+      // accès à la vue d'ensemble de la sandbox, retiré de la barre du panneau
+      // inférieur — seulement avec un projet connu (action enregistrée).
+      ...(ideActions.value.showOverview === undefined
+        ? []
+        : [{ label: "Vue d'ensemble", action: 'show-overview' as const }]),
       { sep: true },
       { label: 'Configuration', shortcut: '⌘,', action: 'toggle-settings' },
     ],
@@ -129,7 +140,7 @@ const menus: { label: string; items: (Item | Sep)[] }[] = [
     label: 'Exécution',
     items: [{ label: 'Nouvelle session agent', action: 'start-agent-session' }],
   },
-];
+]);
 
 function isSep(item: Item | Sep): item is Sep {
   return 'sep' in item && item.sep === true;
@@ -165,6 +176,9 @@ function onSelect(item: Item) {
       break;
     case 'show-code-health':
       ideActions.value.showCodeHealth?.();
+      break;
+    case 'show-overview':
+      ideActions.value.showOverview?.();
       break;
     case 'find-in-active-file':
       ideActions.value.findInActiveFile?.();
