@@ -153,9 +153,9 @@ Tasks:
     drain dès le statut de l'enfant direct ?
   [ ] 0.2.0 Ansible : router `OutputKind::Sarif` vers ./sarif.sdd (test du Scenario
     `sortie_sarif_parsee`).
-  [?] `ansible-lint` crée un `.cache/` à la racine du projet, contre « ne pas écrire dans `root` » :
-    vérifier sur la version épinglée qu'une variable d'environnement le déplace ; sinon décider entre
-    l'exclure par git et accepter l'écart.
+  [?] `ansible-lint` 26.11.1 crée `.ansible/` à la racine du projet (vide, donc invisible à git,
+    tant qu'il n'y a pas de `requirements.yml` ; sinon les collections installées s'y trouvent),
+    contre « ne pas écrire dans `root` » : exclure par git ou accepter l'écart, à décider.
   [?] Isolation des artefacts (`CARGO_TARGET_DIR`, caches) : passe par `env` ; la stratégie de
     cache (sccache, `target/` partagé) est un sujet séparé, à valider par mesure sur le
     workspace vanyline avant spec.

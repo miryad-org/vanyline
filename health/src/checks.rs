@@ -24,6 +24,8 @@ pub enum OutputKind {
     RuffJson,
     /// Sortie JSON sur stdout, parsée par `crate::hadolint_json`.
     HadolintJson,
+    /// Sortie SARIF 2.1.0 sur stdout, parsée par `crate::sarif`.
+    Sarif,
 }
 
 /// Comment le runner multiplie UNE déclaration en plusieurs vérifications avant exécution.
@@ -102,11 +104,11 @@ fn check(
 
 /// Les langages reconnus, dans l'ordre fixe de concaténation ; `js-ts` et `vue` partagent
 /// un même preset (un seul jeu si les deux sont détectés). `specdd` (specs `.sdd` du dépôt,
-/// `dsd/app/planning.md#P-3`) ferme l'ordre, après `dockerfile`.
-const PRESET_ORDER: [&str; 5] = ["rust", "js-ts", "python", "dockerfile", "specdd"];
+/// `dsd/app/planning.md#P-3`) puis `ansible` (`dsd/sandbox/ansible.md#FR-6`) ferment l'ordre.
+const PRESET_ORDER: [&str; 6] = ["rust", "js-ts", "python", "dockerfile", "specdd", "ansible"];
 
-/// Preset d'UN langage (`rust`, `js-ts`, `vue`, `python`, `dockerfile`, `specdd`) ; `[]` si
-/// inconnu.
+/// Preset d'UN langage (`rust`, `js-ts`, `vue`, `python`, `dockerfile`, `specdd`,
+/// `ansible`) ; `[]` si inconnu.
 #[must_use]
 pub fn preset_checks(language: &str) -> Vec<Check> {
     match language {
@@ -115,6 +117,7 @@ pub fn preset_checks(language: &str) -> Vec<Check> {
         "python" => python_preset(),
         "dockerfile" => dockerfile_preset(),
         "specdd" => specdd_preset(),
+        "ansible" => ansible_preset(),
         _ => Vec::new(),
     }
 }
@@ -328,8 +331,26 @@ fn specdd_preset() -> Vec<Check> {
     )]
 }
 
+/// Preset Ansible (`dsd/sandbox/ansible.md#FR-6`) : `ansible-lint --format sarif --nocolor`
+/// sur la racine du dépôt, sortie SARIF 2.1.0 parsée par `crate::sarif`. Sans `--offline` :
+/// ansible-lint installe lui-même les collections et rôles de `requirements.yml` (décision
+/// du 2026-12-25) ; un échec d'installation rend la vérification `errored` ou `failed`,
+/// jamais verte. Aucune couverture.
+fn ansible_preset() -> Vec<Check> {
+    vec![check(
+        "ansible-lint",
+        CheckKind::Lint,
+        &["ansible-lint", "--format", "sarif", "--nocolor"],
+        OutputKind::Sarif,
+        None,
+        None,
+        None,
+        None,
+    )]
+}
+
 /// Concaténation des presets dans l'ordre fixe `rust`, `js-ts`/`vue`, `python`,
-/// `dockerfile`, `specdd`, sans doublon d'id.
+/// `dockerfile`, `specdd`, `ansible`, sans doublon d'id.
 #[must_use]
 pub fn checks_for_languages(languages: &[String]) -> Vec<Check> {
     let wanted: std::collections::BTreeSet<&str> = languages.iter().map(String::as_str).collect();
@@ -700,7 +721,7 @@ mod tests {
     /// dans le preset ts seule `ts-install` le porte (`node_modules`).
     #[test]
     fn skip_if_exists_reste_exceptionnel() {
-        for language in ["rust", "python", "dockerfile", "specdd"] {
+        for language in ["rust", "python", "dockerfile", "specdd", "ansible"] {
             for check in preset_checks(language) {
                 assert_eq!(
                     check.skip_if_exists, None,
@@ -802,6 +823,43 @@ mod tests {
         );
     }
 
+    /// Scenario `preset_ansible` (checks.sdd, `dsd/sandbox/ansible.md#FR-6`) : le langage
+    /// `ansible` a un preset — une seule vérification `ansible-lint` (kind `lint`, output
+    /// `Sarif`, argv `ansible-lint --format sarif --nocolor`, SANS `--offline` : ansible-lint
+    /// installe lui-même collections et rôles de `requirements.yml`, racine du dépôt, pas
+    /// d'expand, aucune couverture). Dans `checks_for_languages`, `ansible` ferme l'ordre
+    /// fixe, APRÈS `python` — donc les vérifications python puis `ansible-lint`.
+    #[test]
+    fn preset_ansible() {
+        let checks = preset_checks("ansible");
+        assert_eq!(
+            checks.len(),
+            1,
+            "ansible a exactement un preset : {checks:?}"
+        );
+        let check = &checks[0];
+        assert_eq!(check.id, "ansible-lint");
+        assert_eq!(check.kind, CheckKind::Lint);
+        assert_eq!(check.output, OutputKind::Sarif);
+        assert_eq!(
+            check.argv,
+            ["ansible-lint", "--format", "sarif", "--nocolor"]
+        );
+        assert!(
+            !check.argv.iter().any(|a| a == "--offline"),
+            "ansible-lint sans --offline : il installe collections et rôles lui-même"
+        );
+        assert_eq!(check.cwd, "", "racine du dépôt");
+        assert_eq!(check.expand, None, "pas d'expand");
+        // `checks_for_languages(["ansible", "python"])` : ordre fixe ⇒ python avant ansible.
+        let combined = checks_for_languages(&langs(&["ansible", "python"]));
+        assert_eq!(
+            ids(&combined),
+            vec!["py-ruff", "py-tests", "py-coverage", "ansible-lint"],
+            "ordre fixe : vérifications python puis ansible-lint"
+        );
+    }
+
     /// Scenario `langages_non_verifies`.
     #[test]
     fn langages_non_verifies() {
@@ -814,7 +872,15 @@ mod tests {
     /// Scenario `argv_sans_shell` — aucun preset ne passe par un shell.
     #[test]
     fn argv_sans_shell() {
-        for language in ["rust", "js-ts", "vue", "python", "dockerfile", "specdd"] {
+        for language in [
+            "rust",
+            "js-ts",
+            "vue",
+            "python",
+            "dockerfile",
+            "specdd",
+            "ansible",
+        ] {
             for check in preset_checks(language) {
                 assert!(
                     !["sh", "bash", "zsh", "dash"].contains(&check.argv[0].as_str()),
@@ -892,7 +958,15 @@ mod tests {
     /// Les presets passent leur propre validation.
     #[test]
     fn presets_valident() {
-        for language in ["rust", "js-ts", "vue", "python", "dockerfile", "specdd"] {
+        for language in [
+            "rust",
+            "js-ts",
+            "vue",
+            "python",
+            "dockerfile",
+            "specdd",
+            "ansible",
+        ] {
             for check in preset_checks(language) {
                 assert!(validate(&check).is_ok(), "{} invalide", check.id);
             }

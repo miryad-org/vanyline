@@ -41,6 +41,7 @@ use crate::report::Issue;
 use crate::report::NewCode;
 use crate::report::Severity;
 use crate::ruff_json::parse_ruff_json;
+use crate::sarif::parse_sarif;
 use crate::tsc_text::parse_tsc_text;
 
 /// `output_tail` par défaut : fin de sortie bornée à 4 Kio.
@@ -1306,6 +1307,13 @@ async fn interpret_output(
                 Err(err) => (Vec::new(), None, Some(err.to_string())),
             }
         }
+        OutputKind::Sarif => {
+            let stdout = read_lossy(stdout_path).await;
+            match parse_sarif(&stdout, &ctx.root, &ready.id) {
+                Ok(issues) => (issues, None, None),
+                Err(err) => (Vec::new(), None, Some(err.to_string())),
+            }
+        }
         OutputKind::Lcov { path } => {
             let lcov_path = ctx.out_dir.join(path);
             let text = read_lossy(&lcov_path).await;
@@ -2223,6 +2231,74 @@ mod tests {
         ruff.output = OutputKind::RuffJson;
         let report = run_checks(&opts, &[ruff]).await.expect("rapport rendu");
         assert_eq!(result(&report, "py-ruff").status, CheckStatus::Errored);
+        fx.cleanup();
+    }
+
+    /// Scenario `sortie_sarif_parsee` — une vérification d'output `Sarif` dont la commande
+    /// écrit un journal SARIF d'un résultat et sort en 2 est `failed` (la sortie structurée
+    /// est produite : code ≠ 0 reste `failed`, jamais `errored`), et l'issue parsée figure
+    /// au rapport avec le `check_id` de la vérification.
+    #[tokio::test]
+    async fn sortie_sarif_parsee() {
+        let fx = Fixture::new("sarif");
+        let log = serde_json::json!({
+            "version": "2.1.0",
+            "runs": [{
+                "tool": { "driver": { "name": "ansible-lint" } },
+                "results": [{
+                    "ruleId": "fqcn[action-core]",
+                    "level": "error",
+                    "message": { "text": "Use FQCN to reference action modules" },
+                    "locations": [{
+                        "physicalLocation": {
+                            "artifactLocation": { "uri": "roles/web/tasks/main.yml" },
+                            "region": { "startLine": 3 }
+                        }
+                    }]
+                }]
+            }]
+        });
+        let fixture = fx.out.join("ansible.sarif");
+        std::fs::write(&fixture, format!("{log}\n")).expect("fixture sarif");
+        let opts = options(&fx);
+        let script = format!("cat {:?}; exit 2", fixture.display().to_string());
+        let mut lint = probe("ansible-lint", &["sh", "-c", &script]);
+        lint.kind = CheckKind::Lint;
+        lint.output = OutputKind::Sarif;
+        let report = run_checks(&opts, &[lint]).await.expect("rapport rendu");
+        let r = result(&report, "ansible-lint");
+        assert_eq!(
+            r.status,
+            CheckStatus::Failed,
+            "sortie SARIF produite + code 2 ⇒ failed (tail : {})",
+            r.output_tail
+        );
+        assert_eq!(r.exit_code, Some(2));
+        assert_eq!(report.issues.len(), 1, "issues : {:?}", report.issues);
+        let issue = &report.issues[0];
+        assert_eq!(issue.check_id, "ansible-lint");
+        assert_eq!(issue.path, "roles/web/tasks/main.yml");
+        assert_eq!(issue.line, 3);
+        assert_eq!(issue.column, 1);
+        assert_eq!(issue.severity, Severity::Error);
+        assert_eq!(issue.code.as_deref(), Some("fqcn[action-core]"));
+        fx.cleanup();
+    }
+
+    /// Test additionnel (clause Handles de runner.sdd) : une sortie `Sarif` illisible rend
+    /// la vérification `errored` (même règle que `RuffJson`/`HadolintJson`).
+    #[tokio::test]
+    async fn sarif_illisible_est_errored() {
+        let fx = Fixture::new("sarifko");
+        let opts = options(&fx);
+        let mut lint = probe(
+            "ansible-lint",
+            &["sh", "-c", "echo 'ceci n est pas du sarif'"],
+        );
+        lint.kind = CheckKind::Lint;
+        lint.output = OutputKind::Sarif;
+        let report = run_checks(&opts, &[lint]).await.expect("rapport rendu");
+        assert_eq!(result(&report, "ansible-lint").status, CheckStatus::Errored);
         fx.cleanup();
     }
 

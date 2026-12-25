@@ -17,8 +17,9 @@
 //!
 //! Organisation (cf. `./lib.sdd`, section Structure) : [`error`] (erreur `VNL-HLT-NNN`)
 //! et [`report`] (rapport sérialisable, source des types TypeScript) forment le modèle ;
-//! les parseurs purs [`lcov`], [`cargo_messages`], [`tsc_text`], [`ruff_json`] et
-//! [`hadolint_json`] transforment les sorties d'outils en diagnostics ; [`diff`] restreint
+//! les parseurs purs [`lcov`], [`cargo_messages`], [`tsc_text`], [`ruff_json`],
+//! [`hadolint_json`] et [`sarif`] transforment les sorties d'outils en diagnostics ; [`diff`]
+//! restreint
 //! le rapport aux lignes modifiées d'un diff ; [`checks`] déclare les presets de
 //! vérifications par langage (argv, jamais shell) ; et [`runner`] — seule I/O du crate —
 //! exécute les vérifications et assemble le rapport.
@@ -32,4 +33,5 @@ pub mod lcov;
 pub mod report;
 pub mod ruff_json;
 pub mod runner;
+pub mod sarif;
 pub mod tsc_text;
