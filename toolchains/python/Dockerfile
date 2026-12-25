@@ -1,6 +1,8 @@
 # toolchains/python/Dockerfile
 # Image toolchain "python" (feature python-support) — pyright (LSP primaire)
-# + ruff épinglé + wrapper vnl-ruff-lsp. Le controller pointe cette image par
+# + ruff épinglé + wrapper vnl-ruff-lsp + Ansible (ansible-core, ansible-lint,
+# ansible-language-server — toolchains.sdd « 0.2.0 Ansible »,
+# dsd/sandbox/ansible.md#FR-3). Le controller pointe cette image par
 # défaut (ghcr.io/…/vanyline-toolchains-python:v<version>, tâche 03) et la
 # monte en DEUX volumes séparés côté pod : /toolchains/python et
 # /toolchains/python-lsp (montages distincts déjà câblés, même schéma que la
@@ -52,6 +54,15 @@ RUN curl -fsSL -o /ruff.tar.gz \
     && mv /ruff-x86_64-unknown-linux-gnu/ruff /ruff \
     && chmod 0755 /ruff
 
+# ── Stage : ansible-language-server (fetch npm) ──────────────────────────────
+# @ansible/ansible-language-server épinglé à la version exacte (bump = modifier
+# cette ligne ; DL3016 hadolint). Le bin npm est `dist/cli.cjs`, shebang
+# `#!/usr/bin/env node` (vérifié sur le tarball 26.6.0) — relocalisable sous
+# le montage, même exigence que pyright-langserver. engines node >= 24 :
+# satisfait par node:trixie-slim (v26 vérifié sur l'image construite).
+FROM docker.io/library/node:trixie-slim AS ansiblels
+RUN npm install -g @ansible/ansible-language-server@26.6.0
+
 # ── Stage 3 : wrapper (build cargo) ──────────────────────────────────────────
 # vnl-ruff-lsp : binaire du crate sandbox (src/bin/ruff_lsp.rs, tâche 02),
 # baké dans l'image toolchain python par copie multi-stage (même pattern que
@@ -65,7 +76,7 @@ COPY . .
 RUN cargo build --release --locked -p vanyline-sandbox --bin vnl-ruff-lsp
 
 # ── Stage 4 : final ──────────────────────────────────────────────────────────
-# python:3.13-slim-trixie : version figée (cohérent rust/node, design périmètre).
+# python:3.14-slim-trixie : version figée (cohérent rust/node, design périmètre).
 #
 # libatomic1 : le binaire node copié ci-dessous la lie (ldd vérifié sur
 # node:trixie-slim : libatomic/libdl/libm/libstdc++/libgcc/libc) et la base
@@ -106,5 +117,30 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
 COPY --from=pyright /usr/local/lib/node_modules/pyright /usr/local/lib/node_modules/pyright
 COPY --from=pyright /usr/local/bin/node /usr/local/bin/node
 RUN ln -s ../lib/node_modules/pyright/langserver.index.js /usr/local/bin/pyright-langserver
+# ansible-language-server : même schéma que pyright-langserver — paquet npm copié
+# entier sous lib/node_modules, bin en SYMLINK RELATIF (le shebang `#!/usr/bin/env
+# node` et le +x sont portés par la cible ; le symlink résout contre sa propre
+# position, valide dans l'image ET sous le montage /toolchains/python).
+COPY --from=ansiblels /usr/local/lib/node_modules/@ansible /usr/local/lib/node_modules/@ansible
+RUN ln -s ../lib/node_modules/@ansible/ansible-language-server/dist/cli.cjs /usr/local/bin/ansible-language-server
+# Ansible (pip, préfixe /usr/local — exigence toolchains.sdd « 0.2.0 Ansible ») :
+# versions épinglées au patch, bump = modifier cette ligne (jamais flottante).
+# Les scripts d'entrée pip naissent avec un shebang ABSOLU
+# `#!/usr/local/bin/python3.x` qui ne vaut PAS sous le montage lecture seule
+# /toolchains/python (ce chemin n'existe pas dans le pod) : réécriture en
+# `#!/usr/bin/env python3` — relocalisable via le PATH du preset
+# (controller/src/sandbox.rs : /toolchains/python/usr/local/bin/python3). La
+# boucle ne touche que les fichiers dont la PREMIÈRE ligne est un shebang
+# contenant « python » (les binaires ELF et symlinks de /usr/local/bin —
+# python, pip — sont écartés : sed -i sur un binaire le corromprait).
+RUN set -eux; \
+    pip install --no-cache-dir 'ansible-core==2.22.1' 'ansible-lint==26.11.1'; \
+    for f in /usr/local/bin/*; do \
+        [ -f "$f" ] || continue; \
+        first_line=$(head -n 1 "$f" 2>/dev/null) || continue; \
+        case "$first_line" in \
+            '#!'*python*) sed -i '1s|^#!.*|#!/usr/bin/env python3|' "$f" ;; \
+        esac; \
+    done
 COPY --from=ruff /ruff /usr/local/bin/ruff
 COPY --from=wrapper /app/target/release/vnl-ruff-lsp /usr/local/bin/vnl-ruff-lsp

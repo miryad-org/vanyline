@@ -13,7 +13,7 @@
 #                               script node au shebang `#!/usr/bin/env node`).
 #   2. VERSIONS_RO_NOROOT_OK  : le montage read-only non-root du pod rejoué
 #                               (gabarit toolchains/rust/test-toolchain.sh) —
-#                               python 3.13.x, ruff 0.16.6 (épinglé au build),
+#                               python 3.14.x, ruff 0.16.6 (épinglé au build),
 #                               node DÉMARRE avec libatomic1 (risque 1 du
 #                               design : la base python ne l'embarque pas).
 #   3. PYRIGHT_SMOKE_OK       : handshake LSP complet sur pyright-langserver
@@ -37,6 +37,15 @@
 #                               document de smoke, trace 0.16.6 vérifiée)
 #                               ⟹ publishDiagnostics présente, diagnostics
 #                               vidés.
+#   6. ANSIBLE_VOLUME_OK      : Scenario ansible_depuis_le_volume
+#                               (toolchains/toolchains.sdd) — l'image montée en
+#                               LECTURE SEULE sur /toolchains/python d'une base
+#                               debian:trixie-slim, non-root, HOME tmpfs, avec
+#                               le PATH et le LD_LIBRARY_PATH du preset python
+#                               du controller ; ansible et ansible-lint
+#                               impriment les versions épinglées (lues dans le
+#                               Dockerfile, jamais dupliquées ici) et
+#                               ansible-language-server répond à initialize.
 #
 # Chaque étape dans `podman run --rm [-w /] [-i] image sh -euc '…'` (le `-i`
 # branche l'entrée stdin pour les étapes LSP). Heredocs QUOTÉS ('SH') : les
@@ -79,7 +88,7 @@ podman run --rm -w / -i "$image" sh -euc "$layout_script"
 # complet), exactement la façon dont le composite du controller lance ce
 # serveur — plus fort qu'un flag de version.
 versions_script="$(cat <<'SH'
-python3 --version | grep -q '3\.13\.'
+python3 --version | grep -q '3\.14\.'
 ruff --version | grep -q '0\.16\.6'
 node --version
 echo VERSIONS_RO_NOROOT_OK
@@ -196,3 +205,93 @@ echo RUFF_CONFIG_OK
 SH
 )"
 podman run --rm -w / -i "$image" sh -euc "$ruff_config_script"
+
+# ── 6. ANSIBLE_VOLUME_OK ─────────────────────────────────────────────────────
+# Scenario ansible_depuis_le_volume (toolchains/toolchains.sdd, FR-3 de
+# dsd/sandbox/ansible.md) : l'image montée en LECTURE SEULE sur
+# /toolchains/python d'une base debian:trixie-slim SANS paquet ajouté,
+# utilisateur non root, HOME sur le tmpfs, avec le PATH et le
+# LD_LIBRARY_PATH du preset python du controller (`toolchain_preset`,
+# controller/src/sandbox.rs, {root} = /toolchains/python) — même gabarit de
+# montage `--mount type=image` que test-toolchain-vscode.sh.
+#
+# Ce que l'étape prouve, dans l'ordre :
+#   - `ansible --version` et `ansible-lint --version` sortent 0 et impriment
+#     les versions épinglées du Dockerfile (lues ici, jamais dupliquées —
+#     motif du pin CODE_SERVER de test-toolchain-vscode.sh) ; les shebangs
+#     des scripts d'entrée pip sont relocalisables (`#!/usr/bin/env
+#     python3`, exigence toolchains.sdd) : sous ce montage /usr/local/bin
+#     n'existe PAS, seul le PATH du preset y résout.
+#   - `ansible-language-server --stdio` répond à initialize (handshake LSP,
+#     même rythme que PYRIGHT_SMOKE_OK : attendre la réponse avant
+#     shutdown/exit) — le node de l'image (copié dans /usr/local/bin, donc
+#     sous /toolchains/python/usr/local/bin) l'exécute via son shebang
+#     `#!/usr/bin/env node`.
+#
+# Le PATH du conteneur COMMENCE par les segments du preset python
+# (`{root}/usr/local/bin:/home/vanyline/.local/bin`) — c'est EUX qu'on
+# vérifie : ansible, ansible-lint, ansible-language-server et node doivent
+# tous résoudre depuis le volume — suivi des chemins système
+# (/usr/local/sbin:…:/bin) pour l'harnais du test lui-même (sh, grep,
+# timeout, sleep) : dans le pod le preset est le seul PATH posé
+# (aggregate_toolchain_env), mais debian:trixie-slim n'embarque ni grep ni
+# timeout et le scenario les utilise via le shell.
+dockerfile="$(dirname "$0")/Dockerfile"
+pin_core="$(sed -nE 's/.*ansible-core==([0-9.]+).*/\1/p' "$dockerfile" | head -n1)" || pin_core=""
+pin_lint="$(sed -nE 's/.*ansible-lint==([0-9.]+).*/\1/p' "$dockerfile" | head -n1)" || pin_lint=""
+if [ -z "$pin_core" ] || [ -z "$pin_lint" ]; then
+    echo "PIN_MISSING: versions ansible-core/ansible-lint absentes de $dockerfile" >&2
+    exit 1
+fi
+
+root="/toolchains/python"
+ansible_script="$(cat <<'SH'
+export HOME=/tmp/home
+mkdir -p "$HOME"
+ansible --version
+ansible-lint --version
+init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":null,"capabilities":{}}}'
+shutdown='{"jsonrpc":"2.0","id":2,"method":"shutdown"}'
+exitn='{"jsonrpc":"2.0","method":"exit"}'
+{ printf 'Content-Length: %d\r\n\r\n%s' "${#init}" "$init"
+  sleep 5
+  printf 'Content-Length: %d\r\n\r\n%s' "${#shutdown}" "$shutdown"
+  sleep 5
+  printf 'Content-Length: %d\r\n\r\n%s' "${#exitn}" "$exitn"
+  sleep 5
+} | timeout 90 ansible-language-server --stdio > /tmp/als.out 2>/tmp/als.err
+grep -q '"capabilities"' /tmp/als.out
+echo ANSIBLE_VOLUME_OK
+SH
+)"
+
+rc=0
+out="$(podman run --rm --read-only --tmpfs /tmp:rw,mode=1777 -u 65534 \
+    --mount "type=image,src=$image,destination=$root" \
+    -e "PATH=$root/usr/local/bin:/home/vanyline/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    -e "LD_LIBRARY_PATH=$root/usr/lib/x86_64-linux-gnu:$root/usr/lib/aarch64-linux-gnu:$root/usr/local/lib" \
+    docker.io/library/debian:trixie-slim sh -euc "$ansible_script")" || rc=$?
+printf '%s\n' "$out"
+if [ "$rc" -ne 0 ]; then
+    echo "PODMAN_RUN_FAIL: scenario ansible_depuis_le_volume, podman run exit $rc" >&2
+    exit 1
+fi
+
+# Versions épinglées attendues dans la sortie (format vérifié sur l'image
+# construite : « ansible [core X.Y.Z] » pour ansible --version,
+# « ansible-lint X.Y.Z … » pour ansible-lint --version).
+case "$out" in
+    *"core $pin_core"*) : ;;
+    *)
+        echo "ANSIBLE_CORE_VERSION_FAIL: « core $pin_core » absent de ansible --version" >&2
+        exit 1
+        ;;
+esac
+case "$out" in
+    *"$pin_lint"*) : ;;
+    *)
+        echo "ANSIBLE_LINT_VERSION_FAIL: $pin_lint absent de ansible-lint --version" >&2
+        exit 1
+        ;;
+esac
+echo ANSIBLE_VOLUME_ALL_OK
