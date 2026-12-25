@@ -29,11 +29,7 @@ pub struct Context {
     pub client: Client,
     /// Supervision Prometheus activée (`--monitoring` / `VNL_MONITORING`,
     /// amendement 0.2.0 de `main.sdd`) : true ⇒ le reconcileur Owner crée
-    /// les objets de collecte (`ServiceMonitor`, `namespace.sdd`) — tâche
-    /// distincte de `metrics.sdd`, qui ne fait que transmettre le drapeau.
-    // main.sdd amendement 0.2.0 : transmission du drapeau ; consommation
-    // ultérieure (tâche namespace.sdd).
-    #[allow(dead_code)]
+    /// les objets de collecte (`ServiceMonitor`, `namespace.sdd`).
     pub monitoring: bool,
 }
 
@@ -188,8 +184,9 @@ pub async fn reconcile(owner: Arc<Owner>, ctx: Arc<Context>) -> Result<Action, C
     }
 
     // (1) Namespace de l'Owner — et RoleBinding de l'app seulement si
-    // `application_ref` résout une Application (namespace.sdd).
-    namespace::ensure_namespace(&ctx.client, &owner, &app_ns).await?;
+    // `application_ref` résout une Application (namespace.sdd). Sous
+    // supervision, le ServiceMonitor de collecte y est aussi appliqué.
+    namespace::ensure_namespace(&ctx.client, &owner, &app_ns, ctx.monitoring).await?;
     let owner_ns = namespace::owner_namespace_name(&app_ns, &name)?;
 
     let pp = PatchParams::apply(FIELD_MANAGER).force();

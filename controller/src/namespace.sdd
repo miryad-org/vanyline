@@ -37,7 +37,7 @@ Exposes:
     la valeur est calculée par la fonction pure homonyme de `vanyline-crds` (partagée avec
     `app`, comme `service_name`) ; ./namespace.rs en est un WRAPPER qui convertit l'@Err
     (`String` → `InvalidNamespaceName`, VNL-CTL-007), pas une ré-exportation crue.
-  @build_owner_namespace(owner: &Owner, app_namespace: &str) -> Result<Namespace, ControllerError>
+  @build_owner_namespace(owner: &Owner, app_namespace: &str, tenant: Option<&str>) -> Result<Namespace, ControllerError>
     — pur : `metadata.name` = @owner_namespace_name, labels @OWNER_LABEL = nom de l'Owner,
     @APP_NAMESPACE_LABEL = `app_namespace`, `app.kubernetes.io/managed-by` =
     `vanyline-controller` ; AUCUNE ownerReference (un objet namespacé ne peut pas posséder un
@@ -52,7 +52,7 @@ Exposes:
     vivent dans le namespace de l'Owner, pour retrouver la CR @Owner et l'@Application, qui
     vivent dans le namespace d'application. Namespace sans ce label ⇒ erreur
     `NamespaceNotManaged` (`VNL-CTL-010`).
-  @ensure_namespace(client, owner, app_namespace) -> Result<(), ControllerError> (async) et
+  @ensure_namespace(client, owner, app_namespace, monitoring) -> Result<(), ControllerError> (async) et
   @cleanup_namespace(client, owner, app_namespace) -> Result<Cleanup, ControllerError> (async),
     `Cleanup` ∈ `Done` | `Pending`.
 

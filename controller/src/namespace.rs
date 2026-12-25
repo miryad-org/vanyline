@@ -14,7 +14,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use k8s_openapi::api::core::v1::Namespace;
 use k8s_openapi::api::rbac::v1::{RoleBinding, RoleRef, Subject};
-use kube::api::{Api, ObjectMeta, Patch, PatchParams};
+use kube::api::{Api, ApiResource, DynamicObject, ObjectMeta, Patch, PatchParams, TypeMeta};
 use kube::{Client, Resource, ResourceExt};
 
 use crate::application::application_name;
@@ -26,6 +26,9 @@ use vanyline_crds::{Application, Owner};
 pub const OWNER_LABEL: &str = "vanyline.solidite.fr/owner";
 /// Label portant le namespace d'application sur le namespace de l'Owner.
 pub const APP_NAMESPACE_LABEL: &str = "vanyline.solidite.fr/app-namespace";
+/// Label de tenant recopié à l'identique du namespace d'application vers le
+/// namespace de l'Owner (`namespace.sdd`, `dsd/workspaces/observability.md#FR-11`).
+pub const TENANT_LABEL: &str = "vynil.solidite.fr/tenant";
 /// Finalizer porté par la CR `Owner` : le namespace n'est abandonné qu'une fois
 /// réellement disparu.
 pub const OWNER_FINALIZER: &str = "vanyline.solidite.fr/owner-namespace";
@@ -40,6 +43,28 @@ const APP_ROLE_BINDING_NAME: &str = "vanyline-app";
 const MANAGED_BY_LABEL: &str = "app.kubernetes.io/managed-by";
 /// Valeur du label `managed-by` : ce controller.
 const MANAGED_BY: &str = "vanyline-controller";
+
+/// Groupe d'API des CRD de collecte Prometheus Operator (`ServiceMonitor`,
+/// `PodMonitor`) — présentes seulement sous supervision installée.
+const MONITORING_API_GROUP: &str = "monitoring.coreos.com";
+/// Version de la ressource `ServiceMonitor`.
+const MONITORING_API_VERSION: &str = "v1";
+/// Kind de l'objet de collecte appliqué dans les namespaces d'Owner.
+const SERVICE_MONITOR_KIND: &str = "ServiceMonitor";
+/// Nom du `ServiceMonitor` appliqué dans chaque namespace d'Owner supervisé.
+const SERVICE_MONITOR_NAME: &str = "vanyline-sandboxes";
+/// Pluriel de la ressource `ServiceMonitor` (adresse de l'apiserver).
+const SERVICE_MONITOR_PLURAL: &str = "servicemonitors";
+/// Label porté par les Services de métriques de sandbox (`sandbox.sdd`) —
+/// sélecteur du `ServiceMonitor`.
+const METRICS_SERVICE_LABEL: &str = "vanyline.solidite.fr/metrics";
+/// Valeur du label de métriques identifiant les Services de métriques de
+/// sandbox (et eux seuls).
+const METRICS_SERVICE_LABEL_VALUE: &str = "sandbox";
+/// Nom du port du Service de métriques de sandbox (port d'exploitation).
+const OPS_PORT_NAME: &str = "ops";
+/// Chemin exposé par le port d'exploitation de la sandbox.
+const METRICS_PATH: &str = "/metrics";
 
 /// Nom du namespace d'un Owner — `"{app_namespace}-{owner}"`, par la fonction
 /// pure de `vanyline-crds` (source unique partagée avec `app`), l'erreur de
@@ -62,6 +87,11 @@ pub fn owner_namespace_name(app_namespace: &str, owner: &str) -> Result<String, 
 /// `ownerReference` : un objet namespacé ne peut pas posséder un objet
 /// cluster-scopé).
 ///
+/// `tenant` : valeur du label [`TENANT_LABEL`] du namespace d'application,
+/// recopiée à l'identique ; `None` (label absent à la source) ⇒ le label
+/// n'est pas posé, et l'apply SSA retire celui que ce controller aurait posé
+/// antérieurement (`namespace.sdd`, `dsd/workspaces/observability.md#FR-11`).
+///
 /// # Errors
 ///
 /// [`ControllerError::InvalidNamespaceName`] (`VNL-CTL-007`) si le nom calculé
@@ -69,12 +99,20 @@ pub fn owner_namespace_name(app_namespace: &str, owner: &str) -> Result<String, 
 pub fn build_owner_namespace(
     owner: &Owner,
     app_namespace: &str,
+    tenant: Option<&str>,
 ) -> Result<Namespace, ControllerError> {
     let name = owner_namespace_name(app_namespace, &owner.name_any())?;
     let mut labels = BTreeMap::new();
     labels.insert(OWNER_LABEL.to_string(), owner.name_any());
     labels.insert(APP_NAMESPACE_LABEL.to_string(), app_namespace.to_string());
     labels.insert(MANAGED_BY_LABEL.to_string(), MANAGED_BY.to_string());
+    // Label de tenant : recopié à l'identique s'il est porté par le
+    // namespace d'application ; absent à la source, il n'est pas posé — et
+    // l'apply SSA (même field manager) retire celui que ce controller aurait
+    // posé antérieurement.
+    if let Some(tenant) = tenant {
+        labels.insert(TENANT_LABEL.to_string(), tenant.to_string());
+    }
     Ok(Namespace {
         metadata: ObjectMeta {
             name: Some(name),
@@ -233,6 +271,124 @@ fn app_namespace_of_namespace(namespace: &Namespace) -> Result<String, Controlle
         })
 }
 
+/// Valeur du label [`TENANT_LABEL`] d'un `Namespace` (`Option` : absence ⇒
+/// aucun label de tenant à recopier).
+fn tenant_label_of(namespace: &Namespace) -> Option<String> {
+    namespace.labels().get(TENANT_LABEL).cloned()
+}
+
+/// Étape rendue par [`service_monitor_step`] pour le `ServiceMonitor` d'un
+/// namespace d'Owner.
+#[derive(Debug, PartialEq, Eq)]
+enum ServiceMonitorStep {
+    /// Drapeau désactivé : aucun objet, rien d'appliqué.
+    Disabled,
+    /// L'objet a été appliqué.
+    Applied,
+    /// CRD `monitoring.coreos.com` absente : avertissement `VNL-CTL-022`, la
+    /// réconciliation continue.
+    CrdAbsent,
+}
+
+/// Avertissement émis quand la supervision est activée mais que la CRD de
+/// collecte est absente (`VNL-CTL-022`, marqueur sans données — la
+/// réconciliation continue, `namespace.sdd`).
+const CRD_ABSENT_WARNING: &str = "VNL-CTL-022: ServiceMonitor CRD (monitoring.coreos.com) absente du cluster — objets de collecte ignorés";
+
+/// Décision pure sur le `ServiceMonitor` du namespace d'Owner : le drapeau
+/// commande-t-il un objet, et l'application a-t-elle réussi ou signalé une
+/// CRD absente (404 de l'apiserver) ? Les autres erreurs d'apiserver sont
+/// propagées, jamais avalées.
+fn service_monitor_step(
+    monitoring: bool,
+    applied: Result<(), ControllerError>,
+) -> Result<ServiceMonitorStep, ControllerError> {
+    if !monitoring {
+        // Drapeau retiré : aucun objet, rien d'appliqué — l'objet existant
+        // éventuel est laissé en place.
+        return Ok(ServiceMonitorStep::Disabled);
+    }
+    match applied {
+        Ok(()) => Ok(ServiceMonitorStep::Applied),
+        Err(err) if crd_absent(&err) => Ok(ServiceMonitorStep::CrdAbsent),
+        Err(err) => Err(err),
+    }
+}
+
+/// L'apiserver a rendu 404 pour la ressource de collecte : la CRD
+/// `monitoring.coreos.com` est absente du cluster.
+fn crd_absent(err: &ControllerError) -> bool {
+    matches!(err, ControllerError::Kube(kube_err) if api_not_found(kube_err))
+}
+
+/// L'erreur kube est un `Status` d'apiserver en 404 (ressource inconnue ou
+/// introuvable). Le code HTTP seul fait foi : `Status::is_not_found` ne
+/// regarde que le champ `reason`, et l'apiserver rend 404 avec une `reason`
+/// vide pour un type de ressource non enregistré (CRD absente).
+fn api_not_found(err: &kube::Error) -> bool {
+    matches!(err, kube::Error::Api(status) if status.code == 404)
+}
+
+/// Construit le `ServiceMonitor` (`monitoring.coreos.com/v1`) appliqué dans
+/// chaque namespace d'Owner sous supervision : nom `vanyline-sandboxes`,
+/// sélecteur sur le label des Services de métriques de sandbox (eux seuls),
+/// endpoint port nommé `ops`, chemin `/metrics`.
+#[must_use]
+pub fn build_service_monitor(owner_namespace: &str) -> DynamicObject {
+    DynamicObject {
+        types: Some(TypeMeta {
+            api_version: format!("{MONITORING_API_GROUP}/{MONITORING_API_VERSION}"),
+            kind: SERVICE_MONITOR_KIND.to_string(),
+        }),
+        metadata: ObjectMeta {
+            name: Some(SERVICE_MONITOR_NAME.to_string()),
+            namespace: Some(owner_namespace.to_string()),
+            ..Default::default()
+        },
+        data: serde_json::json!({
+            "spec": {
+                "selector": {
+                    "matchLabels": {
+                        METRICS_SERVICE_LABEL: METRICS_SERVICE_LABEL_VALUE,
+                    },
+                },
+                "endpoints": [{ "port": OPS_PORT_NAME, "path": METRICS_PATH }],
+            },
+        }),
+    }
+}
+
+/// Applique le `ServiceMonitor` du namespace d'Owner par server-side apply.
+///
+/// # Errors
+///
+/// [`ControllerError::Kube`] (`VNL-CTL-001`) sur erreur d'apiserver — dont le
+/// 404 (CRD absente), que [`service_monitor_step`] convertit en avertissement
+/// `VNL-CTL-022` sans bloquer la réconciliation.
+async fn apply_service_monitor(
+    client: &Client,
+    owner_namespace: &str,
+    pp: &PatchParams,
+) -> Result<(), ControllerError> {
+    let api_resource = ApiResource {
+        group: MONITORING_API_GROUP.to_string(),
+        version: MONITORING_API_VERSION.to_string(),
+        api_version: format!("{MONITORING_API_GROUP}/{MONITORING_API_VERSION}"),
+        kind: SERVICE_MONITOR_KIND.to_string(),
+        plural: SERVICE_MONITOR_PLURAL.to_string(),
+    };
+    let monitors: Api<DynamicObject> =
+        Api::namespaced_with(client.clone(), owner_namespace, &api_resource);
+    monitors
+        .patch(
+            SERVICE_MONITOR_NAME,
+            pp,
+            &Patch::Apply(&build_service_monitor(owner_namespace)),
+        )
+        .await?;
+    Ok(())
+}
+
 /// Cache processus `namespace → app_namespace` : le label est posé à la
 /// création par ce controller et n'est plus modifié depuis.
 fn app_namespace_cache() -> &'static Mutex<BTreeMap<String, String>> {
@@ -272,26 +428,40 @@ pub async fn app_namespace_of(client: &Client, namespace: &str) -> Result<String
 
 /// Garantit le Namespace de l'Owner (et le `RoleBinding` de l'app si
 /// `application_ref` résout une Application) par server-side apply idempotent.
+/// Sous supervision (`monitoring`), applique aussi le `ServiceMonitor` de
+/// collecte dans le namespace d'Owner ; la lecture du label de tenant du
+/// namespace d'application a lieu à chaque réconciliation.
 ///
 /// # Errors
 ///
 /// `VNL-CTL-007` (nom invalide, validé avant tout appel), `VNL-CTL-008`
 /// (namespace étranger, aucun patch émis), `VNL-CTL-009` (`Terminating`),
-/// `VNL-CTL-001` (erreurs d'apiserver).
+/// `VNL-CTL-001` (erreurs d'apiserver — dont la lecture du namespace
+/// d'application : une erreur est un requeue, jamais un retrait du label de
+/// tenant ; la CRD de collecte absente n'est PAS une erreur : avertissement
+/// `VNL-CTL-022`, la réconciliation continue).
 pub async fn ensure_namespace(
     client: &Client,
     owner: &Owner,
     app_namespace: &str,
+    monitoring: bool,
 ) -> Result<(), ControllerError> {
     // Validation du nom AVANT tout appel à l'apiserver (VNL-CTL-007).
     let owner_namespace = owner_namespace_name(app_namespace, &owner.name_any())?;
     let namespaces: Api<Namespace> = Api::all(client.clone());
+    // Label de tenant : lu à chaque réconciliation sur le namespace
+    // d'application ; un échec de lecture est une erreur (requeue), jamais
+    // un retrait d'un label déjà posé.
+    let tenant = tenant_label_of(&namespaces.get(app_namespace).await?);
     let existing = namespaces.get_opt(&owner_namespace).await?;
     // Décision pure : collision (VNL-CTL-008) ou Terminating (VNL-CTL-009) ⇒
     // aucun patch émis, le namespace existant reste intact.
     ensure_decision(existing.as_ref(), &owner.name_any(), app_namespace)?;
     let pp = PatchParams::apply(FIELD_MANAGER).force();
-    let ns = build_owner_namespace(owner, app_namespace)?;
+    // Le label de tenant n'est posé que s'il est présent à la source ; sinon
+    // il n'est pas posé — et l'apply SSA (même field manager) retire celui
+    // que ce controller aurait posé antérieurement.
+    let ns = build_owner_namespace(owner, app_namespace, tenant.as_deref())?;
     namespaces
         .patch(&owner_namespace, &pp, &Patch::Apply(&ns))
         .await?;
@@ -311,6 +481,19 @@ pub async fn ensure_namespace(
         role_bindings
             .patch(APP_ROLE_BINDING_NAME, &pp, &Patch::Apply(&role_binding))
             .await?;
+    }
+    // ServiceMonitor sous supervision : drapeau désactivé ⇒ aucun objet ;
+    // CRD absente (404) ⇒ avertissement VNL-CTL-022, la réconciliation
+    // continue ; drapeau retiré après coup ⇒ l'objet existant est laissé en
+    // place (aucune suppression d'ici).
+    let applied = if monitoring {
+        apply_service_monitor(client, &owner_namespace, &pp).await
+    } else {
+        Ok(())
+    };
+    match service_monitor_step(monitoring, applied)? {
+        ServiceMonitorStep::CrdAbsent => tracing::warn!("{CRD_ABSENT_WARNING}"),
+        ServiceMonitorStep::Applied | ServiceMonitorStep::Disabled => {}
     }
     Ok(())
 }
@@ -429,7 +612,7 @@ mod tests {
     #[test]
     fn namespace_construit_avec_labels_sans_owner_reference() {
         let owner = make_owner("seb", None);
-        let ns = build_owner_namespace(&owner, "media-test").unwrap();
+        let ns = build_owner_namespace(&owner, "media-test", None).unwrap();
         assert_eq!(ns.metadata.name.as_deref(), Some("media-test-seb"));
         assert_eq!(ns.metadata.namespace, None, "objet cluster-scopé");
         let labels = ns.metadata.labels.as_ref().unwrap();
@@ -583,5 +766,111 @@ mod tests {
         let err =
             app_namespace_of_namespace(&ns).expect_err("un namespace non géré ne se résout pas");
         assert!(err.to_string().starts_with("VNL-CTL-010: "));
+    }
+
+    // Scenario: label_de_tenant_recopie — le label de tenant du namespace
+    // d'application est recopié à l'identique sur le namespace d'Owner ;
+    // absent à la source : non posé (et retiré s'il avait été posé par ce
+    // controller — l'objet reconstruit sans le label, SSA .force()).
+    #[test]
+    fn label_de_tenant_recopie() {
+        assert_eq!(
+            TENANT_LABEL, "vynil.solidite.fr/tenant",
+            "domaine de label épinglé (vynil, pas vanyline)"
+        );
+
+        let app_ns = make_namespace("media-test", &[(TENANT_LABEL, "home")], false);
+        assert_eq!(
+            tenant_label_of(&app_ns).as_deref(),
+            Some("home"),
+            "le label de tenant est lu à l'identique"
+        );
+
+        let owner = make_owner("seb", None);
+        let ns = build_owner_namespace(&owner, "media-test", Some("home")).unwrap();
+        let labels = ns.metadata.labels.as_ref().unwrap();
+        assert_eq!(labels.get(TENANT_LABEL).map(String::as_str), Some("home"));
+
+        // Namespace d'application sans le label : non lu, non posé.
+        let app_ns_sans = make_namespace("media-test", &[], false);
+        assert_eq!(tenant_label_of(&app_ns_sans), None);
+        let ns = build_owner_namespace(&owner, "media-test", None).unwrap();
+        let labels = ns.metadata.labels.as_ref().unwrap();
+        assert!(
+            !labels.contains_key(TENANT_LABEL),
+            "label absent à la source ⇒ non posé (et retiré par SSA s'il avait été posé)"
+        );
+    }
+
+    // Scenario: service_monitor_sous_drapeau — désactivée : aucun
+    // ServiceMonitor ; activée : `vanyline-sandboxes` avec son sélecteur et
+    // son endpoint ; activée sans la CRD : 404 de l'apiserver ⇒ avertissement
+    // VNL-CTL-022 (marqueur sans données) et résultat Ok, la réconciliation
+    // continue. Les autres erreurs d'apiserver sont propagées.
+    #[test]
+    fn service_monitor_sous_drapeau() {
+        // Supervision désactivée ⇒ aucun ServiceMonitor, rien d'appliqué.
+        assert_eq!(
+            service_monitor_step(false, Ok(())).unwrap(),
+            ServiceMonitorStep::Disabled
+        );
+
+        // Supervision activée ⇒ `vanyline-sandboxes`, sélecteur et endpoint.
+        let monitor = build_service_monitor("media-test-seb");
+        let types = monitor.types.as_ref().expect("champs de type");
+        assert_eq!(types.api_version, "monitoring.coreos.com/v1");
+        assert_eq!(types.kind, "ServiceMonitor");
+        assert_eq!(monitor.metadata.name.as_deref(), Some("vanyline-sandboxes"));
+        assert_eq!(
+            monitor.metadata.namespace.as_deref(),
+            Some("media-test-seb")
+        );
+        let spec = monitor.data.get("spec").expect("spec du ServiceMonitor");
+        assert_eq!(
+            spec.pointer("/selector/matchLabels/vanyline.solidite.fr~1metrics"),
+            Some(&serde_json::json!("sandbox")),
+            "sélecteur sur le label des Services de métriques de sandbox"
+        );
+        assert_eq!(
+            spec.pointer("/endpoints/0"),
+            Some(&serde_json::json!({ "port": "ops", "path": "/metrics" })),
+            "endpoint : port nommé ops, chemin /metrics"
+        );
+        assert_eq!(
+            service_monitor_step(true, Ok(())).unwrap(),
+            ServiceMonitorStep::Applied
+        );
+
+        // Activée sur un cluster sans la CRD : 404 ⇒ avertissement
+        // VNL-CTL-022 et Ok — la décision n'est pas une erreur.
+        let crd_absent = ControllerError::Kube(kube::Error::Api(
+            kube::core::Status {
+                code: 404,
+                message: "the server could not find the requested resource".to_string(),
+                ..Default::default()
+            }
+            .boxed(),
+        ));
+        assert_eq!(
+            service_monitor_step(true, Err(crd_absent)).unwrap(),
+            ServiceMonitorStep::CrdAbsent
+        );
+        assert!(
+            CRD_ABSENT_WARNING.starts_with("VNL-CTL-022"),
+            "marqueur VNL-CTL-022 sans données"
+        );
+
+        // Autre erreur d'apiserver (403 interdit ici) : propagée, jamais avalée.
+        let forbidden = ControllerError::Kube(kube::Error::Api(
+            kube::core::Status {
+                code: 403,
+                ..Default::default()
+            }
+            .boxed(),
+        ));
+        assert!(matches!(
+            service_monitor_step(true, Err(forbidden)),
+            Err(ControllerError::Kube(_))
+        ));
     }
 }
