@@ -1,0 +1,56 @@
+Spec: Metrics
+
+Platform: Rust/vanyline-controller/metrics-exporter-prometheus
+
+Purpose:
+  Les métriques du controller (`dsd/workspaces/observability.md#FR-1`) : compteur et durée des
+  réconciliations, et le port d'exploitation qui les sert.
+
+Owns:
+  ./metrics.rs
+
+Can modify:
+  ../Cargo.toml — `metrics`, `metrics-exporter-prometheus`, aux versions de /sandbox/Cargo.toml
+
+Can read:
+  ./main.sdd
+  /sandbox/src/telemetry.sdd
+
+Exposes:
+  @init_metrics() -> Result<PrometheusHandle, ControllerError> — installe le recorder global.
+  @observe_reconcile(kind: &'static str, outcome: Outcome, elapsed: Duration) — `Outcome` ∈
+    `Success` | `Error`.
+  @serve_metrics(listen: SocketAddr, handle: PrometheusHandle) -> Result<(), ControllerError>
+    (async) — `GET /metrics`, et rien d'autre.
+
+Returns:
+  `vanyline_controller_reconcile_total{kind, outcome}` (compteur) et
+  `vanyline_controller_reconcile_duration_seconds{kind, outcome}` (histogramme) ; `kind` ∈ `owner`,
+  `project`, `sandbox`, `application` ; `outcome` ∈ `success`, `error`.
+
+Must:
+  Créer les huit séries du compteur à zéro au démarrage : un type jamais réconcilié se lit `0`.
+  Servir `GET /metrics` au format d'exposition 0.0.4, sans authentification, sur ce seul port.
+
+Must not:
+  Porter en label un nom d'objet, de namespace ou d'utilisateur, ni un message d'erreur.
+  Faire échouer ou ralentir une réconciliation à cause d'une métrique.
+
+Raises:
+  `VNL-CTL-020` installation du recorder impossible ; `VNL-CTL-021` port d'écoute impossible à
+  ouvrir : le controller s'arrête au démarrage.
+
+Tasks:
+  [ ] Tests des Scenario, puis `metrics.rs`.
+  [?] Vérifier que les marqueurs `VNL-CTL-020` à `022` sont libres (./error.sdd).
+
+Scenario: reconciliations_comptees_par_issue
+  Given le recorder installé
+  When @observe_reconcile est appelé une fois en `Success` et deux fois en `Error` pour `sandbox`
+  Then le rendu porte `{kind="sandbox",outcome="success"} 1` et `{kind="sandbox",outcome="error"} 2`,
+    et `{kind="owner",outcome="success"} 0`
+
+Scenario: seule_route_metrics
+  Given @serve_metrics sur un port libre
+  When `GET /metrics` puis `GET /health`
+  Then `200` puis `404`

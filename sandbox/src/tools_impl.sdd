@@ -179,7 +179,11 @@ Returns:
     process sandbox).
   @toolchain_for_path : `("rust", "rust")` (`.rs`), `("node", "typescript")`
     (`.ts`/`.tsx`/`.mts`/`.cts`), `("node", "javascript")` (`.js`/`.jsx`/`.mjs`/`.cjs`),
-    `("node", "vue")` (`.vue`), `("python", "python")` (`.py`/`.pyi`), `("docker",
+    `("node", "vue")` (`.vue`), `("python", "python")` (`.py`/`.pyi`), `("ansible", "ansible")` (chemin Ansible,
+    évalué après Dockerfile et avant les extensions : extension `.yml`/`.yaml` ET un répertoire du
+    chemin nommé `roles`, `playbooks`, `group_vars` ou `host_vars`, ou nom de base `site.yml`,
+    `site.yaml`, `playbook.yml`, `playbook.yaml` — même règle que
+    /frontend/src/components/panels/editorLanguage.sdd), `("docker",
     "dockerfile")` (règle de nom de base @is_dockerfile_path, évaluée AVANT les
     extensions) — comparaison en minuscules sur suffixe de la chaîne entière
     (insensible à la casse, contrairement à la DÉTECTION de ./maint.rs) ; @None sinon
@@ -535,6 +539,8 @@ Tasks:
   [ ] La spécification de `./lsp.rs` (sessions, cache de diagnostics, `has_editor_client`,
     compteurs de version) n'existe pas encore ; les contrats consommés ici sont cités
     depuis le code — à recoudre quand `./lsp.sdd` sera rédigée.
+
+  [ ] 0.2.0 Ansible : test du Scenario `toolchain_for_path_ansible`, puis la règle.
 
 Done when:
   Chaque Scenario est couvert par au moins un test taggé par son titre.
@@ -900,3 +906,7 @@ Scenario: lsp_tools_declarent_huit_outils
   And @lsp_tools combiné aux 8 outils de `vanyline_tools` et à @code_health_tool fait
     les 17 outils de `tools/list` de ./mcp.rs
 
+Scenario: toolchain_for_path_ansible
+  Given `roles/web/tasks/main.yml`, `SITE.YML`, `.github/workflows/test.yml`
+  When @toolchain_for_path
+  Then `("ansible", "ansible")` pour les deux premiers, @None pour le troisième

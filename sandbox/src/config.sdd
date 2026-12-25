@@ -108,6 +108,9 @@ Raises:
   Erreurs clap (drapeau inconnu, valeur manquante) : sortie du processus avec le code 2.
 
 Must:
+  `VNL_USAGE_INTERVAL` / `--usage-interval` : période en secondes de ./usage.sdd, défaut 900, `0`
+  désactive (`dsd/workspaces/observability.md#FR-6`).
+
   Capturer toute la configuration au moment du parse : @Config ne relit jamais l'environnement.
   Exiger l'identité de l'Owner et les paramètres du jeton : AUCUNE combinaison de drapeaux ne
     démarre un serveur sans vérification de jeton.
@@ -223,3 +226,8 @@ Scenario: vscode_chemin_vide_refuse
   Given `vscode_bin = ""`
   When @Config::validate
   Then échec `vscode paths must not be empty`
+
+Scenario: periode_de_mesure_du_disque
+  Given `VNL_USAGE_INTERVAL` absente, puis `60`, puis `0`
+  When la configuration est lue
+  Then 900 s, puis 60 s, puis la mesure est désactivée

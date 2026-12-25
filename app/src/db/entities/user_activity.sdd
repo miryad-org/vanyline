@@ -1,0 +1,34 @@
+Spec: User activity
+
+Platform: Rust/vanyline-app/SeaORM
+
+Purpose:
+  Dernière activité de chaque utilisateur, pour compter les utilisateurs actifs au-delà des
+  redémarrages (`dsd/workspaces/observability.md#FR-3`).
+
+Owns:
+  ./user_activity.rs
+
+Can read:
+  ../../migration/m20261226_000001_create_vanyline_user_activity.sdd
+
+Exposes:
+  @Model — table `vanyline_user_activity` : `subject: String` (clé primaire),
+    `last_seen_at: timestamp UTC`.
+  @touch(db, subject, now) -> Result<(), DbErr> — insère ou avance la date.
+  @active_since(db, instant) -> Result<u64, DbErr>
+
+Must:
+  Ne pas écrire si la date enregistrée a moins d'une heure : une écriture par utilisateur et par
+  heure au plus.
+
+Must not:
+  Porter autre chose que le subject et la date : ni route, ni adresse, ni historique.
+
+Tasks:
+  [ ] Tests des Scenario, puis l'entité.
+
+Scenario: activite_rafraichie_au_plus_une_fois_par_heure
+  Given une ligne vue il y a 10 minutes, puis une autre vue il y a 2 heures
+  When @touch sur chacune
+  Then la première est inchangée, la seconde porte la nouvelle date

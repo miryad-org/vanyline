@@ -470,3 +470,8 @@ Example: enveloppes JSON observables
   401 ticket → `{"error":"VNL-SBX-WS-001: missing or malformed ticket"}` ou `{"error":"VNL-SBX-WS-002: invalid or expired ticket"}`
   [x] Relecture avant MR : monter `GET /git/compare`, `GET /git/compare/diff` et `POST /git/compare/refresh` — FAIT 2026-12-17
     (./git_compare.sdd) dans le routeur protégé.
+
+Scenario: mesure_du_disque_lancee_au_demarrage
+  Given une configuration à période non nulle
+  When le serveur démarre
+  Then @spawn_usage_task est appelé avec les zones de @pod_areas, sans retarder l'écoute

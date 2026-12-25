@@ -58,13 +58,13 @@ Source: user instruction, 2026-12-25
     - **Verified by:** `AC-2`
 - **FR-4 - MUST:** Une session en cours est une session dont un tour est actif, agent externe compris (`app/acp`).
     - **Source:** ASSUMPTION
-- **FR-5 - MUST:** La sandbox exporte, en plus de ses compteurs HTTP : l'occupation et la capacité du home et du workspace,
+- **FR-5 - MUST:** La sandbox exporte, en plus de ses compteurs HTTP : l'occupation du home, de son worktree, du dépôt
+  et des caches du projet (pas de capacité : `app` la lit dans la demande du PVC),
   et la santé du code (nombre et durée des calculs, dernier résultat : diagnostics et couverture par langage).
     - **Source:** user instruction, 2026-12-25
     - **Verified by:** `AC-3`
-- **FR-6 - MUST:** La mesure d'occupation est périodique, hors du traitement des requêtes, sans traverser d'un système de
-  fichiers à un autre (le workspace monté sous le home n'est pas compté deux fois). Période par défaut : 15 minutes,
-  configurable.
+- **FR-6 - MUST:** La mesure d'occupation est périodique, hors du traitement des requêtes. Le workspace monté sous le home
+  est exclu par son chemin (sur `local-path`, même périphérique). Période par défaut : 15 minutes, configurable.
     - **Source:** `FR-5` ; ASSUMPTION : période
 - **FR-7 - MUST NOT:** Une métrique ne porte aucune identité d'utilisateur, aucun contenu de session, aucun chemin de
   fichier ni message de diagnostic.
@@ -114,7 +114,8 @@ La collecte du controller lui-même relève de son paquet de déploiement.
     - **Source:** user instruction, 2026-12-25
     - **Verified by:** `AC-9`
 - **FR-16 - MUST:** L'espace d'un volume vient de `kubelet_volume_stats` quand la série existe, sinon de la métrique de la
-  sandbox. Plusieurs sandboxes mesurant le même volume donnent la mesure la plus récente.
+  sandbox : pour un projet, la somme des worktrees des sandboxes plus la mesure la plus récente du dépôt et des caches ;
+  les worktrees sans sandbox active manquent, et l'interface le dit.
     - **Source:** user instruction, 2026-12-25
     - **Verified by:** `AC-10`
 - **FR-17 - MUST:** Quand aucune sandbox ne tourne et que le kubelet ne fournit rien, l'interface montre la dernière mesure

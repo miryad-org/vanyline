@@ -90,6 +90,14 @@ Must:
     avec le ClusterRole de /deploy/controller/controller.yaml (cf. /docs/architecture.md,
     section « Opérateur Kubernetes »).
 
+  Amendement 0.2.0 (`dsd/workspaces/observability.md`) : deux drapeaux de plus, portant le total à
+    19 (tout compte antérieur de 17 drapeaux ou 16 variables s'entend augmenté de deux) :
+    `--metrics-listen` / `VNL_METRICS_LISTEN` (défaut `0.0.0.0:9090`) et `--monitoring` /
+    `VNL_MONITORING` (booléen, défaut `false`), transmis aux `Context` Owner et Application.
+    Déclarer le module @metrics (./metrics.sdd), l'initialiser après tracing, lancer @serve_metrics
+    avec les quatre reconcileurs, et observer chaque résultat de leurs streams par
+    @observe_reconcile. L'interdiction de port HTTP ci-dessous ne vaut pas pour ce port.
+
 Must not:
   Contenir de logique de reconcile, de construction de manifestes ou de calcul de status :
     tout comportement observable autre que démarrage/câblage appartient aux specs des modules
@@ -334,6 +342,9 @@ Tasks:
     verrouiller au minimum et faire passer la synthèse du validator au vert (batterie
     complète, AGENTS.md).
 
+  [ ] 0.2.0 : tests des Scenario `drapeaux_de_supervision`, puis les deux drapeaux et le câblage ;
+    mettre à jour `cli_aide_liste_les_dix_sept_drapeaux` (19 drapeaux).
+
 Done when:
   Chaque Scenario est couvert par au moins un test taggé par son titre et passe (tests CLI
     sans cluster ; les trois Scenarios marqués intégration cluster ne sont validés que sur un
@@ -443,3 +454,8 @@ Scenario: image_sandbox_composee_propagee_au_pod
   Then le pod créé porte l'image exacte `repo.test/sandbox:perso1` — la composition
     `format!("{repo}:{tag}")` de ./main.rs et sa transmission à `sandbox::Context::default_image`
     sont vérifiées de bout en bout (tag intégration cluster)
+
+Scenario: drapeaux_de_supervision
+  Given aucune variable d'env, puis `VNL_MONITORING=true` et `--metrics-listen 127.0.0.1:9999`
+  When @Cli est parsé
+  Then `monitoring` faux et écoute `0.0.0.0:9090`, puis vrai et `127.0.0.1:9999`

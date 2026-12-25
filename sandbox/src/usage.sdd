@@ -1,0 +1,66 @@
+Spec: Usage
+
+Platform: Rust/vanyline-sandbox
+
+Purpose:
+  Mesure périodique de l'espace occupé, exportée en métriques
+  (`dsd/workspaces/observability.md#FR-5`, `FR-6`). C'est le repli de `app` quand le kubelet ne
+  fournit pas `kubelet_volume_stats`.
+
+Owns:
+  ./usage.rs
+
+Can read:
+  ./config.sdd
+  ./telemetry.sdd
+  /controller/src/sandbox.sdd — ordre et chemins des montages du pod
+
+Exposes:
+  @Area { name: &'static str, root: PathBuf, excluded: Vec<PathBuf> }
+  @pod_areas(home: &Path, sandbox_root: &Path) -> Vec<Area> — pure.
+  @disk_usage(area: &Area) -> u64 — octets alloués sous `root`.
+  @spawn_usage_task(areas: Vec<Area>, interval: Duration) — tâche détachée.
+
+Returns:
+  @pod_areas : `home` (`/home/vanyline`, excluant le point de montage du workspace),
+  `worktree` (`sandbox_root`), `repository` (`/workspace/repo.git`), `cache` (`/project-cache`).
+  Métrique `vanyline_sandbox_volume_used_bytes{area}` (jauge) et
+  `vanyline_sandbox_volume_measured_timestamp_seconds{area}`.
+
+Handles:
+  Mesurer une première fois après le démarrage, puis à chaque `interval`, hors du runtime des
+  requêtes (@spawn_blocking), une zone après l'autre.
+  Compter les blocs alloués (`st_blocks × 512`), un fichier à liens multiples une seule fois.
+  Ne suivre aucun lien symbolique.
+  Une entrée illisible ou disparue pendant le parcours est ignorée ; une racine absente ne publie
+  pas la zone (jamais `0`).
+
+Must:
+  Exclure par CHEMIN les sous-arbres de `excluded` : sur `local-path`, home et workspace sont sur
+  le même périphérique, la frontière de système de fichiers ne les sépare pas.
+  Ne jamais faire se chevaucher deux mesures.
+
+Must not:
+  Porter en label un chemin ou un nom de fichier.
+  Publier une capacité : la sandbox ne la connaît pas sur tous les stockages ; `app` la lit dans la
+  demande du PVC.
+
+Tasks:
+  [ ] Tests des Scenario, puis `usage.rs`.
+  [?] Coût sur un workspace portant `target/` et `node_modules/` : relever la durée réelle avant de
+    figer la période (`dsd/workspaces/observability.md#OI-2`).
+
+Scenario: exclusion_du_montage_workspace
+  Given un répertoire `home` contenant un fichier et un sous-répertoire `workspace` contenant un autre
+  When @disk_usage sur la zone `home` de @pod_areas
+  Then seul le premier fichier est compté
+
+Scenario: liens_non_suivis_et_multiples
+  Given un lien symbolique vers un gros fichier hors de la racine et deux liens durs vers un même fichier
+  When @disk_usage
+  Then le fichier extérieur n'est pas compté et le fichier à liens durs compte une fois
+
+Scenario: racine_absente
+  Given une zone dont la racine n'existe pas
+  When la mesure s'exécute
+  Then aucune série n'est publiée pour elle

@@ -33,7 +33,7 @@ Can read:
   /docs/architecture.md
 
 Structure:
-  vanyline_health:: — dix modules publics (dix .sdd enfants ; le compte « onze » des
+  vanyline_health:: — onze modules publics (dix .sdd enfants ; le compte « onze » des
     premières congelations était une erreur de numérotation, corrigée 2026-10-05),
     aucun re-export plat
     ├── error — ./error.sdd : @HealthError (`VNL-HLT-NNN`)
@@ -44,12 +44,13 @@ Structure:
     ├── tsc_text — ./tsc_text.sdd : parseur de la sortie texte de tsc/vue-tsc
     ├── ruff_json — ./ruff_json.sdd : parseur de `ruff check --output-format json`
     ├── hadolint_json — ./hadolint_json.sdd : parseur de `hadolint --format json`
+    ├── sarif — ./sarif.sdd : parseur SARIF (`ansible-lint --format sarif`)
     ├── diff — ./diff.sdd : lignes modifiées d'un diff, restriction du rapport à ce périmètre
     ├── checks — ./checks.sdd : presets de vérifications par langage (argv, jamais shell)
     └── runner — ./runner.sdd : exécution des vérifications et assemblage du rapport
 
 Exposes:
-  Les dix `pub mod` ci-dessus ; feature cargo `ts-rs` (optionnelle, désactivée par défaut)
+  Les onze `pub mod` ci-dessus ; feature cargo `ts-rs` (optionnelle, désactivée par défaut)
   qui dérive `ts_rs::TS` sur les types de ./report.rs et active leur export vers
   `/packages/protocol/src/generated/`.
 

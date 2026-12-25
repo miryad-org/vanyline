@@ -118,10 +118,13 @@ Returns:
     `"containerfile"`, OU préfixé par `"dockerfile."`/`"containerfile."`, OU suffixé par
     `".dockerfile"` (avec le point). Chaîne vide ⟹ `false`.
   @detect_languages : @Vec<@String> — sous-ensemble de @LANGUAGE_ORDER dans SON ordre
-    fixe `["rust", "js-ts", "vue", "python", "dockerfile", "specdd"]`, filtré par les marqueurs,
-    possiblement vide. Valeurs exactement ces six chaînes (alphabet contracté dans
+    fixe `["rust", "js-ts", "vue", "python", "dockerfile", "specdd", "ansible"]`, filtré par les marqueurs,
+    possiblement vide. Valeurs exactement ces sept chaînes (alphabet contracté dans
     /crds/src/lib.sdd @ProjectStatus::languages). Marqueur `specdd` : tout chemin suivi
     suffixé par `.sdd` (dépôt piloté par SpecDD — /health/src/checks.sdd preset `specdd`).
+    Marqueur `ansible` (`dsd/sandbox/ansible.md#FR-1`) : un chemin de nom de base `ansible.cfg` ou
+    `galaxy.yml` à toute profondeur, ou un fichier sous `roles/<rôle>/tasks/` à toute profondeur ;
+    sensible à la casse. Un YAML quelconque ne détecte rien.
   @run_detect et @run_detect_and_patch : @String JSON compact (`serde_json::json!` +
     `to_string`, sans espaces) à une seule clé `"languages"`, ex.
     `{"languages":["rust","js-ts"]}`, SANS newline final — le `println!` (et son `\n`) est
@@ -536,6 +539,9 @@ Tasks:
     `detect_python_order_fixed_full` et les Scenarios de marqueurs) et
     `detect_dockerfile_order_fixed_full` (recouvert par
     `detect_dockerfile_file_detected` + `detect_python_order_fixed_full`).
+
+  [ ] 0.2.0 Ansible : tests de `detect_ajoute_ansible`, puis le marqueur ; le jumeau de la table côté
+    éditeur (`dsd/sandbox/maintenance.md#DEC-4`) suit ./tools_impl.sdd.
 
 Done when:
   Chaque Scenario est couvert par au moins un test taggé par son titre (les tests cités
@@ -1066,3 +1072,9 @@ Scenario: detect_ajoute_specdd
     — /health/src/checks.sdd) ; sans aucun `*.sdd`, `specdd` absent (tests
     `detect_specdd_sdd_detected`, `detect_specdd_order_fixed_last`, `detect_specdd_case_sensitive`,
     `languages_from_paths_specdd`)
+
+Scenario: detect_ajoute_ansible
+  Given un arbre HEAD portant `roles/web/tasks/main.yml`, puis seulement `deploy/ansible.cfg`, puis
+    seulement `ci/build.yml` et `roles/README.md`
+  When @detect_languages
+  Then `ansible`, en dernière position, pour les deux premiers ; absent pour le troisième

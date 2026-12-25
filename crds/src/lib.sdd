@@ -133,7 +133,7 @@ Must:
     (`compute_status` returning `languages: Vec::new(), detected_at: None`,
     `controller/src/project.rs`) ne peut pas effacer les valeurs écrites par le Job `detect`.
     Les valeurs possibles de `languages` sont `["rust", "js-ts", "vue", "python",
-    "dockerfile", "specdd"]` en ordre fixe filtré (producteur : `vanyline_sandbox::maint::detect_languages`),
+    "dockerfile", "specdd", "ansible"]` en ordre fixe filtré (producteur : `vanyline_sandbox::maint::detect_languages`),
     mais ce type transporte des `String` sans les valider.
   Rendre @SandboxSpec : `project` et `branch` REQUIS ; `toolchains` et `egress` à
     `#[serde(default)]` (absents ⇒ vec vides) ; `image` et `resources`

@@ -1,0 +1,24 @@
+Spec: Migration create vanyline user activity
+
+Platform: Rust/vanyline-app/SeaORM migration
+
+Purpose:
+  Crée la table `vanyline_user_activity` (../db/entities/user_activity.sdd). Migration additive.
+
+Owns:
+  ./m20261226_000001_create_vanyline_user_activity.rs
+
+Must:
+  Créer `subject` (texte, clé primaire) et `last_seen_at` (horodatage avec fuseau, non nul).
+  `down` : supprimer cette seule table.
+
+Must not:
+  Toucher à une table existante.
+
+Tasks:
+  [ ] La migration et son enregistrement dans ./mod.rs.
+
+Scenario: migration_aller_retour
+  Given une base à la version précédente avec des données
+  When `up` puis `down`
+  Then la table apparaît puis disparaît, les autres données sont intactes

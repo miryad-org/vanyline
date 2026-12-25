@@ -93,9 +93,9 @@ Handles:
   `failed` ne bloque pas ses dépendants).
   `output_tail` : fin du stderr (UTF-8 lossy) bornée à `tail_bytes` ; pour une vérification
   sans sortie structurée et stderr vide, la fin du stdout.
-  Sorties structurées : `CargoMessages`/`TscText`/`RuffJson`/`HadolintJson` → le parseur du
+  Sorties structurées : `CargoMessages`/`TscText`/`RuffJson`/`HadolintJson`/`Sarif` → le parseur du
   module correspondant sur le stdout (le préfixe de workspace est passé à `tsc_text`), issues
-  ajoutées au rapport, une sortie `RuffJson`/`HadolintJson` illisible rendant la vérification
+  ajoutées au rapport, une sortie `RuffJson`/`HadolintJson`/`Sarif` illisible rendant la vérification
   `errored` ; `Lcov` → @parse_lcov sur le fichier (préfixe = cwd de la vérification) ; couverture exigée non produite ou
   vide alors que la vérification est `passed` → `errored` (jamais « 0 % » ni « rien »).
   Plusieurs vérifications `Lcov` : rapports fusionnés (même règle que ./lcov.sdd).
@@ -151,6 +151,11 @@ Tasks:
     `errored` là où l'ancienne redirection fichier rendait `passed` immédiat (la fuite que
     R8 combat). Épingler ce comportement par une phrase au §Handles, ou exiger un abandon du
     drain dès le statut de l'enfant direct ?
+  [ ] 0.2.0 Ansible : router `OutputKind::Sarif` vers ./sarif.sdd (test du Scenario
+    `sortie_sarif_parsee`).
+  [?] `ansible-lint` crée un `.cache/` à la racine du projet, contre « ne pas écrire dans `root` » :
+    vérifier sur la version épinglée qu'une variable d'environnement le déplace ; sinon décider entre
+    l'exclure par git et accepter l'écart.
   [?] Isolation des artefacts (`CARGO_TARGET_DIR`, caches) : passe par `env` ; la stratégie de
     cache (sccache, `target/` partagé) est un sujet séparé, à valider par mesure sur le
     workspace vanyline avant spec.
@@ -297,3 +302,9 @@ Scenario: sortie_plafonnee_tronquee_avec_marqueur
     vérification s'achève normalement (le flux excédentaire est vidé, pas coupé : pas de
     blocage sur pipe plein) et rend `passed` ; une autre vérification dont la sortie tient
     sous le plafond a un fichier intégral SANS marqueur
+
+Scenario: sortie_sarif_parsee
+  Given une vérification d'output `Sarif` dont la commande écrit un journal SARIF d'un résultat et sort
+    en 2
+  When @run_checks
+  Then la vérification est `failed` et le rapport porte l'issue

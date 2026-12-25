@@ -1,0 +1,69 @@
+Spec: Sarif
+
+Platform: Rust/vanyline-health/serde_json
+
+Purpose:
+  Parseur pur d'un journal SARIF 2.1.0 vers une liste d'@Issue. Premier usage : `ansible-lint
+  --format sarif` (`dsd/sandbox/ansible.md#FR-6`). Les règles viennent de la configuration du projet ;
+  ce fichier ne fait que normaliser leur sortie.
+
+Owns:
+  ./sarif.rs
+
+Can read:
+  ./report.sdd
+  ./ruff_json.sdd
+
+Exposes:
+  @parse_sarif(stdout: &str, root: &Path, check_id: &str) -> Result<Vec<Issue>, HealthError>
+
+Accepts:
+  `stdout` : un objet JSON portant `runs[]`, chaque run portant `results[]` avec `ruleId`, `level`,
+  `message.text` et `locations[0].physicalLocation` (`artifactLocation.uri`, `region.startLine`,
+  `region.startColumn` facultative).
+
+Returns:
+  Une @Issue par résultat localisé : `path` = l'`uri` (chemin relatif au `cwd` de la vérification,
+  ou `file://` absolu) relativisé à `root`, séparateur `/` ; `line` = `startLine` ; `column` =
+  `startColumn`, 1 si absente ; `code` = `ruleId` ; `severity` = `warning` pour le niveau `warning`
+  ou `note`, `error` sinon (niveau absent compris) ; `message` = `message.text`. Triées par (path,
+  line, column, code), dédoublonnées. Un résultat sans localisation ou hors de `root` est ignoré.
+  Aucun résultat, ou `runs` vide : liste vide.
+
+Raises:
+  Une sortie vide, ou qui n'est pas un objet JSON portant un tableau `runs`, rend
+  @HealthError::InvalidCheck { id: check_id, reason }.
+
+Must:
+  Distinguer « aucun défaut » de « sortie illisible » : une sortie vide est illisible, un journal
+  SARIF sans résultat ne l'est pas.
+  Rester déterministe.
+
+Must not:
+  Lire le système de fichiers.
+
+Tasks:
+  [ ] Tests des Scenario, puis `sarif.rs` et `pub mod sarif` (./lib.sdd). Vérifier la forme réelle
+    sur un `ansible-lint --format sarif` de la version épinglée et en faire la donnée de test.
+
+Scenario: defaut_simple
+  Given un journal SARIF avec un résultat `ruleId` `fqcn[action-core]`, niveau `error`, uri
+    `roles/web/tasks/main.yml`, ligne 3, root `/repo`
+  When @parse_sarif
+  Then une Issue {path "roles/web/tasks/main.yml", line 3, column 1, code Some("fqcn[action-core]"),
+    severity error}
+
+Scenario: aucun_defaut
+  Given `{"version":"2.1.0","runs":[{"results":[]}]}`
+  When @parse_sarif
+  Then `Ok(vec![])`
+
+Scenario: sortie_vide_ou_illisible
+  Given une chaîne vide, puis `ERROR! couldn't resolve module`
+  When @parse_sarif
+  Then `Err` @InvalidCheck dans les deux cas
+
+Scenario: resultat_hors_racine_ou_sans_position
+  Given un résultat d'uri `file:///tmp/x.yml` avec root `/repo`, et un résultat sans `locations`
+  When @parse_sarif
+  Then aucune Issue

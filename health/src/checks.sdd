@@ -24,9 +24,9 @@ Can read:
 
 Exposes:
   @OutputKind — enum : `None`, `Lcov { path: String }` (fichier écrit par la commande, chemin
-    relatif à `out_dir`, jetons admis), `CargoMessages`, `TscText`, `RuffJson`, `HadolintJson`
+    relatif à `out_dir`, jetons admis), `CargoMessages`, `TscText`, `RuffJson`, `HadolintJson`, `Sarif`
     (sorties sur stdout, parsées par les modules `cargo_messages`, `tsc_text`, `ruff_json`,
-    `hadolint_json`).
+    `hadolint_json`, `sarif`).
   @Expand — enum décrivant comment le runner multiplie UNE déclaration en plusieurs
     vérifications avant exécution : `NpmWorkspaces` (une vérification par entrée du champ
     `workspaces` du `package.json` situé à `cwd` ; jetons `{workspace}` = chemin du workspace,
@@ -44,7 +44,7 @@ Exposes:
     à ses dépendants (`./runner.sdd`).
   @preset_checks(language: &str) -> Vec<Check> — preset d'UN langage, `[]` si inconnu.
   @checks_for_languages(languages: &[String]) -> Vec<Check> — concaténation dans l'ordre fixe
-    `rust`, `js-ts`/`vue`, `python`, `dockerfile`, `specdd`, sans doublon d'id (`js-ts` et `vue`
+    `rust`, `js-ts`/`vue`, `python`, `dockerfile`, `specdd`, `ansible`, sans doublon d'id (`js-ts` et `vue`
     ensemble ne produisent qu'un jeu) ; les noms de langages sont ceux de
     `vanyline-maint detect` (/sandbox/src/maint.sdd).
   @OUT_DIR_TOKEN — constante `"{out_dir}"` : sous-chaîne d'un élément d'argv remplacée par le
@@ -106,6 +106,11 @@ Returns:
         détection de `specdd` entraîne la toolchain node (/controller/src/sandbox.sdd), donc le
         cas « binaire absent » n'existe pas par construction — la règle générale d'absence
         (échec visible, jamais un vert) s'applique telle quelle, sans logic `skipped`.
+  Preset `ansible` (`dsd/sandbox/ansible.md#FR-6`) :
+    11. `ansible-lint` (kind `lint`, output `Sarif`, sans expand, cwd racine) :
+        `ansible-lint --format sarif --nocolor`. Sans `--offline` : ansible-lint installe lui-même les
+        collections et rôles de `requirements.yml` (décision du 2026-12-25) ; un échec d'installation
+        rend la vérification `errored` ou `failed`, jamais verte. Aucune couverture.
   L'outil de chaque vérification (`cargo-llvm-cov`, `vue-tsc`/`vitest` via les dépendances du
   projet, `ruff`, `coverage`/`pytest` via l'environnement Python du projet, `hadolint`) doit
   être présent dans l'environnement du run ; son absence est un échec visible de CETTE
@@ -168,6 +173,8 @@ Tasks:
     (comparaison bidirectionnelle ; `rust-coverage` hors comparat par nature : job CI
     `--json` vs preset `--lcov`, dessein différent).
 
+  [ ] 0.2.0 Ansible : test du Scenario `preset_ansible`, puis le preset et `OutputKind::Sarif`.
+
 Scenario: preset_rust_complet
   Given le langage `rust`
   When @preset_checks("rust")
@@ -226,3 +233,8 @@ Scenario: preset_specdd
     `["specdd", "lint"]`, sans expand, cwd racine — rangée après `dockerfile` dans la
     concaténation (`dsd/app/planning.md#P-3`)
 
+Scenario: preset_ansible
+  Given le langage `ansible`, puis `["ansible", "python"]`
+  When @checks_for_languages
+  Then `ansible-lint` seule (output `Sarif`, argv sans `--offline`), puis les vérifications python
+    suivies de `ansible-lint`

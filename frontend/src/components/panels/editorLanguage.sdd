@@ -1,0 +1,61 @@
+Spec: Editor language
+
+Platform: TypeScript/CodeMirror 6
+
+Purpose:
+  Ce que l'éditeur déduit d'un chemin : la coloration, le serveur de langage à joindre et le
+  `rootUri`. Spec posée avant l'ajout d'Ansible ; elle décrit l'existant et cet ajout.
+
+Owns:
+  ./editorLanguage.ts
+  ./editorLanguage.spec.ts
+
+Can read:
+  ./Editor.vue
+  ../../api/lsp.ts
+  /sandbox/src/tools_impl.sdd
+
+Exposes:
+  @lspToolchainForPath(path: string | null): { toolchain, languageId } | null
+  @dirRootUri(path: string): string
+  @languageExtensionForPath(path: string | null): Extension[]
+
+Returns:
+  @lspToolchainForPath, dans cet ordre, comparaisons insensibles à la casse :
+    (1) nom Dockerfile/Containerfile → `docker` / `dockerfile` ;
+    (2) chemin Ansible → `ansible` / `ansible` : extension `yml` ou `yaml` ET (un répertoire du chemin
+    nommé `roles`, `playbooks`, `group_vars` ou `host_vars`, ou nom de base `site.yml`, `site.yaml`,
+    `playbook.yml`, `playbook.yaml`) ;
+    (3) par extension : `rs` → `rust`/`rust` ; `ts tsx mts cts` → `node`/`typescript` ; `js jsx mjs
+    cjs` → `node`/`javascript` ; `vue` → `node`/`vue` ; `py pyi` → `python`/`python` ;
+    sinon, ou chemin nul : `null`.
+  @dirRootUri : `file:///<répertoire du fichier>`, `file:///` à la racine.
+  @languageExtensionForPath : mode Dockerfile par le nom, sinon mode de l'extension ; `[]` si
+    inconnu. Un fichier Ansible garde la coloration YAML.
+
+Must:
+  Rendre la même décision que @toolchain_for_path (/sandbox/src/tools_impl.sdd) : l'éditeur et les
+    outils MCP joignent le même serveur pour un même chemin.
+  Laisser l'éditeur utilisable sans serveur : une sandbox sans entrée `ansible` ne produit aucune
+    erreur visible sur un chemin Ansible.
+
+Must not:
+  Lire le contenu du fichier pour choisir le serveur.
+
+Tasks:
+  [ ] Tests des Scenario `chemin_ansible` et `yaml_quelconque`, puis la règle 2.
+
+Scenario: chemin_ansible
+  Given `roles/web/tasks/main.yml`, `deploy/group_vars/all.yaml`, `SITE.YML`
+  When @lspToolchainForPath
+  Then `ansible` / `ansible` pour les trois
+
+Scenario: yaml_quelconque
+  Given `.github/workflows/test.yml`, `docker-compose.yaml`, `roles/readme.md`
+  When @lspToolchainForPath
+  Then `null` pour les trois
+
+Scenario: extensions_connues
+  Given `a.rs`, `App.VUE`, `DOCKERFILE`, `main.pyi`
+  When @lspToolchainForPath
+  Then `rust`, `node`/`vue`, `docker`, `python`

@@ -271,6 +271,12 @@ Scenario: etat_toujours_disponible_des_le_demarrage
   When `GET /code-health`
   Then 200 avec `phase: "computing"` et `report: null`, jamais 404
 
+  [ ] 0.2.0 (`dsd/workspaces/observability.md#FR-5`) : à la fin de chaque calcul, émettre
+    `vanyline_sandbox_health_runs_total{status}`, `vanyline_sandbox_health_duration_seconds`,
+    `vanyline_sandbox_health_issues{severity}` et `vanyline_sandbox_health_coverage_ratio{language}`
+    (dernier rapport ; langage sans mesure : série absente, jamais 0). Aucun chemin ni message en
+    label. Test du Scenario `metriques_apres_un_calcul` d'abord.
+
 Scenario: resume_derive_du_rapport
   Given un rapport avec une vérification `failed`, couverture totale 50 % et deux fichiers à 20 % et 80 %
   When `GET /code-health`
@@ -419,3 +425,9 @@ Scenario: diagnostics_lsp_transmis_au_calcul
   Given un serveur LSP du pod portant des diagnostics connus
   When un calcul démarre
   Then ils sont fournis au runner comme `preliminary_issues` avant le lancement des commandes
+
+Scenario: metriques_apres_un_calcul
+  Given le recorder installé et un calcul rendant une erreur, deux avertissements et une couverture rust
+  When le calcul se termine
+  Then les compteurs et jauges correspondants sont rendus, sans aucune série de couverture pour un
+    autre langage

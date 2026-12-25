@@ -91,6 +91,19 @@ Handles:
   Rien dans le namespace n'est coiffé d'une ownerReference vers la CR Owner (ownerReference
   inter-namespaces interdite) : la suppression du namespace est le seul nettoyage.
 
+  Supervision, `dsd/workspaces/observability.md#FR-8`, `FR-11`, `FR-12`.
+  Label de tenant : @build_owner_namespace reçoit la valeur du label `vynil.solidite.fr/tenant` du
+  namespace d'application (`Option`), et la pose à l'identique sur le namespace d'Owner ;
+  @ensure_namespace la lit à chaque réconciliation. Label absent à la source : non posé, et retiré
+  s'il avait été posé par ce controller. Un échec de lecture du namespace d'application est une
+  erreur (requeue), jamais un retrait.
+  ServiceMonitor : quand la supervision est activée (./main.sdd), @ensure_namespace applique dans le
+  namespace d'Owner un `ServiceMonitor` (`monitoring.coreos.com/v1`) nommé `vanyline-sandboxes`, de
+  sélecteur `vanyline.solidite.fr/metrics: sandbox` et d'endpoint : port nommé `ops`, chemin
+  `/metrics`. CRD absente : avertissement `VNL-CTL-022` sans données, la réconciliation continue.
+  Drapeau retiré : l'objet existant est laissé en place.
+  @build_service_monitor(owner_namespace) — pur, rend l'objet dynamique.
+
 Must:
   Nommer le namespace d'Owner `{app_namespace}-{owner}` et rien d'autre, par la fonction
     partagée de `vanyline-crds` : `app` et le controller doivent calculer la même valeur sans
@@ -140,6 +153,10 @@ Tasks:
     `resourceNames` maintenus par le controller (liste des namespaces servis par l'Application)
     — `list`/`watch` ne se restreignent PAS par `resourceNames`, `get` seul est possible.
   [x] Convertir chaque Scenario en test taggé par son titre. (Vérifié 2026-10-17 : les 13 Scenarios ont un test homonyme dans controller/src/namespace.rs `mod tests`, vert ; tests antérieurs à la discipline TTD, cf. .claude/memory/haiku-questions/controller.md)
+
+  [ ] 0.2.0 : tests des Scenario `label_de_tenant_recopie`, `service_monitor_sous_drapeau`, puis le
+    code ; RBAC `servicemonitors` (get, list, watch, create, patch) dans
+    /deploy/controller/controller.yaml.
 
 Done when:
   Chaque Scenario est couvert par un test vert ; la batterie complète est verte ; un Owner créé
@@ -211,3 +228,14 @@ Scenario: namespace_non_gere
   Given un namespace `default` sans les labels du controller
   When @app_namespace_of("default")
   Then `NamespaceNotManaged` (`VNL-CTL-010`) — une CR Project posée là n'est pas réconciliée
+
+Scenario: label_de_tenant_recopie
+  Given un namespace d'application portant `vynil.solidite.fr/tenant: home`, puis sans ce label
+  When @build_owner_namespace
+  Then le namespace d'Owner porte `vynil.solidite.fr/tenant: home`, puis pas de ce label
+
+Scenario: service_monitor_sous_drapeau
+  Given la supervision désactivée, activée, puis activée sur un cluster sans la CRD
+  When @ensure_namespace
+  Then aucun ServiceMonitor, puis `vanyline-sandboxes` avec son sélecteur, puis un avertissement
+    `VNL-CTL-022` et un résultat `Ok`

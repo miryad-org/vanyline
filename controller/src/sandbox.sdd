@@ -98,7 +98,7 @@ Must:
     des marqueurs d'entrée) ; marqueurs `js-ts` OU `vue` OU `specdd` ⇒ un seul `node`
     (`specdd` : l'outil `specdd lint` vit dans la toolbox javascript —
     /toolchains/toolchains.sdd, /health/src/checks.sdd) ; marqueur
-    `python` ⇒ `python` ; `dockerfile` ⇒ `docker` ; status absent ou langues vides ⇒
+    `python` OU `ansible` ⇒ un seul `python` ; `dockerfile` ⇒ `docker` ; status absent ou langues vides ⇒
     liste vide.
   Résoudre le LSP (@resolve_toolchain_lsp) : `toolchain.lsp = Some` ⇒ clone verbatim ;
     sinon preset par nom — `rust` → image `ctx.lsp_image_rust`, bin
@@ -124,6 +124,12 @@ Must:
     `/toolchains/python-lsp/usr/local/bin/vnl-ruff-lsp`, args `[]`, sans `initOptions`)
     ssi vide ET `python`. Les trois primaires et aux vivent dans l'image LSP du nom
     montée sur `/toolchains/<name>-lsp` — pas de montage supplémentaire vs mono-process.
+  Ajouter l'entrée LSP `ansible` (`dsd/sandbox/ansible.md#FR-5`), preset dérivé seulement : ssi
+    `spec.toolchains` vide ET `languages` contient `ansible`, `VNL_LSP_TOOLCHAINS` porte, après
+    l'entrée `python`, `{name: "ansible", bin:
+    "/toolchains/python-lsp/usr/local/bin/ansible-language-server", args: ["--stdio"]}`, sans `aux`.
+    Ce n'est pas une toolchain : ni volume, ni env, ni entrée de `status.toolchains` en plus ; le
+    binaire vit dans le montage LSP de `python`. L'entrée `python` est inchangée.
   Émettre `VNL_LSP_TOOLCHAINS` = tableau JSON `[{name, bin, args}]` dans l'ordre des
     toolchains effectives, avec la clé `aux` OMISE quand vide (jamais `"aux":[]` — garde
     de non-régression stricte des bytes pour les pods hors composite) et posée (tableau
@@ -208,6 +214,11 @@ Must:
     unique au pod), port nommé `mcp` (`SERVICE_PORT_NAME`), `port` = @MCP_PORT,
     `targetPort` = @MCP_PORT ; `type` non posé (l'apiserver applique ClusterIP) ;
     ownerReference Sandbox.
+  Construire le Service de métriques (@build_sandbox_metrics_service,
+    `dsd/workspaces/observability.md#FR-10`), appliqué pour TOUTE sandbox, que la supervision soit
+    activée ou non : nom `sbm-<n>` (plus court que `sandbox-<n>`, il tient dès que celui-ci tient),
+    label `vanyline.solidite.fr/metrics: sandbox`, même sélecteur que le Service principal, un seul
+    port nommé `ops` = @OPS_PORT, ownerReference Sandbox. Aucun Ingress ne le référence.
   Construire la NetworkPolicy ingress (@build_sandbox_netpol), TOUJOURS produite (signature
     amendée 2026-10-19 : un paramètre `app_namespace: &str` — le namespace d'application,
     obligatoire car il ne se déduit pas de `application: Option<&Application>` quand celui-ci
@@ -342,7 +353,7 @@ Must:
   Ne JAMAIS poser `args: ["--no-auth"]`, un jeton statique, ni rendre l'authentification de la
     sandbox conditionnelle à l'Application de l'Owner : que l'Ingress soit public ou non,
     la sandbox n'accepte que le jeton de SA de son Owner.
-  Ne JAMAIS publier @OPS_PORT (ni Service, ni Ingress) ; la NetworkPolicy l'ouvre au cluster
+  Ne JAMAIS publier @OPS_PORT par un Ingress ni par le Service principal (seul le Service de métriques le porte) ; la NetworkPolicy l'ouvre au cluster
     (nœuds inclus) par une règle dédiée, optionnellement restreinte par `VNL_OPS_ALLOWED_NAMESPACES`.
   Laisser le token du SA monté dans le pod (pas d'`automountServiceAccountToken: false`) : la
     sandbox en a besoin pour lire le JWKS ; ce SA ne porte aucun droit RBAC (./owner.sdd).
@@ -658,6 +669,12 @@ Tasks:
     `pod_sans_vscode_inchange`, `spec_hash_vscode_absent_quand_desactive`, puis
     `vscode_image` dans @Context et @SandboxPodContext, le montage, l'env et @spec_hash.
     Dépend de la tâche `SandboxSpec.vscode` de /crds/src/lib.sdd.
+
+  [ ] 0.2.0 Ansible : tests des Scenario `toolchain_python_pour_ansible` et `lsp_ansible_derive`, puis
+    la dérivation et l'entrée LSP.
+
+  [ ] 0.2.0 : test du Scenario `service_de_metriques`, puis le builder et son application ; adapter
+    les tests qui affirment que @OPS_PORT n'est dans aucun Service.
 
 Done when:
   Chaque Scenario est couvert par au moins un test taggé par son titre (unitaires purs
@@ -1523,3 +1540,21 @@ Scenario: cleanup_job_remove_exist_non_succeeded_attente_cluster
   Then l'observation du log/spacing (409 VNL-CTL-001 warn 30 s vs attente propre)
     départage le comportement réel du rappel de `create`
   [x] `@spec_hash`, annotation `vanyline.solidite.fr/spec-hash` du Pod, condition `RestartPending` de @compute_status (décidé 2026-11-17 ; FAIT lot 7b, 5 Scenarios verts) ; l'affichage « redémarrage requis » de la CLI (`sandbox show`, `apply`) et de l'app lit cette condition. Reste hors de cette tâche : checkout de la nouvelle branche au redémarrage (`vanyline.sdd`, tâche « option C »).
+
+Scenario: toolchain_python_pour_ansible
+  Given `languages` = ["ansible"], puis ["python", "ansible"]
+  When @effective_toolchains
+  Then une seule toolchain `python` dans les deux cas
+
+Scenario: lsp_ansible_derive
+  Given une Sandbox à `spec.toolchains` vide et `languages` = ["python", "ansible"], puis la même avec
+    `spec.toolchains` = [python]
+  When @build_sandbox_pod
+  Then la première porte dans `VNL_LSP_TOOLCHAINS` les entrées `python` puis `ansible`, avec les seuls
+    volumes de `python` ; la seconde n'a pas d'entrée `ansible`
+
+Scenario: service_de_metriques
+  Given une Sandbox exposée par un Ingress
+  When les manifests sont construits
+  Then `sbm-<n>` porte le seul port `ops` et le label de métriques, le Service principal reste sans
+    `ops`, et l'Ingress ne référence que le Service principal

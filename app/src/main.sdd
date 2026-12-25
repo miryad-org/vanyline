@@ -716,3 +716,10 @@ Scenario: Démarrage sur base vide applique les migrations miryad-core avant cel
     OpenAPI, registre MCP de configuration) comme `app-settings` ; jamais dans le registre de ressources des
     sessions — FAIT 2026-12-17 (validateur Sonnet PASS).
   [x] Artefacts : monter la ressource `artifacts` (REST, OpenAPI) ; jamais dans le registre de ressources des sessions — FAIT 2026-12-17 (validateur Sonnet PASS).
+
+Scenario: metriques_hors_du_port_utilisateur
+  Given l'application démarrée
+  When `GET /metrics` sur le port utilisateur, puis sur @Config::metrics_listen
+  Then la première ne rend pas de métriques, la seconde les rend ; une requête authentifiée sur
+    `/api` met à jour `vanyline_user_activity` (./db/entities/user_activity.sdd) sans échouer si
+    cette écriture échoue

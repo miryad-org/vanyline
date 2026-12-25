@@ -500,3 +500,9 @@ Scenario: from_env_timeouts_classees_a_defaut
   Then les timeouts ne sont PAS @None : ce sont des variables À DÉFAUT (@Duration bruts
     5 s / 15 s), distinctes des sept @Option — verrouille le classement des deux
     nouvelles variables dans la famille « à défaut », jamais d'échec
+
+Scenario: ecoute_des_metriques
+  Given `VNL_METRICS_LISTEN` absente, puis `127.0.0.1:9999`
+  When @from_env
+  Then @Config::metrics_listen vaut `0.0.0.0:9090`, puis `127.0.0.1:9999` ; la variable s'ajoute aux
+    optionnelles, et le compte des champs de @Config augmente d'un

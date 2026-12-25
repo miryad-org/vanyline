@@ -130,6 +130,11 @@ Must:
     template ; readiness et liveness probes IDENTIQUES : HTTP GET `/health` sur le port
     numérique @APP_PORT, `initialDelaySeconds` 5, `periodSeconds` 10 — pas de startup probe,
     pas de resources ni de securityContext.
+  Exposer les métriques d'`app` (`dsd/workspaces/observability.md#FR-9`) : un second @ContainerPort
+    `metrics`/9090 sur le container `app`, sans Service ni Ingress. Quand la supervision est activée
+    (./main.sdd), appliquer un `PodMonitor` (`monitoring.coreos.com/v1`) nommé @application_name,
+    dans le namespace de la CR, avec son ownerReference, sélecteur APP_LABEL, port `metrics`, chemin
+    `/metrics`. CRD absente : avertissement `VNL-CTL-022`, la réconciliation continue.
   Poser l'env du container EXACTEMENT ainsi, dans cet ordre de construction : trois
     variables à valeur littérale `OIDC_REDIRECT_URL` = `https://{spec.host}/auth/callback`
     (calculé depuis `host`, jamais lu d'un secret — source unique de vérité), `VNL_K8S_NAMESPACE`
@@ -502,6 +507,9 @@ Tasks:
   [ ] Vérifier en relou la cohérence Role RBAC ↔ `VnlK8sClient` (/lib/src/k8s.rs) et
     répercuter la liste exacte dans le Scenario `build_application_role_shape` si le client
     évolue.
+
+  [ ] 0.2.0 : test du Scenario `pod_monitor_de_l_app`, puis le port et le PodMonitor ; RBAC
+    `podmonitors` dans /deploy/controller/controller.yaml.
 
 Done when:
   Chaque Scenario est couvert par au moins un test taggé par son titre (unitaires purs verts
@@ -888,3 +896,9 @@ Scenario: workflow_port_et_url_absents_sans_restate
   When les mêmes builders construisent
   Then le Service n'a que le port `http`, aucun containerPort 9080 et aucune variable
     `VNL_WORKFLOW_DEPLOYMENT_URL`
+
+Scenario: pod_monitor_de_l_app
+  Given une Application, supervision désactivée puis activée
+  When elle est réconciliée
+  Then le container porte le port `metrics` dans les deux cas ; le PodMonitor n'existe que dans le
+    second, et aucun Service ne publie 9090

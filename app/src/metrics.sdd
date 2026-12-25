@@ -1,0 +1,78 @@
+Spec: Metrics
+
+Platform: Rust/vanyline-app/metrics-exporter-prometheus
+
+Purpose:
+  Les métriques d'`app` et le port d'exploitation qui les sert
+  (`dsd/workspaces/observability.md#FR-2`, `FR-4`).
+
+Owns:
+  ./metrics.rs
+
+Can modify:
+  ../Cargo.toml — `metrics`, `metrics-exporter-prometheus`
+
+Can read:
+  ./config.sdd
+  ./main.sdd
+  ./notifications.sdd
+  ./sessions/mod.sdd
+  ./workflow/status.sdd
+  ./db/entities/user_activity.sdd
+
+Exposes:
+  @init_metrics() -> Result<PrometheusHandle, AppError>
+  @CountingTurnLock::new(inner: Arc<dyn TurnLock>) — décorateur du verrou de tour.
+  @RunMetricsConsumer — consommateur de `workflow.run.finished`.
+  @serve_metrics(listen, handle, db, runtime) (async) — `GET /metrics`, et rien d'autre.
+
+Returns:
+  `vanyline_app_users{state="known"|"active"}` (jauge) ; `vanyline_app_llm_turns_active` (jauge) ;
+  `vanyline_app_workflow_runs_finished_total{outcome}` ;
+  `vanyline_app_workflow_run_duration_seconds{outcome}` ;
+  `vanyline_app_workflow_runs{status}` (jauge, runs lancés depuis 24 h).
+
+Handles:
+  Les jauges issues de la base et de Restate sont calculées à la demande, avec un cache de 30 s ;
+  une source en échec omet ses séries, journalise sans donnée et n'empêche pas les autres.
+  `active` = lignes de `vanyline_user_activity` vues depuis moins de 24 h.
+  Le décorateur incrémente à l'obtention d'un permis et décrémente à sa destruction, y compris sur
+  annulation ou erreur ; il laisse passer tel quel le résultat du verrou décoré.
+
+Must:
+  Servir sur un port distinct du port utilisateur, hors du routeur principal.
+
+Must not:
+  Porter en label une identité, un nom de projet, de sandbox ou de workflow, un contenu de session.
+  Modifier le comportement du verrou de tour ou des notifications.
+
+Raises:
+  `VNL-APP-MET-001` recorder impossible à installer ; `VNL-APP-MET-002` port impossible à ouvrir :
+  l'app ne démarre pas.
+
+Tasks:
+  [ ] Tests des Scenario, puis `metrics.rs` et les montages (./main.sdd, ./sessions/mod.sdd).
+  [?] Vérifier que la charge utile de `workflow.run.finished` porte une issue et une durée ; sans
+    durée, retirer l'histogramme et amender `dsd/workspaces/observability.md#FR-2`.
+  [?] Un consommateur d'événements est servi au moins une fois : un rejeu compte double. Acceptable
+    pour une métrique, à confirmer.
+
+Scenario: tours_actifs_comptes_et_rendus
+  Given un @CountingTurnLock sur un verrou de test
+  When deux permis sont pris puis détruits
+  Then la jauge vaut 2 puis 0
+
+Scenario: actifs_sur_vingt_quatre_heures
+  Given trois utilisateurs connus dont deux vus depuis 1 h et 30 h
+  When `GET /metrics`
+  Then `known` vaut 3 et `active` vaut 1
+
+Scenario: restate_injoignable
+  Given un Restate injoignable
+  When `GET /metrics`
+  Then `200`, les séries d'utilisateurs présentes, `vanyline_app_workflow_runs` absente
+
+Scenario: aucune_identite_en_label
+  Given des utilisateurs, des sessions et des runs
+  When `GET /metrics`
+  Then aucun subject, e-mail ni nom d'entité n'apparaît dans le corps

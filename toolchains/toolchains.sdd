@@ -16,6 +16,8 @@ Owns:
   ./vscode/test-toolchain-vscode.sh
   ./node/Dockerfile
   ./node/test-toolchain-node.sh
+  ./python/Dockerfile
+  ./python/test-toolchain-python.sh
 
 Can read:
   ../health/src/checks.sdd
@@ -50,6 +52,14 @@ Must:
   la sandbox, pas par ceux de cette image.
   Publier l'image par `release.yml` sous le composant `toolchains-vscode`, au même tag et pour
   les mêmes plateformes que les autres images toolchain.
+
+  Fournir dans l'image `python` Ansible (`dsd/sandbox/ansible.md#FR-3`), à versions exactes :
+  `ansible-core==2.22.1` et `ansible-lint==26.11.1` (pip, dans `/usr/local`), et
+  `@ansible/ansible-language-server@26.6.0` (npm, lancé par le `node` déjà présent, en symlink
+  relatif comme `pyright-langserver`) sous `/usr/local/bin/ansible-language-server`.
+  Les rendre exécutables depuis le volume en lecture seule, monté sur `/toolchains/python` : un
+  script d'entrée pip dont le shebang pointe `/usr/local/bin/python` ne vaut pas sous ce montage et
+  doit être rendu relocalisable (`#!/usr/bin/env python3`).
 
 Must not:
   Embarquer d'extension, de réglage ou de configuration code-server dans l'image `vscode`.
@@ -104,5 +114,14 @@ Tasks:
   [x] Planification (`dsd/app/planning.md#FR-1`, `DEC-3`) : l'image `node` installe `specdd` à la
     version épinglée `1.2.0` (`npm install -g specdd@1.2.0`) — FAIT 2026-12-17 dans
     `./node/Dockerfile` (validateur Sonnet PASS). La faire avancer = modifier cette ligne.
+  [ ] 0.2.0 Ansible : écrire les vérifications des Scenario `ansible_depuis_le_volume` dans
+    `./python/test-toolchain-python.sh`, puis l'image ; relever le poids ajouté
+    (`dsd/sandbox/ansible.md#OI-3`).
   [ ] Reverse-spécifier les images node (hors `specdd` ci-dessus), docker et python (et le reste
     de l'image rust).
+
+Scenario: ansible_depuis_le_volume
+  Given l'image `python` montée en lecture seule sur `/toolchains/python` d'une base `debian:trixie-slim`,
+    utilisateur non root, `HOME` sur un tmpfs, avec le `PATH` et le `LD_LIBRARY_PATH` de la toolchain
+  When `ansible --version`, `ansible-lint --version` puis `ansible-language-server --stdio` sont lancés
+  Then les deux premiers impriment les versions épinglées et le serveur répond à `initialize`
