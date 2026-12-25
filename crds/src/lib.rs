@@ -211,9 +211,11 @@ pub struct ProjectStatus {
     /// "python", "dockerfile" (marqueur `dockerfile` : noms
     /// Dockerfile/Containerfile/variants dans l'arbre HEAD), "specdd"
     /// (marqueur `specdd` : tout fichier `*.sdd` dans l'arbre HEAD — specs
-    /// `SpecDD`, `dsd/app/planning.md#P-3`). Ordre fixe
-    /// `["rust", "js-ts", "vue", "python", "dockerfile", "specdd"]` filtré —
-    /// cf. `vanyline_sandbox::maint::detect_languages`. Écrit uniquement par
+    /// `SpecDD`, `dsd/app/planning.md#P-3`), "ansible" (marqueur `ansible` :
+    /// `ansible.cfg`, `galaxy.yml` ou fichier sous `roles/<rôle>/tasks/` —
+    /// `dsd/sandbox/ansible.md#FR-1`). Ordre fixe
+    /// `["rust", "js-ts", "vue", "python", "dockerfile", "specdd", "ansible"]`
+    /// filtré — cf. `vanyline_sandbox::maint::detect_languages`. Écrit uniquement par
     /// le Job `detect` (tâche 03) via un patch dédié — jamais par
     /// `compute_status`. `skip_serializing_if` : voir note "Point
     /// d'attention" dans le fichier de tâche — indispensable pour que le

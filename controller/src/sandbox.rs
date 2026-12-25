@@ -353,8 +353,10 @@ pub fn aggregate_toolchain_env(toolchains: &[Toolchain]) -> Vec<EnvVar> {
 /// `specdd` impliquent `node` indépendamment de `js-ts` — un seul `node` même
 /// si plusieurs marqueurs sont présents : invariant 5 de la feature vue-lsp,
 /// étendu à `specdd` car `specdd` est installé dans l'image node à version
-/// épinglée, `dsd/app/planning.md#P-1`/`DEC-3`) ; `"python"` → toolchain
-/// `python` avec `ctx.toolchain_image_python` (feature python-support) ;
+/// épinglée, `dsd/app/planning.md#P-1`/`DEC-3`) ; `"python"` **ou
+/// `"ansible"`** → toolchain `python` avec `ctx.toolchain_image_python`
+/// (feature python-support ; `ansible` tire `python` sans jamais la doubler,
+/// `dsd/sandbox/ansible.md#FR-2`) ;
 /// `"dockerfile"` → toolchain `docker` avec `ctx.toolchain_image_docker`
 /// (feature docker-lsp). Env vide
 /// => preset connu (`toolchain_preset`) appliqué par `resolve_toolchain_env`.
@@ -391,7 +393,9 @@ pub fn effective_toolchains(
             lsp: None,
         });
     }
-    if languages.iter().any(|l| l == "python") {
+    if languages.iter().any(|l| l == "python" || l == "ansible") {
+        // `ansible` tire la toolchain `python` sans jamais la doubler
+        // (`dsd/sandbox/ansible.md#FR-2`, sandbox.sdd « Dériver »).
         toolchains.push(Toolchain {
             name: "python".to_string(),
             image: ctx.toolchain_image_python.clone(),
@@ -688,6 +692,27 @@ pub fn build_sandbox_pod(
             lsp_entries.push(entry);
         }
     }
+
+    // Entrée LSP `ansible` (preset dérivé seulement, `dsd/sandbox/ansible.md#FR-5`) :
+    // ajoutée après l'entrée `python` dans `VNL_LSP_TOOLCHAINS` ssi
+    // `spec.toolchains` est vide et `languages` contient `ansible`. Ce n'est
+    // PAS une toolchain : ni volume, ni env, ni entrée de `status.toolchains`
+    // en plus — le binaire `ansible-language-server` vit dans le montage LSP
+    // de `python` (`/toolchains/python-lsp`). Pas d'`aux` (jamais de
+    // composite ansible).
+    let ansible = sandbox.spec.toolchains.is_empty()
+        && project
+            .status
+            .as_ref()
+            .is_some_and(|s| s.languages.iter().any(|l| l == "ansible"));
+    if ansible {
+        lsp_entries.push(serde_json::json!({
+            "name": "ansible",
+            "bin": "/toolchains/python-lsp/usr/local/bin/ansible-language-server",
+            "args": ["--stdio"],
+        }));
+    }
+
     if !lsp_entries.is_empty() {
         match serde_json::to_string(&lsp_entries) {
             Ok(json) => env.push(EnvVar {
@@ -5739,6 +5764,108 @@ mod tests {
                 .map(String::as_str),
             Some(app.spec.tls_issuer_name.as_str()),
             "la valeur dérivée de tls_issuer_name écrase l'annotation de l'Application"
+        );
+    }
+
+    // ===== Ansible (tâche 0.2.0, dsd/sandbox/ansible.md) =====
+
+    /// Scenario `toolchain_python_pour_ansible` (controller/src/sandbox.sdd,
+    /// `dsd/sandbox/ansible.md#FR-2`) : le marqueur `ansible` tire la toolchain
+    /// `python`, sans la doubler quand `python` est aussi détecté.
+    #[test]
+    fn toolchain_python_pour_ansible() {
+        let sandbox = make_sandbox("sb", vec![], None);
+        let ctx = make_ctx();
+
+        // languages = ["ansible"] → une seule toolchain `python`.
+        let project = make_project_with_languages(&["ansible"]);
+        let result = effective_toolchains(&sandbox, &project, &ctx);
+        let names: Vec<_> = result.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["python"],
+            "`ansible` tire la toolchain `python` : {names:?}"
+        );
+        assert_eq!(result[0].image, ctx.toolchain_image_python);
+
+        // languages = ["python", "ansible"] → toujours UNE SEULE toolchain.
+        let project = make_project_with_languages(&["python", "ansible"]);
+        let result = effective_toolchains(&sandbox, &project, &ctx);
+        let names: Vec<_> = result.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["python"],
+            "`ansible` ne double jamais la toolchain `python` : {names:?}"
+        );
+    }
+
+    /// Scenario `lsp_ansible_derive` (controller/src/sandbox.sdd,
+    /// `dsd/sandbox/ansible.md#FR-5`) : sur projet DÉRIVÉ portant `ansible`,
+    /// `VNL_LSP_TOOLCHAINS` porte l'entrée `ansible` après `python`, sans
+    /// volume supplémentaire ; un `spec.toolchains` explicite ne la reçoit pas.
+    #[test]
+    fn lsp_ansible_derive() {
+        let ctx = make_ctx();
+
+        // Cas 1 : toolchains dérivées, languages ["python", "ansible"].
+        let sandbox = make_sandbox("sb", vec![], None);
+        let project = make_project_with_languages(&["python", "ansible"]);
+        let pod = build_sandbox_pod(&sandbox, &project, &ctx, None);
+        let entries = lsp_env_entries(&pod);
+        assert_eq!(
+            entries.len(),
+            2,
+            "deux entrées attendues (python puis ansible) : {entries:?}"
+        );
+        assert_eq!(entries[0]["name"], "python");
+        assert_eq!(entries[1]["name"], "ansible");
+        // Entrée EXACTEMENT le JSON contrat — SANS `aux` (pas de composite).
+        assert_eq!(
+            entries[1],
+            serde_json::json!({
+                "name": "ansible",
+                "bin": "/toolchains/python-lsp/usr/local/bin/ansible-language-server",
+                "args": ["--stdio"]
+            })
+        );
+
+        // Ce n'est pas une toolchain : aucun volume/montage ni env `ansible` —
+        // les seuls volumes LSP sont ceux de `python`.
+        let volumes = pod
+            .spec
+            .as_ref()
+            .unwrap()
+            .volumes
+            .as_ref()
+            .expect("should have volumes");
+        let vol_names: Vec<&str> = volumes.iter().map(|v| v.name.as_str()).collect();
+        assert!(
+            !vol_names.iter().any(|n| n.contains("ansible")),
+            "aucun volume ansible (l'entrée n'est pas une toolchain) : {vol_names:?}"
+        );
+        assert!(vol_names.contains(&"toolchain-python"));
+        assert!(vol_names.contains(&"toolchain-python-lsp"));
+        let container = pod.spec.as_ref().unwrap().containers[0].clone();
+        let env = container.env.as_ref().expect("should have env");
+        assert!(
+            !env.iter().any(|e| e.name.contains("ANSIBLE")),
+            "aucun env ansible"
+        );
+
+        // Cas 2 : `spec.toolchains` = [python] explicite → PAS d'entrée
+        // `ansible` (preset dérivé seulement, comme les composites).
+        let python_tc = Toolchain {
+            name: "python".to_string(),
+            image: "IMG-PYTHON-EXPLICIT".to_string(),
+            env: BTreeMap::default(),
+            lsp: None,
+        };
+        let sandbox = make_sandbox("sb", vec![python_tc], None);
+        let pod = build_sandbox_pod(&sandbox, &project, &ctx, None);
+        let entries = lsp_env_entries(&pod);
+        assert!(
+            !entries.iter().any(|e| e["name"] == "ansible"),
+            "un `spec.toolchains` explicite ne reçoit jamais l'entrée ansible : {entries:?}"
         );
     }
 }
