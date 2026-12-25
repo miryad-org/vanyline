@@ -3,7 +3,7 @@ Spec: Sessions Feeds Module — le module d'hôte `project_feeds`
 Platform: Rust/vanyline-app — miryad-core 0.6 (feature `lymaille`), rhai
 
 Purpose:
-  La façon dont un agent gère les sources de veille d'un projet de l'utilisateur (`dsd/app/feeds.md#P-5`). Module d'hôte accessible par le seul toolset `G_vanyline_feeds` (./toolsets.sdd), expliqué par le skill
+  La façon dont un agent gère les sources de veille d'un projet de l'utilisateur (`dsd/app/feeds.md#P-5`). Module d'hôte accessible par le seul toolset `G_feeds` (./toolsets.sdd), expliqué par le skill
   `vanyline-feeds`. Il agit par les MÊMES fonctions de service que les routes (`../feeds/sources.sdd`) : aucune seconde logique d'autorisation. Distinct du module `feeds` de la crate (lecture des abonnements de l'utilisateur).
 
 Owns:

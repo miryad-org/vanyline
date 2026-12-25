@@ -4460,6 +4460,7 @@ mod tests {
                 database_secret_ref: "db-secret".to_string(),
                 cookie_secret_ref: None,
                 secrets_from: None,
+                provisioning_token_secret_ref: None,
                 host: "app.example.com".to_string(),
                 ingress_class_name: "nginx".to_string(),
                 tls_issuer_name: "self-sign".to_string(),

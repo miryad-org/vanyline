@@ -2,7 +2,9 @@
 //! les projets et les sandboxes de l'utilisateur (`dsd/app/sessions.md#DEC-15`). Il agit par les
 //! MÊMES fonctions de service que les routes REST (`../api/projects.rs`, `../api/sandboxes.rs`)
 //! sous l'identité de l'appelant (`HostCall::subject`) : aucune seconde logique d'autorisation
-//! ni de nommage. Suppression volontairement absente (geste de l'utilisateur, `Must not`).
+//! ni de nommage. La suppression d'une sandbox est exposée (`delete_sandbox`, 0.1.1) mais
+//! REFUSÉE si du travail serait perdu (`VNL-APP-DOM-005`) ; la suppression d'un projet reste
+//! un geste de l'utilisateur (`Must not`).
 //!
 //! Les fonctions sont synchrones (contrat [`HostFunction`]) : les appels de service passent par
 //! `vynil_core::rt::block_on`, même pont que l'enrobage d'autorité de miryad-core.
@@ -18,15 +20,17 @@ use vanyline_crds::{Project, Sandbox, SandboxSpec};
 use crate::AppState;
 use crate::api::projects::{CreateProjectBody, create_project_for, list_projects_for};
 use crate::api::sandboxes::{
-    create_sandbox_for, list_sandboxes_for, set_sandbox_suspended_for, set_sandbox_vscode_for,
+    create_sandbox_for, delete_sandbox_for, list_sandboxes_for, read_sandbox_git_for,
+    set_sandbox_suspended_for, set_sandbox_vscode_for,
 };
 use crate::error::AppError;
 
 /// Nom du module d'hôte (`./domain_module.sdd` `Exposes`).
 pub(crate) const DOMAIN_MODULE: &str = "domain";
 
-/// Le module d'hôte `domain` : les six fonctions du contrat, sous l'identité de l'appelant,
-/// construites sur un `AppState` cloné. Aucune fonction de suppression (`Must not`).
+/// Le module d'hôte `domain` : les sept fonctions du contrat, sous l'identité de l'appelant,
+/// construites sur un `AppState` cloné. `delete_sandbox` refuse toute suppression où du
+/// travail serait perdu (`VNL-APP-DOM-005`, `Must not`).
 pub(crate) struct DomainModule {
     state: AppState,
 }
@@ -97,6 +101,15 @@ impl HostModule for DomainModule {
                     pont(async move { suspendre(state, sujet, nom, suspendu).await })
                 }
             }),
+            fonction("delete_sandbox", {
+                let (state, sujet) = (state.clone(), sujet.clone());
+                move |args: &mut [Dynamic]| {
+                    let map = argument(&args[0])?;
+                    let nom = arguments_supprimer_sandbox(&map)?;
+                    let (state, sujet) = (state.clone(), sujet.clone());
+                    pont_host(async move { supprimer_sandbox(state, sujet, nom).await })
+                }
+            }),
             fonction("set_vscode", {
                 let (state, sujet) = (state.clone(), sujet.clone());
                 move |args: &mut [Dynamic]| {
@@ -153,6 +166,15 @@ const PHASE_INCONNUE: &str = "Unknown";
 /// `Provisioning | Running | Failed | Suspended`) — pas de Pod ; `restart_required`
 /// vaut `false` en cette phase (`./domain_module.sdd` `Must`).
 const PHASE_SUSPENDUE: &str = "Suspended";
+
+/// La phase d'une sandbox dont le Pod tourne — la seule phase au worktree
+/// vérifiable (`delete_sandbox`, `./domain_module.sdd` 0.1.1 : suspendue ou pas
+/// prête = état invérifiable).
+const PHASE_RUNNING: &str = "Running";
+
+/// Valeur de `branch` dans `GET /git/status` quand HEAD est détaché (sandbox
+/// `GitStatus`) — état invérifiable, jamais de suppression par défaut.
+const BRANCH_DETACHEE: &str = "(detached)";
 
 /// L'argument unique d'un appel : une map.
 fn argument(valeur: &Dynamic) -> Result<Map, HostCallError> {
@@ -278,6 +300,14 @@ fn arguments_set_vscode(map: &Map) -> Result<(String, bool), HostCallError> {
     Ok((texte(map, "name")?, booleen(map, "enabled")?))
 }
 
+/// Arguments de `delete_sandbox(#{ name })` : la seule clé est `name`
+/// (texte obligatoire) ; tout autre champ est refusé par `VNL-APP-DOM-001`
+/// nommant le champ fautif.
+fn arguments_supprimer_sandbox(map: &Map) -> Result<String, HostCallError> {
+    verrouiller_cles(map, &["name"])?;
+    texte(map, "name")
+}
+
 /// Vrai quand l'erreur de l'apiserver portée par un `K8sApiError` est un rejet de nom :
 /// conflit 409 (`AlreadyExists`, nom déjà pris) ou validation 422 (nom invalide). Le
 /// payload est le `Display` de l'erreur kube, qui porte le statut et le motif.
@@ -364,6 +394,19 @@ fn pont<T>(
             HostCallError::new("VNL-APP-DOM-004: cluster unavailable")
         })?
         .map_err(|erreur| traduire(&erreur))
+}
+
+/// Même pont pour la suppression (`delete_sandbox`) : le flux asynchrone rend
+/// DÉJÀ un [`HostCallError`] (les refus `VNL-APP-DOM-005` sont des erreurs de
+/// module, pas des erreurs de service — [`traduire`] ne s'y applique pas) ;
+/// seule une panne du pont devient `VNL-APP-DOM-004`.
+fn pont_host<T>(
+    requete: impl std::future::Future<Output = Result<T, HostCallError>>,
+) -> Result<T, HostCallError> {
+    vynil_core::rt::block_on(requete).map_err(|panne| {
+        tracing::warn!(error = %panne, "domain host module: bridge failure");
+        HostCallError::new("VNL-APP-DOM-004: cluster unavailable")
+    })?
 }
 
 /// Scenario `créer un projet puis une sandbox` — `list_projects(#{})` : les projets de
@@ -473,6 +516,271 @@ async fn activer_vscode(
     Ok(Dynamic::from(map))
 }
 
+/// Réponse de `delete_sandbox` : `#{ name, deleted: true }`.
+fn reponse_suppression(nom: &str) -> Dynamic {
+    let mut map = Map::new();
+    map.insert("name".into(), Dynamic::from(nom.to_owned()));
+    map.insert("deleted".into(), Dynamic::from(true));
+    Dynamic::from(map)
+}
+
+/// `delete_sandbox(#{ name })` (0.1.1) : supprime la sandbox de l'appelant
+/// SEULEMENT s'il n'y a rien à perdre. Avant toute suppression, lit
+/// `GET /git/status`, `GET /git/branches` et `GET /git/unpushed` par le relais de
+/// l'app (jeton de l'Owner) et laisse la décision pure ([`decision_suppression`])
+/// trancher : les états refusés (`VNL-APP-DOM-005`) — suspendue/pas prête, HEAD
+/// détaché, statut sans `untracked_all: true` (image < 0.1.1), fusion en cours,
+/// relais en erreur, réponse illisible, fichiers à une entrée, commits non
+/// poussés. Une sandbox absente de la liste vérifiée rend `VNL-APP-DOM-002` sans
+/// qu'aucune suppression ne soit tentée. La suppression elle-même passe par
+/// [`delete_sandbox_for`] — la MÊME fonction que la route REST. Rend
+/// `#{ name, deleted: true }`.
+///
+/// Limites connues (spec) : une écriture entre la vérification et la
+/// suppression n'est pas vue ; les fichiers ignorés par git sont supprimés
+/// avec le worktree.
+async fn supprimer_sandbox(
+    state: AppState,
+    sujet: String,
+    nom: String,
+) -> Result<Dynamic, HostCallError> {
+    // Sandbox et phase : le même service que la liste. Absente de la liste
+    // vérifiée (introuvable ou interdite) : AUCUNE suppression n'est tentée sans
+    // vérification — `VNL-APP-DOM-002`, sans distinction (Scenario « sandbox
+    // absente de la liste »).
+    let avant = list_sandboxes_for(&state, &sujet, None, None)
+        .await
+        .map_err(|erreur| traduire(&erreur))?;
+    let Some(sandbox) = avant
+        .iter()
+        .find(|candidate| candidate.metadata.name.as_deref() == Some(nom.as_str()))
+    else {
+        return Err(introuvable());
+    };
+    // Phase avant lecture : seule une sandbox en marche a un worktree
+    // vérifiable (suspendue : pas de Pod ; sinon : pas prête) — refus sans lire.
+    let phase_avant = phase(sandbox);
+    if phase_avant != PHASE_RUNNING {
+        return Err(refus_phase(&phase_avant));
+    }
+    // Lectures git par le relais (jeton de l'Owner) : résultat par extrémité.
+    let relais = read_sandbox_git_for(&state, &sujet, None, &nom)
+        .await
+        .map_err(|erreur| traduire(&erreur))?;
+    let statut = relais
+        .statut
+        .map_err(|_| "relais git en erreur")
+        .and_then(|valeur| lire_statut(&valeur));
+    let non_pousses = relais
+        .non_pousses
+        .map_err(|_| "relais git en erreur")
+        .and_then(|valeur| lire_non_pousses(&valeur));
+    let merging = relais
+        .branches
+        .map_err(|_| "relais git en erreur")
+        .and_then(|valeur| lire_merging(&valeur));
+    decision_suppression(&phase_avant, statut, merging, non_pousses)?;
+    delete_sandbox_for(&state, &sujet, None, &nom)
+        .await
+        .map_err(|erreur| traduire(&erreur))?;
+    Ok(reponse_suppression(&nom))
+}
+
+// ---------------------------------------------------------------------------
+// `delete_sandbox` (0.1.1) — état lu, décision pure
+// ---------------------------------------------------------------------------
+
+/// Nombre de chemins de fichiers nommés dans un message `VNL-APP-DOM-005` : le
+/// message reste lisible par un modèle ; le compte total est toujours dit.
+const PLAFOND_CHEMINS: usize = 5;
+
+/// État de `GET /git/status` utilisé par la décision de suppression : la
+/// branche, les chemins des fichiers à une entrée (modifiée, indexée, non
+/// suivie, en conflit — toute entrée du statut est du travail à perdre) et
+/// l'assurance que TOUS les non suivis sont listés (`untracked_all`).
+struct EtatGitLu {
+    /// Valeur de `branch` (`"(detached)"` quand HEAD est détaché).
+    branch: String,
+    /// Chemins des fichiers à une entrée, dans l'ordre de la sortie git.
+    chemins: Vec<String>,
+    /// `true` quand le statut de la sandbox garantit que tous les fichiers non
+    /// suivis sont listés (image ≥ 0.1.1 : `run_status` force
+    /// `--untracked-files=all` et porte `untracked_all: true`). `false` sur une
+    /// image antérieure, qui peut masquer des non suivis (`status.showUntrackedFiles`) :
+    /// état invérifiable, la décision refuse (« redémarrer la sandbox »,
+    /// `./domain_module.sdd` 0.1.1).
+    untracked_all: bool,
+}
+
+/// État de `GET /git/unpushed` utilisé par la décision de suppression.
+struct NonPoussesLu {
+    /// Nombre de commits non poussés.
+    commits: usize,
+}
+
+/// Parse le corps de `GET /git/status` pour la décision : `branch`, les chemins
+/// des entrées (`files[].path`) et `untracked_all`. Toute autre forme (champ
+/// obligatoire manquant, champ mal typé) est une « réponse illisible » — jamais
+/// de suppression par défaut. `untracked_all` absent ou non booléen vaut `false`
+/// (image antérieure à 0.1.1) : ce n'est PAS une réponse illisible, c'est un
+/// état que la décision refuse (« redémarrer la sandbox », Scenario
+/// « fichiers non suivis masqués »).
+fn lire_statut(valeur: &serde_json::Value) -> Result<EtatGitLu, &'static str> {
+    let branch = valeur
+        .get("branch")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("réponse illisible")?;
+    let fichiers = valeur
+        .get("files")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("réponse illisible")?;
+    let mut chemins = Vec::with_capacity(fichiers.len());
+    for entree in fichiers {
+        let chemin = entree
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("réponse illisible")?;
+        chemins.push(chemin.to_owned());
+    }
+    // Absent (image < 0.1.1) ou non booléen → `false` : la décision refusera.
+    let untracked_all = valeur
+        .get("untracked_all")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    Ok(EtatGitLu {
+        branch: (*branch).to_owned(),
+        chemins,
+        untracked_all,
+    })
+}
+
+/// Parse le corps de `GET /git/unpushed` pour la décision : le nombre de
+/// commits (`commits`). Toute autre forme est une « réponse illisible ».
+fn lire_non_pousses(valeur: &serde_json::Value) -> Result<NonPoussesLu, &'static str> {
+    let commits = valeur
+        .get("commits")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("réponse illisible")?;
+    Ok(NonPoussesLu {
+        commits: commits.len(),
+    })
+}
+
+/// Parse le corps de `GET /git/branches` pour la décision : le booléen
+/// `merging` (fusion en cours, `MERGE_HEAD` présent). Toute autre forme (champ
+/// manquant ou mal typé) est une « réponse illisible » — jamais de suppression
+/// par défaut.
+fn lire_merging(valeur: &serde_json::Value) -> Result<bool, &'static str> {
+    valeur
+        .get("merging")
+        .and_then(serde_json::Value::as_bool)
+        .ok_or("réponse illisible")
+}
+
+/// `VNL-APP-DOM-005` : suppression REFUSÉE — rien n'est supprimé. `detail`
+/// dit ce qui serait perdu (combien de fichiers et de commits, avec les
+/// premiers chemins) ou pourquoi l'état est invérifiable (cause et quoi faire).
+fn refus(detail: &str) -> HostCallError {
+    HostCallError::new(format!("VNL-APP-DOM-005: {detail}"))
+}
+
+/// Refus pour une sandbox qui n'est pas en marche : suspendue → la reprendre
+/// (`set_suspended` à `false`) ; sinon → pas prête, état git invérifiable.
+fn refus_phase(phase: &str) -> HostCallError {
+    if phase == PHASE_SUSPENDUE {
+        refus(
+            "suppression refusée : la sandbox est suspendue, son état git n'est pas vérifiable — reprends-la (set_suspended à false) puis réessaie ; rien n'est supprimé",
+        )
+    } else {
+        refus(&format!(
+            "suppression refusée : la sandbox n'est pas prête (phase {phase}), son état git n'est pas vérifiable ; rien n'est supprimé"
+        ))
+    }
+}
+
+/// Premiers chemins de fichiers d'un refus, avec le compte total quand la
+/// liste dépasse [`PLAFOND_CHEMINS`].
+fn premiers_chemins(chemins: &[String]) -> String {
+    let mut details: Vec<String> = chemins.iter().take(PLAFOND_CHEMINS).cloned().collect();
+    if chemins.len() > PLAFOND_CHEMINS {
+        details.push(format!("… ({} au total)", chemins.len()));
+    }
+    details.join(", ")
+}
+
+/// Décision PURE avant suppression (Scenarios « travail qui serait perdu »,
+/// « état invérifiable », « fusion en cours » et « fichiers non suivis masqués »,
+/// testée sans cluster) : `Ok(())` seulement si la sandbox est en marche, le
+/// worktree ne porte AUCUNE entrée, le statut garantit que TOUS les non suivis
+/// sont listés (`untracked_all`), aucune fusion n'est en cours (`merging`) et
+/// aucun commit n'est non poussé. Sinon `VNL-APP-DOM-005` — rien n'est supprimé,
+/// jamais par défaut. `statut`/`merging`/`non_pousses` sont `Err(cause)` quand la
+/// lecture ou le parse a échoué.
+fn decision_suppression(
+    phase: &str,
+    statut: Result<EtatGitLu, &'static str>,
+    merging: Result<bool, &'static str>,
+    non_pousses: Result<NonPoussesLu, &'static str>,
+) -> Result<(), HostCallError> {
+    if phase != PHASE_RUNNING {
+        return Err(refus_phase(phase));
+    }
+    let statut = statut.map_err(|cause| {
+        refus(&format!(
+            "suppression refusée : état invérifiable ({cause}) ; rien n'est supprimé"
+        ))
+    })?;
+    if statut.branch == BRANCH_DETACHEE {
+        return Err(refus(
+            "suppression refusée : état invérifiable (HEAD détaché) ; rien n'est supprimé",
+        ));
+    }
+    // `untracked_all` absent ou faux : image sandbox antérieure à 0.1.1 — le
+    // statut peut masquer des fichiers non suivis (`status.showUntrackedFiles`).
+    // État invérifiable : on refuse et on renvoie vers un redémarrage (Scenario
+    // « fichiers non suivis masqués par la configuration git »).
+    if !statut.untracked_all {
+        return Err(refus(
+            "suppression refusée : état invérifiable (le statut ne porte pas untracked_all: true — l'image sandbox est antérieure à 0.1.1 et peut masquer des fichiers non suivis) ; redémarre la sandbox puis réessaie ; rien n'est supprimé",
+        ));
+    }
+    // Fusion en cours (`GET /git/branches`, champ `merging`) : MERGE_HEAD présent,
+    // la fusion est un état à préserver — refus (Scenario « fusion en cours »).
+    let merging = merging.map_err(|cause| {
+        refus(&format!(
+            "suppression refusée : état invérifiable ({cause}) ; rien n'est supprimé"
+        ))
+    })?;
+    if merging {
+        return Err(refus(
+            "suppression refusée : une fusion est en cours dans la sandbox ; termine ou annule cette fusion puis réessaie ; rien n'est supprimé",
+        ));
+    }
+    let non_pousses = non_pousses.map_err(|cause| {
+        refus(&format!(
+            "suppression refusée : état invérifiable ({cause}) ; rien n'est supprimé"
+        ))
+    })?;
+    let mut pertes = Vec::new();
+    if !statut.chemins.is_empty() {
+        pertes.push(format!(
+            "{} fichier(s) avec du travail à perdre : {}",
+            statut.chemins.len(),
+            premiers_chemins(&statut.chemins)
+        ));
+    }
+    if non_pousses.commits > 0 {
+        pertes.push(format!("{} commit(s) non poussé(s)", non_pousses.commits));
+    }
+    if !pertes.is_empty() {
+        return Err(refus(&format!(
+            "suppression refusée : {} ; rien n'est supprimé",
+            pertes.join(" ; ")
+        )));
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Tests — Scenarios testables hors cluster (`./domain_module.sdd` Tasks)
 // ---------------------------------------------------------------------------
@@ -564,11 +872,12 @@ mod tests {
         assert!(message.contains("project"), "champ nommé : {message}");
     }
 
-    /// Scenario « aucune suppression » — la liste des fonctions du module ne contient
-    /// AUCUNE fonction de suppression, et exactement les six du contrat (`set_vscode`
-    /// ajoutée en alpha.21).
+    /// Scenario « aucune suppression de projet » — la seule fonction de
+    /// suppression du module est `delete_sandbox` (sept fonctions du contrat,
+    /// `delete_sandbox` ajoutée en 0.1.1) ; aucune fonction ne supprime un
+    /// projet (geste de l'utilisateur, `Must not`).
     #[test]
-    fn aucune_fonction_de_suppression() {
+    fn aucune_suppression_de_projet() {
         let module = DomainModule::new(etat_test());
         let noms: Vec<&str> = module
             .functions(&HostCall::new("sub-ana"))
@@ -582,24 +891,439 @@ mod tests {
             [
                 "create_project",
                 "create_sandbox",
+                "delete_sandbox",
                 "list_projects",
                 "list_sandboxes",
                 "set_suspended",
                 "set_vscode",
             ],
-            "exactement les six fonctions du contrat, obtenus : {noms:?}"
+            "exactement les sept fonctions du contrat, obtenus : {noms:?}"
         );
         for nom in &noms {
             let basse = nom.to_lowercase();
-            assert!(
-                !basse.contains("delete")
-                    && !basse.contains("remove")
-                    && !basse.contains("destroy")
-                    && !basse.contains("suppress")
-                    && !basse.contains("purge"),
-                "aucune fonction de suppression : {nom}"
-            );
+            let suppression = basse.contains("delete")
+                || basse.contains("remove")
+                || basse.contains("destroy")
+                || basse.contains("suppress")
+                || basse.contains("purge");
+            if suppression {
+                assert_eq!(
+                    *nom, "delete_sandbox",
+                    "la seule fonction de suppression est delete_sandbox (aucune suppression de projet) : {nom}"
+                );
+            }
         }
+    }
+
+    /// Scenario « travail qui serait perdu » — la décision est une fonction
+    /// PURE, testée sans cluster : fichier non suivi, modification indexée,
+    /// commit non poussé → `VNL-APP-DOM-005` dit ce qui serait perdu (compte
+    /// et premiers chemins) et rien n'est supprimé.
+    #[test]
+    fn travail_qui_serait_perdu_est_refuse() {
+        // Fichier non suivi.
+        let message = decision_suppression(
+            PHASE_RUNNING,
+            Ok(statut_avec(&["notes.txt"])),
+            Ok(false),
+            Ok(non_pousses(0)),
+        )
+        .expect_err("un fichier non suivi est du travail à perdre")
+        .message()
+        .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-005"),
+            "code DOM-005 : {message}"
+        );
+        assert!(
+            message.contains("notes.txt"),
+            "le premier chemin est nommé : {message}"
+        );
+        assert!(
+            message.contains("rien n'est supprimé"),
+            "rien n'est supprimé : {message}"
+        );
+
+        // Modification indexée (toute entrée du statut est à perdre).
+        let indexee = EtatGitLu {
+            branch: "main".to_string(),
+            chemins: vec!["src/lib.rs".to_string()],
+            untracked_all: true,
+        };
+        let message =
+            decision_suppression(PHASE_RUNNING, Ok(indexee), Ok(false), Ok(non_pousses(0)))
+                .expect_err("une modification indexée est du travail à perdre")
+                .message()
+                .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-005"),
+            "code DOM-005 : {message}"
+        );
+        assert!(
+            message.contains("src/lib.rs"),
+            "le chemin est nommé : {message}"
+        );
+
+        // Commit non poussé.
+        let message = decision_suppression(
+            PHASE_RUNNING,
+            Ok(statut_propre()),
+            Ok(false),
+            Ok(non_pousses(2)),
+        )
+        .expect_err("un commit non poussé est du travail à perdre")
+        .message()
+        .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-005"),
+            "code DOM-005 : {message}"
+        );
+        assert!(
+            message.contains('2'),
+            "le compte de commits est dit : {message}"
+        );
+    }
+
+    /// Scenario « état invérifiable » — suspendue, pas prête, HEAD détaché,
+    /// relais en erreur, réponse illisible : `VNL-APP-DOM-005` avec la cause
+    /// (« reprendre la sandbox » quand elle est suspendue), rien n'est
+    /// supprimé — jamais de suppression par défaut.
+    #[test]
+    fn etat_inverifiable_est_refuse() {
+        // Sandbox suspendue → reprendre la sandbox.
+        let message = decision_suppression(
+            PHASE_SUSPENDUE,
+            Ok(statut_propre()),
+            Ok(false),
+            Ok(non_pousses(0)),
+        )
+        .expect_err("suspendue : état invérifiable")
+        .message()
+        .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-005"),
+            "code DOM-005 : {message}"
+        );
+        assert!(
+            message.contains("reprend"),
+            "« reprendre la sandbox » : {message}"
+        );
+
+        // Pas prête (Provisioning).
+        let message = decision_suppression(
+            "Provisioning",
+            Ok(statut_propre()),
+            Ok(false),
+            Ok(non_pousses(0)),
+        )
+        .expect_err("pas prête : état invérifiable")
+        .message()
+        .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-005"),
+            "code DOM-005 : {message}"
+        );
+
+        // HEAD détaché.
+        let detache = EtatGitLu {
+            branch: BRANCH_DETACHEE.to_string(),
+            chemins: Vec::new(),
+            untracked_all: true,
+        };
+        let message =
+            decision_suppression(PHASE_RUNNING, Ok(detache), Ok(false), Ok(non_pousses(0)))
+                .expect_err("HEAD détaché : état invérifiable")
+                .message()
+                .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-005"),
+            "code DOM-005 : {message}"
+        );
+        assert!(message.contains("détaché"), "la cause est dite : {message}");
+
+        // Relais en erreur.
+        let message = decision_suppression(
+            PHASE_RUNNING,
+            Err("relais git en erreur"),
+            Ok(false),
+            Ok(non_pousses(0)),
+        )
+        .expect_err("relais en erreur : état invérifiable")
+        .message()
+        .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-005"),
+            "code DOM-005 : {message}"
+        );
+        assert!(message.contains("relais"), "la cause est dite : {message}");
+
+        // Réponse illisible.
+        let message = decision_suppression(
+            PHASE_RUNNING,
+            Ok(statut_propre()),
+            Ok(false),
+            Err("réponse illisible"),
+        )
+        .expect_err("réponse illisible : état invérifiable")
+        .message()
+        .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-005"),
+            "code DOM-005 : {message}"
+        );
+        assert!(
+            message.contains("illisible"),
+            "la cause est dite : {message}"
+        );
+    }
+
+    /// Scenario « supprimer une sandbox sans rien à perdre » — le volet pur de
+    /// la décision : en marche, worktree propre, rien à pousser → `Ok`. (La
+    /// suppression elle-même est un Scenario d'intégration cluster.)
+    #[test]
+    fn rien_a_perdre_autorise_la_suppression() {
+        assert!(
+            decision_suppression(
+                PHASE_RUNNING,
+                Ok(statut_propre()),
+                Ok(false),
+                Ok(non_pousses(0))
+            )
+            .is_ok(),
+            "clean et rien à pousser : la décision autorise"
+        );
+    }
+
+    /// Scenario « fusion en cours » (0.1.1) : un statut sans aucune entrée mais
+    /// `merging` vrai (`GET /git/branches`) → `VNL-APP-DOM-005`, rien n'est
+    /// supprimé. Une fusion en cours (`MERGE_HEAD`) est un état à préserver.
+    #[test]
+    fn fusion_en_cours_est_refuse() {
+        let message = decision_suppression(
+            PHASE_RUNNING,
+            Ok(statut_propre()),
+            Ok(true),
+            Ok(non_pousses(0)),
+        )
+        .expect_err("une fusion en cours est un état à préserver")
+        .message()
+        .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-005"),
+            "code DOM-005 : {message}"
+        );
+        assert!(
+            message.contains("fusion"),
+            "la cause (fusion en cours) est dite : {message}"
+        );
+        assert!(
+            message.contains("rien n'est supprimé"),
+            "rien n'est supprimé : {message}"
+        );
+    }
+
+    /// Scenario « fichiers non suivis masqués par la configuration git » (0.1.1) :
+    /// une sandbox dont le statut ne porte PAS `untracked_all: true` (image
+    /// d'avant 0.1.1 — `status.showUntrackedFiles=no` peut masquer des non suivis)
+    /// est refusée : état invérifiable, « redémarrer la sandbox », rien n'est
+    /// supprimé.
+    #[test]
+    fn untracked_all_absent_est_refuse() {
+        let masque = EtatGitLu {
+            branch: "main".to_string(),
+            chemins: Vec::new(),
+            untracked_all: false,
+        };
+        let message =
+            decision_suppression(PHASE_RUNNING, Ok(masque), Ok(false), Ok(non_pousses(0)))
+                .expect_err("statut sans untracked_all: true : état invérifiable")
+                .message()
+                .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-005"),
+            "code DOM-005 : {message}"
+        );
+        assert!(
+            message.contains("redémarre"),
+            "« redémarrer la sandbox » est dit : {message}"
+        );
+        assert!(
+            message.contains("rien n'est supprimé"),
+            "rien n'est supprimé : {message}"
+        );
+    }
+
+    /// Parse des réponses git de la sandbox pour la décision : corps conformes
+    /// → état lu ; toute autre forme → « réponse illisible » (jamais de
+    /// suppression par défaut).
+    #[test]
+    fn lecture_des_reponses_git() {
+        // `GET /git/status` conforme.
+        let brut = serde_json::json!({
+            "branch": "main",
+            "files": [
+                { "path": "src/lib.rs", "state": "modified", "staged": true },
+                { "path": "notes.txt", "state": "untracked", "staged": false },
+            ],
+            "clean": false,
+            "untracked_all": true,
+        });
+        let lu = lire_statut(&brut).expect("corps conforme");
+        assert_eq!(lu.branch, "main");
+        assert_eq!(
+            lu.chemins,
+            vec!["src/lib.rs".to_string(), "notes.txt".to_string()]
+        );
+        assert!(lu.untracked_all, "untracked_all porté par le statut");
+
+        // `GET /git/status` sans `untracked_all` (image < 0.1.1) → `false`, PAS
+        // « illisible » : c'est la décision qui refusera (« redémarrer la
+        // sandbox », Scenario « fichiers non suivis masqués »).
+        let lu = lire_statut(&serde_json::json!({
+            "branch": "main",
+            "files": [],
+            "clean": true,
+        }))
+        .expect("corps lisible");
+        assert!(
+            !lu.untracked_all,
+            "untracked_all absent → false (image antérieure à 0.1.1)"
+        );
+
+        // `GET /git/status` sans `branch` → illisible.
+        assert!(
+            lire_statut(&serde_json::json!({ "files": [] })).is_err(),
+            "sans branch, réponse illisible"
+        );
+
+        // Entrée sans `path` → illisible.
+        assert!(
+            lire_statut(&serde_json::json!({
+                "branch": "main",
+                "files": [{ "state": "modified" }],
+            }))
+            .is_err(),
+            "entrée sans path, réponse illisible"
+        );
+
+        // `GET /git/unpushed` conforme.
+        let brut = serde_json::json!({
+            "branch": "main",
+            "upstream": "origin/main",
+            "commits": [
+                { "sha": "abc1234", "title": "wip", "author": "ana", "date": "2026-12-25T00:00:00Z" },
+                { "sha": "def5678", "title": "fix", "author": "ana", "date": "2026-12-25T00:01:00Z" },
+            ],
+            "truncated": false,
+        });
+        assert_eq!(lire_non_pousses(&brut).expect("corps conforme").commits, 2);
+
+        // `GET /git/unpushed` sans `commits` → illisible.
+        assert!(
+            lire_non_pousses(&serde_json::json!({ "branch": "main" })).is_err(),
+            "sans commits, réponse illisible"
+        );
+
+        // `GET /git/branches` conforme avec `merging: true` → fusion en cours.
+        assert!(
+            lire_merging(&serde_json::json!({ "merging": true })).expect("corps conforme"),
+            "merging: true porté par la réponse"
+        );
+
+        // `GET /git/branches` conforme avec `merging: false` → pas de fusion.
+        assert!(
+            !lire_merging(&serde_json::json!({ "merging": false })).expect("corps conforme"),
+            "merging: false porté par la réponse"
+        );
+
+        // `GET /git/branches` sans `merging` → illisible.
+        assert!(
+            lire_merging(&serde_json::json!({ "current": "main" })).is_err(),
+            "sans merging, réponse illisible"
+        );
+
+        // `GET /git/branches` avec `merging` mal typé → illisible.
+        assert!(
+            lire_merging(&serde_json::json!({ "merging": "oui" })).is_err(),
+            "merging mal typé, réponse illisible"
+        );
+    }
+
+    /// `Raises` — `delete_sandbox(#{ name })` : `name` manquant ou mal typé,
+    /// champ inconnu → `VNL-APP-DOM-001` nommant le champ fautif ; arguments
+    /// valides → le nom.
+    #[test]
+    fn arguments_delete_sandbox() {
+        // `name` manquant.
+        let map = Map::new();
+        let message = arguments_supprimer_sandbox(&map)
+            .expect_err("name manquant")
+            .message()
+            .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-001"),
+            "code DOM-001 : {message}"
+        );
+        assert!(message.contains("name"), "champ nommé : {message}");
+
+        // `name` mal typé (entier).
+        let mut map = Map::new();
+        map.insert("name".into(), Dynamic::from(1));
+        let message = arguments_supprimer_sandbox(&map)
+            .expect_err("name non texte")
+            .message()
+            .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-001"),
+            "code DOM-001 : {message}"
+        );
+        assert!(message.contains("name"), "champ nommé : {message}");
+
+        // Champ inconnu.
+        let mut map = Map::new();
+        map.insert("name".into(), Dynamic::from("dev"));
+        map.insert("couleur".into(), Dynamic::from("rouge"));
+        let message = arguments_supprimer_sandbox(&map)
+            .expect_err("champ inconnu")
+            .message()
+            .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-001"),
+            "code DOM-001 : {message}"
+        );
+        assert!(message.contains("couleur"), "champ nommé : {message}");
+
+        // Arguments valides : le nom ressort.
+        let mut map = Map::new();
+        map.insert("name".into(), Dynamic::from("dev"));
+        assert_eq!(
+            arguments_supprimer_sandbox(&map).expect("arguments valides"),
+            "dev"
+        );
+    }
+
+    /// `EtatGitLu` pour la décision : branche `main`, chemins d'entrées donnés,
+    /// `untracked_all: true` (les non suivis sont exhaustivement listés).
+    fn statut_avec(chemins: &[&str]) -> EtatGitLu {
+        EtatGitLu {
+            branch: "main".to_string(),
+            chemins: chemins.iter().map(|chemin| (*chemin).to_string()).collect(),
+            untracked_all: true,
+        }
+    }
+
+    /// Statut propre (aucune entrée) sur la branche `main`, `untracked_all: true`.
+    fn statut_propre() -> EtatGitLu {
+        EtatGitLu {
+            branch: "main".to_string(),
+            chemins: Vec::new(),
+            untracked_all: true,
+        }
+    }
+
+    /// Nombre de commits non poussés pour la décision.
+    fn non_pousses(commits: usize) -> NonPoussesLu {
+        NonPoussesLu { commits }
     }
 
     /// `Raises` — `VNL-APP-DOM-002` : introuvable OU interdit, sans distinction.

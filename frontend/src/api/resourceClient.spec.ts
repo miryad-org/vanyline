@@ -131,10 +131,10 @@ describe('resourceClient', () => {
     const client = createResourceClient(createApiClient());
     const body = client.duplicateToPrivate('lymaille_catalog_agents', {
       id: 9,
-      agent_id: 'G_vanyline_home',
+      agent_id: 'G_home',
       kind: 'config',
       profile: 'default',
-      definition: { id: 'G_vanyline_home', kind: 'config', profile: 'default' },
+      definition: { id: 'G_home', kind: 'config', profile: 'default' },
       created_at: '2026-01-01T00:00:00Z',
       managed_by: 'host',
       managed_version: '1.0.0',
@@ -142,13 +142,13 @@ describe('resourceClient', () => {
     });
 
     expect(body).toEqual({
-      agent_id: 'vanyline_home',
+      agent_id: 'home',
       kind: 'config',
       profile: 'default',
       // Le préfixe `G_` est retiré AUSSI des noms portés par les définitions
       // (resourceClient.sdd `Exposes` : `definition.id`) — un agent privé du
       // catalogue sans le préfixe serait refusé par le hook.
-      definition: { id: 'vanyline_home', kind: 'config', profile: 'default' },
+      definition: { id: 'home', kind: 'config', profile: 'default' },
     });
     for (const forbidden of ['id', 'created_at', 'managed_by', 'managed_version', 'managed_digest', 'owner_id']) {
       expect(body).not.toHaveProperty(forbidden);

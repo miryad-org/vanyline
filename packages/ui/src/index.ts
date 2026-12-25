@@ -1,6 +1,6 @@
 export { default as ConfigShell } from './config/ConfigShell.vue';
 export { default as ChatWindow } from './chat/ChatWindow.vue';
-export { default as ChatSession } from './chat/ChatSession.vue';
+export { default as ChatSession, chatHeaderTarget } from './chat/ChatSession.vue';
 export { historyToAssistantParts, sessionEventsToUIStream } from './chat/sessionEventsToUIStream';
 export type {
   HostEventNotice,

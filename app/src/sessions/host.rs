@@ -373,10 +373,10 @@ pub(crate) fn parse_sandbox_id(id: &str) -> Option<(String, String)> {
 
 /// Contexte projet `id` : paramètres parcimonieux dérivés de l'entité relue (`FR-3`) —
 /// level partagé, aucun rôle MCP, et les toolsets nommés dans l'ordre de `host.sdd`
-/// (`FR-13`, `DEC-12`, `./toolsets.sdd`) : `G_vanyline_resources`, puis `G_vanyline_ui`
-/// (`dsd/app/ui-actions.md#P-2`), `G_vanyline_artifacts` (`dsd/app/artifacts.md#FR-3`),
-/// `G_vanyline_specdd` (`dsd/app/planning.md#P-2`), `G_vanyline_workflows`
-/// (`./workflows_module.sdd`) et `G_vanyline_feeds` (`./feeds_module.sdd` : les flux
+/// (`FR-13`, `DEC-12`, `./toolsets.sdd`) : `G_resources`, puis `G_ui`
+/// (`dsd/app/ui-actions.md#P-2`), `G_artifacts` (`dsd/app/artifacts.md#FR-3`),
+/// `G_specdd` (`dsd/app/planning.md#P-2`), `G_workflows`
+/// (`./workflows_module.sdd`) et `G_feeds` (`./feeds_module.sdd` : les flux
 /// sont portés par le projet, pas par la sandbox).
 fn project_context(
     id: &str,
@@ -402,10 +402,10 @@ fn project_context(
 
 /// Contexte sandbox `id` : mêmes paramètres, plus le rôle MCP que `resolve_mcp` pourvoit ;
 /// la référence du rôle est l'identifiant lui-même (résolue par l'hôte, jamais un secret).
-/// Nomme `G_vanyline_resources` et `G_vanyline_sandbox` (`FR-13`, `DEC-12`,
-/// `./toolsets.sdd`), puis `G_vanyline_ui` (`dsd/app/ui-actions.md#P-2`),
-/// `G_vanyline_artifacts` (`dsd/app/artifacts.md#FR-3`), `G_vanyline_specdd`
-/// (`dsd/app/planning.md#P-2`) et `G_vanyline_workflows` (`./workflows_module.sdd`),
+/// Nomme `G_resources` et `G_sandbox` (`FR-13`, `DEC-12`,
+/// `./toolsets.sdd`), puis `G_ui` (`dsd/app/ui-actions.md#P-2`),
+/// `G_artifacts` (`dsd/app/artifacts.md#FR-3`), `G_specdd`
+/// (`dsd/app/planning.md#P-2`) et `G_workflows` (`./workflows_module.sdd`),
 /// dans cet ordre (`host.sdd`) — le rôle `"sandbox"` du contexte reste inchangé : il
 /// remplit la capacité dont le toolset dépend.
 fn sandbox_context(
@@ -1184,10 +1184,10 @@ mod tests {
     }
 
     /// Scenario « les contextes d'écran nomment leurs toolsets » (`host.sdd`) — le contexte
-    /// du Project nomme exactement `G_vanyline_resources`, `G_vanyline_ui`,
-    /// `G_vanyline_artifacts`, `G_vanyline_specdd`, `G_vanyline_workflows` et
-    /// `G_vanyline_feeds` ; celui de la Sandbox nomme ces cinq et `G_vanyline_sandbox`,
-    /// JAMAIS `G_vanyline_feeds` (`FR-13`, `DEC-12`, `dsd/app/ui-actions.md#P-2`,
+    /// du Project nomme exactement `G_resources`, `G_ui`,
+    /// `G_artifacts`, `G_specdd`, `G_workflows` et
+    /// `G_feeds` ; celui de la Sandbox nomme ces cinq et `G_sandbox`,
+    /// JAMAIS `G_feeds` (`FR-13`, `DEC-12`, `dsd/app/ui-actions.md#P-2`,
     /// `dsd/app/artifacts.md#FR-3`, `dsd/app/planning.md#P-2`, `./workflows_module.sdd`,
     /// `./feeds_module.sdd` : les flux sont portés par le projet, pas par la sandbox).
     #[tokio::test]
@@ -1233,7 +1233,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
             ],
-            "le contexte de la sandbox nomme ces cinq et G_vanyline_sandbox — jamais G_vanyline_feeds"
+            "le contexte de la sandbox nomme ces cinq et G_sandbox — jamais G_feeds"
         );
     }
 
@@ -1931,8 +1931,8 @@ mod tests {
         );
         assemble.host = Some(hote);
         // Dépendances montées comme au montage (`mod.rs`) : les modules d'hôte des écrans
-        // (`mod.sdd`) — sans eux `G_vanyline_ui`, `G_vanyline_artifacts` et
-        // `G_vanyline_workflows`, nommés par le contexte `H_` (`host.sdd`), seraient omis
+        // (`mod.sdd`) — sans eux `G_ui`, `G_artifacts` et
+        // `G_workflows`, nommés par le contexte `H_` (`host.sdd`), seraient omis
         // à l'assemblage. L'`AppState` est fourni comme en production : les modules
         // `domain` et `workflows` se montent avec l'état.
         assemble.host_modules = crate::sessions::modules_hote_des_ecrans(

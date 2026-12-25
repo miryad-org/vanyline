@@ -66,7 +66,20 @@ Must not:
   Dupliquer la logique de l'API dans les composants (tout passe par `./api/`).
   Introduire un écran non responsive autre que l'IDE.
 
+Scenario: application installable (PWA, 0.1.1)
+  Given le frontend construit, servi en HTTPS par l'app
+  When un navigateur charge la page
+  Then `index.html` (`lang="fr"`, titre « vanyline », sans nom de station) lie `/manifest.webmanifest` (nom et nom court « vanyline », `start_url` et `scope` `/`,
+    `display: standalone`, couleurs `#2b1d16`, icônes PNG 192 et 512 et une 512 `maskable`), `/favicon.svg` (la marque « A1 » : deux branches qui convergent sur une
+    fleur de vanillier) et une `apple-touch-icon` 180 ; chaque fichier référencé existe dans `frontend/public/` aux dimensions annoncées (test)
+
+Scenario: service worker sans cache
+  Given `/sw.js`, enregistré au démarrage par le build de production seulement, là où `serviceWorker` existe
+  Then il ne met RIEN en cache et ne répond à la place du réseau pour aucune requête (un gestionnaire `fetch` présent mais passif) : une montée de version de l'app
+    est vue au prochain chargement ; un échec d'enregistrement est journalisé et n'empêche rien
+
 Tasks:
+  [x] 0.1.1 PWA installable et icône A1 (2026-12-24) : tests d'abord (manifeste et fichiers, `sw.js` sans `caches`, enregistrement). Pas de mode hors ligne.
   [ ] REFONTE UI 2026-10-21 (maquette validée par le développeur principal, canvas « Vanyline —
     refonte UI ») en deux phases. PHASE 1 (specs à jour) : shell commun (./components/shell/shell.sdd :
     thème sombre graphite à un accent, rail de navigation / barre d'onglets mobile, panneau

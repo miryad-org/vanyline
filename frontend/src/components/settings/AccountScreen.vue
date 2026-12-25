@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue';
 import { ApiError, createApiClient } from '../../api/client';
 import NotificationMutes from './NotificationMutes.vue';
+import UserSecretsSection from './UserSecretsSection.vue';
 
 interface Me {
   email: string;
@@ -50,6 +51,9 @@ onMounted(async () => {
       <!-- Section « Notifications » (coupures) : contrat ../shell/notifications.sdd,
            `Exposes` « NotificationMutes ». -->
       <NotificationMutes />
+      <!-- Section « Mes jetons » (jeton personnel par référence de fournisseur) :
+           contrat app/src/user_secrets.sdd, Scenario « section des paramètres ». -->
+      <UserSecretsSection />
     </template>
   </div>
 </template>

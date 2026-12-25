@@ -87,14 +87,18 @@ fn defaut_projet() -> &'static miryad_core::dashboards::DashboardDef {
 fn defaut_sandbox() -> &'static miryad_core::dashboards::DashboardDef {
     static DEF: OnceLock<miryad_core::dashboards::DashboardDef> = OnceLock::new();
     DEF.get_or_init(|| {
+        // Santé du code en pleine largeur (Scenario `défaut sandbox, santé du code en
+        // pleine largeur`, 2026-12-24) : `code-health` `w=12, h=10`, puis `workflows`,
+        // `runs` et `chat` en pleine largeur empilés sous lui ; hauteurs conservées,
+        // aucun chevauchement.
         construire_crate(json!({
             "title": "Sandbox",
             "layout": { "columns": 12 },
             "widgets": [
-                { "id": "w-code-health", "type": "code-health", "config": {}, "x": 0, "y": 0, "w": 6,  "h": 8 },
-                { "id": "w-workflows",   "type": "workflows",   "config": {}, "x": 6, "y": 0, "w": 6,  "h": 8 },
-                { "id": "w-runs",        "type": "runs",        "config": {}, "x": 0, "y": 8, "w": 12, "h": 6 },
-                { "id": "w-chat",        "type": "chat",        "config": {}, "x": 0, "y": 14, "w": 12, "h": 10 }
+                { "id": "w-code-health", "type": "code-health", "config": {}, "x": 0, "y": 0,  "w": 12, "h": 10 },
+                { "id": "w-workflows",   "type": "workflows",   "config": {}, "x": 0, "y": 10, "w": 12, "h": 8 },
+                { "id": "w-runs",        "type": "runs",        "config": {}, "x": 0, "y": 18, "w": 12, "h": 6 },
+                { "id": "w-chat",        "type": "chat",        "config": {}, "x": 0, "y": 24, "w": 12, "h": 10 }
             ]
         }))
     })
@@ -226,6 +230,45 @@ mod trait_tests {
                 .iter()
                 .find(|wit| wit.id == id)
                 .unwrap_or_else(|| panic!("le défaut projet porte {id}"));
+            assert_eq!(
+                (widget.x, widget.y, widget.w, widget.h),
+                (x, y, w, h),
+                "position de {id}"
+            );
+        }
+    }
+
+    /// Scenario: `défaut sandbox, santé du code en pleine largeur` (`./defaults.sdd`,
+    /// 2026-12-24) — `code-health` est en `x=0, y=0, w=12, h=10`, `workflows` en `w=12`
+    /// sous lui, puis `runs` et `chat` en pleine largeur. Ce Scenario remplace, pour
+    /// l'écran sandbox, les placements décrits plus haut ; les hauteurs que le Scenario ne
+    /// fixe pas sont conservées (aucun chevauchement). « Un dashboard personnalisé par un
+    /// utilisateur n'est pas touché » relève de `./resolve.sdd`, hors de ce fichier.
+    #[test]
+    fn defaut_sandbox_sante_du_code_en_pleine_largeur() {
+        let def = DefaultDashboards
+            .default_for("sandbox/1")
+            .unwrap_or_else(|| panic!("sandbox/1 doit avoir un défaut"));
+        let noms: Vec<&str> = def.widgets.iter().map(|w| w.widget_type.as_str()).collect();
+        assert_eq!(
+            noms,
+            ["code-health", "workflows", "runs", "chat"],
+            "ordre de la liste du défaut sandbox (tableau Structure)"
+        );
+        // (id, x, y, w, h) — tout en pleine largeur (`w=12`, `x=0`), empilé de haut en
+        // bas : `code-health` h=10 fixé par le Scenario, hauteurs des autres conservées.
+        let positions: [(&str, u16, u16, u16, u16); 4] = [
+            ("w-code-health", 0, 0, 12, 10),
+            ("w-workflows", 0, 10, 12, 8),
+            ("w-runs", 0, 18, 12, 6),
+            ("w-chat", 0, 24, 12, 10),
+        ];
+        for (id, x, y, w, h) in positions {
+            let widget = def
+                .widgets
+                .iter()
+                .find(|wit| wit.id == id)
+                .unwrap_or_else(|| panic!("le défaut sandbox porte {id}"));
             assert_eq!(
                 (widget.x, widget.y, widget.w, widget.h),
                 (x, y, w, h),

@@ -58,7 +58,7 @@ Scenario: creation_de_la_conversation_du_contexte
   Given `kind = 'project'`, `data = { project_name: 'demo' }` et aucune session de ce contexte
   When ContextChat s'affiche
   Then `POST /api/v1/lymaille/conversations` est émis avec `context: "H_project_demo"` et l'agent
-    `G_vanyline_project`
+    `G_project`
 
 Scenario: session_imposee_par_l_appelant
   Given `session` valant l'identifiant d'une session existante, puis un autre

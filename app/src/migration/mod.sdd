@@ -124,6 +124,10 @@ Raises:
     ./mod.rs n'intercepte ni ne dégrade aucune erreur ; le traitement (log
     `VNL-DB-005`, `exit(1)`) appartient à `../main.rs`.
 
+Scenario: jetons personnels (0.1.1)
+  Given la chaîne des migrations
+  Then `m20261224_000001_create_vanyline_user_secrets` vient en dernier, additive (`../user_secrets.sdd`)
+
 Tasks:
   [x] Liaisons de données (`dsd/app/workflows.md#DEC-5`, 2026-12-22) : inscrire `m20261222_000001_migrate_schedules_to_triggers` en dernière position, APRÈS les migrations de miryad-core (qui créent `miryad_workflow_triggers`) ; compter onze migrations d'application ; test d'ordre d'abord.
   [x] Montée 0.5.0 (2026-12-10) : retirer la septième migration, adapter le Scenario de la chaîne (six lignes).

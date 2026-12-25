@@ -201,6 +201,21 @@ defineExpose({ scrollToBottom });
               kind="warn"
               :text="`Outils indisponibles (${block.server}) : ${block.reason}`"
             />
+            <!-- Ligne de séparation d'un chargement de skill (Scenario
+                 `chargement de skill`, `chat.sdd`) : le nom du skill centré,
+                 le document demandé s'il y en a un, l'échec de chargement dit
+                 sur la ligne. Jamais repliée dans un groupe d'activité : bloc
+                 à part entière du message, entre ce qui précède et ce qui
+                 suit. -->
+            <div v-else-if="block.kind === 'skill'" class="chat-message-list__skill">
+              <span class="chat-message-list__skill-rule" aria-hidden="true"></span>
+              <span class="chat-message-list__skill-text">
+                <span class="chat-message-list__skill-name">{{ block.name }}</span>
+                <span v-if="block.document !== ''" class="chat-message-list__skill-document">({{ block.document }})</span>
+                <span v-if="block.error !== ''" class="chat-message-list__skill-error">{{ block.error }}</span>
+              </span>
+              <span class="chat-message-list__skill-rule" aria-hidden="true"></span>
+            </div>
           </template>
         </div>
       </div>
@@ -324,6 +339,40 @@ defineExpose({ scrollToBottom });
   color: var(--muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Ligne de séparation d'un chargement de skill (Scenario `chargement de
+   skill`, `chat.sdd`) : le nom du skill centré entre deux filets, le document
+   demandé s'il y en a un, l'échec de chargement dit sur la ligne (`--warn`).
+   Bloc à part entière du message — jamais replié dans un groupe d'activité. */
+.chat-message-list__skill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.chat-message-list__skill-rule {
+  flex: 1;
+  min-width: 0;
+  border-top: 1px solid var(--border);
+}
+
+.chat-message-list__skill-text {
+  text-align: center;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.chat-message-list__skill-document,
+.chat-message-list__skill-error {
+  margin-left: 4px;
+}
+
+.chat-message-list__skill-error {
+  color: var(--warn);
 }
 
 /* Ligne d'attente (`chat.sdd`, Handles « Attente »). */

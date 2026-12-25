@@ -73,6 +73,22 @@ Exposes:
     (`id` = `editor:<chemin>` / `diff:<chemin>`, `title` = nom de base, `Diff · <nom>` pour une diff), le document actif, et l'état « modifié » par id (`setDirty(id, bool)`) ;
     `open` crée ou active (jamais de doublon), `close(id)` active le voisin (précédent, sinon suivant) et vaut `false` sans fermer si le document est modifié et que `confirm` refuse,
     `closeOthers`, `closeAll`, `closeByPath`. `IdeTabs.vue` en est la barre d'onglets (menu contextuel `ContextMenu`, marque de modification, bouton de fermeture).
+  Espace de travail à onglets (0.1.1, 2026-12-24) — ce paragraphe remplace, là où ils diffèrent, les points (1) à (3) ci-dessus :
+    Barre d'activité : « Fichiers », « Git », « Workflows », « Artefacts », « Flux », « Mémoire ». Les quatre dernières réutilisent ce qui existe, pour le PROJET de la
+      sandbox : `panels/Workflow.vue` (workflows et runs), `ArtifactsWidget`, `FeedWidget`, `MemoryWidget`. Sans projet connu, ces quatre entrées sont absentes.
+    Le panneau inférieur ne porte plus que des terminaux : l'onglet « Workflows » est retiré.
+    Documents : `kind` ∈ `editor`, `diff`, `terminal`, `memory`, `artifact`, `workflow`, `run`, `health`. Un document a un identifiant unique (`<kind>:<clé>`), jamais de
+      doublon, et un emplacement : groupe `left` ou `right` du centre, ou panneau inférieur (terminaux seuls). Choisir une mémoire ouvre son édition dans un onglet ;
+      choisir un artefact, un workflow ou un run ouvre sa consultation dans un onglet (les widgets reçoivent un ouvreur injecté `ide-open` ; hors de l'IDE leur
+      comportement est inchangé). Le menu « Affichage » a l'entrée « Santé du code », qui ouvre `CodeHealthWidget` de la sandbox dans un onglet `health`.
+    Deux groupes côte à côte au plus : le groupe droit n'existe que s'il a un onglet ; un séparateur (`IdeSplitter`, bornes 320 px par groupe) règle leur largeur ; chaque
+      groupe a sa barre d'onglets et son document actif ; le dernier groupe utilisé reçoit les ouvertures.
+    Déplacer et réordonner : un onglet se glisse dans sa barre (réordonner), vers l'autre barre, ou vers le bord droit du centre (crée le groupe droit) ; un onglet de
+      terminal se glisse aussi du panneau inférieur vers un groupe et inversement. Les mêmes actions sont au menu contextuel (« Déplacer à droite / à gauche »,
+      « Déplacer vers la gauche / la droite » dans la barre, « Déplacer dans l'éditeur », « Remettre dans le panneau »), donc utilisables au clavier.
+    Déplacer ne remonte JAMAIS le contenu : chaque document est monté une seule fois et son élément est placé dans la zone de son emplacement (`Teleport`) ; un
+      terminal garde sa connexion et son shell, un éditeur son curseur et son historique d'annulation.
+
   Contrat des panneaux de document : `Editor` reçoit les props `path: string` et `active: boolean` et émet `dirty(boolean)` (écriture d'autosave en attente) ; `DiffView` reçoit `path` et
     `staged?`. Ils ne connaissent plus aucune API de docking. Seul l'éditeur `active` (onglet visible) réclame les actions de menu (`saveActiveFile`, recherche) ; les autres documents
     restent montés mais masqués (leur état — curseur, défilement, historique — est conservé).
@@ -103,6 +119,10 @@ Handles:
     restent utilisables.
   Ouvrir un fichier depuis l'explorateur (`open-file`) ou une diff depuis Git (`open-diff`) crée ou active l'onglet du centre ; fermer le dernier
     onglet ramène l'état vide. Un document modifié non enregistré demande confirmation avant sa fermeture.
+  Ouvrir à une position : la route de l'IDE accepte `file` (chemin relatif à la racine du workspace) et `line` (entier ≥ 1) en paramètres de requête. L'IDE ouvre ou active
+    l'onglet du fichier, place le curseur au début de la ligne et la fait défiler au centre, puis retire ces paramètres de l'URL (un rechargement ne la rejoue pas). Une ligne
+    au-delà de la fin mène à la dernière ; `line` absente ou invalide : le fichier s'ouvre sans déplacer le curseur ; un chemin absolu ou contenant un segment `..` est
+    ignoré.
   Hauteur : la coquille occupe exactement la fenêtre (`height: 100%`, `overflow: hidden`) ; chaque zone défile en interne ; aucune zone ne dépasse
     la fenêtre (défaut constaté le 2026-12-19 : l'explorateur et le panneau git débordaient du bas de l'écran).
 
@@ -224,7 +244,57 @@ Scenario: barre d'état lisible
   Then tous les textes (liens du fil d'Ariane, séparateurs, santé, « à jour ») utilisent la couleur de texte de la barre ; l'état de santé
     se distingue par le texte et un symbole, jamais par du vert ou de l'orange posé sur le bleu
 
+Scenario: ouvrir un fichier à une ligne
+  Given la route `/p/demo/s/base?file=sandbox/src/a.rs&line=92`
+  When l'IDE est monté et le fichier chargé
+  Then l'onglet de `sandbox/src/a.rs` est actif, le curseur est en ligne 92, et l'URL ne porte plus `file` ni `line`
+
+Scenario: position invalide
+  Given `file=../secret` puis `file=a.rs&line=abc`
+  When l'IDE les reçoit
+  Then le premier n'ouvre rien ; le second ouvre `a.rs` sans déplacer le curseur
+
+Scenario: nouveaux outils de la barre d'activité
+  Given l'IDE d'une sandbox dont le projet est connu
+  When il est monté
+  Then la barre d'activité propose « Fichiers », « Git », « Workflows », « Artefacts », « Flux » et « Mémoire », et le panneau inférieur n'a plus d'onglet « Workflows »
+
+Scenario: ouvrir une ressource dans un onglet
+  Given le panneau « Mémoire » ouvert
+  When une mémoire est choisie, puis une seconde fois
+  Then un seul onglet d'édition de cette mémoire est actif ; un artefact, un workflow et un run s'ouvrent de même dans des onglets
+
+Scenario: santé du code en onglet
+  Given l'IDE
+  When « Affichage » puis « Santé du code »
+  Then un onglet `health` affiche le widget de santé de la sandbox
+
+Scenario: scinder et fermer le groupe
+  Given deux onglets ouverts
+  When l'un est déplacé à droite
+  Then deux groupes s'affichent, chacun avec son document actif ; fermer le dernier onglet du groupe droit le retire
+
+Scenario: réordonner
+  Given trois onglets `a`, `b`, `c`
+  When `c` est déplacé vers la gauche deux fois, ou glissé avant `a`
+  Then l'ordre est `c`, `a`, `b`, et le document actif ne change pas
+
+Scenario: un terminal monte dans l'éditeur sans redémarrer
+  Given un terminal connecté dans le panneau inférieur
+  When « Déplacer dans l'éditeur », puis « Remettre dans le panneau »
+  Then c'est la même instance de composant : une seule connexion `/ws/terminal` a été ouverte, et le panneau inférieur garde au moins la possibilité d'ouvrir un terminal
+
+Scenario: disposition enregistrée par la 0.1.0
+  Given une disposition mémorisée dont `bottom.tab` vaut `workflows`
+  Then elle est relue : largeurs et replis conservés, seul l'onglet du bas retombe sur le terminal
+
 Tasks:
+  [x] 0.1.1 conversion de la disposition 0.1.0 dans `ideLayoutState.ts` ; test d'abord.
+  [x] 0.1.1 lot IDE-A : modèle des documents (kinds, groupes, déplacement, réordonnancement) dans `ideDocuments.ts`, tests d'abord.
+  [x] 0.1.1 lot IDE-B se fait en deux temps : B1 deux groupes, menu contextuel, clavier, réordonnancement, glisser-déposer ; B2 terminal déplaçable sans redémarrage (`Teleport`).
+  [x] 0.1.1 lot IDE-B : deux groupes, glisser-déposer, menu contextuel, terminaux mobiles par `Teleport`, tests d'abord.
+  [x] 0.1.1 lot IDE-C : barre d'activité, ouverture des ressources en onglet, santé du code au menu, retrait de l'onglet « Workflows » du bas, tests d'abord.
+  [x] Ouvrir à une position (`file`, `line`) (2026-12-24) : tests des Scenario d'abord, puis le code.
   [x] Retours UI 2026-12-24, lot C : tests des Scenario ci-dessus d'abord, puis le code.
   [ ] Spec à RELIRE par le développeur principal avant toute implémentation (réécriture du 2026-12-19 ; les choix marqués `[?]` ci-dessous sont à trancher).
   [x] Tests d'abord, dérivés des Scenario : `ideLayoutState.spec.ts`, `IdeSplitter.spec.ts`, `IdeLayout.spec.ts`, `IdeShell.spec.ts` (réécrit), garde `ide.guard.spec.ts`.

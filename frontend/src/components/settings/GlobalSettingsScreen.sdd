@@ -4,7 +4,7 @@ Platform: TypeScript/Vue 3/@nuxt/ui
 
 Purpose:
   L'écran « Global » de `/settings` (`dsd/app/configuration.md#FR-6`) : édite le réglage `default_profile` de `app-settings` — le profil de modèle des
-  agents sans profil explicite (agents du catalogue `G_vanyline_*`, `app/sessions#FR-6`). Réservé aux administrateurs. Remplace l'ancien réglage
+  agents sans profil explicite (agents du catalogue `G_*`, `app/sessions#FR-6`). Réservé aux administrateurs. Remplace l'ancien réglage
   `default_model` (fournisseur, modèle, options), retiré.
 
 Owns:

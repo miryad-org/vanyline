@@ -602,3 +602,86 @@ describe('ChatMessageList — aucune couleur en dur', () => {
     expect(listSource.includes('console.log')).toBe(false);
   });
 });
+
+// --- Scenario: chargement de skill (chat.sdd, 0.1.1 — miryad-core 0.9.0) ---
+
+describe('ChatMessageList — chargement de skill', () => {
+  it('la ligne de séparation porte le nom et le document demandé, jamais dans un groupe', () => {
+    const wrapper = mountList({
+      messages: [
+        message('assistant', [
+          { type: 'text', text: 'avant' },
+          { type: 'data-skill', data: { form: 'load', name: 'deploy', document: 'runbook.md', error: null } },
+          { type: 'text', text: 'après' },
+        ]),
+      ],
+    });
+    // La ligne est un bloc à part entière : enfant direct du conteneur des
+    // blocs du message — entre ce qui précède et ce qui suit (l'ordre des
+    // blocs est garanti par `groupParts`, testé dans `chatParts.spec.ts`) —
+    // jamais dans un `<details>` de groupe d'activité.
+    expect(wrapper.find('.chat-message-list__assistant > .chat-message-list__skill').exists()).toBe(true);
+    const sep = wrapper.get('.chat-message-list__skill');
+    expect(sep.text()).toContain('deploy');
+    expect(sep.text()).toContain('runbook.md');
+    expect(sep.find('details').exists()).toBe(false);
+    expect(wrapper.findComponent(ChatActivity).exists()).toBe(false);
+  });
+
+  it('garde sur la feuille de style : le nom est centré entre deux filets (jsdom n’applique pas le CSS scopé)', () => {
+    const rule = listSource.match(/\.chat-message-list__skill\s*\{[^}]*\}/);
+    expect(rule, 'règle .chat-message-list__skill présente').not.toBeNull();
+    const textRule = listSource.match(/\.chat-message-list__skill-text\s*\{[^}]*\}/);
+    expect(textRule, 'règle .chat-message-list__skill-text présente').not.toBeNull();
+    expect(textRule![0]).toContain('text-align: center');
+  });
+
+  it('un échec de chargement le dit sur la ligne', () => {
+    const wrapper = mountList({
+      messages: [
+        message('assistant', [
+          { type: 'data-skill', data: { form: 'load', name: 'backup', error: 'skill introuvable' } },
+        ]),
+      ],
+    });
+    const sep = wrapper.get('.chat-message-list__skill');
+    expect(sep.text()).toContain('backup');
+    expect(sep.text()).toContain('skill introuvable');
+  });
+});
+
+// --- Scenario: script en échec relu (chat.sdd, 0.1.1 — miryad-core 0.9.0) ---
+
+describe('ChatMessageList — script en échec relu', () => {
+  it('un pas relu portant error et duration_ms est affiché comme en direct : en échec, avec sa durée', () => {
+    const wrapper = mountList({
+      messages: [
+        message('assistant', [
+          {
+            type: 'data-script',
+            data: {
+              agent: 'G_test',
+              script: '',
+              script_truncated: false,
+              duration_ms: 123,
+              result: '',
+              truncated: false,
+              error: 'boom',
+              calls: [],
+            },
+          },
+        ]),
+      ],
+    });
+    // Un seul pas : le bloc est déplié dès l'affichage (Scenario
+    // `étape seule dépliée`, chatRender.sdd).
+    expect(wrapper.get('details').attributes('open')).toBeDefined();
+    expect(wrapper.get('summary').text()).toContain('123 ms');
+    expect(wrapper.get('summary').text()).toContain('⚠ échec');
+    expect(wrapper.get('.chat-activity__duration').text()).toBe('123 ms');
+    expect(wrapper.get('.chat-activity__step-fail').text()).toBe('⚠');
+    // L'erreur est visible sans autre clic (Scenario `erreur visible`).
+    expect(wrapper.get('.chat-activity__body-label').text()).toBe('Erreur');
+    expect(wrapper.get('pre').text()).toBe('boom');
+  });
+});

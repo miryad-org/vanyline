@@ -91,7 +91,14 @@ Scenario: défaut projet en deux colonnes
     `workflows`, `runs`, `memory`, `feed`, `dashboards`, `artifacts`, `chat`. Ce Scenario remplace, pour l'écran projet, la ligne du tableau
     Structure et les placements décrits plus haut
 
+Scenario: défaut sandbox, santé du code en pleine largeur
+  Given le défaut de `sandbox/1`
+  When on lit ses widgets
+  Then `code-health` est en `x=0, y=0, w=12, h=10`, `workflows` en `w=12` sous lui, puis `runs` et `chat` en pleine largeur ; ce Scenario remplace, pour l'écran sandbox, les
+    placements décrits plus haut. Un dashboard personnalisé par un utilisateur n'est pas touché
+
 Tasks:
+  [x] Défaut sandbox : santé du code en pleine largeur (2026-12-24) : test d'abord.
   [x] Retours UI 2026-12-24, lot H : tests des Scenario ci-dessus d'abord, puis le code.
   [x] alpha.21 : ajouter à l'écran projet le widget `memory` (`id` `"w-memory"`, `dsd/app/memory.md#P-2`), `w=12`, `h=5`, sous `feed` ; tests d'abord.
   [x] alpha.21 : ajouter à l'écran projet le widget `feed` (`id` `"w-feed"`, `dsd/app/feeds.md#P-6`), pleine largeur (`w=12`, `h=6`) sous `artifacts` ; tests d'abord (le test de forme du tableau par défaut et le comptage de widgets).

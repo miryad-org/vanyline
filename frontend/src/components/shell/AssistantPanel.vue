@@ -1,9 +1,19 @@
 <script setup lang="ts">
 // Contrat : ./shell.sdd. Enveloppe le ContextChat fourni par l'écran appelant.
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue';
+import { chatHeaderTarget } from '@vanyline/ui';
 
 defineProps<{ open: boolean; title: string }>();
 const emit = defineEmits<{ close: [] }>();
+
+/** Emplacement d'en-tête du chat (`shell.sdd`, Scenario
+ *  `emplacement d'en-tête de l'assistant`) : un élément situé juste après le
+ *  titre du panneau, fourni sous la clé `chatHeaderTarget` de
+ *  `@vanyline/ui` — le `ChatSession` du slot y téléporte son indicateur de
+ *  statistiques de session. Une ref : l'élément n'existe qu'après le rendu
+ *  de l'en-tête. */
+const chatHeaderEl = ref<HTMLElement | null>(null);
+provide(chatHeaderTarget, chatHeaderEl);
 
 const STORAGE_WIDTH = 'vanyline.assistant.width';
 const STORAGE_FULL = 'vanyline.assistant.full';
@@ -171,6 +181,11 @@ const panelStyle = computed((): Record<string, string> => {
            + croix) est collé à droite (shell.sdd « commandes de fenêtre de l'assistant »). -->
       <div class="assistant-panel-head-main">
         <span class="assistant-panel-title">{{ title }}</span>
+        <!-- Emplacement d'en-tête du chat (`shell.sdd`, Scenario
+             `emplacement d'en-tête de l'assistant`) : juste après le titre, il
+             reçoit — fourni sous la clé `chatHeaderTarget` — l'indicateur de
+             statistiques que le `ChatSession` du slot y téléporte. -->
+        <span ref="chatHeaderEl" class="assistant-panel-chat-header" />
       </div>
       <!-- « commandes de fenêtre de l'assistant » (shell.sdd) : le bouton d'agrandissement
            est une ICÔNE collée à la croix de fermeture — les deux forment le groupe à
@@ -260,6 +275,15 @@ const panelStyle = computed((): Record<string, string> => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Emplacement d'en-tête du chat (`shell.sdd`) : juste après le titre, il
+   reçoit l'indicateur de statistiques que le `ChatSession` du slot y
+   téléporte. Couleurs héritées (aucune en dur — Must). */
+.assistant-panel-chat-header {
+  display: inline-flex;
+  margin-left: 8px;
+  min-width: 0;
+  vertical-align: middle;
 }
 /* Groupe d'actions à droite de l'en-tête : l'agrandissement est collé à la croix
    (shell.sdd « commandes de fenêtre de l'assistant »). */

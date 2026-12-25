@@ -1,8 +1,10 @@
-// Toolset `G_vanyline_domain` (`./toolsets.sdd`) : une fonction par fonction du
+// Toolset `G_domain` (`./toolsets.sdd`) : une fonction par fonction du
 // module d'hôte `domain` (`./domain_module.sdd`), mêmes noms et mêmes arités,
 // argument transmis sans transformation. Les projets et les sandboxes sont les
 // CR Kubernetes de l'utilisateur : les fonctions agissent sous son identité.
-// Aucune suppression n'est exposée — c'est un geste de l'utilisateur.
+// La suppression d'une sandbox est exposée (`delete_sandbox`, refusée si du
+// travail serait perdu) ; aucune suppression de projet n'est exposée — c'est
+// un geste de l'utilisateur.
 
 import "domain" as d;
 
@@ -38,6 +40,17 @@ fn create_sandbox(args) {
 /// `#{ name }` et rend `#{ name, suspended }`.
 fn set_suspended(args) {
     d::set_suspended(args)
+}
+
+/// Supprime la sandbox `#{ name }` et rend `#{ name, deleted: true }` —
+/// SEULEMENT s'il n'y a rien à perdre : avant toute suppression, l'état git
+/// est vérifié (fichiers modifiés/indexés/non suivis/en conflit, commits non
+/// poussés). Sinon `VNL-APP-DOM-005` dit ce qui serait perdu (ou pourquoi
+/// l'état est invérifiable : sandbox suspendue ou pas prête, HEAD détaché,
+/// relais en erreur) et RIEN n'est supprimé — ne commite et ne pousse jamais
+/// de toi-même pour débloquer un refus.
+fn delete_sandbox(args) {
+    d::delete_sandbox(args)
 }
 
 /// Active (`enabled: true`) ou désactive (`enabled: false`) l'option VS Code

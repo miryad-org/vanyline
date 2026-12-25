@@ -10,6 +10,10 @@ export interface IdeActions {
   /** Inverse la colonne d'assistant de l'IDE (`ide.sdd` « Raccourcis » :
    *  Ctrl+Alt+B ; enregistrée par `IdeShell.vue`). */
   toggleAssistant?: () => void;
+  /** Ouvre la santé du code de la sandbox dans un onglet du centre
+   *  (`ide.sdd` 0.1.1, Scenario `santé du code en onglet` ; menu « Affichage »
+   *  → « Santé du code » ; enregistrée par `IdeShell.vue`). */
+  showCodeHealth?: () => void;
 }
 
 /** Singleton partagé — pont entre le menu global (`MenuBar.vue`, monté une

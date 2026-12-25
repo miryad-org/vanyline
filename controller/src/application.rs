@@ -49,6 +49,14 @@ pub const WORKFLOW_PORT: i32 = 9080;
 /// Service — même patron que `build_sandbox_service`.
 pub const APP_LABEL: &str = "vanyline.solidite.fr/application";
 
+/// Annotation du gabarit de pod portant la `resourceVersion` du Secret de
+/// provisionnement référencé par `spec.provisioningTokenSecretRef`
+/// (`application.sdd`, Scenario « jeton de provisionnement »). Son
+/// changement fait relancer les pods par le Deployment (« rotation du Secret
+/// de provisionnement ») — jamais la valeur du Secret ni une empreinte.
+pub const PROVISIONING_SECRET_VERSION_ANNOTATION: &str =
+    "vanyline.solidite.fr/provisioning-secret-version";
+
 /// Port d'admin HTTP du moteur Restate (enregistrement des services, statut
 /// des runs) — exposé par le Service `<application>-restate` et joignable par
 /// le pod `app` (`application.sdd` « Moteur de workflow »).
@@ -211,9 +219,17 @@ pub fn build_application_role_binding(app: &Application) -> RoleBinding {
 // tooling.sdd D4 — table des env contractée application.sdd §"Construire
 // @build_application_deployment" (container unique `app`, image effective, secrets
 // refs) — la taille suit la spec, la scinder diluerait le motif unique du builder.
+// `provisioning_secret_version` : `resourceVersion` du Secret de
+// provisionnement lue par `reconcile` (Scenario « jeton de provisionnement » —
+// constructeur pur, la version lui est passée en argument) ; `None` quand le
+// champ n'est pas posé ou le Secret introuvable (annotation absente).
 #[allow(clippy::too_many_lines)]
 #[allow(clippy::expect_used)] // garanti par #[derive(CustomResource)] : apiVersion/kind toujours renseignes
-pub fn build_application_deployment(app: &Application, default_image: &str) -> Deployment {
+pub fn build_application_deployment(
+    app: &Application,
+    default_image: &str,
+    provisioning_secret_version: Option<&str>,
+) -> Deployment {
     let mut labels = BTreeMap::new();
     labels.insert(APP_LABEL.to_string(), app.name_any());
 
@@ -323,6 +339,26 @@ pub fn build_application_deployment(app: &Application, default_image: &str) -> D
         }),
         ..Default::default()
     });
+    // Jeton de provisionnement (Scenario « jeton de provisionnement ») :
+    // seulement si `spec.provisioning_token_secret_ref` est présent — le
+    // container reçoit `VNL_PROVISIONING_TOKEN` par secretKeyRef (clé
+    // `token`, non optional : un Secret absent bloque le démarrage du pod,
+    // échec visible comme pour les autres refs — la valeur ne vit jamais
+    // dans le Deployment).
+    if let Some(secret_name) = &app.spec.provisioning_token_secret_ref {
+        env.push(EnvVar {
+            name: "VNL_PROVISIONING_TOKEN".to_string(),
+            value_from: Some(EnvVarSource {
+                secret_key_ref: Some(SecretKeySelector {
+                    name: secret_name.clone(),
+                    key: "token".to_string(),
+                    optional: None,
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+    }
     // Moteur de workflow (« Moteur de workflow », S6c) : URL internes du
     // Service `<nom CR>-restate` seulement quand `spec.restate` est Some —
     // sinon l'app démarre sans moteur (aucune variable `VNL_RESTATE_*`).
@@ -397,6 +433,23 @@ pub fn build_application_deployment(app: &Application, default_image: &str) -> D
         ..Default::default()
     };
 
+    // Annotation de version du Secret de provisionnement : posée sur le
+    // gabarit de pod seulement quand le champ `spec.provisioning_token_secret_ref`
+    // ET une version sont présents — son changement fait relancer les pods
+    // (Scenario « rotation du Secret de provisionnement »). `None` (champ
+    // absent ou Secret introuvable) => aucune annotation.
+    let provisioning_annotations = match provisioning_secret_version {
+        Some(version) if app.spec.provisioning_token_secret_ref.is_some() => {
+            let mut annotations = BTreeMap::new();
+            annotations.insert(
+                PROVISIONING_SECRET_VERSION_ANNOTATION.to_string(),
+                version.to_string(),
+            );
+            Some(annotations)
+        }
+        _ => None,
+    };
+
     // Note : k8s-openapi 0.28 (v1_36) avec feature "latest"
     // - DeploymentSpec.selector : LabelSelector (pas Option)
     // - DeploymentSpec.template : PodTemplateSpec (pas Option)
@@ -419,6 +472,7 @@ pub fn build_application_deployment(app: &Application, default_image: &str) -> D
             template: PodTemplateSpec {
                 metadata: Some(ObjectMeta {
                     labels: Some(labels),
+                    annotations: provisioning_annotations,
                     ..Default::default()
                 }),
                 spec: Some(PodSpec {
@@ -944,6 +998,32 @@ pub fn compute_status(app: &Application, phase: &str) -> ApplicationStatus {
     }
 }
 
+/// `resourceVersion` du Secret de provisionnement référencé par
+/// `spec.provisioningTokenSecretRef` — lue à chaque cycle pour l'annotation
+/// du gabarit de pod (Scenarios « jeton de provisionnement » et « rotation du
+/// Secret de provisionnement »). `None` si le champ n'est pas posé ; un
+/// Secret introuvable laisse la version absente, journalisée, sans échouer
+/// la réconciliation.
+async fn provisioning_secret_version(
+    app: &Application,
+    ctx: &Context,
+    ns: &str,
+) -> Result<Option<String>, ControllerError> {
+    let Some(secret_name) = app.spec.provisioning_token_secret_ref.as_deref() else {
+        return Ok(None);
+    };
+    let secrets: Api<Secret> = Api::namespaced(ctx.client.clone(), ns);
+    if let Some(secret) = secrets.get_opt(secret_name).await? {
+        Ok(secret.meta().resource_version.clone())
+    } else {
+        tracing::warn!(
+            secret = secret_name,
+            "provisioning secret not found, version annotation omitted"
+        );
+        Ok(None)
+    }
+}
+
 /// Reconciler kube-rs : garantit le Secret cookie auto-généré (si
 /// `spec.cookie_secret_ref` est `None`), le ServiceAccount/Role/RoleBinding
 /// d'`app` (droits sur les CRs owners/projects/sandboxes/applications), puis
@@ -996,7 +1076,18 @@ pub async fn reconcile(
         Some(d) => deployment_phase(d.status.as_ref().and_then(|s| s.conditions.as_ref())),
     };
 
-    let deployment = build_application_deployment(&app, &ctx.default_image);
+    // Version du Secret de provisionnement (Scenarios « jeton de
+    // provisionnement » et « rotation du Secret de provisionnement ») :
+    // lue à chaque cycle pour l'annotation du gabarit de pod ; un Secret
+    // introuvable laisse l'annotation absente, journalisée, sans échouer la
+    // réconciliation.
+    let provisioning_secret_version = provisioning_secret_version(&app, &ctx, &ns).await?;
+
+    let deployment = build_application_deployment(
+        &app,
+        &ctx.default_image,
+        provisioning_secret_version.as_deref(),
+    );
     deployments
         .patch(&name, &pp, &Patch::Apply(&deployment))
         .await?;
@@ -1099,6 +1190,7 @@ mod tests {
                 database_secret_ref: "db-secret".to_string(),
                 cookie_secret_ref: None,
                 secrets_from: None,
+                provisioning_token_secret_ref: None,
                 host: "app.example.com".to_string(),
                 ingress_class_name: "nginx".to_string(),
                 tls_issuer_name: "self-sign".to_string(),
@@ -1140,7 +1232,7 @@ mod tests {
     #[test]
     fn build_application_deployment_shape() {
         let app = make_application("demo");
-        let deployment = build_application_deployment(&app, TEST_APP_IMAGE);
+        let deployment = build_application_deployment(&app, TEST_APP_IMAGE, None);
 
         assert_eq!(
             deployment.metadata.name,
@@ -1215,13 +1307,13 @@ mod tests {
         // replicas = Some(3)
         let mut app = make_application("demo");
         app.spec.replicas = Some(3);
-        let dep = build_application_deployment(&app, TEST_APP_IMAGE);
+        let dep = build_application_deployment(&app, TEST_APP_IMAGE, None);
         assert_eq!(dep.spec.as_ref().unwrap().replicas, Some(3));
 
         // image = None -> default
         let mut app = make_application("demo");
         app.spec.image = None;
-        let dep = build_application_deployment(&app, TEST_APP_IMAGE);
+        let dep = build_application_deployment(&app, TEST_APP_IMAGE, None);
         let container = dep
             .spec
             .as_ref()
@@ -1238,7 +1330,7 @@ mod tests {
         // image = Some("custom:tag")
         let mut app = make_application("demo");
         app.spec.image = Some("custom:tag".to_string());
-        let dep = build_application_deployment(&app, TEST_APP_IMAGE);
+        let dep = build_application_deployment(&app, TEST_APP_IMAGE, None);
         let container = dep
             .spec
             .as_ref()
@@ -1261,7 +1353,7 @@ mod tests {
     #[test]
     fn build_application_deployment_env() {
         let app = make_application("demo");
-        let deployment = build_application_deployment(&app, TEST_APP_IMAGE);
+        let deployment = build_application_deployment(&app, TEST_APP_IMAGE, None);
         let container = deployment
             .spec
             .as_ref()
@@ -1404,7 +1496,7 @@ mod tests {
             project_storage_class: None,
             project_access_mode: Some("ReadWriteOnce".to_string()),
         });
-        let deployment = build_application_deployment(&app, TEST_APP_IMAGE);
+        let deployment = build_application_deployment(&app, TEST_APP_IMAGE, None);
         let container = deployment
             .spec
             .as_ref()
@@ -1456,7 +1548,7 @@ mod tests {
 
         let mut app = make_application("demo");
         app.spec.secrets_from = Some("llm-keys".to_string());
-        let deployment = build_application_deployment(&app, TEST_APP_IMAGE);
+        let deployment = build_application_deployment(&app, TEST_APP_IMAGE, None);
         let container = deployment
             .spec
             .as_ref()
@@ -1499,7 +1591,7 @@ mod tests {
     #[test]
     fn build_application_deployment_sans_secrets_from() {
         let app = make_application("demo");
-        let deployment = build_application_deployment(&app, TEST_APP_IMAGE);
+        let deployment = build_application_deployment(&app, TEST_APP_IMAGE, None);
         let container = deployment
             .spec
             .as_ref()
@@ -1526,7 +1618,7 @@ mod tests {
     #[test]
     fn build_application_deployment_env_restate_urls() {
         let container_env = |app: &Application| {
-            build_application_deployment(app, TEST_APP_IMAGE)
+            build_application_deployment(app, TEST_APP_IMAGE, None)
                 .spec
                 .as_ref()
                 .unwrap()
@@ -1609,7 +1701,7 @@ mod tests {
         assert_eq!(ports[1].port, WORKFLOW_PORT);
         assert_eq!(ports[1].target_port, Some(IntOrString::Int(WORKFLOW_PORT)));
 
-        let deployment = build_application_deployment(&app, TEST_APP_IMAGE);
+        let deployment = build_application_deployment(&app, TEST_APP_IMAGE, None);
         let container = deployment
             .spec
             .as_ref()
@@ -1654,7 +1746,7 @@ mod tests {
         assert_eq!(ports.len(), 1);
         assert_eq!(ports[0].name, Some("http".to_string()));
 
-        let deployment = build_application_deployment(&app, TEST_APP_IMAGE);
+        let deployment = build_application_deployment(&app, TEST_APP_IMAGE, None);
         let container = deployment
             .spec
             .as_ref()
@@ -2450,7 +2542,7 @@ mod tests {
     fn build_application_deployment_namespace_absent() {
         let mut app = make_application("demo");
         app.meta_mut().namespace = None;
-        let deployment = build_application_deployment(&app, TEST_APP_IMAGE);
+        let deployment = build_application_deployment(&app, TEST_APP_IMAGE, None);
 
         assert_eq!(deployment.metadata.namespace, None);
         let container = deployment
@@ -2470,6 +2562,155 @@ mod tests {
             .find(|e| e.name == "VNL_K8S_NAMESPACE")
             .expect("VNL_K8S_NAMESPACE present");
         assert_eq!(ns_env.value.as_deref(), Some("default"));
+    }
+
+    // Scenario: jeton de provisionnement
+    #[test]
+    fn jeton_de_provisionnement() {
+        // Sans `provisioningTokenSecretRef` : rien ne change — aucune env
+        // `VNL_PROVISIONING_TOKEN`, aucune annotation de version sur le
+        // gabarit de pod.
+        let app = make_application("demo");
+        let deployment = build_application_deployment(&app, TEST_APP_IMAGE, None);
+        let pod = &deployment.spec.as_ref().unwrap().template;
+        let container = pod
+            .spec
+            .as_ref()
+            .unwrap()
+            .containers
+            .first()
+            .expect("should have 1 container");
+        let env = container.env.as_ref().expect("should have env");
+        assert!(
+            env.iter().all(|e| e.name != "VNL_PROVISIONING_TOKEN"),
+            "sans le champ, aucune env VNL_PROVISIONING_TOKEN"
+        );
+        assert!(
+            pod.metadata.as_ref().unwrap().annotations.is_none(),
+            "sans le champ, aucune annotation de version"
+        );
+
+        // Avec le champ et la `resourceVersion` du Secret : l'env
+        // `VNL_PROVISIONING_TOKEN` par secretKeyRef (nom donné, clé `token`,
+        // non optional, jamais de valeur en littéral) et le gabarit de pod
+        // porte l'annotation `vanyline.solidite.fr/provisioning-secret-version`
+        // = resourceVersion du Secret (jamais sa valeur ni une empreinte).
+        let mut app = make_application("demo");
+        app.spec.provisioning_token_secret_ref = Some("vanyline-provisioning".to_string());
+        let deployment = build_application_deployment(&app, TEST_APP_IMAGE, Some("12345"));
+        let pod = &deployment.spec.as_ref().unwrap().template;
+        let container = pod
+            .spec
+            .as_ref()
+            .unwrap()
+            .containers
+            .first()
+            .expect("should have 1 container");
+        let prov = container
+            .env
+            .as_ref()
+            .expect("should have env")
+            .iter()
+            .find(|e| e.name == "VNL_PROVISIONING_TOKEN")
+            .expect("VNL_PROVISIONING_TOKEN posée avec le champ")
+            .clone();
+        assert_eq!(
+            prov.value, None,
+            "la valeur du jeton ne vit jamais dans le Deployment"
+        );
+        let selector = prov
+            .value_from
+            .as_ref()
+            .expect("secretKeyRef")
+            .secret_key_ref
+            .as_ref()
+            .expect("secret_key_ref")
+            .clone();
+        assert_eq!(selector.name, "vanyline-provisioning");
+        assert_eq!(selector.key, "token");
+        assert_eq!(selector.optional, None, "non optional");
+        assert_eq!(
+            pod.metadata
+                .as_ref()
+                .unwrap()
+                .annotations
+                .as_ref()
+                .unwrap()
+                .get(PROVISIONING_SECRET_VERSION_ANNOTATION),
+            Some(&"12345".to_string()),
+            "annotation = resourceVersion du Secret"
+        );
+    }
+
+    // Scenario: rotation du Secret de provisionnement — volet unitaire :
+    // l'annotation suit la version reçue (elle change avec elle, le
+    // Deployment relance donc ses pods) ; un Secret introuvable (version
+    // `None`) laisse l'annotation absente sans échouer la construction.
+    // Le volet cluster (reconciliation, journalisation) est intégration.
+    #[test]
+    fn rotation_du_secret_de_provisionnement() {
+        let mut app = make_application("demo");
+        app.spec.provisioning_token_secret_ref = Some("vanyline-provisioning".to_string());
+        let v1 = build_application_deployment(&app, TEST_APP_IMAGE, Some("111"));
+        let v2 = build_application_deployment(&app, TEST_APP_IMAGE, Some("222"));
+        let annotation = |dep: &Deployment| {
+            dep.spec
+                .as_ref()
+                .unwrap()
+                .template
+                .metadata
+                .as_ref()
+                .unwrap()
+                .annotations
+                .as_ref()
+                .and_then(|a| a.get(PROVISIONING_SECRET_VERSION_ANNOTATION))
+                .cloned()
+        };
+        assert_eq!(annotation(&v1).as_deref(), Some("111"));
+        assert_eq!(annotation(&v2).as_deref(), Some("222"));
+        assert_ne!(
+            annotation(&v1),
+            annotation(&v2),
+            "la rotation du Secret change l'annotation"
+        );
+
+        // Secret introuvable (version `None`) : l'annotation est absente ;
+        // l'env `VNL_PROVISIONING_TOKEN` reste posée (référence pendante =
+        // impasse de démarrage du pod, jamais une erreur de construction).
+        let absent = build_application_deployment(&app, TEST_APP_IMAGE, None);
+        assert!(
+            absent
+                .spec
+                .as_ref()
+                .unwrap()
+                .template
+                .metadata
+                .as_ref()
+                .unwrap()
+                .annotations
+                .is_none(),
+            "Secret introuvable => annotation absente"
+        );
+        let container = absent
+            .spec
+            .as_ref()
+            .unwrap()
+            .template
+            .spec
+            .as_ref()
+            .unwrap()
+            .containers
+            .first()
+            .expect("should have 1 container");
+        assert!(
+            container
+                .env
+                .as_ref()
+                .expect("should have env")
+                .iter()
+                .any(|e| e.name == "VNL_PROVISIONING_TOKEN"),
+            "l'env reste posée même sans version"
+        );
     }
 
     #[test]
@@ -2566,7 +2807,7 @@ mod tests {
             ),
             (
                 "deployment",
-                build_application_deployment(&app, TEST_APP_IMAGE)
+                build_application_deployment(&app, TEST_APP_IMAGE, None)
                     .metadata
                     .owner_references,
             ),

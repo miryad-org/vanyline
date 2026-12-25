@@ -1,23 +1,71 @@
 /**
- * Documents ouverts de l'IDE (spec `ide.sdd`, section
- * « Documents (ideDocuments.ts) », Scenarios `ouvrir_un_fichier` et
- * `fermeture_d_un_document_modifie`).
+ * Documents ouverts de l'IDE (spec `ide.sdd`, sections
+ * « Documents (ideDocuments.ts) » et « Espace de travail à onglets (0.1.1) »,
+ * Scenarios `ouvrir_un_fichier`, `fermeture_d_un_document_modifie`,
+ * `ouvrir une ressource dans un onglet`, `santé du code en onglet`,
+ * `scinder et fermer le groupe`, `réordonner` et
+ * `un terminal monte dans l'éditeur sans redémarrer`).
  *
  * Logique pure : `ref`/`computed` de Vue, aucun DOM au-delà du `window.confirm`
  * par défaut (injectable par `options.confirm`). `IdeTabs.vue` en est la barre
  * d'onglets.
+ *
+ * Modèle 0.1.1 : chaque document porte un `kind` (`editor`, `diff`,
+ * `terminal`, `memory`, `artifact`, `workflow`, `run`, `health`), un
+ * identifiant unique `<kind>:<clé>` et un emplacement — groupe `left` ou
+ * `right` du centre, ou panneau inférieur (`bottom`, terminaux seuls). Le
+ * groupe droit n'existe que s'il a un onglet ; chaque groupe a son document
+ * actif ; le dernier groupe utilisé reçoit les ouvertures. Déplacer
+ * (`moveTo`) ne recrée jamais un document : même identifiant, même état
+ * « modifié » (le « même instance » côté rendu relève du Teleport, lot IDE-B).
  */
 import { computed, ref, type ComputedRef, type Ref } from 'vue';
 
-/** Un document ouvert dans le centre de l'IDE : éditeur (`editor:<chemin>`) ou
- *  diff (`diff:<chemin>`, `staged` pour une diff indexée). `title` = nom de
- *  base, `Diff · <nom>` pour une diff. */
+/** Kind d'un document ouvert (spec `ide.sdd`, « Espace de travail à onglets
+ *  (0.1.1) »). */
+export type IdeDocumentKind =
+  | 'editor'
+  | 'diff'
+  | 'terminal'
+  | 'memory'
+  | 'artifact'
+  | 'workflow'
+  | 'run'
+  | 'health';
+
+/** Emplacement d'un document : groupe `left` ou `right` du centre, ou panneau
+ *  inférieur (`bottom`, réservé aux terminaux). */
+export type IdeDocumentGroup = 'left' | 'right' | 'bottom';
+
+/** Kinds de ressource qu'un widget peut demander à ouvrir dans un onglet
+ *  (ide.sdd 0.1.1, « les widgets reçoivent un ouvreur injecté `ide-open` ») :
+ *  une mémoire, un artefact, un workflow ou un run. */
+export type IdeOpenKind = 'memory' | 'artifact' | 'workflow' | 'run';
+
+/** Ouvreur injecté `ide-open` (clé d'injection du même nom) : ouvre (ou
+ *  active) la ressource `<kind>:<clé>` dans un onglet du centre, avec un
+ *  titre lisible facultatif. Fourni par `IdeShell` ; les widgets l'injectent
+ *  pour déléguer l'ouverture à l'IDE (hors de l'IDE, ils conservent leur
+ *  comportement propre — navigation ou affichage inline). */
+export type IdeOpenFn = (kind: IdeOpenKind, key: string, title?: string) => void;
+
+/** Groupe du centre (le panneau inférieur n'en est pas un). */
+export type IdeCenterGroup = 'left' | 'right';
+
+/** Un document ouvert dans l'IDE. `id` = `<kind>:<clé>` (jamais de doublon) ;
+ *  `title` = nom de base (`Diff · <nom>` pour une diff, la clé pour une
+ *  ressource tant que l'appelant ne fournit pas de titre) ; `path` réservé aux
+ *  éditeurs et diffs ; `group` = emplacement. */
 export interface IdeDocument {
   id: string;
-  kind: 'editor' | 'diff';
-  path: string;
+  kind: IdeDocumentKind;
+  /** Chemin du fichier — éditeurs et diffs uniquement. */
+  path?: string;
+  /** Diff indexée (diffs uniquement). */
   staged?: boolean;
   title: string;
+  /** Emplacement : groupe du centre ou panneau inférieur. */
+  group: IdeDocumentGroup;
 }
 
 /** Options de `useIdeDocuments` : `confirm` demande si un document modifié
@@ -26,25 +74,52 @@ export interface IdeDocumentsOptions {
   confirm?: (title: string) => boolean;
 }
 
-/** State des documents ouverts : liste ordonnée, document actif, état
- *  « modifié » par id, et les opérations d'ouverture / fermeture. */
+/** State des documents ouverts : liste ordonnée (tous emplacements), document
+ *  actif par groupe du centre, état « modifié » par id, et les opérations
+ *  d'ouverture / fermeture / déplacement / réordonnancement. */
 export interface IdeDocuments {
-  /** Documents ouverts, dans l'ordre d'ouverture. */
+  /** Documents ouverts, dans l'ordre d'ouverture (tous emplacements). */
   documents: Ref<IdeDocument[]>;
-  /** Id du document actif, `null` si aucun. */
-  activeId: Ref<string | null>;
+  /** Id du document actif du dernier groupe utilisé, `null` si aucun. */
+  activeId: ComputedRef<string | null>;
   /** Document actif (dérivé de `activeId`). */
   active: ComputedRef<IdeDocument | undefined>;
+  /** Documents d'un emplacement, dans l'ordre d'affichage. */
+  documentsIn(group: IdeDocumentGroup): ComputedRef<IdeDocument[]>;
+  /** Id du document actif d'un groupe du centre, `null` si aucun. */
+  activeIdIn(group: IdeCenterGroup): ComputedRef<string | null>;
+  /** Groupe du centre qui reçoit les ouvertures : le dernier groupe utilisé. */
+  targetGroup: ComputedRef<IdeCenterGroup>;
   /** Ouvre (ou active) l'éditeur d'un chemin — jamais de doublon. */
   openEditor(path: string): void;
   /** Ouvre (ou active) la diff d'un chemin ; un `staged` différent met à jour
    *  la diff existante — jamais de doublon. */
   openDiff(path: string, staged?: boolean): void;
-  /** Rend un document ouvert actif (sans effet si inconnu). */
+  /** Ouvre (ou laisse ouvert) un terminal dans le panneau inférieur — jamais
+   *  de doublon. Le sous-onglet actif du panneau inférieur reste la décision
+   *  de l'IDE (lot IDE-B) : rouvrir un terminal existant n'a pas d'effet ici. */
+  openTerminal(key: string, title?: string): void;
+  /** Ouvre (ou active) l'édition d'une mémoire dans un onglet — jamais de
+   *  doublon. */
+  openMemory(key: string, title?: string): void;
+  /** Ouvre (ou active) la consultation d'un artefact dans un onglet — jamais
+   *  de doublon. */
+  openArtifact(key: string, title?: string): void;
+  /** Ouvre (ou active) la consultation d'un workflow dans un onglet — jamais
+   *  de doublon. */
+  openWorkflow(key: string, title?: string): void;
+  /** Ouvre (ou active) la consultation d'un run dans un onglet — jamais de
+   *  doublon. */
+  openRun(key: string, title?: string): void;
+  /** Ouvre (ou active) la santé du code dans un onglet `health` — jamais de
+   *  doublon. */
+  openHealth(key: string, title?: string): void;
+  /** Rend un document ouvert actif dans son groupe (sans effet si inconnu ou
+   *  dans le panneau inférieur) et fait de ce groupe le dernier utilisé. */
   activate(id: string): void;
   /** Ferme un document : `false` si modifié et `confirm` refuse (rien ne
-   *  change) ; sinon retire le document et son état dirty, et active le
-   *  voisin (précédent, sinon suivant) s'il était actif. */
+   *  change) ; sinon retire le document et son état dirty, et active le voisin
+   *  de son emplacement (précédent, sinon suivant) s'il était actif. */
   close(id: string): boolean;
   /** Ferme tous les autres documents ; un refus de `confirm` laisse l'onglet. */
   closeOthers(id: string): void;
@@ -53,11 +128,22 @@ export interface IdeDocuments {
   /** Ferme l'éditeur ET la diff d'un chemin, sans confirmation (le fichier
    *  n'existe plus). */
   closeByPath(path: string): void;
+  /** Déplace un document : réordonnancement dans son emplacement (avec
+   *  `index`, position dans la liste du groupe d'arrivée — bornée), changement
+   *  de groupe, ou vers/depuis le panneau inférieur (terminaux seuls — sans
+   *  effet pour un autre kind). Sans effet si le document est inconnu. Le
+   *  document n'est jamais recréé (même `id`, même état dirty) : à l'arrivée
+   *  dans un groupe du centre il y devient actif et le groupe devient le
+   *  dernier utilisé ; un réordonnancement ne change pas le document actif. */
+  moveTo(id: string, group: IdeDocumentGroup, index?: number): void;
   /** Pose (ou retire) l'état « modifié » d'un document. */
   setDirty(id: string, dirty: boolean): void;
   /** L'état « modifié » d'un document (faux si inconnu). */
   isDirty(id: string): boolean;
 }
+
+/** Kinds de ressource : tout sauf fichier (éditeur/diff) et terminal. */
+type IdeResourceKind = Exclude<IdeDocumentKind, 'editor' | 'diff' | 'terminal'>;
 
 function editorId(path: string): string {
   return `editor:${path}`;
@@ -87,29 +173,80 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
     });
 
   const documents = ref<IdeDocument[]>([]);
-  const activeId = ref<string | null>(null);
+  /** Document actif de chaque groupe du centre. */
+  const activeByGroup = ref<Record<IdeCenterGroup, string | null>>({
+    left: null,
+    right: null,
+  });
+  /** Dernier groupe du centre utilisé : il reçoit les ouvertures. */
+  const lastGroup = ref<IdeCenterGroup>('left');
   const dirtyStates = new Map<string, boolean>();
+
+  const activeId = computed(() => activeByGroup.value[lastGroup.value]);
 
   const active = computed(() => documents.value.find((d) => d.id === activeId.value));
 
-  function activate(id: string): void {
-    if (documents.value.some((d) => d.id === id)) {
-      activeId.value = id;
-    }
+  function documentsIn(group: IdeDocumentGroup): ComputedRef<IdeDocument[]> {
+    return computed(() => documents.value.filter((d) => d.group === group));
   }
 
-  /** Retire un document (et son état dirty) ; s'il était actif, active le
-   *  voisin : le précédent, sinon le suivant, sinon `null`. */
+  function activeIdIn(group: IdeCenterGroup): ComputedRef<string | null> {
+    return computed(() => activeByGroup.value[group]);
+  }
+
+  const targetGroup = computed(() => lastGroup.value);
+
+  /** Le groupe droit n'existe que s'il a un onglet : vidé, il n'a plus
+   *  d'actif et n'est plus le dernier groupe utilisé. */
+  function cleanupEmptyRightGroup(): void {
+    if (documents.value.some((d) => d.group === 'right')) return;
+    activeByGroup.value.right = null;
+    if (lastGroup.value === 'right') lastGroup.value = 'left';
+  }
+
+  /** Position (index dans `documents`) d'une insertion qui place le document
+   *  en position `index` dans le groupe d'arrivée (fin si absent), après son
+   *  dernier document si le groupe est au bout. */
+  function insertionIndex(group: IdeDocumentGroup, index?: number): number {
+    const groupDocs = documents.value.filter((d) => d.group === group);
+    if (groupDocs.length === 0) return documents.value.length;
+    const clamped = Math.max(0, Math.min(index ?? groupDocs.length, groupDocs.length));
+    if (clamped === groupDocs.length) {
+      return documents.value.indexOf(groupDocs[groupDocs.length - 1]) + 1;
+    }
+    return documents.value.indexOf(groupDocs[clamped]);
+  }
+
+  /** Retire un document (et son état dirty) ; s'il était actif dans son
+   *  emplacement, active le voisin du même emplacement (précédent, sinon
+   *  suivant). */
   function removeDocument(id: string): void {
     const index = documents.value.findIndex((d) => d.id === id);
     if (index === -1) return;
+    const doc = documents.value[index];
+    const groupIndex = documents.value
+      .slice(0, index)
+      .filter((d) => d.group === doc.group).length;
     documents.value.splice(index, 1);
     dirtyStates.delete(id);
-    if (activeId.value === id) {
-      const previous = documents.value[index - 1];
-      const next = documents.value[index];
-      activeId.value = previous?.id ?? next?.id ?? null;
+    if (doc.group === 'bottom') {
+      cleanupEmptyRightGroup();
+      return;
     }
+    if (activeByGroup.value[doc.group] === id) {
+      const groupDocs = documents.value.filter((d) => d.group === doc.group);
+      const previous = groupDocs[groupIndex - 1];
+      const next = groupDocs[groupIndex];
+      activeByGroup.value[doc.group] = previous?.id ?? next?.id ?? null;
+    }
+    cleanupEmptyRightGroup();
+  }
+
+  function activate(id: string): void {
+    const doc = documents.value.find((d) => d.id === id);
+    if (!doc || doc.group === 'bottom') return;
+    activeByGroup.value[doc.group] = id;
+    lastGroup.value = doc.group;
   }
 
   function close(id: string): boolean {
@@ -120,15 +257,21 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
     return true;
   }
 
+  /** Pousse un document dans le dernier groupe du centre et l'y active. */
+  function pushInCenter(document: Omit<IdeDocument, 'group'>): void {
+    const group = lastGroup.value;
+    documents.value.push({ ...document, group });
+    activeByGroup.value[group] = document.id;
+  }
+
   function openEditor(path: string): void {
     const id = editorId(path);
     const existing = documents.value.find((d) => d.id === id);
     if (existing) {
-      activeId.value = id;
+      activate(existing.id);
       return;
     }
-    documents.value.push({ id, kind: 'editor', path, title: baseName(path) });
-    activeId.value = id;
+    pushInCenter({ id, kind: 'editor', path, title: baseName(path) });
   }
 
   function openDiff(path: string, staged?: boolean): void {
@@ -136,13 +279,55 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
     const existing = documents.value.find((d) => d.id === id);
     if (existing) {
       if (staged !== undefined) existing.staged = staged;
-      activeId.value = id;
+      activate(existing.id);
       return;
     }
-    const document: IdeDocument = { id, kind: 'diff', path, title: `Diff · ${baseName(path)}` };
+    const document: Omit<IdeDocument, 'group'> = {
+      id,
+      kind: 'diff',
+      path,
+      title: `Diff · ${baseName(path)}`,
+    };
     if (staged !== undefined) document.staged = staged;
-    documents.value.push(document);
-    activeId.value = id;
+    pushInCenter(document);
+  }
+
+  /** Ouvre (ou active) un document de ressource dans un groupe du centre —
+   *  identifiant `<kind>:<clé>`, jamais de doublon. */
+  function openResource(kind: IdeResourceKind, key: string, title?: string): void {
+    const id = `${kind}:${key}`;
+    const existing = documents.value.find((d) => d.id === id);
+    if (existing) {
+      activate(existing.id);
+      return;
+    }
+    pushInCenter({ id, kind, title: title ?? key });
+  }
+
+  function openMemory(key: string, title?: string): void {
+    openResource('memory', key, title);
+  }
+
+  function openArtifact(key: string, title?: string): void {
+    openResource('artifact', key, title);
+  }
+
+  function openWorkflow(key: string, title?: string): void {
+    openResource('workflow', key, title);
+  }
+
+  function openRun(key: string, title?: string): void {
+    openResource('run', key, title);
+  }
+
+  function openHealth(key: string, title?: string): void {
+    openResource('health', key, title);
+  }
+
+  function openTerminal(key: string, title?: string): void {
+    const id = `terminal:${key}`;
+    if (documents.value.some((d) => d.id === id)) return;
+    documents.value.push({ id, kind: 'terminal', title: title ?? key, group: 'bottom' });
   }
 
   function closeOthers(id: string): void {
@@ -163,6 +348,39 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
     }
   }
 
+  function moveTo(id: string, group: IdeDocumentGroup, index?: number): void {
+    const fromIndex = documents.value.findIndex((d) => d.id === id);
+    if (fromIndex === -1) return;
+    const doc = documents.value[fromIndex];
+    // Le panneau inférieur est réservé aux terminaux (spec 0.1.1).
+    if (group === 'bottom' && doc.kind !== 'terminal') return;
+    const from = doc.group;
+    const sourceGroupIndex = documents.value
+      .slice(0, fromIndex)
+      .filter((d) => d.group === from).length;
+    documents.value.splice(fromIndex, 1);
+    doc.group = group;
+    documents.value.splice(insertionIndex(group, index), 0, doc);
+
+    if (from !== group) {
+      // Départ d'un groupe du centre : si le document en était l'actif, le
+      // voisin du groupe le devient (précédent, sinon suivant).
+      if (from !== 'bottom' && activeByGroup.value[from] === id) {
+        const groupDocs = documents.value.filter((d) => d.group === from);
+        const previous = groupDocs[sourceGroupIndex - 1];
+        const next = groupDocs[sourceGroupIndex];
+        activeByGroup.value[from] = previous?.id ?? next?.id ?? null;
+      }
+      // Arrivée dans un groupe du centre : le document y devient actif et le
+      // groupe devient le dernier utilisé (les ouvertures l'y rejoignent).
+      if (group !== 'bottom') {
+        activeByGroup.value[group] = id;
+        lastGroup.value = group;
+      }
+    }
+    cleanupEmptyRightGroup();
+  }
+
   function setDirty(id: string, dirty: boolean): void {
     dirtyStates.set(id, dirty);
   }
@@ -175,13 +393,23 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
     documents,
     activeId,
     active,
+    documentsIn,
+    activeIdIn,
+    targetGroup,
     openEditor,
     openDiff,
+    openTerminal,
+    openMemory,
+    openArtifact,
+    openWorkflow,
+    openRun,
+    openHealth,
     activate,
     close,
     closeOthers,
     closeAll,
     closeByPath,
+    moveTo,
     setDirty,
     isDirty,
   };

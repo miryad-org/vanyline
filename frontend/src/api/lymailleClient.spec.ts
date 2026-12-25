@@ -49,16 +49,16 @@ describe('createLymailleClient', () => {
 
   // Scenario: ouverture avec un agent
   it('ouverture avec un agent', async () => {
-    const body = { id: 'sess-2', kind: 'work', agent_id: 'G_vanyline_project', context: 'H_project_web' };
+    const body = { id: 'sess-2', kind: 'work', agent_id: 'G_project', context: 'H_project_web' };
     fetchSpy.mockResolvedValue(jsonResponse(body));
 
     const client = createLymailleClient(createApiClient());
-    await client.createConversation('H_project_web', 'G_vanyline_project');
+    await client.createConversation('H_project_web', 'G_project');
 
     const init = fetchSpy.mock.calls[0]?.[1] as RequestInit;
     expect(JSON.parse(init.body as string)).toEqual({
       context: 'H_project_web',
-      agent: 'G_vanyline_project',
+      agent: 'G_project',
     });
   });
 

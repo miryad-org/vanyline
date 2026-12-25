@@ -23,6 +23,12 @@ function toolSummaryPart(data: Record<string, unknown>): Record<string, unknown>
   return { type: 'data-tool_call_summary', id: 'p-tool', data };
 }
 
+/** Partie `data-skill` à la forme produite par `sessionEventsToUIStream.ts`
+ *  (chat.sdd, Scenario 0.1.1). */
+function skillPart(data: Record<string, unknown>): Record<string, unknown> {
+  return { type: 'data-skill', id: 'p-skill', data };
+}
+
 /** Données `data-script` complètes (celles de `ScriptData`), avec remplacements. */
 function scriptData(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -389,6 +395,93 @@ describe('chatParts', () => {
       // groupe, en bloc propre, à sa place chronologique.
       expect(kindsOf(blocks)).toEqual(['activity', 'reasoning', 'text']);
       expect(blocks[1]).toEqual({ kind: 'reasoning', text: 'r', streaming: false });
+    });
+  });
+
+  // Scenario: recherche de skill (chat.sdd, 0.1.1 — miryad-core 0.9.0) : les
+  // formes `search` et `list` d'une partie `data-skill` sont DES ÉTAPES du
+  // groupe d'activité — libellé = la requête (`search`) ou « liste des skills »
+  // (`list`) ; corps = le résultat ; un échec est marqué. Rien n'est masqué.
+  describe('recherche de skill', () => {
+    it('search et list forment des étapes du groupe d\'activité', () => {
+      const blocks = groupParts([
+        skillPart({ form: 'search', query: 'deploy', result: 'skills: deploy' }),
+        skillPart({ form: 'list', result: 'skills: a, b' }),
+      ]);
+
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]?.kind).toBe('activity');
+      const steps = activityStepsOf(blocks[0] as ChatBlock);
+      expect(steps).toHaveLength(2);
+      expect(steps[0]).toMatchObject({ label: 'deploy', failed: false, body: 'skills: deploy' });
+      expect(steps[1]).toMatchObject({ label: 'liste des skills', body: 'skills: a, b' });
+    });
+
+    it('describeStep : libellé, corps et échec d\'une étape skill', () => {
+      const search = describeStep(skillPart({ form: 'search', query: 'deploy', result: 'skills: deploy' }));
+      expect(search.label).toBe('deploy');
+      expect(search.failed).toBe(false);
+      expect(search.body).toBe('skills: deploy');
+      expect(search.hasDetail).toBe(true);
+      // Un appel de skill n'a ni source ni durée.
+      expect(search.script).toBe('');
+      expect(search.durationMs).toBe(0);
+
+      const list = describeStep(skillPart({ form: 'list', result: 'skills: a' }));
+      expect(list.label).toBe('liste des skills');
+
+      // Un échec est marqué : le corps est l'erreur.
+      const failed = describeStep(skillPart({ form: 'search', query: 'x', error: 'échec' }));
+      expect(failed.failed).toBe(true);
+      expect(failed.body).toBe('échec');
+    });
+
+    it('une partie data-skill malformée ne lève pas d\'exception', () => {
+      expect(() => groupParts([{ type: 'data-skill', id: 'x' }])).not.toThrow();
+      expect(() => describeStep({ type: 'data-skill', data: null })).not.toThrow();
+    });
+  });
+
+  // Scenario: chargement de skill (chat.sdd, 0.1.1) : la forme `load` est une
+  // LIGNE DE SÉPARATION — jamais repliée dans un groupe d'activité, entre ce
+  // qui précède et ce qui suit ; un échec de chargement le dit sur la ligne.
+  describe('chargement de skill', () => {
+    it('la forme load est une ligne de séparation, jamais dans un groupe', () => {
+      const blocks = groupParts([
+        scriptPart(scriptData()),
+        skillPart({ form: 'load', name: 'deploy', document: 'runbook.md' }),
+        scriptPart(scriptData()),
+      ]);
+
+      expect(blocks.map((b) => b.kind)).toEqual(['activity', 'skill', 'activity']);
+      expect(blocks[1]).toEqual({ kind: 'skill', name: 'deploy', document: 'runbook.md', error: '' });
+      // Le groupe d'avant et le groupe d'après : chacun avec son seul pas.
+      expect(activityStepsOf(blocks[0] as ChatBlock)).toHaveLength(1);
+      expect(activityStepsOf(blocks[2] as ChatBlock)).toHaveLength(1);
+    });
+
+    it('la ligne est entre ce qui précède et ce qui suit', () => {
+      const blocks = groupParts([
+        { type: 'text', text: 'avant' },
+        skillPart({ form: 'load', name: 'deploy' }),
+        { type: 'text', text: 'après' },
+      ]);
+      expect(blocks.map((b) => b.kind)).toEqual(['text', 'skill', 'text']);
+      expect(blocks[1]).toEqual({ kind: 'skill', name: 'deploy', document: '', error: '' });
+    });
+
+    it('un échec de chargement le dit sur la ligne', () => {
+      const blocks = groupParts([skillPart({ form: 'load', name: 'backup', error: 'skill introuvable' })]);
+      expect(blocks[0]).toEqual({ kind: 'skill', name: 'backup', document: '', error: 'skill introuvable' });
+    });
+
+    it('un raisonnement en attente devant une ligne de skill sort du groupe, avant elle', () => {
+      const blocks = groupParts([
+        scriptPart(scriptData()),
+        { type: 'reasoning', id: 'r', text: 'je charge' },
+        skillPart({ form: 'load', name: 'deploy' }),
+      ]);
+      expect(blocks.map((b) => b.kind)).toEqual(['activity', 'reasoning', 'skill']);
     });
   });
 });

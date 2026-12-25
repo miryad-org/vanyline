@@ -268,7 +268,37 @@ before: number,
 /**
  * Jetons après la compaction.
  */
-after: number, } | { "type": "other", 
+after: number, } | { "type": "skill", 
+/**
+ * Agent qui a exécuté l'appel : **vide** pour un événement en direct (la variante
+ * amont ne porte pas d'agent), nom de l'agent de la session à la relecture.
+ */
+agent: string, 
+/**
+ * Forme réellement exécutée : `list`, `search` ou `load`.
+ */
+form: string, 
+/**
+ * Texte de la recherche d'une forme `search`.
+ */
+query?: string | null, 
+/**
+ * Nom du skill d'une forme `load`.
+ */
+name?: string | null, 
+/**
+ * Nom du document annexé d'une forme `load`.
+ */
+document?: string | null, 
+/**
+ * Texte rendu d'un appel `list` ou `search`. Absent pour un `load` et pour un appel
+ * en échec.
+ */
+result?: string | null, 
+/**
+ * Texte de l'erreur d'un appel en échec.
+ */
+error?: string | null, } | { "type": "other", 
 /**
  * Nom de la variante amont.
  */

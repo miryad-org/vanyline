@@ -9,6 +9,7 @@ mod m20261210_000002_create_vanyline_artifacts;
 mod m20261210_000003_create_vanyline_workflow_schedules;
 mod m20261220_000001_create_vanyline_project_feeds;
 mod m20261222_000001_migrate_schedules_to_triggers;
+mod m20261224_000001_create_vanyline_user_secrets;
 
 use sea_orm::sea_query::{Alias, DynIden, IntoIden};
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
@@ -30,12 +31,15 @@ impl MigratorTrait for Migrator {
             Box::new(m20261210_000002_create_vanyline_artifacts::Migration),
             Box::new(m20261210_000003_create_vanyline_workflow_schedules::Migration),
             Box::new(m20261220_000001_create_vanyline_project_feeds::Migration),
-            // Dernière position : la migration de données lit `miryad_workflow_triggers`,
+            // La migration de données lit `miryad_workflow_triggers`,
             // posée par les migrations de miryad-core (appliquées avant toute la chaîne app),
             // et supprime `vanyline_workflow_schedules` (`dsd/app/workflows.md#DEC-5`,
             // destructive — son `down` est un no-op qui réussit avec un `warn`, les données
             // de planification étant perdues).
             Box::new(m20261222_000001_migrate_schedules_to_triggers::Migration),
+            // Jetons personnels des utilisateurs (`../user_secrets.sdd`, tâche 0.1.1) :
+            // dernière position — table additive, aucune donnée existante touchée (`Must`).
+            Box::new(m20261224_000001_create_vanyline_user_secrets::Migration),
         ]
     }
 
@@ -115,7 +119,10 @@ mod migrations_apply_cleanly {
     /// feeds — `./mod.sdd` doit être alignée par spec-dd). Redimensionné « dix »→« onze » le
     /// 2026-12-22 (`m20261222_000001_migrate_schedules_to_triggers` inscrite en dernière
     /// position, migration destructive des planifications — `dsd/app/workflows.md#DEC-5`,
-    /// tâche « Liaisons de données » de `./mod.sdd`).
+    /// tâche « Liaisons de données » de `./mod.sdd`). Redimensionné « onze »→« douze » le
+    /// 2026-12-24 (`m20261224_000001_create_vanyline_user_secrets` inscrite en dernière
+    /// position, jetons personnels des utilisateurs — `../user_secrets.sdd`, tâche 0.1.1 ;
+    /// `./mod.sdd` doit être alignée par spec-dd).
     #[tokio::test]
     async fn les_migrations_sappliquent_dans_lordre_exact_enregistre() {
         use sea_orm::{ConnectionTrait, Statement};
@@ -157,8 +164,9 @@ mod migrations_apply_cleanly {
                 "m20261210_000003_create_vanyline_workflow_schedules",
                 "m20261220_000001_create_vanyline_project_feeds",
                 "m20261222_000001_migrate_schedules_to_triggers",
+                "m20261224_000001_create_vanyline_user_secrets",
             ],
-            "la table de suivi doit porter exactement onze lignes dans l'ordre de `Must`"
+            "la table de suivi doit porter exactement douze lignes dans l'ordre de `Must`"
         );
         for withdrawn in [
             "m20260825_000001_create_vanyline_skills",
@@ -2255,5 +2263,118 @@ mod schedules_to_triggers_migration {
                 "down ne doit pas recréer l'ancienne table"
             );
         });
+    }
+}
+
+/// Tests de la migration `m20261224_000001_create_vanyline_user_secrets`
+/// (`../user_secrets.sdd`, tâche 0.1.1), dérivés de son `Exposes` (colonnes `subject`,
+/// `reference`, `ciphertext`, `nonce`, `updated_at`, unique (`subject`, `reference`))
+/// et de son `down`, dans le harnais `real_db()` (chaîne complète miryad-core + app sur
+/// sqlite en mémoire). Insertions en SQL brut : ces tests visent le DDL seul,
+/// indépendamment de l'entité.
+#[cfg(test)]
+mod user_secret_migrations {
+
+    use sea_orm::{ConnectionTrait, DbErr, Statement, Value};
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+    use crate::db::test_support::real_db;
+
+    /// Exécute une instruction SQL brute avec paramètres `?`.
+    async fn exec(db: &impl ConnectionTrait, sql: &str, values: Vec<Value>) -> Result<u64, DbErr> {
+        let stmt = Statement::from_sql_and_values(db.get_database_backend(), sql, values);
+        db.execute_raw(stmt).await.map(|res| res.rows_affected())
+    }
+
+    /// Colonnes de `PRAGMA table_info(<table>)` : `(nom, notnull, pk)` dans l'ordre `cid`.
+    /// Vide si la table n'existe pas.
+    async fn table_columns(db: &impl ConnectionTrait, table: &str) -> Vec<(String, i32, i32)> {
+        let stmt = Statement::from_string(
+            db.get_database_backend(),
+            format!("PRAGMA table_info({table})"),
+        );
+        db.query_all_raw(stmt)
+            .await
+            .expect("table_info is queryable")
+            .iter()
+            .map(|row| {
+                (
+                    row.try_get_by_index::<String>(1).expect("name decodes"),
+                    row.try_get_by_index::<i32>(3).expect("notnull decodes"),
+                    row.try_get_by_index::<i32>(5).expect("pk decodes"),
+                )
+            })
+            .collect()
+    }
+
+    /// `Exposes` — `up` pose `vanyline_user_secrets` : les cinq colonnes contractées non
+    /// nulles, clé primaire composite (`subject`, `reference`) — pas de colonne `id`.
+    #[tokio::test]
+    async fn ddl_user_secrets_appliquee() {
+        let db = real_db().await;
+        assert_eq!(
+            table_columns(&db, "vanyline_user_secrets").await,
+            vec![
+                ("subject".to_string(), 1, 1),
+                ("reference".to_string(), 1, 2),
+                ("ciphertext".to_string(), 1, 0),
+                ("nonce".to_string(), 1, 0),
+                ("updated_at".to_string(), 1, 0),
+            ]
+        );
+    }
+
+    /// `Exposes` — unique (`subject`, `reference`) : une seconde ligne identique est
+    /// refusée, une autre référence ou un autre sujet passe.
+    #[tokio::test]
+    async fn unicite_subject_reference() {
+        let db = real_db().await;
+        let insert = |subject: &str, reference: &str| {
+            exec(
+                &db,
+                "INSERT INTO vanyline_user_secrets \
+                 (subject, reference, ciphertext, nonce, updated_at) \
+                 VALUES (?, ?, x'01020304', x'05060708090a0b0c0d0e0f10', CURRENT_TIMESTAMP)",
+                vec![subject.into(), reference.into()],
+            )
+        };
+        insert("alice", "VNL_SECRET_PROXY")
+            .await
+            .expect("première ligne posée");
+        let doublon = insert("alice", "VNL_SECRET_PROXY")
+            .await
+            .expect_err("le même (subject, reference) doit être refusé");
+        assert!(
+            doublon.to_string().contains("UNIQUE"),
+            "le refus doit venir de la contrainte unique, got: {doublon}"
+        );
+        insert("alice", "VNL_SECRET_AUTRE")
+            .await
+            .expect("une autre référence passe");
+        insert("bob", "VNL_SECRET_PROXY")
+            .await
+            .expect("un autre sujet passe");
+    }
+
+    /// `down` supprime la table (appel direct de la migration — même patron que
+    /// `projects_down_supprime_la_table`).
+    #[tokio::test]
+    async fn down_supprime_la_table() {
+        use super::m20261224_000001_create_vanyline_user_secrets::Migration;
+
+        let db = real_db().await;
+        assert!(
+            !table_columns(&db, "vanyline_user_secrets").await.is_empty(),
+            "precondition: the table exists after up"
+        );
+
+        Migration
+            .down(&SchemaManager::new(&db))
+            .await
+            .expect("down succeeds");
+        assert!(
+            table_columns(&db, "vanyline_user_secrets").await.is_empty(),
+            "down must drop vanyline_user_secrets"
+        );
     }
 }

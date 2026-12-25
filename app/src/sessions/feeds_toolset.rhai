@@ -1,4 +1,4 @@
-// Toolset `G_vanyline_feeds` (`./toolsets.sdd`) : une fonction par fonction du
+// Toolset `G_feeds` (`./toolsets.sdd`) : une fonction par fonction du
 // module d'hôte `project_feeds` (`./feeds_module.sdd`), mêmes noms et mêmes
 // arités, argument transmis sans transformation. Les sources sont celles des
 // projets de l'utilisateur : les fonctions agissent sous son identité. Aucune

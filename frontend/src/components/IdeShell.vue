@@ -1,22 +1,25 @@
 <script lang="ts">
 /**
- * Id du `role="tabpanel"` associé à un terminal (spec `ide.sdd`,
+ * Id du `role="tabpanel"` associé au document terminal `id` (spec `ide.sdd`,
  * « Accessibilité des onglets » : chaque sous-onglet porte `aria-controls`
- * vers son panneau). Préfixe `ide-term-` suivi du numéro de l'id du terminal
- * (`terminal-<n>` → `ide-term-<n>`).
+ * vers son panneau). L'identifiant d'un terminal est `terminal:<clé>` ; le
+ * panneau porte `ide-term-` suivi de la clé (`terminal:1` → `ide-term-1`).
  */
 export function termPanelId(id: string): string {
-  return id.replace(/^terminal-/, 'ide-term-');
+  return `ide-term-${id.slice('terminal:'.length)}`;
 }
 </script>
 
 <script setup lang="ts">
 // Contrat : ./ide.sdd — sections « Coquille (IdeLayout) », « CENTRE »,
-// « Documents (ideDocuments.ts) », « Contrats des provide », « Accessibilité
-// des onglets », « Raccourcis », Scenarios `ouvrir_un_fichier`,
-// `fermeture_d_un_document_modifie`, `raccourcis_apres_repli` et
-// `sandbox_non_demarree` (+ le garde-fou de la spec sur les références à
-// l'ancienne bibliothèque de docking).
+// « Documents (ideDocuments.ts) », « Espace de travail à onglets (0.1.1) »,
+// « Contrats des provide », « Accessibilité des onglets », « Raccourcis »,
+// « Ouvrir à une position », Scenarios `ouvrir_un_fichier`,
+// `fermeture_d_un_document_modifie`, `raccourcis_apres_repli`,
+// `sandbox_non_demarree`, `ouvrir un fichier à une ligne`, `position invalide`
+// et `un terminal monte dans l'éditeur sans redémarrer` (lot IDE-B2 :
+// terminaux déplaçables par Teleport) (+ le garde-fou de la spec sur les
+// références à l'ancienne bibliothèque de docking).
 //
 // Coquille à zones fixes (refonte du 2026-12-19) : la mise en page vit dans
 // `IdeLayout` (chaque panneau est un slot, les inactifs masqués par v-show —
@@ -27,6 +30,7 @@ export function termPanelId(id: string): string {
 // `vanyline.assistant.open`, basculé par Ctrl+Alt+B (`toggle-assistant` d'`IdeLayout`).
 import {
   computed,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   provide,
@@ -36,7 +40,12 @@ import {
   useTemplateRef,
   watch,
 } from 'vue';
-import { RouterLink } from 'vue-router';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
+import type {
+  Workflow as WorkflowDefinition,
+  WorkflowCreate,
+  WorkflowUpdate,
+} from '@vanyline/protocol';
 import IdeLayout from './IdeLayout.vue';
 import IdeTabs, { docPanelId } from './IdeTabs.vue';
 import Explorer from './panels/Explorer.vue';
@@ -47,11 +56,29 @@ import Workflow from './panels/Workflow.vue';
 import Terminal from './panels/Terminal.vue';
 import Chat from './panels/Chat.vue';
 import AssistantPanel from './shell/AssistantPanel.vue';
+// Lot IDE-C (ide.sdd 0.1.1) : widgets de la barre d'activité et contenus
+// d'onglets de ressource (mémoire, artefact, run, workflow, santé du code).
+import ArtifactsWidget from './dashboards/widgets/ArtifactsWidget.vue';
+import FeedWidget from './dashboards/widgets/FeedWidget.vue';
+import MemoryWidget from './dashboards/widgets/MemoryWidget.vue';
+import CodeHealthWidget from './dashboards/widgets/CodeHealthWidget.vue';
+import ArtifactView from './artifacts/ArtifactView.vue';
+import RunDetail from './workflows/RunDetail.vue';
+import WorkflowEditor from './workflows/WorkflowEditor.vue';
+import MemoryFormDialog from './common/MemoryFormDialog.vue';
+import ErrorCard from './common/ErrorCard.vue';
+import ContextMenu, { type ContextMenuEntry } from './ContextMenu.vue';
 import { openSandboxWs, SandboxFsClient } from '../api/sandboxWs';
 import { getLspClient, disposeLspClients } from '../api/lsp';
+import { createApiClient } from '../api/client';
+import { getMemory } from '../api/memoryClient';
+import type { MemoryEntry } from '../api/memoryClient';
+import { createWorkflowsClient } from '../api/workflowsClient';
 import { makeFileChangedHandler, makeFlushRequestHandler } from './panels/editorAutosave';
 import { dirRootUri } from './panels/editorLanguage';
 import { useIdeDocuments } from './ideDocuments';
+import type { IdeDocument, IdeDocumentGroup, IdeOpenFn, IdeOpenKind } from './ideDocuments';
+import type { IdeBottomTab, IdeSidebarTab } from './ideLayoutState';
 import { useSandboxState } from '../composables/useSandboxState';
 import { clearIdeActions, registerIdeActions, useIdeSession } from '../composables/useIdeSession';
 
@@ -78,13 +105,23 @@ const {
   documents,
   activeId,
   active,
+  documentsIn,
+  activeIdIn,
   openEditor,
   openDiff,
+  openTerminal,
+  openMemory,
+  openArtifact,
+  openWorkflow,
+  openRun,
+  openHealth,
   activate,
   close,
   closeOthers,
   closeAll,
   closeByPath,
+  moveTo,
+  targetGroup,
   setDirty,
 } = useIdeDocuments();
 
@@ -100,6 +137,29 @@ provide('open-file', openEditor);
 provide('close-file', closeByPath);
 // Handler fourni au reste de l'IDE : ouvre (ou active) un onglet Diff.
 provide('open-diff', openDiff);
+
+// --- Ouvreur `ide-open` (ide.sdd 0.1.1) -----------------------------------------
+// Les widgets de ressource (mémoire, artefacts, runs du panneau Workflows)
+// reçoivent cet ouvreur : choisir une ressource l'ouvre dans un onglet du
+// centre (jamais de doublon — `useIdeDocuments`). Hors de l'IDE, les widgets
+// conservent leur comportement propre (navigation ou affichage inline).
+const ideOpen: IdeOpenFn = (kind: IdeOpenKind, key: string, title?: string): void => {
+  switch (kind) {
+    case 'memory':
+      openMemory(key, title);
+      break;
+    case 'artifact':
+      openArtifact(key, title);
+      break;
+    case 'workflow':
+      openWorkflow(key, title);
+      break;
+    case 'run':
+      openRun(key, title);
+      break;
+  }
+};
+provide('ide-open', ideOpen);
 
 // État « modifié » par id sous forme de RECORD réactif : c'est la prop
 // d'`IdeTabs` (la carte interne de `useIdeDocuments` n'est pas réactive).
@@ -128,6 +188,196 @@ watch(
   },
 );
 
+// --- Onglets de ressource (ide.sdd 0.1.1, Scenario `ouvrir une ressource
+//     dans un onglet`) ----------------------------------------------------------
+// Une mémoire, un artefact, un workflow ou un run s'ouvre dans un onglet du
+// centre. La mémoire est relue FRAÎCHEMENT à l'ouverture (`getMemory`, portée
+// projet — la même que le widget Mémoire) ; le workflow est lu (`getWorkflow`)
+// et enregistré (`updateWorkflow`) côté IDE. L'artefact, le run et la santé
+// délèguent à leurs vues propres (`ArtifactView`, `RunDetail`,
+// `CodeHealthWidget`) : aucune donnée factice.
+
+const wfClient = createWorkflowsClient(createApiClient());
+
+/** Clé d'un document de ressource : `memory:<clé>` → `<clé>` (l'identifiant
+ *  est `<kind>:<clé>`, ideDocuments.ts). */
+function resourceKey(doc: IdeDocument): string {
+  return doc.id.slice(doc.kind.length + 1);
+}
+
+/** État d'un onglet mémoire : chargement, servie ou erreur (lecture lisible). */
+interface MemoryTabState {
+  status: 'loading' | 'ready' | 'error';
+  entry: MemoryEntry | null;
+  message: string;
+}
+
+/** État d'un onglet workflow : chargement, servie, enregistrement ou erreur
+ *  (lecture ou enregistrement — l'erreur d'enregistrement reste sur l'onglet,
+ *  prop `error` de l'éditeur). */
+interface WorkflowTabState {
+  status: 'loading' | 'ready' | 'saving' | 'error';
+  workflow: WorkflowDefinition | null;
+  message: string;
+  saveError: unknown;
+}
+
+const memoryTabs = reactive<Record<string, MemoryTabState>>({});
+const workflowTabs = reactive<Record<string, WorkflowTabState>>({});
+
+/** Suit les onglets ressources ouverts : charge ceux pas encore suivis,
+ *  jette l'état des onglets fermés. Une réponse tardive (onglet fermé
+ *  entre-temps) ne réécrit rien — même garde que « Dernière demande seule ». */
+watch(
+  () => documents.value.map((doc) => doc.id),
+  (ids) => {
+    const open = new Set(ids);
+    for (const id of Object.keys(memoryTabs)) {
+      if (!open.has(id)) delete memoryTabs[id];
+    }
+    for (const id of ids) {
+      if (!id.startsWith('memory:') || memoryTabs[id] !== undefined) continue;
+      const key = id.slice('memory:'.length);
+      memoryTabs[id] = { status: 'loading', entry: null, message: '' };
+      void getMemory(key, { level: 'shared', reference: props.projectName ?? '' })
+        .then((entry) => {
+          if (!documents.value.some((d) => d.id === id)) return;
+          memoryTabs[id] = { status: 'ready', entry, message: '' };
+        })
+        .catch((err: unknown) => {
+          if (!documents.value.some((d) => d.id === id)) return;
+          memoryTabs[id] = {
+            status: 'error',
+            entry: null,
+            message: err instanceof Error ? err.message : String(err),
+          };
+        });
+    }
+    for (const id of Object.keys(workflowTabs)) {
+      if (!open.has(id)) delete workflowTabs[id];
+    }
+    for (const id of ids) {
+      if (!id.startsWith('workflow:') || workflowTabs[id] !== undefined) continue;
+      const key = id.slice('workflow:'.length);
+      workflowTabs[id] = { status: 'loading', workflow: null, message: '', saveError: null };
+      void wfClient
+        .getWorkflow(props.projectName ?? '', Number(key))
+        .then((workflow) => {
+          if (!documents.value.some((d) => d.id === id)) return;
+          workflowTabs[id] = { status: 'ready', workflow, message: '', saveError: null };
+        })
+        .catch((err: unknown) => {
+          if (!documents.value.some((d) => d.id === id)) return;
+          workflowTabs[id] = {
+            status: 'error',
+            workflow: null,
+            message: err instanceof Error ? err.message : String(err),
+            saveError: null,
+          };
+        });
+    }
+  },
+  { immediate: true },
+);
+
+/** Fermeture du formulaire d'édition d'une mémoire (Annuler) : l'onglet se
+ *  ferme aussi — l'édition vit dans l'onglet (ide.sdd 0.1.1). L'enregistrement
+ *  (`saved`) ferme l'onglet directement (le formulaire se ferme seul). */
+function onMemoryFormOpen(id: string, open: boolean): void {
+  if (!open) close(id);
+}
+
+/** Enregistre un onglet workflow : `updateWorkflow`, puis fermeture de
+ *  l'onglet ; une erreur d'enregistrement reste sur l'onglet (prop `error` de
+ *  l'éditeur — l'onglet n'est pas fermé). */
+async function saveWorkflowTab(
+  doc: IdeDocument,
+  body: WorkflowCreate | WorkflowUpdate,
+): Promise<void> {
+  const id = doc.id;
+  const tab = workflowTabs[id];
+  if (tab === undefined || tab.status !== 'ready') return;
+  workflowTabs[id] = { ...tab, status: 'saving', saveError: null };
+  try {
+    await wfClient.updateWorkflow(props.projectName ?? '', Number(resourceKey(doc)), body);
+    close(id);
+  } catch (err) {
+    const current = workflowTabs[id];
+    if (current === undefined) return; // Onglet fermé pendant l'enregistrement.
+    workflowTabs[id] = { ...current, status: 'ready', saveError: err };
+  }
+}
+
+// --- Ouvrir à une position (ide.sdd, paragraphe « Ouvrir à une position ») ------
+// La route `/p/:projectName/s/:sandboxName` accepte `file` (chemin relatif à la
+// racine du workspace) et `line` (entier ≥ 1) en paramètres de requête :
+// l'IDE ouvre ou active l'onglet du fichier, transmet la position à l'éditeur
+// (prop `line` de `panels/Editor.vue` — le curseur s'applique une fois le
+// contenu chargé), puis retire les paramètres de l'URL (un rechargement ne la
+// rejoue pas).
+
+const route = useRoute();
+const router = useRouter();
+
+/** Position à révéler dans l'éditeur d'un chemin — commande à usage unique :
+ *  lue au rendu (prop `Editor`), puis retirée, pour qu'une réouverture du
+ *  fichier depuis l'explorateur ne la rejoue pas. */
+const revealLine = ref<{ path: string; line: number } | null>(null);
+
+/** Valeur de la prop `line` à passer à l'éditeur de `path` (`undefined` si
+ *  aucune position n'est en attente pour ce chemin). */
+function revealLineFor(path: string): number | undefined {
+  const pending = revealLine.value;
+  return pending !== null && pending.path === path ? pending.line : undefined;
+}
+
+/** Parse le paramètre `line` : entier ≥ 1, ou `null` (absent/invalide — le
+ *  fichier s'ouvre alors sans déplacer le curseur). */
+function parseLineParam(raw: unknown): number | null {
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) return null;
+  const value = Number(raw);
+  return value >= 1 ? value : null;
+}
+
+/** Parse le paramètre `file` : chemin relatif à la racine du workspace — ni
+ *  absolu, ni contenant un segment `..` (ignoré autrement), ou `null`. */
+function parseFileParam(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw === '') return null;
+  if (raw.startsWith('/')) return null;
+  if (raw.split('/').includes('..')) return null;
+  return raw;
+}
+
+// Watch (et pas seulement le montage) : l'IDE n'est jamais remonté à un
+// changement de requête (App.vue ne clé que les écrans de tableau — router.ts) ;
+// une navigation vers la même route avec `file`/`line` est traitée par
+// l'instance déjà montée.
+watch(
+  () => route.query,
+  (query) => {
+    if (query.file === undefined && query.line === undefined) return;
+
+    // Retire les paramètres de l'URL en conservant les autres (un rechargement
+    // ne rejoue pas la position).
+    const { file: _file, line: _line, ...rest } = query;
+    void router.replace({ path: route.path, query: rest });
+
+    const path = parseFileParam(query.file);
+    if (path === null) return; // Chemin absent ou invalide : rien ne s'ouvre.
+
+    const line = parseLineParam(query.line);
+    revealLine.value = line !== null ? { path, line } : null;
+    openEditor(path);
+    // L'éditeur lit la prop à sa création (ou à son changement) : on la retire
+    // une fois rendue — la position est une commande à usage unique, pas un
+    // état persistant.
+    void nextTick().then(() => {
+      revealLine.value = null;
+    });
+  },
+  { immediate: true },
+);
+
 // --- Phase de la sandbox (ide.sdd « Handles — Une sandbox qui n'est pas
 // Running ») : la même source que `panels/Workflow.vue` — le hub d'états.
 // Phase définie et ≠ 'Running' : le centre affiche l'état au lieu de l'état
@@ -140,42 +390,137 @@ const sandboxNotRunning = computed(
   () => sandboxPhase.value !== null && sandboxPhase.value !== 'Running',
 );
 
-/** Segments du fil d'Ariane : le chemin du document actif, découpé sur `/`. */
-const breadcrumbSegments = computed(() => (active.value ? active.value.path.split('/') : []));
+/** Segments du fil d'Ariane : le chemin du document actif, découpé sur `/`.
+ *  Seuls éditeurs et diffs portent un chemin (spec 0.1.1) : les autres
+ *  documents n'ont pas de fil d'Ariane. */
+const breadcrumbSegments = computed(() => active.value?.path?.split('/') ?? []);
 
-// --- Terminaux du panneau inférieur ------------------------------------------------
+// --- Terminaux : documents déplaçables (ide.sdd 0.1.1, lot IDE-B) ------------
+// Chaque terminal est un DOCUMENT de `useIdeDocuments()` (`terminal:<clé>`,
+// kind `terminal`) dont l'emplacement est le panneau inférieur (`bottom`) ou
+// un groupe du centre. Son élément est monté UNE SEULE FOIS (registre sous le
+// panneau inférieur) et téléporté (`Teleport`) dans la zone de son emplacement
+// : un déplacement ne le remonte jamais — il garde sa connexion /ws/terminal
+// et son shell (Scenario `un terminal monte dans l'éditeur sans redémarrer`).
 
-interface TerminalEntry {
-  id: string;
-  title: string;
+/** Documents terminal, tous emplacements confondus. */
+const terminalDocuments = computed(() =>
+  documents.value.filter((d) => d.kind === 'terminal'),
+);
+/** Documents terminal du panneau inférieur : la barre de sous-onglets. */
+const bottomTerminals = computed(() =>
+  documents.value.filter((d) => d.group === 'bottom'),
+);
+/** Documents du centre : les onglets de la barre (le panneau inférieur —
+ *  terminaux seuls — n'y a pas sa part). */
+const centerDocuments = computed(() =>
+  documents.value.filter((d) => d.group !== 'bottom'),
+);
+
+/** Les DEUX groupes du centre côte à côte : documents et actif de chaque
+ *  groupe (`useIdeDocuments`). La barre de droite n'est rendue que si elle a
+ *  des documents ; la zone des documents est une grille d'une ou deux
+ *  colonnes — chaque conteneur (et l'élément téléporté d'un terminal) porte
+ *  sa colonne selon `doc.group`, JAMAIS de remontage au changement de
+ *  groupe (les conteneurs sont keyed par id, masqués par v-show). */
+const leftDocuments = documentsIn('left');
+const rightDocuments = documentsIn('right');
+const leftActiveId = activeIdIn('left');
+const rightActiveId = activeIdIn('right');
+
+/** Le document est l'actif de SON groupe : seul lui est visible dans la
+ *  colonne de son groupe (v-show — l'état des autres conteneurs est
+ *  conservé). */
+function isActiveInGroup(doc: IdeDocument): boolean {
+  return doc.group === 'left'
+    ? doc.id === leftActiveId.value
+    : doc.id === rightActiveId.value;
 }
 
-/** Toujours au moins un terminal ; ids `terminal-1`, `terminal-2`, … Chaque
- *  instance monte sa propre connexion /ws/terminal (pas d'état partagé). */
-const terminals = ref<TerminalEntry[]>([{ id: 'terminal-1', title: 'Terminal' }]);
-const activeTerminalId = ref<string>('terminal-1');
+/** Colonne de grille de la zone des documents : 1 pour le groupe gauche,
+ *  2 pour le groupe droit (terminaux du panneau inférieur : sans objet). */
+function gridColumnFor(group: IdeDocumentGroup): number | undefined {
+  return group === 'left' ? 1 : group === 'right' ? 2 : undefined;
+}
+
+/** Toujours au moins un terminal ; clés `1`, `2`, … Chaque instance monte sa
+ *  propre connexion /ws/terminal (pas d'état partagé). */
 let terminalCount = 1;
+openTerminal(String(terminalCount), 'Terminal');
+
+/** Sous-onglet actif du panneau inférieur (parmi ceux qui y sont). */
+const activeTerminalId = ref<string | null>('terminal:1');
 
 function addTerminal(): void {
   terminalCount += 1;
-  const entry: TerminalEntry = {
-    id: `terminal-${terminalCount}`,
-    title: `Terminal ${terminalCount}`,
-  };
-  terminals.value.push(entry);
-  activeTerminalId.value = entry.id;
+  openTerminal(String(terminalCount), `Terminal ${terminalCount}`);
+  activeTerminalId.value = `terminal:${terminalCount}`;
 }
 
 /** Ferme un terminal — jamais le dernier (« il y en a toujours au moins un »). */
 function closeTerminal(id: string): void {
-  if (terminals.value.length <= 1) return;
-  const index = terminals.value.findIndex((t) => t.id === id);
-  if (index === -1) return;
-  terminals.value.splice(index, 1);
-  if (activeTerminalId.value === id) {
-    const fallback = terminals.value[index] ?? terminals.value[index - 1];
-    if (fallback) activeTerminalId.value = fallback.id;
+  if (terminalDocuments.value.length <= 1) return;
+  const wasActive = activeTerminalId.value === id;
+  close(id);
+  if (wasActive) syncActiveTerminal();
+}
+
+/** Le sous-onglet actif suit le panneau inférieur : si celui qui était actif
+ *  n'y est plus (déplacé dans l'éditeur, fermé), le premier qui y reste (ou
+ *  `null`). */
+function syncActiveTerminal(): void {
+  if (bottomTerminals.value.some((t) => t.id === activeTerminalId.value)) return;
+  activeTerminalId.value = bottomTerminals.value[0]?.id ?? null;
+}
+
+/** Déplacement d'un document par glisser-déposer ou menu contextuel
+ *  (ide.sdd 0.1.1 « Déplacer ne remonte jamais le contenu ») : le modèle
+ *  change l'emplacement, le Teleport place l'élément dans la zone. `index` :
+ *  position dans la liste du groupe d'arrivée après retrait du document
+ *  source (contrat de `moveTo`) — absent = fin de liste. Un terminal qui
+ *  revient dans le panneau inférieur y redevient le sous-onglet actif ;
+ *  s'il en part, le suivi est repris par `syncActiveTerminal`. */
+function onDocumentMove(id: string, group: IdeDocumentGroup, index?: number): void {
+  moveTo(id, group, index);
+  const doc = documents.value.find((d) => d.id === id);
+  if (doc?.kind !== 'terminal') return;
+  if (group === 'bottom') {
+    activeTerminalId.value = id;
+  } else if (activeTerminalId.value === id) {
+    syncActiveTerminal();
   }
+}
+
+/** Entrées du menu contextuel d'un sous-onglet de terminal : le terminal peut
+ *  monter dans la zone d'édition — vers le dernier groupe du centre (le
+ *  modèle résout le groupe). */
+function terminalSubTabEntries(doc: IdeDocument): ContextMenuEntry[] {
+  return [
+    {
+      label: "Déplacer dans l'éditeur",
+      action: () => onDocumentMove(doc.id, targetGroup.value),
+    },
+  ];
+}
+
+// --- Cibles du Teleport des terminaux ------------------------------------------
+
+/** Corps du panneau inférieur : cible (Teleport) des terminaux dont
+ *  l'emplacement est le panneau inférieur. */
+const bottomBodyEl = ref<HTMLElement | null>(null);
+
+/** Zone des documents du centre : cible (Teleport) des terminaux dont
+ *  l'emplacement est un groupe du centre. Cible STABLE (toujours rendue) :
+ *  un déplacement bascule l'élément d'une cible à l'autre sans jamais le
+ *  démonter. Dans le centre, l'élément téléporté EST le `role="tabpanel"`
+ *  pointé par l'onglet (`docPanelId`). */
+const documentsEl = ref<HTMLElement | null>(null);
+
+/** Cible (Teleport) de l'élément d'un document terminal : le corps du panneau
+ *  inférieur, ou la zone des documents du centre. `null` tant que la cible
+ *  n'est pas rendue — le template ne monte alors pas le Teleport. */
+function terminalTarget(doc: IdeDocument): HTMLElement | null {
+  return doc.group === 'bottom' ? bottomBodyEl.value : documentsEl.value;
 }
 
 /** Racine de la tablist des sous-onglets : sert à focaliser un sous-onglet au
@@ -185,7 +530,7 @@ const terminalTablistRef = ref<HTMLElement | null>(null);
 /** Roving tabindex (ide.sdd « Accessibilité des onglets ») : seul le
  *  sous-onglet actif est dans l'ordre de tabulation. */
 function terminalTabIndexFor(index: number): number {
-  const entry = terminals.value[index];
+  const entry = bottomTerminals.value[index];
   if (entry === undefined) return -1;
   return entry.id === activeTerminalId.value ? 0 : -1;
 }
@@ -215,19 +560,20 @@ function onTerminalTablistKeydown(event: KeyboardEvent): void {
   const holder = target.closest<HTMLElement>('[data-terminal-id]');
   const currentId = holder?.dataset.terminalId;
   if (currentId === undefined) return;
-  const index = terminals.value.findIndex((t) => t.id === currentId);
+  const entries = bottomTerminals.value;
+  const index = entries.findIndex((t) => t.id === currentId);
   if (index === -1) return;
-  const count = terminals.value.length;
+  const count = entries.length;
   switch (event.key) {
     case 'ArrowRight':
       event.preventDefault();
       focusTerminalTabAt(index + 1);
-      activeTerminalId.value = terminals.value[(index + 1) % count].id;
+      activeTerminalId.value = entries[(index + 1) % count].id;
       break;
     case 'ArrowLeft':
       event.preventDefault();
       focusTerminalTabAt(index - 1);
-      activeTerminalId.value = terminals.value[(index - 1 + count) % count].id;
+      activeTerminalId.value = entries[(index - 1 + count) % count].id;
       break;
     case 'Home':
       event.preventDefault();
@@ -361,8 +707,8 @@ function onShellKeydown(event: KeyboardEvent): void {
 
 /** Instance de la coquille : les actions de menu pilotent ses zones. */
 const layoutRef = useTemplateRef<{
-  showSidebar(tab: 'files' | 'git'): void;
-  showBottom(tab: 'terminal' | 'workflows'): void;
+  showSidebar(tab: IdeSidebarTab): void;
+  showBottom(tab: IdeBottomTab): void;
 } | null>('layoutRef');
 
 onMounted(() => {
@@ -384,6 +730,10 @@ onMounted(() => {
       layoutRef.value?.showBottom('terminal');
     },
     toggleAssistant,
+    // Lot IDE-C (ide.sdd 0.1.1, Scenario `santé du code en onglet`) : le menu
+    // « Affichage » → « Santé du code » ouvre le widget de santé de la sandbox
+    // dans un onglet du centre (jamais de doublon).
+    showCodeHealth: () => openHealth(props.sandboxName, 'Santé du code'),
   });
 
   openSandboxWs(props.sandboxName, '/ws/fs')
@@ -454,6 +804,7 @@ defineExpose({ closeFile: closeByPath, openDiff });
         ref="layoutRef"
         :sandbox-name="sandboxName"
         :reserved-right="reservedRight"
+        :has-project="projectName !== undefined"
         @toggle-assistant="toggleAssistant"
       >
         <!-- Barre latérale : explorateur et contrôle de code source. -->
@@ -464,56 +815,188 @@ defineExpose({ closeFile: closeByPath, openDiff });
           <GitPanel />
         </template>
 
-        <!-- Centre : onglets des documents, fil d'Ariane du document actif,
-             zone des documents (tous montés, masqués par v-show). -->
+        <!-- Lot IDE-C (ide.sdd 0.1.1) : les quatre vues du projet de la
+             sandbox — Workflows, Artefacts, Flux, Mémoire. Elles reçoivent
+             l'ouvreur injecté `ide-open` (provide ci-dessus) : choisir une
+             ressource l'ouvre dans un onglet du centre. -->
+        <template #sidebar-workflows>
+          <Workflow />
+        </template>
+        <template #sidebar-artifacts>
+          <ArtifactsWidget :project="projectName" />
+        </template>
+        <template #sidebar-feed>
+          <FeedWidget :project="projectName" />
+        </template>
+        <template #sidebar-memory>
+          <MemoryWidget :project="projectName" />
+        </template>
+
+        <!-- Centre : rangée de DEUX barres d'onglets (groupes gauche et
+             droit — la droite n'est rendue que si elle a des documents),
+             fil d'Ariane du document actif, zone des documents (grille d'une
+             ou deux colonnes — tous montés, masqués par v-show). -->
         <template #center>
           <div class="ide-shell__center">
-            <IdeTabs
-              :documents="documents"
-              :active-id="activeId"
-              :dirty="dirty"
-              @activate="activate($event)"
-              @close="close($event)"
-              @close-others="closeOthers($event)"
-              @close-all="closeAll()"
-            />
+            <div class="ide-shell__tab-row">
+              <IdeTabs
+                class="ide-shell__tab-row-left"
+                :documents="leftDocuments"
+                :active-id="leftActiveId"
+                :dirty="dirty"
+                group="left"
+                @activate="activate($event)"
+                @close="close($event)"
+                @close-others="closeOthers($event)"
+                @close-all="closeAll()"
+                @move="onDocumentMove"
+              />
+              <IdeTabs
+                v-if="rightDocuments.length > 0"
+                class="ide-shell__tab-row-right"
+                :documents="rightDocuments"
+                :active-id="rightActiveId"
+                :dirty="dirty"
+                group="right"
+                @activate="activate($event)"
+                @close="close($event)"
+                @close-others="closeOthers($event)"
+                @close-all="closeAll()"
+                @move="onDocumentMove"
+              />
+            </div>
 
-            <nav v-if="active" class="ide-shell__breadcrumb" aria-label="Emplacement du fichier">
+            <nav
+              v-if="active && breadcrumbSegments.length > 0"
+              class="ide-shell__breadcrumb"
+              aria-label="Emplacement du fichier"
+            >
               <template v-for="(segment, index) in breadcrumbSegments" :key="`${index}-${segment}`">
                 <span v-if="index > 0" class="ide-shell__breadcrumb-sep" aria-hidden="true">/</span>
                 <span class="ide-shell__breadcrumb-part">{{ segment }}</span>
               </template>
             </nav>
 
-            <div class="ide-shell__documents">
+            <div
+              ref="documentsEl"
+              class="ide-shell__documents"
+              :class="{ 'ide-shell__documents--split': rightDocuments.length > 0 }"
+            >
+              <!-- Un conteneur par document du CENTRE — tous montés, l'inactif
+                   de son groupe masqué par v-show (jamais v-if : l'état est
+                   conservé). Chacun porte sa colonne de grille selon son
+                   groupe : un changement de groupe ne remonte JAMAIS le
+                   composant. Les terminaux n'en ont pas : leur élément, monté
+                   une seule fois (registre du panneau inférieur), est
+                   téléporté ici quand son emplacement est un groupe du centre
+                   (lot IDE-B2) — il porte alors le `role="tabpanel"` pointé
+                   par son onglet. -->
               <div
-                v-for="doc in documents"
+                v-for="doc in centerDocuments"
                 :key="doc.id"
-                v-show="doc.id === activeId"
+                v-show="isActiveInGroup(doc)"
                 class="ide-shell__document"
+                :style="{ gridColumn: gridColumnFor(doc.group) }"
                 role="tabpanel"
                 :id="docPanelId(doc.id)"
                 :aria-label="doc.title"
               >
                 <Editor
-                  v-if="doc.kind === 'editor'"
+                  v-if="doc.kind === 'editor' && doc.path !== undefined"
                   :path="doc.path"
-                  :active="doc.id === activeId"
+                  :active="isActiveInGroup(doc)"
+                  :line="revealLineFor(doc.path)"
                   @dirty="markDirty(doc.id, $event)"
                 />
-                <DiffView v-else :path="doc.path" :staged="doc.staged" />
+                <DiffView
+                  v-else-if="doc.kind === 'diff' && doc.path !== undefined"
+                  :path="doc.path"
+                  :staged="doc.staged"
+                />
+
+                <!-- Lot IDE-C (ide.sdd 0.1.1) : les ressources ouvertes dans
+                     un onglet. La mémoire s'ouvre en ÉDITION (formulaire
+                     partagé, contenu frais relu à l'ouverture — portée projet,
+                     comme le widget) ; l'enregistrement ou la fermeture du
+                     formulaire ferme l'onglet. Une lecture en échec affiche
+                     une erreur lisible. -->
+                <template v-else-if="doc.kind === 'memory'">
+                  <ErrorCard
+                    v-if="memoryTabs[doc.id]?.status === 'error'"
+                    :message="memoryTabs[doc.id]?.message ?? ''"
+                  />
+                  <MemoryFormDialog
+                    v-else-if="
+                      memoryTabs[doc.id]?.status === 'ready' &&
+                      memoryTabs[doc.id]?.entry !== null
+                    "
+                    :open="true"
+                    mode="edit"
+                    :scope="{ level: 'shared', reference: projectName ?? '' }"
+                    :id="resourceKey(doc)"
+                    :title="memoryTabs[doc.id]?.entry?.title"
+                    :body="memoryTabs[doc.id]?.entry?.body"
+                    @saved="close(doc.id)"
+                    @update:open="onMemoryFormOpen(doc.id, $event)"
+                  />
+                </template>
+
+                <!-- Un artefact choisi : sa page de consultation (la vue porte
+                     ses propres états — chargement, introuvable, erreur). -->
+                <ArtifactView
+                  v-else-if="doc.kind === 'artifact' && projectName !== undefined"
+                  :project-name="projectName"
+                  :artifact-id="Number(resourceKey(doc))"
+                />
+                <ErrorCard
+                  v-else-if="doc.kind === 'artifact'"
+                  message="Aucun projet connu : artefact indisponible"
+                />
+
+                <!-- Un run choisi : son détail (la vue porte ses propres
+                     états — chargement, purgé, erreur). -->
+                <RunDetail v-else-if="doc.kind === 'run'" :run-id="resourceKey(doc)" />
+
+                <!-- Un workflow choisi : consultation/édition dans l'éditeur
+                     de workflows. L'enregistrement passe par `updateWorkflow`
+                     puis ferme l'onglet ; annuler ferme sans écrire ; une
+                     erreur d'enregistrement reste sur l'onglet (prop
+                     `error`), une erreur de lecture l'affiche. -->
+                <template v-else-if="doc.kind === 'workflow'">
+                  <ErrorCard
+                    v-if="workflowTabs[doc.id]?.status === 'error'"
+                    :message="workflowTabs[doc.id]?.message ?? ''"
+                  />
+                  <WorkflowEditor
+                    v-else-if="workflowTabs[doc.id] !== undefined && workflowTabs[doc.id].status !== 'loading'"
+                    :workflow="workflowTabs[doc.id]?.workflow ?? null"
+                    :saving="workflowTabs[doc.id]?.status === 'saving'"
+                    :error="workflowTabs[doc.id]?.saveError"
+                    @save="saveWorkflowTab(doc, $event)"
+                    @cancel="close(doc.id)"
+                  />
+                </template>
+
+                <!-- La santé du code de la sandbox (menu « Affichage » →
+                     « Santé du code », Scenario `santé du code en onglet`). -->
+                <CodeHealthWidget
+                  v-else-if="doc.kind === 'health'"
+                  :sandbox="resourceKey(doc)"
+                />
               </div>
               <!-- Sandbox non démarrée (phase définie ≠ 'Running') : le centre
                    affiche l'état au lieu de l'état vide (ide.sdd « Handles ») ;
-                   les documents ouverts, s'il y en a, restent montés. -->
+                   les documents ouverts, s'il y en a, restent montés. L'état
+                   vide compte les documents du CENTRE : un terminal du panneau
+                   inférieur n'est pas un onglet du centre. -->
               <p
-                v-if="documents.length === 0 && sandboxNotRunning"
+                v-if="centerDocuments.length === 0 && sandboxNotRunning"
                 class="ide-shell__empty"
                 role="status"
               >
                 Sandbox non démarrée (phase : {{ sandboxPhase }})
               </p>
-              <p v-else-if="documents.length === 0" class="ide-shell__empty">
+              <p v-else-if="centerDocuments.length === 0" class="ide-shell__empty">
                 Ouvrez un fichier depuis l'explorateur
               </p>
             </div>
@@ -523,8 +1006,11 @@ defineExpose({ closeFile: closeByPath, openDiff });
         <!-- Panneau inférieur — onglet Terminal : sous-onglets (même structure
              d'accessibilité qu'IdeTabs, ide.sdd « Accessibilité des onglets » :
              le `role="tab"` (titre) et le bouton de fermeture sont FRÈRES — le
-             bouton n'est jamais imbriqué dans le rôle tab), tous les terminaux
-             montés (v-show), au moins un en permanence. -->
+             bouton n'est jamais imbriqué dans le rôle tab), au moins un en
+             permanence, et « Déplacer dans l'éditeur » au menu contextuel
+             (lot IDE-B2). Le registre des terminaux (bas du slot) les monte
+             UNE SEULE FOIS et téléporte chaque élément dans la zone de son
+             emplacement. -->
         <template #bottom-terminal>
           <div class="ide-shell__terminals">
             <div
@@ -534,55 +1020,68 @@ defineExpose({ closeFile: closeByPath, openDiff });
               aria-label="Terminaux"
               @keydown="onTerminalTablistKeydown"
             >
-              <!-- Un conteneur par terminal : le `role="tab"` (titre) et le
-                   bouton de fermeture sont FRÈRES (spec « Accessibilité des
-                   onglets »). -->
-              <div
-                v-for="(entry, index) in terminals"
+              <!-- Un conteneur par terminal du panneau inférieur : le
+                   `role="tab"` (titre) et le bouton de fermeture sont FRÈRES
+                   (spec « Accessibilité des onglets »). -->
+              <ContextMenu
+                v-for="(entry, index) in bottomTerminals"
                 :key="entry.id"
-                class="ide-shell__terminal-item"
-                :data-terminal-id="entry.id"
+                :entries="terminalSubTabEntries(entry)"
               >
-                <div
-                  role="tab"
-                  class="ide-shell__terminal-tab"
-                  :aria-selected="entry.id === activeTerminalId"
-                  :aria-controls="termPanelId(entry.id)"
-                  :tabindex="terminalTabIndexFor(index)"
-                  @click="activeTerminalId = entry.id"
-                >
-                  {{ entry.title }}
+                <div class="ide-shell__terminal-item" :data-terminal-id="entry.id">
+                  <div
+                    role="tab"
+                    class="ide-shell__terminal-tab"
+                    :aria-selected="entry.id === activeTerminalId"
+                    :aria-controls="termPanelId(entry.id)"
+                    :tabindex="terminalTabIndexFor(index)"
+                    @click="activeTerminalId = entry.id"
+                  >
+                    {{ entry.title }}
+                  </div>
+                  <button
+                    type="button"
+                    class="ide-shell__terminal-close"
+                    :aria-label="`Fermer ${entry.title}`"
+                    :tabindex="entry.id === activeTerminalId ? 0 : -1"
+                    @click.stop="closeTerminal(entry.id)"
+                  >
+                    ✕
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  class="ide-shell__terminal-close"
-                  :aria-label="`Fermer ${entry.title}`"
-                  :tabindex="entry.id === activeTerminalId ? 0 : -1"
-                  @click.stop="closeTerminal(entry.id)"
-                >
-                  ✕
-                </button>
-              </div>
+              </ContextMenu>
             </div>
-            <div class="ide-shell__terminal-body">
-              <div
-                v-for="entry in terminals"
-                :key="entry.id"
-                v-show="entry.id === activeTerminalId"
-                class="ide-shell__terminal"
-                role="tabpanel"
-                :id="termPanelId(entry.id)"
-                :aria-label="entry.title"
-              >
-                <Terminal />
-              </div>
+            <div id="ide-bottom-terminal-body" ref="bottomBodyEl" class="ide-shell__terminal-body">
+              <!-- Registre des terminaux (lot IDE-B2) : chaque terminal est
+                   monté UNE SEULE FOIS ; son élément est téléporté dans la
+                   zone de son emplacement — le corps du panneau inférieur, ou
+                   la zone des documents du centre. Un déplacement ne le remonte
+                   jamais : il garde sa connexion /ws/terminal et son shell
+                   (ide.sdd « Déplacer ne remonte JAMAIS le contenu »). Le
+                   Teleport n'est monté que lorsque sa cible est rendue ;
+                   l'élément porte le `role="tabpanel"` pointé par l'onglet de
+                   sa zone (docPanelId dans le centre, ide-term-<clé> dans le
+                   panneau inférieur). -->
+              <template v-for="term in terminalDocuments" :key="term.id">
+                <Teleport v-if="terminalTarget(term) !== null" :to="terminalTarget(term)!">
+                  <div
+                    v-show="
+                      term.group === 'bottom'
+                        ? term.id === activeTerminalId
+                        : isActiveInGroup(term)
+                    "
+                    class="ide-shell__terminal"
+                    :style="{ gridColumn: gridColumnFor(term.group) }"
+                    role="tabpanel"
+                    :id="term.group === 'bottom' ? termPanelId(term.id) : docPanelId(term.id)"
+                    :aria-label="term.title"
+                  >
+                    <Terminal />
+                  </div>
+                </Teleport>
+              </template>
             </div>
           </div>
-        </template>
-
-        <!-- Panneau inférieur — onglet Workflows. -->
-        <template #bottom-workflows>
-          <Workflow />
         </template>
 
         <!-- Actions du panneau inférieur : lien vers la vue d'ensemble de la
@@ -685,6 +1184,21 @@ defineExpose({ closeFile: closeByPath, openDiff });
   min-height: 0;
   min-width: 0;
 }
+/* Rangée des DEUX barres d'onglets : la gauche prend la place restante, la
+   droite (rendue seulement si elle a des documents) est à sa contenu. */
+.ide-shell__tab-row {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.ide-shell__tab-row-left {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.ide-shell__tab-row-right {
+  flex: 0 0 auto;
+  max-width: 50%;
+}
 .ide-shell__breadcrumb {
   flex: none;
   display: flex;
@@ -706,10 +1220,21 @@ defineExpose({ closeFile: closeByPath, openDiff });
   position: relative;
   min-height: 0;
   min-width: 0;
+  /* Grille d'une colonne par défaut ; deux colonnes quand le groupe droit a
+     des documents. Chaque conteneur de document (et l'élément téléporté d'un
+     terminal) porte sa `grid-column` selon son groupe. */
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+.ide-shell__documents--split {
+  grid-template-columns: 1fr 1fr;
 }
 .ide-shell__document {
-  position: absolute;
-  inset: 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 .ide-shell__empty {
   margin: 0;

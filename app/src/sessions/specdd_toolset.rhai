@@ -10,4 +10,4 @@
 // `specdd-lint` de vanyline-health (health/src/checks.sdd), toolchain node
 // montée pour les projets dont la détection rend `specdd`.
 //
-// Contrat : ./toolsets.sdd `Must` — `G_vanyline_specdd`.
+// Contrat : ./toolsets.sdd `Must` — `G_specdd`.

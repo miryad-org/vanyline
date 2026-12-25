@@ -748,3 +748,162 @@ describe('Editor.vue — autosave (debounce 300 ms)', () => {
     expect(writeCalls()).toBe(0);
   });
 });
+
+// --- Lot « Ouvrir à une position » (ide.sdd, paragraphe « Ouvrir à une
+//     position », Scenarios `ouvrir un fichier à une ligne` et `position
+//     invalide`) : la prop `line` (entier ≥ 1, validée côté IdeShell) place le
+//     curseur au début de la ligne et le fait défiler au centre — une fois le
+//     contenu chargé (il arrive après le montage : `sandbox-fs` se résout sur
+//     le WebSocket). Une ligne au-delà de la fin mène à la dernière ; une
+//     position absente ou invalide ne déplace pas le curseur.
+
+describe('Editor.vue — ouvrir à une position (ide.sdd « Ouvrir à une position »)', () => {
+  /** Client dont le contenu fait 100 lignes (`ligne1` … `ligne100`). */
+  function makeTallClient() {
+    const content = Array.from({ length: 100 }, (_, i) => `ligne${i + 1}`).join('\n');
+    return {
+      request: vi.fn().mockImplementation(async (op: string) => {
+        if (op === 'read') return { ok: true, content, truncated: false };
+        return { ok: false, error: 'unknown' };
+      }),
+    };
+  }
+
+  // jsdom n'implémente pas `Range.prototype.getClientRects` (gap confirmé :
+  // `Element` l'a, `Range`/`Text` non) : une transaction de position schedule
+  // une mesure CodeMirror (`requestMeasure`) dont le callback
+  // `requestAnimationFrame` appelle `clientRectsFor` → `textRange(...).getClientRects()`.
+  // Sans correctif : exception non gérée dans le rAF → run rouge malgré des
+  // tests individuellement verts (même gap que `test-setup.ts` pour
+  // `scrollIntoView`). Le patch renvoie UN seul rect numérique : `measureTextSize`
+  // retourne alors un objet valide (`lineHeight` 0 en jsdom → pas de refresh),
+  // jamais `undefined` (qui ferait échouer une déstructuration).
+  // Couverture : actif de `beforeEach` jusqu'après la fenêtre de stabilisation
+  // d'`afterEach`, et les vues sont démontées (détruites → `measure` no-op).
+  const rangeProto = Range.prototype as unknown as Record<string, unknown>;
+  let originalGetClientRects: unknown;
+  let mounted: Array<{ unmount(): void }> = [];
+
+  beforeEach(() => {
+    originalGetClientRects = rangeProto.getClientRects;
+    rangeProto.getClientRects = () => [{ width: 8, height: 16 }];
+    mounted = [];
+  });
+
+  afterEach(async () => {
+    mounted.forEach((w) => w.unmount());
+    mounted = [];
+    // Laisse partir les rAF de mesure éventuels (~16 ms) sous patch.
+    await new Promise((r) => setTimeout(r, 40));
+    if (originalGetClientRects === undefined) {
+      delete rangeProto.getClientRects;
+    } else {
+      rangeProto.getClientRects = originalGetClientRects;
+    }
+  });
+
+  /** Monte l'éditeur avec `line` et laisse le fichier se charger. */
+  async function mountLoaded(
+    props: { path: string; line?: number },
+    fs: { request: ReturnType<typeof vi.fn> },
+  ) {
+    const wrapper = mount(Editor, {
+      props: { ...props, active: true },
+      global: { provide: { 'sandbox-fs': ref(fs) }, components: { ContextMenu } },
+    });
+    mounted.push(wrapper);
+    await flushMicrotasks();
+    await flushMicrotasks();
+    await flushMicrotasks();
+    return wrapper;
+  }
+
+  function viewOf(wrapper: ReturnType<typeof mount>) {
+    // Double passage par `unknown` : le wrapper reçu est générique (component
+    // `{}`), son `vm` ne chevauche donc pas la forme exposée directement.
+    return (wrapper.vm as unknown as { getView: () => EditorView }).getView();
+  }
+
+  it('line=92 : une fois le contenu chargé, le curseur est en début de la ligne 92', async () => {
+    const wrapper = await mountLoaded({ path: 'src/a.rs', line: 92 }, makeTallClient());
+    const view = viewOf(wrapper);
+    const main = view.state.selection.main;
+    // Curseur (pas de sélection) au début de la ligne 92.
+    expect(main.empty).toBe(true);
+    expect(main.from).toBe(view.state.doc.line(92).from);
+  });
+
+  it('la ligne est défilée au centre (transaction de position avec effet scrollIntoView y=center)', async () => {
+    const dispatchSpy = vi.spyOn(EditorView.prototype, 'dispatch');
+    try {
+      const wrapper = await mountLoaded({ path: 'src/a.rs', line: 92 }, makeTallClient());
+
+      // Parmi les appels de dispatch, la transaction de position porte un
+      // effet de défilement centré verticalement (jsdom ne mesure pas le
+      // layout — on vérifie la demande, pas le pixel). `effects` d'une
+      // transaction peut être un effet seul ou un tableau.
+      const calls = dispatchSpy.mock.calls as unknown as Array<Array<unknown>>;
+      const reveal = calls
+        .map((call) => call[0])
+        .find((arg) => {
+          const raw = (arg as { effects?: unknown }).effects;
+          const effects = (Array.isArray(raw) ? raw : [raw]) as Array<
+            { value?: { y?: string } } | undefined
+          >;
+          return effects.some((e) => e?.value?.y === 'center');
+        });
+      expect(reveal).toBeTruthy();
+
+      // Et le curseur est bien en début de la ligne 92.
+      const view = viewOf(wrapper);
+      expect(view.state.selection.main.from).toBe(view.state.doc.line(92).from);
+    } finally {
+      dispatchSpy.mockRestore();
+    }
+  });
+
+  it('ligne au-delà de la fin : le curseur mène à la dernière ligne', async () => {
+    const wrapper = await mountLoaded({ path: 'src/a.rs', line: 999 }, makeTallClient());
+    const view = viewOf(wrapper);
+    expect(view.state.selection.main.from).toBe(view.state.doc.line(view.state.doc.lines).from);
+  });
+
+  it('sans line : le fichier s\'ouvre sans déplacer le curseur (début du document)', async () => {
+    // Non-régression : fige le comportement d'ouverture normale (contrat
+    // « line absente : le fichier s'ouvre sans déplacer le curseur »).
+    const wrapper = await mountLoaded({ path: 'src/a.rs' }, makeTallClient());
+    expect(viewOf(wrapper).state.selection.main.from).toBe(0);
+  });
+
+  it('line invalide (0, garde défensive — la route valide déjà) : le curseur reste en tête', async () => {
+    // Passe d'emblée tant que la prop est ignorée ; après implémentation,
+    // verrouille la garde `line >= 1` (doc.line(0) lèverait).
+    const wrapper = await mountLoaded({ path: 'src/a.rs', line: 0 }, makeTallClient());
+    expect(viewOf(wrapper).state.selection.main.from).toBe(0);
+  });
+
+  it('le contenu arrive après le montage (fsClient résout plus tard) : la position s\'applique une fois chargé', async () => {
+    const tall = makeTallClient();
+    const fsClientRef = ref<typeof tall | null>(null);
+    const wrapper = mount(Editor, {
+      props: { path: 'src/a.rs', active: true, line: 92 },
+      global: { provide: { 'sandbox-fs': fsClientRef }, components: { ContextMenu } },
+    });
+    mounted.push(wrapper);
+
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    // fsClient null au montage : aucune lecture, aucune position possible.
+    expect(tall.request).not.toHaveBeenCalledWith('read', expect.anything());
+
+    // La connexion se résout après coup : contenu chargé puis position.
+    fsClientRef.value = tall;
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    const view = viewOf(wrapper);
+    expect(view.state.doc.lines).toBe(100);
+    expect(view.state.selection.main.from).toBe(view.state.doc.line(92).from);
+  });
+});

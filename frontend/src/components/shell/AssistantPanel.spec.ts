@@ -1,12 +1,14 @@
 // Contrat : ./shell.sdd (Scenario panneau_ferme_ne_rend_rien, panneau_ouvert_et_fermeture,
-// panneau_redimensionnable, panneau_plein_largeur, commandes de fenêtre de l'assistant).
+// panneau_redimensionnable, panneau_plein_largeur, commandes de fenêtre de l'assistant,
+// emplacement d'en-tête de l'assistant).
 /// <reference types="node" />
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mount } from '@vue/test-utils';
-import { nextTick } from 'vue';
+import { defineComponent, h, inject, isRef, nextTick, Teleport } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { chatHeaderTarget } from '@vanyline/ui';
 import AssistantPanel from './AssistantPanel.vue';
 
 /** Source du composant (garde CSS : même boîte pour les deux boutons de l'en-tête). */
@@ -267,5 +269,51 @@ describe("AssistantPanel — commandes de fenêtre de l'assistant", () => {
   it("garde source — l'en-tête pose le titre à gauche et le groupe d'actions à droite", () => {
     expect(PANEL_SOURCE).toMatch(/\.assistant-panel-head\s*\{[^}]*justify-content\s*:\s*space-between/);
     expect(PANEL_SOURCE).toMatch(/\.assistant-panel-head-actions\s*\{/);
+  });
+});
+
+describe("AssistantPanel — emplacement d'en-tête de l'assistant", () => {
+  // Scenario: emplacement d'en-tête de l'assistant (shell.sdd, 0.1.1) — un
+  // AssistantPanel ouvert dont le slot contient un chat fournit sous la clé
+  // `chatHeaderTarget` de `@vanyline/ui` un élément situé juste après son
+  // titre ; l'indicateur du chat y apparaît (le `ChatSession` le téléporte
+  // dans cet emplacement — son propre test le vérifie côté `@vanyline/ui`).
+  it('fournit sous chatHeaderTarget un élément juste après le titre, où le chat dépose son indicateur', async () => {
+    // Un chat simulé : il injecte la clé et y téléporte son indicateur, en
+    // résolvant une ref (fournie par le panneau) ou un élément.
+    let injected: unknown = null;
+    const ChatProbe = defineComponent({
+      name: 'ChatProbe',
+      setup() {
+        injected = inject(chatHeaderTarget, null);
+        return () => {
+          const value = injected;
+          const target = isRef(value) ? value.value : value;
+          return h(
+            Teleport,
+            { to: target ?? undefined, disabled: target === null || target === undefined },
+            [h('span', { class: 'chat-stats-probe' }, 'indicateur')],
+          );
+        };
+      },
+    });
+
+    const wrapper = mount(AssistantPanel, {
+      props: { open: true, title: 'Assistant' },
+      slots: { default: h(ChatProbe) },
+    });
+    await nextTick();
+
+    const title = wrapper.get('.assistant-panel-title');
+    const slot = title.element.nextElementSibling;
+    // Un élément situé juste après le titre…
+    expect(slot, 'l\'emplacement suit le titre').not.toBeNull();
+    // …fourni sous la clé `chatHeaderTarget` de `@vanyline/ui` (la ref
+    // injectée le résout).
+    const value = injected;
+    const resolved = isRef(value) ? value.value : value;
+    expect(resolved, 'la clé reçoit l\'emplacement').toBe(slot);
+    // L'indicateur du chat y apparaît.
+    expect((slot as HTMLElement).querySelector('.chat-stats-probe')).not.toBeNull();
   });
 });

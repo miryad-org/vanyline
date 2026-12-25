@@ -1,11 +1,11 @@
 ---
 name: vanyline-config
-description: Configurer vanyline avec le toolset G_vanyline_resources — fournisseurs de modèles, profils, agents, toolsets, serveurs MCP, contextes et tableaux de bord ; l'ordre de création, les noms exacts des ressources, le format d'un tableau de bord et les erreurs courantes.
+description: Configurer vanyline avec le toolset G_resources — fournisseurs de modèles, profils, agents, toolsets, serveurs MCP, contextes et tableaux de bord ; l'ordre de création, les noms exacts des ressources, le format d'un tableau de bord et les erreurs courantes.
 ---
 
 # Configurer vanyline
 
-Le toolset `G_vanyline_resources` lit et écrit la configuration de l'application :
+Le toolset `G_resources` lit et écrit la configuration de l'application :
 `describe`, `list`, `get`, `create`, `update`, `delete`. Tu agis avec les droits
 de l'utilisateur : un refus est normal quand ses droits ne suffisent pas.
 
@@ -13,9 +13,9 @@ de l'utilisateur : un refus est normal quand ses droits ne suffisent pas.
 exacts. Ne devine jamais un nom de champ.
 
 ```rhai
-G_vanyline_resources::describe()
-G_vanyline_resources::list("lymaille_providers", "")   // filtre vide : tout
-G_vanyline_resources::get("lymaille_providers", 1)
+G_resources::describe()
+G_resources::list("lymaille_providers", "")   // filtre vide : tout
+G_resources::get("lymaille_providers", 1)
 ```
 
 ## Les ressources, et à quoi elles servent
@@ -82,7 +82,7 @@ Un `markdown` porte son texte dans `config` ; vérifie la forme des autres avec
 `describe()` avant de les écrire.
 
 ```rhai
-G_vanyline_resources::create("dashboards", #{
+G_resources::create("dashboards", #{
     screen: "home",
     kind: "custom",
     title: "Accueil",
@@ -97,7 +97,7 @@ G_vanyline_resources::create("dashboards", #{
 ```
 
 Pour VOIR un tableau sans l'enregistrer, utilise plutôt le toolset
-`G_vanyline_ui` (tableau éphémère) : il disparaît au rechargement.
+`G_ui` (tableau éphémère) : il disparaît au rechargement.
 
 ## Erreurs courantes
 

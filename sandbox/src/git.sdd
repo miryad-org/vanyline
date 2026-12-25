@@ -416,7 +416,13 @@ Depends on:
   ../../tooling.sdd — harnais clippy (les `expect_used` autorisés dans le fichier sont ceux des
     @JoinHandle, chacun justifié en une ligne citant la spec au moment du renfort).
 
+Scenario: statut avec les fichiers non suivis quoi que dise la configuration
+  Given `status.showUntrackedFiles=no` dans le dépôt et un fichier non suivi
+  When `GET /git/status`
+  Then le fichier figure dans la réponse (`git status --untracked-files=all`) et la réponse porte `untracked_all: true`
+
 Tasks:
+  [x] 0.1.1 : option forcée et champ `untracked_all` ; test d'abord.
   [ ] Relecture par Sébastien — spec produite en reverse-engineering ; le comportement
     accidentel ne devient contrat qu'après cette relecture (`.specdd/bootstrap.project.md`).
   [ ] Cartographie couverture existante : unitaires du fichier (parses status/commits/

@@ -974,6 +974,16 @@ spec:
                   PAS redirectUrl — dérivé de `host` au reconcile, jamais dupliqué dans le
                   secret (source unique de vérité, évite un désync silencieux si `host` change).
                 type: string
+              provisioningTokenSecretRef:
+                description: |-
+                  Nom d'un Secret du namespace de l'Application (clé `token`) portant le
+                  jeton de provisionnement lu par `app` au démarrage (`VNL_PROVISIONING_TOKEN`,
+                  contrat : `app/src/provisioning.sdd`). None => aucune variable
+                  `VNL_PROVISIONING_TOKEN` injectée ; sérialisé en `null`, comme les autres
+                  `Option` — une CR existante sans le champ reste valide (facultatif au
+                  schéma).
+                nullable: true
+                type: string
               replicas:
                 description: Réplicas du Deployment `app`. None => défaut du controller.
                 format: int32

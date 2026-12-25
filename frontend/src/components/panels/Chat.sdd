@@ -58,7 +58,7 @@ Scenario: utilisateur sans Owner
 Scenario: nouvelle session depuis le menu
   Given la route d'une sandbox `web-dev` et l'Owner `ana`
   When l'action « nouvelle session d'agent » est choisie
-  Then une conversation est créée avec le contexte `H_sandbox_ana_web-dev` et l'agent `G_vanyline_sandbox`, son
+  Then une conversation est créée avec le contexte `H_sandbox_ana_web-dev` et l'agent `G_sandbox`, son
     identifiant devient `activeConversationId`
 
 Scenario: échec de la nouvelle session

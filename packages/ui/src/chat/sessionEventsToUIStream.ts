@@ -103,6 +103,36 @@ function toolCallSummaryPart(
   };
 }
 
+/** Les données d'une partie « skill » (`chat.sdd`, Scenario 0.1.1) : la forme
+ *  réellement exécutée (`list`, `search` ou `load`), ses arguments, son
+ *  résultat ou son erreur. Mêmes champs au direct et à la relecture ; les
+ *  champs absents de l'événement valent `null` (forme fixe, jamais inventée). */
+type SkillData = {
+  agent: string;
+  form: string;
+  query: string | null;
+  name: string | null;
+  document: string | null;
+  result: string | null;
+  error: string | null;
+};
+
+/** La partie « skill » d'un événement `skill` (miryad-core 0.9.0, #151) :
+ *  une seule forme, au direct comme à la relecture (`chat.sdd` — les
+ *  Scenarios `recherche de skill` et `chargement de skill`). */
+function skillPart(kind: Extract<lymaille.SessionEventKind, { type: 'skill' }>): DataPart {
+  const data: SkillData = {
+    agent: kind.agent,
+    form: kind.form,
+    query: kind.query ?? null,
+    name: kind.name ?? null,
+    document: kind.document ?? null,
+    result: kind.result ?? null,
+    error: kind.error ?? null,
+  };
+  return { type: 'data-skill', id: crypto.randomUUID(), data };
+}
+
 /** La notice visible d'un kind d'événement, s'il y en a une — libellés
  *  partagés par le direct et la rejoue d'historique (aucun dupliqué). */
 function noticeForKind(kind: lymaille.SessionEventKind): DataPart | null {
@@ -314,6 +344,15 @@ export function sessionEventsToUIStream(
             );
             break;
           }
+          case 'skill': {
+            // Appel de l'outil `skill` (miryad-core 0.9.0, #151) : la partie
+            // `data-skill` est entre ce qui précède et ce qui suit — la plage
+            // de texte est close avant elle (comme pour `script`) ; le
+            // `text_delta` suivant ouvre une nouvelle plage.
+            closeText();
+            enqueue(ctrl, skillPart(kind));
+            break;
+          }
           case 'mcp_call':
             // Retenu : joint à la partie « script » du prochain `script`, ou
             // vidé en fin de tour sans résultat.
@@ -367,11 +406,46 @@ export function sessionEventsToUIStream(
             closeText();
             enqueue(ctrl, toolCallSummaryPart(kind));
             break;
+          case 'turn_stats':
+            // Statistiques du tour (0.7.0) : morceau de données TRANSITOIRE
+            // portant les champs de l'événement — jamais une partie de
+            // message, consommé par `ChatSession` (`chat.sdd`). Les champs
+            // optionnels absents valent `null` (forme fixe, jamais inventée —
+            // même convention que la partie « skill »).
+            enqueue(ctrl, {
+              type: 'data-turn_stats',
+              id: crypto.randomUUID(),
+              data: {
+                turn: kind.turn,
+                elapsed_ms: kind.elapsed_ms,
+                inference_ms: kind.inference_ms,
+                tools_ms: kind.tools_ms,
+                steps: kind.steps,
+                prompt_tokens: kind.prompt_tokens,
+                completion_tokens: kind.completion_tokens,
+                reasoning_tokens: kind.reasoning_tokens ?? null,
+                ttft_ms: kind.ttft_ms,
+                mean_ttft_ms: kind.mean_ttft_ms ?? null,
+                tokens_per_second_milli: kind.tokens_per_second_milli ?? null,
+              },
+              transient: true,
+            });
+            break;
+          case 'context_usage':
+            // Occupation de la fenêtre de contexte (0.7.0) : idem — morceau
+            // transitoire portant les champs de l'événement, consommé par
+            // `ChatSession`.
+            enqueue(ctrl, {
+              type: 'data-context_usage',
+              id: crypto.randomUUID(),
+              data: { used: kind.used, max: kind.max, estimated: kind.estimated },
+              transient: true,
+            });
+            break;
           default:
             // `user_message` (déjà affiché), `other`, `auto_turn_started`,
-            // `watcher_disarmed`, `run_ended`, `review_requested`, `turn_stats`
-            // et `context_usage` (0.7.0, aucun affichage prévu) et toute autre
-            // variante : ignorée sans erreur.
+            // `watcher_disarmed`, `run_ended`, `review_requested` et toute
+            // autre variante : ignorée sans erreur.
             break;
         }
       };
@@ -427,8 +501,9 @@ export function sessionEventsToUIStream(
  *  que le direct (`lymailleTransport.sdd`) : les `reasoning_delta`
  *  consécutifs forment une partie `reasoning` (terminée), les `text_delta`
  *  forment des parties texte à leur place (textes intermédiaires d'un tour),
- *  `data-script` joint aux `mcp_call` qui le précèdent, `data-notice` (dont
- *  `context_compacted`), `data-tool_call_summary`, les appels MCP restants
+ *  `data-script` joint aux `mcp_call` qui le précèdent, `data-skill` (l'événement
+ *  `skill` remplace le résumé d'appel `skill` qui le précède, parité avec
+ *  `rhai_pad`), `data-notice` (dont `context_compacted`), `data-tool_call_summary`, les appels MCP restants
  *  vidés en partie « script » sans résultat, puis le texte de
  *  `turn_ended.response` — TOUJOURS en dernière partie quand il est non vide,
  *  qu'il y ait eu des `text_delta` ou non (l'historique ne rend le texte FINAL
@@ -510,6 +585,16 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
             calls: pendingCalls.splice(0, pendingCalls.length),
           }),
         );
+        break;
+      }
+      case 'skill': {
+        // La relecture annonce chaque appel `skill` par un résumé sans détail,
+        // que l'événement `skill` reconstruit remplace (parité avec `rhai_pad`,
+        // `chat.sdd` — Scenario `recherche de skill`) ; un résumé sans événement
+        // `skill` derrière (état antérieur) reste visible : rien n'est masqué.
+        const last = parts.at(-1) as { type?: string; data?: { tool?: unknown } } | undefined;
+        if (last?.type === 'data-tool_call_summary' && last.data?.tool === 'skill') parts.pop();
+        parts.push(skillPart(kind));
         break;
       }
       case 'tool_call_summary':

@@ -286,6 +286,35 @@ describe('MemoryWidget', () => {
     expect(corps?.value).toBe('corps v2');
   });
 
+  // Lot IDE-C (ide.sdd 0.1.1, Scenario `ouvrir une ressource dans un onglet`) :
+  // dans l'IDE, « Modifier » ouvre l'édition dans un onglet via l'ouvreur
+  // injecté `ide-open` — le formulaire partagé ne s'ouvre pas par-dessus l'IDE
+  // (la relecture fraîche et le formulaire vivent côté onglet). Hors de l'IDE
+  // (pas d'ouvreur injecté), le comportement est inchangé : les tests ci-dessus
+  // le verrouillent.
+  it('dans l\'IDE : « Modifier » appelle l\'ouvreur injecté ide-open, sans relire ni ouvrir le formulaire', async () => {
+    mockListes({
+      shared: [mem('p-1', 'Convention du dépôt')],
+      user: [],
+    });
+
+    const ideOpen = vi.fn();
+    const wrapper = mount(MemoryWidget, {
+      props: { config: {}, project: 'demo' },
+      global: { provide: { 'ide-open': ideOpen } },
+    });
+    await flushPromises();
+
+    await wrapper.get('[data-test="memory-edit"]').trigger('click');
+    await flushPromises();
+
+    expect(ideOpen).toHaveBeenCalledTimes(1);
+    expect(ideOpen).toHaveBeenCalledWith('memory', 'p-1', 'Convention du dépôt');
+    // Ni relecture ni formulaire côté widget : l'onglet (côté IDE) porte l'édition.
+    expect(mocks.getMemory).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-test="memory-form-title"]')).toBeNull();
+  });
+
   // Tâche « Dernière demande seule » (MemoryWidget.sdd) : une réponse de lecture
   // tardive ne change rien — seule la réponse à la DERNIÈRE demande « Modifier »
   // ouvre ou remplit le formulaire ; « Modifier » sur une autre mémoire périme les

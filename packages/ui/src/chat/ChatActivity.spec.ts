@@ -118,6 +118,56 @@ describe('ChatActivity', () => {
     expect(wrapper.get('summary').text()).not.toContain('⚠ échec');
   });
 
+  // Scenario: recherche de skill (chat.sdd, 0.1.1) : une étape skill (pas de
+  // source, pas de durée) montre la recherche (la requête, ou « liste des
+  // skills »), son résultat se déplie, un échec est marqué — rien n'est masqué.
+  it('recherche de skill : l\'étape montre la recherche, le résultat se déplie, l\'échec est marqué', async () => {
+    const wrapper = mountActivity([
+      {
+        label: 'deploy',
+        detail: '',
+        durationMs: 0,
+        failed: false,
+        body: 'skills: deploy, backup',
+        script: '',
+        scriptTruncated: false,
+        hasDetail: true,
+      },
+      {
+        label: 'liste des skills',
+        detail: '',
+        durationMs: 0,
+        failed: true,
+        body: 'skill introuvable',
+        script: '',
+        scriptTruncated: false,
+        hasDetail: true,
+      },
+    ]);
+    // Deux étapes : le bloc est replié, un clic le déplie.
+    await wrapper.get('summary').trigger('click');
+    const rows = wrapper.findAll('.chat-activity__step');
+    expect(rows).toHaveLength(2);
+
+    // L'étape montre la recherche (la requête) ; ni source, ni durée.
+    expect(rows[0]!.get('.chat-activity__label').text()).toBe('deploy');
+    expect(rows[0]!.findComponent(ChatCodeBlock).exists()).toBe(false);
+    expect(rows[0]!.find('.chat-activity__duration').exists()).toBe(false);
+
+    // Son résultat se déplie (bouton « Résultat », `aria-expanded`).
+    const toggle = rows[0]!.get('.chat-activity__result-toggle');
+    expect(toggle.text()).toBe('Résultat');
+    expect(toggle.attributes('aria-expanded')).toBe('false');
+    await toggle.trigger('click');
+    expect(rows[0]!.get('pre').text()).toContain('skills: deploy, backup');
+
+    // L'échec est marqué : ⚠ et le message visible sans autre clic.
+    expect(rows[1]!.get('.chat-activity__label').text()).toBe('liste des skills');
+    expect(rows[1]!.get('.chat-activity__step-fail').text()).toBe('⚠');
+    expect(rows[1]!.get('.chat-activity__body-label').text()).toBe('Erreur');
+    expect(rows[1]!.get('pre').text()).toBe('skill introuvable');
+  });
+
   it('corps tronqué : « … tronqué » ajouté après le texte coupé', async () => {
     const wrapper = mountActivity([
       {

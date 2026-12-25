@@ -5,7 +5,7 @@ Platform: Rust — catalogue publié au démarrage
 Purpose:
   Le catalogue des types de contexte et des agents par défaut qui fait de « j'ouvre le chat
   depuis cet écran » le seul sélecteur de session : deux contextes stockés `G_home` / `G_config`
-  et les agents `G_vanyline_*`, publiés idempotemment au démarrage, plus la table de
+  et les agents `G_*`, publiés idempotemment au démarrage, plus la table de
   correspondance écran → agent pour les contextes `H_` (`dsd/app/sessions.md#DEC-6`, `DEC-7`).
 
 Owns:
@@ -26,12 +26,12 @@ Must:
     catalogue suit les versions de l'app) ; ligne gérée à la même version ⇒ inchangée ; ligne non
     gérée (créée par un administrateur) ou modifiée depuis ⇒ laissée intacte (`Skipped`, jamais une
     erreur). Les entrées :
-    - contexte `G_home` de type `G_home`, nature `Work`, agent par défaut `G_vanyline_home`,
+    - contexte `G_home` de type `G_home`, nature `Work`, agent par défaut `G_home`,
       ouvrable par tout utilisateur authentifié (`DEC-7`) ;
     - contexte `G_config` de type `G_config`, nature `Config`, agent par défaut
-      `G_vanyline_config`, ouvrable par tout utilisateur authentifié (`DEC-7`) ;
-    - agents `G_vanyline_home`, `G_vanyline_config`, `G_vanyline_project`, `G_vanyline_sandbox`
-      (productifs `Work` sauf `G_vanyline_config`, nature `Config`), **sans profil** : le profil de
+      `G_config`, ouvrable par tout utilisateur authentifié (`DEC-7`) ;
+    - agents `G_home`, `G_config`, `G_project`, `G_sandbox`
+      (productifs `Work` sauf `G_config`, nature `Config`), **sans profil** : le profil de
       modèle vient du réglage `default_profile`, relu à chaque ouverture de session par l'hôte
       (`./host.sdd`, @default_profile) — changer le réglage joue immédiatement, sans réécrire de
       ligne ; aucun profil n'est semé (un profil nomme un fournisseur que l'app ne connaît pas au
@@ -39,14 +39,14 @@ Must:
       d'une session échoue avec l'erreur de lymaille nommant le profil manquant ;
       un contexte publié référence son type par la forme que l'ouverture de session résout
       (`G_home`, `G_config`).
-  Consigne de mémoire dans le prompt (2026-12-23, `dsd/app/memory.md#P-3`) : `G_vanyline_project` et `G_vanyline_sandbox` disent d'écrire
+  Consigne de mémoire dans le prompt (2026-12-23, `dsd/app/memory.md#P-3`) : `G_project` et `G_sandbox` disent d'écrire
     avec `memory_shared::create(id, titre, corps)` (ou `update` si `memory_shared::list()` porte déjà le sujet) tout fait durable du projet
     appris en travaillant (décision, convention, piège, commande), sans attendre qu'on le demande, et de consulter `memory_shared::list()` en
-    début de tâche ; jamais de secret. La mémoire utilisateur y est en lecture seule (`memory_user::list()`, `read`). `G_vanyline_config`
+    début de tâche ; jamais de secret. La mémoire utilisateur y est en lecture seule (`memory_user::list()`, `read`). `G_config`
     (nature `Config`, écriture permise) dit d'écrire avec `memory_user::create` les préférences durables que l'utilisateur exprime.
 
   Publier aussi les types de contexte `G_project` et `G_sandbox` (nature `Work`, agent par défaut
-    `G_vanyline_project` / `G_vanyline_sandbox`) SANS contexte stocké : ils ne servent qu'à porter
+    `G_project` / `G_sandbox`) SANS contexte stocké : ils ne servent qu'à porter
     les `script_grants` des écrans projet et sandbox, que l'hôte rend pour les contextes `H_…`
     (`./host.sdd`, @script_grants, ticket #70) — un type d'écran est édité par l'administrateur
     comme `G_home`. Même provenance, mêmes règles `@ensure_*`.
@@ -57,15 +57,15 @@ Must:
     s'exécute jamais dans un contexte de configuration. L'app n'enregistre aucun module d'hôte ni
     aucune entité lisible par les scripts.
   Publier les toolsets (`./toolsets.sdd`, @publier_toolsets) AVANT les contextes, et faire nommer
-    `G_vanyline_resources` et `G_vanyline_ui` par les contextes `G_home` et `G_config` (2026-12-10, `FR-13`, `DEC-12`,
-    `dsd/app/ui-actions.md#DEC-3`), et `G_vanyline_domain` en plus par `G_home` seul (2026-12-18,
+    `G_resources` et `G_ui` par les contextes `G_home` et `G_config` (2026-12-10, `FR-13`, `DEC-12`,
+    `dsd/app/ui-actions.md#DEC-3`), et `G_domain` en plus par `G_home` seul (2026-12-18,
     `dsd/app/sessions.md#DEC-15`). Aucun ne
-    nomme `G_vanyline_sandbox`. Un contexte publié sans toolset par une version antérieure et non modifié est mis à
+    nomme `G_sandbox`. Un contexte publié sans toolset par une version antérieure et non modifié est mis à
     jour par la règle de version de @ensure_catalog_context.
   Ne jamais remplacer une définition créée ou modifiée par un administrateur sous le même nom
     (`FR-6`) : c'est la garantie de @ensure_* ci-dessus, vérifiée par Scenario.
   Porter la table de correspondance (constante, compilée) écran → agent pour les contextes `H_` :
-    Project → `G_vanyline_project`, Sandbox → `G_vanyline_sandbox` ; l'ouverture d'une session
+    Project → `G_project`, Sandbox → `G_sandbox` ; l'ouverture d'une session
     sur un `H_` passe l'agent explicite correspondant, sans que l'appelant nomme d'agent et sans
     que l'utilisateur voie ce choix (`FR-5`, `DEC-6`, `AC-4`). Cette table n'est ni administrable
     ni visible des sessions `Config` ; elle est isolée ici pour être remplacée sans douleur.
@@ -107,7 +107,7 @@ Scenario: les types publiés portent les droits de script attendus
   Then les quatre portent `script_grants` `{"toolsets":[],"modules":[]}`
 
 Scenario: définition administrateur intacte
-  Given un administrateur a redéfini l'agent `G_vanyline_config` avant le démarrage
+  Given un administrateur a redéfini l'agent `G_config` avant le démarrage
   When @ensure_catalog s'exécute, y compris avec une version de l'app supérieure
   Then la ligne de l'administrateur reste inchangée
 
@@ -120,20 +120,20 @@ Scenario: le catalogue suit la montée de version
 Scenario: les contextes d'écran nomment leur toolset
   Given une base vide puis @ensure_catalog
   When les contextes `G_home` et `G_config` sont lus
-  Then `G_config` nomme exactement `G_vanyline_resources` et `G_vanyline_ui`, et `G_home` nomme exactement
-    `G_vanyline_resources`, `G_vanyline_ui` et `G_vanyline_domain`
+  Then `G_config` nomme exactement `G_resources`, `G_ui` et `G_authoring`, et `G_home` nomme exactement
+    `G_resources`, `G_ui` et `G_domain`
 
 Scenario: un catalogue d'avant la montée reçoit ses toolsets
   Given des contextes `G_home` et `G_config` publiés par `vanyline` en version inférieure, sans toolset, non modifiés
   When @ensure_catalog s'exécute
-  Then `G_config` nomme `G_vanyline_resources` et `G_vanyline_ui`, `G_home` nomme en plus `G_vanyline_domain`
+  Then `G_config` nomme `G_resources`, `G_ui` et `G_authoring`, `G_home` nomme `G_resources`, `G_ui` et `G_domain`
 
 Scenario: ouverture selon l'écran (`AC-4`)
   Given quatre ouvertures depuis écran accueil, projet, sandbox et configuration
   When aucune ne nomme d'agent
-  Then accueil ouvre `G_home` (nature `Work`, agent `G_vanyline_home`), configuration ouvre
-    `G_config` (nature `Config`, agent `G_vanyline_config`), projet et sandbox ouvrent sur leur
-    `H_` avec `G_vanyline_project` / `G_vanyline_sandbox`
+  Then accueil ouvre `G_home` (nature `Work`, agent `G_home`), configuration ouvre
+    `G_config` (nature `Config`, agent `G_config`), projet et sandbox ouvrent sur leur
+    `H_` avec `G_project` / `G_sandbox`
 
 Scenario: les agents savent mémoriser
   Given le catalogue publié
@@ -146,7 +146,13 @@ Scenario: les agents connaissent la règle du point-virgule
   Then chacun dit qu'en Rhai le `;` est OBLIGATOIRE entre deux instructions, et qu'il ne s'omet que sur la dernière expression, pour
     retourner sa valeur
 
+Scenario: aide de l'agent de configuration (0.1.1)
+  Given le catalogue publié
+  Then le contexte `G_config` nomme exactement `G_resources`, `G_ui` et `G_authoring`, et le prompt de `G_config` dit de lire le skill `toolset-authoring` avant d'écrire un toolset,
+    `config-sessions` avant d'exploiter l'historique, et qu'il dispose de `rhai_prod_inspect` pour découvrir sans exécuter
+
 Tasks:
+  [x] 0.1.1 contexte et prompt de configuration (2026-12-24) ; suppose miryad-core 0.9 pour `rhai_prod_inspect` ; test d'abord.
   [x] Retours UI 2026-12-24, lot H : consigne du point-virgule dans les prompts de `catalog.rs` ; test d'abord.
   [x] Montée 0.5.0 (2026-12-10) : tests des deux Scenario de toolsets, puis publication des toolsets et
     `with_toolset` sur les contextes publiés.

@@ -1,7 +1,9 @@
 /**
  * Tests du state des documents ouverts de l'IDE (spec `ide.sdd`, section
  * « Documents (ideDocuments.ts) », Scenarios `ouvrir_un_fichier` et
- * `fermeture_d_un_document_modifie`).
+ * `fermeture_d_un_document_modifie`, plus le modèle « Espace de travail à
+ * onglets (0.1.1) » — lot IDE-A : kinds, groupes, déplacement,
+ * réordonnancement).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useIdeDocuments } from './ideDocuments';
@@ -247,5 +249,333 @@ describe('état modifié', () => {
     docs.close('editor:a.rs');
 
     expect(docs.isDirty('editor:a.rs')).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Lot IDE-A (0.1.1) — modèle « Espace de travail à onglets » de ide.sdd :
+// kinds, emplacement (groupes gauche/droit du centre, panneau inférieur),
+// déplacement, réordonnancement. Scenarios couverts : `scinder et fermer le
+// groupe`, `réordonner`, `ouvrir une ressource dans un onglet`,
+// `santé du code en onglet`, `un terminal monte dans l'éditeur sans
+// redémarrer` (partie modèle : le Teleport « même instance » relève du lot
+// IDE-B).
+// ---------------------------------------------------------------------------
+
+describe('kinds, identifiants et emplacement (paragraphe 0.1.1)', () => {
+  it("chaque kind de ressource porte l'identifiant <kind>:<clé>, sans doublon", () => {
+    const docs = useIdeDocuments();
+    docs.openMemory('mem-1');
+    docs.openMemory('mem-1'); // jamais de doublon
+    docs.openArtifact('art-1');
+    docs.openWorkflow('wf-1');
+    docs.openRun('run-1');
+    docs.openHealth('demo/base');
+    docs.openTerminal('1');
+
+    const ids = docs.documents.value.map((d) => d.id);
+    expect(ids).toEqual([
+      'memory:mem-1',
+      'artifact:art-1',
+      'workflow:wf-1',
+      'run:run-1',
+      'health:demo/base',
+      'terminal:1',
+    ]);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(docs.documents.value.map((d) => d.kind)).toEqual([
+      'memory',
+      'artifact',
+      'workflow',
+      'run',
+      'health',
+      'terminal',
+    ]);
+  });
+
+  it('les ressources ouvrent dans le dernier groupe utilisé (gauche par défaut), les terminaux dans le panneau inférieur', () => {
+    const docs = useIdeDocuments();
+    docs.openMemory('mem-1');
+    docs.openTerminal('1');
+
+    expect(docs.documentsIn('left').value.map((d) => d.id)).toEqual(['memory:mem-1']);
+    expect(docs.documentsIn('bottom').value.map((d) => d.id)).toEqual(['terminal:1']);
+    expect(docs.documentsIn('right').value).toEqual([]);
+  });
+});
+
+describe('Scenario ouvrir une ressource dans un onglet (modèle)', () => {
+  it('une mémoire choisie puis choisie de nouveau : un seul onglet d\'édition, actif', () => {
+    const docs = useIdeDocuments();
+    docs.openMemory('mem-1');
+    docs.openMemory('mem-1');
+
+    expect(docs.documents.value.filter((d) => d.kind === 'memory')).toHaveLength(1);
+    expect(docs.activeId.value).toBe('memory:mem-1');
+    expect(docs.active.value?.id).toBe('memory:mem-1');
+  });
+
+  it('un artefact, un workflow et un run s\'ouvrent de même dans des onglets', () => {
+    const docs = useIdeDocuments();
+    docs.openArtifact('art-1');
+    docs.openWorkflow('wf-1');
+    docs.openRun('run-1');
+
+    expect(docs.documents.value.map((d) => d.id)).toEqual([
+      'artifact:art-1',
+      'workflow:wf-1',
+      'run:run-1',
+    ]);
+    expect(docs.activeId.value).toBe('run:run-1');
+
+    // Rouvert : un seul onglet, il redevient actif (jamais de doublon).
+    docs.openArtifact('art-1');
+    expect(docs.documents.value.filter((d) => d.kind === 'artifact')).toHaveLength(1);
+    expect(docs.activeId.value).toBe('artifact:art-1');
+  });
+});
+
+describe('Scenario santé du code en onglet (modèle)', () => {
+  it('« Santé du code » ouvre un onglet health ; le rouvrir active l\'onglet existant', () => {
+    const docs = useIdeDocuments();
+    docs.openHealth('demo/base');
+
+    expect(docs.documents.value).toHaveLength(1);
+    expect(docs.documents.value[0]).toMatchObject({
+      id: 'health:demo/base',
+      kind: 'health',
+      group: 'left',
+    });
+    expect(docs.activeId.value).toBe('health:demo/base');
+
+    docs.openEditor('a.rs');
+    docs.openHealth('demo/base');
+
+    expect(docs.documents.value.filter((d) => d.kind === 'health')).toHaveLength(1);
+    expect(docs.activeId.value).toBe('health:demo/base');
+  });
+});
+
+describe('Scenario scinder et fermer le groupe (modèle)', () => {
+  it('déplacer un onglet à droite crée le groupe droit, chacun avec son document actif', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('a.rs');
+    docs.openEditor('b.rs');
+
+    docs.moveTo('editor:b.rs', 'right');
+
+    expect(docs.documentsIn('left').value.map((d) => d.id)).toEqual(['editor:a.rs']);
+    expect(docs.documentsIn('right').value.map((d) => d.id)).toEqual(['editor:b.rs']);
+    expect(docs.activeIdIn('left').value).toBe('editor:a.rs');
+    expect(docs.activeIdIn('right').value).toBe('editor:b.rs');
+    // Le groupe droit est le dernier groupe utilisé : il reçoit les ouvertures.
+    expect(docs.activeId.value).toBe('editor:b.rs');
+    expect(docs.targetGroup.value).toBe('right');
+  });
+
+  it('fermer le dernier onglet du groupe droit le retire', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('a.rs');
+    docs.openEditor('b.rs');
+    docs.moveTo('editor:b.rs', 'right');
+
+    expect(docs.close('editor:b.rs')).toBe(true);
+
+    expect(docs.documentsIn('right').value).toEqual([]);
+    expect(docs.documentsIn('left').value.map((d) => d.id)).toEqual(['editor:a.rs']);
+    expect(docs.activeId.value).toBe('editor:a.rs');
+    expect(docs.targetGroup.value).toBe('left');
+  });
+
+  it('le groupe droit n\'existe que s\'il a un onglet', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('a.rs');
+    expect(docs.documentsIn('right').value).toEqual([]);
+
+    docs.openEditor('b.rs');
+    docs.moveTo('editor:b.rs', 'right');
+    expect(docs.documentsIn('right').value).toHaveLength(1);
+
+    docs.close('editor:b.rs');
+    expect(docs.documentsIn('right').value).toEqual([]);
+  });
+});
+
+describe('Scenario réordonner (modèle)', () => {
+  it('c déplacé vers la gauche deux fois : ordre c, a, b ; le document actif ne change pas', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('a.rs');
+    docs.openEditor('b.rs');
+    docs.openEditor('c.rs');
+    expect(docs.activeId.value).toBe('editor:c.rs');
+
+    docs.moveTo('editor:c.rs', 'left', 1);
+    expect(docs.documents.value.map((d) => d.id)).toEqual([
+      'editor:a.rs',
+      'editor:c.rs',
+      'editor:b.rs',
+    ]);
+
+    docs.moveTo('editor:c.rs', 'left', 0);
+    expect(docs.documents.value.map((d) => d.id)).toEqual([
+      'editor:c.rs',
+      'editor:a.rs',
+      'editor:b.rs',
+    ]);
+    expect(docs.activeId.value).toBe('editor:c.rs');
+  });
+
+  it('c glissé avant a : ordre c, a, b ; le document actif ne change pas', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('a.rs');
+    docs.openEditor('b.rs');
+    docs.openEditor('c.rs');
+
+    docs.moveTo('editor:c.rs', 'left', 0);
+
+    expect(docs.documents.value.map((d) => d.id)).toEqual([
+      'editor:c.rs',
+      'editor:a.rs',
+      'editor:b.rs',
+    ]);
+    expect(docs.activeId.value).toBe('editor:c.rs');
+  });
+
+  it('réordonner un onglet non actif ne change pas le document actif', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('a.rs');
+    docs.openEditor('b.rs');
+    docs.openEditor('c.rs');
+    docs.activate('editor:a.rs');
+
+    docs.moveTo('editor:c.rs', 'left', 0);
+
+    expect(docs.documents.value.map((d) => d.id)).toEqual([
+      'editor:c.rs',
+      'editor:a.rs',
+      'editor:b.rs',
+    ]);
+    expect(docs.activeId.value).toBe('editor:a.rs');
+  });
+});
+
+describe('le dernier groupe utilisé reçoit les ouvertures', () => {
+  it('après un déplacement vers la droite, les ouvertures vont au groupe droit', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('a.rs');
+    docs.openEditor('b.rs');
+    docs.moveTo('editor:b.rs', 'right');
+
+    docs.openEditor('c.rs');
+
+    expect(docs.documentsIn('right').value.map((d) => d.id)).toEqual([
+      'editor:b.rs',
+      'editor:c.rs',
+    ]);
+    expect(docs.documentsIn('left').value.map((d) => d.id)).toEqual(['editor:a.rs']);
+    expect(docs.activeId.value).toBe('editor:c.rs');
+  });
+
+  it('activer un document de l\'autre groupe en fait le dernier groupe utilisé', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('a.rs');
+    docs.openEditor('b.rs');
+    docs.moveTo('editor:b.rs', 'right');
+    expect(docs.targetGroup.value).toBe('right');
+
+    docs.activate('editor:a.rs');
+
+    expect(docs.targetGroup.value).toBe('left');
+    expect(docs.activeId.value).toBe('editor:a.rs');
+    expect(docs.activeIdIn('left').value).toBe('editor:a.rs');
+    expect(docs.activeIdIn('right').value).toBe('editor:b.rs');
+  });
+
+  it('fermer l\'actif d\'un groupe active le voisin du même groupe', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('a.rs');
+    docs.openEditor('b.rs');
+    docs.openEditor('c.rs');
+    docs.moveTo('editor:b.rs', 'right');
+    docs.openEditor('d.rs'); // va au groupe droit (dernier utilisé)
+    docs.activate('editor:c.rs'); // retour au groupe gauche
+
+    expect(docs.close('editor:c.rs')).toBe(true);
+
+    expect(docs.activeIdIn('left').value).toBe('editor:a.rs');
+  });
+});
+
+describe("Scenario un terminal monte dans l'éditeur sans redémarrer (modèle)", () => {
+  it('un terminal se glisse du panneau inférieur vers un groupe et inversement', () => {
+    const docs = useIdeDocuments();
+    docs.openTerminal('1');
+    expect(docs.documentsIn('bottom').value.map((d) => d.id)).toEqual(['terminal:1']);
+
+    docs.moveTo('terminal:1', 'left');
+    expect(docs.documentsIn('bottom').value).toEqual([]);
+    expect(docs.documentsIn('left').value.map((d) => d.id)).toEqual(['terminal:1']);
+    expect(docs.activeId.value).toBe('terminal:1');
+
+    docs.moveTo('terminal:1', 'bottom');
+    expect(docs.documentsIn('left').value).toEqual([]);
+    expect(docs.documentsIn('bottom').value.map((d) => d.id)).toEqual(['terminal:1']);
+  });
+
+  it('le déplacement ne recrée pas le document : même identifiant, état « modifié » conservé', () => {
+    const docs = useIdeDocuments();
+    docs.openTerminal('1');
+    docs.setDirty('terminal:1', true);
+
+    docs.moveTo('terminal:1', 'left');
+    docs.moveTo('terminal:1', 'bottom');
+
+    expect(docs.documents.value.map((d) => d.id)).toEqual(['terminal:1']);
+    expect(docs.isDirty('terminal:1')).toBe(true);
+  });
+
+  it('seul un terminal peut aller dans le panneau inférieur', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('a.rs');
+
+    docs.moveTo('editor:a.rs', 'bottom');
+
+    expect(docs.documentsIn('bottom').value).toEqual([]);
+    expect(docs.documents.value[0]?.group).toBe('left');
+  });
+
+  it('le panneau inférieur garde la possibilité d\'ouvrir un terminal', () => {
+    const docs = useIdeDocuments();
+    docs.openTerminal('1');
+    docs.moveTo('terminal:1', 'left');
+
+    docs.openTerminal('2');
+
+    expect(docs.documentsIn('bottom').value.map((d) => d.id)).toEqual(['terminal:2']);
+    expect(docs.documentsIn('left').value.map((d) => d.id)).toEqual(['terminal:1']);
+  });
+
+  it('un terminal quittant un groupe où il était actif rend l\'actif au voisin du groupe', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('a.rs');
+    docs.openTerminal('1');
+    docs.moveTo('terminal:1', 'left');
+    expect(docs.activeId.value).toBe('terminal:1');
+
+    docs.moveTo('terminal:1', 'bottom');
+
+    expect(docs.activeIdIn('left').value).toBe('editor:a.rs');
+  });
+
+  it('un id inconnu ou une cible interdite : moveTo sans effet', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('a.rs');
+
+    docs.moveTo('editor:inconnu.rs', 'right');
+    docs.moveTo('editor:a.rs', 'bottom');
+
+    expect(docs.documents.value.map((d) => d.id)).toEqual(['editor:a.rs']);
+    expect(docs.documents.value[0]?.group).toBe('left');
+    expect(docs.targetGroup.value).toBe('left');
   });
 });

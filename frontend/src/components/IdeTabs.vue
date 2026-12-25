@@ -28,7 +28,11 @@ export function docPanelId(id: string): string {
  */
 import { ref } from 'vue';
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu.vue';
-import type { IdeDocument } from './ideDocuments';
+import type {
+  IdeCenterGroup,
+  IdeDocument,
+  IdeDocumentGroup,
+} from './ideDocuments';
 
 const props = defineProps<{
   /** Documents ouverts, dans l'ordre d'affichage. */
@@ -37,6 +41,9 @@ const props = defineProps<{
   activeId: string | null;
   /** État « modifié » par id de document. */
   dirty: Record<string, boolean>;
+  /** Groupe du centre que cette barre affiche (« left » ou « right ») :
+   *  c'est le groupe d'arrivée des lâchers de glisser-déposer. */
+  group: IdeCenterGroup;
 }>();
 
 const emit = defineEmits<{
@@ -44,7 +51,71 @@ const emit = defineEmits<{
   (e: 'close', id: string): void;
   (e: 'closeOthers', id: string): void;
   (e: 'closeAll'): void;
+  /** Déplace un document vers un emplacement (`ide.sdd` 0.1.1 « Déplacer et
+   *  réordonner » : « Remettre dans le panneau » d'un terminal — lot IDE-B2 ;
+   *  glisser-déposer et « Déplacer avant »/« Déplacer après » — index cible).
+   *  `index` : position dans la liste du groupe d'ARRIVÉE, après retrait du
+   *  document source (contrat de `useIdeDocuments().moveTo`) ; absent = fin
+   *  de liste. Le déplacement est câblé par `IdeShell` sur `moveTo`. */
+  (e: 'move', id: string, group: IdeDocumentGroup, index?: number): void;
 }>();
+
+/** Id du document en cours de drag dans CETTE barre (`null` : pas de drag).
+ *  Sert de repli quand le `dataTransfer` est illisible (dragover). */
+const dragId = ref<string | null>(null);
+
+/** Onglet survolé par un drag (marque visuelle du point de dépôt). */
+const dragOverId = ref<string | null>(null);
+
+/** Id du document glissé : `dataTransfer` d'abord (drag entre deux barres),
+ *  repli sur l'état local de la barre. */
+function draggedId(event: DragEvent): string | null {
+  return event.dataTransfer?.getData('text/plain') || dragId.value || null;
+}
+
+/** Début du drag d'un onglet : id du document dans le `dataTransfer`
+ *  (lecture possible au dépôt, y compris dans l'AUTRE barre d'onglets). */
+function onDragStart(doc: IdeDocument, event: DragEvent): void {
+  dragId.value = doc.id;
+  event.dataTransfer?.setData('text/plain', doc.id);
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+}
+
+/** Fin du drag (déposée ou annulée) : l'état local de la barre est effacé. */
+function onDragEnd(): void {
+  dragId.value = null;
+  dragOverId.value = null;
+}
+
+/** Survol d'un onglet pendant un drag : dépôt accepté, marque visuelle. */
+function onTabDragOver(doc: IdeDocument, event: DragEvent): void {
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  dragOverId.value = doc.id;
+}
+
+/** Dépôt sur un onglet : le document glissé prend la place de l'onglet cible —
+ *  `move(id, groupe de CETTE barre, index cible)` ; sans effet si le glissé
+ *  EST l'onglet cible. */
+function onTabDrop(doc: IdeDocument, event: DragEvent): void {
+  const id = draggedId(event);
+  dragOverId.value = null;
+  if (id === null || id === doc.id) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const index = props.documents.findIndex((d) => d.id === doc.id);
+  if (index === -1) return;
+  emit('move', id, props.group, index);
+}
+
+/** Dépôt sur la zone vide de la barre : ajout à la FIN du groupe. */
+function onBarDrop(event: DragEvent): void {
+  const id = draggedId(event);
+  if (id === null) return;
+  event.preventDefault();
+  dragOverId.value = null;
+  emit('move', id, props.group, props.documents.length);
+}
 
 /** Onglet survolé (le bouton de fermeture le remplace sur un onglet modifié). */
 const hovered = ref<string | null>(null);
@@ -163,16 +234,56 @@ function onItemFocusOut(doc: IdeDocument, event: FocusEvent): void {
 }
 
 /** Entrées du menu contextuel d'un onglet : Fermer, Fermer les autres,
- *  Fermer tout, puis « Copier le chemin » pour les éditeurs uniquement. */
+ *  Fermer tout, puis « Copier le chemin » pour les éditeurs uniquement
+ *  (seuls éditeurs et diffs portent un `path` — spec 0.1.1), « Remettre
+ *  dans le panneau » pour les terminaux (lot IDE-B2) et « Déplacer à
+ *  droite »/« Déplacer à gauche » pour les documents des deux groupes du
+ *  centre. */
 function entriesFor(doc: IdeDocument): ContextMenuEntry[] {
   const entries: ContextMenuEntry[] = [
     { label: 'Fermer', action: () => emit('close', doc.id) },
     { label: 'Fermer les autres', action: () => emit('closeOthers', doc.id) },
     { label: 'Fermer tout', action: () => emit('closeAll') },
   ];
-  if (doc.kind === 'editor') {
+  if (doc.kind === 'editor' && doc.path !== undefined) {
+    const path = doc.path; // capture : le narrowing survit dans la closure
     entries.push({ sep: true });
-    entries.push({ label: 'Copier le chemin', action: () => copyPath(doc.path) });
+    entries.push({ label: 'Copier le chemin', action: () => copyPath(path) });
+  }
+  if (doc.kind === 'terminal') {
+    entries.push({ sep: true });
+    entries.push({
+      label: 'Remettre dans le panneau',
+      action: () => emit('move', doc.id, 'bottom'),
+    });
+  }
+  // Les deux groupes du centre : un document peut passer de l'un à l'autre
+  // (« Déplacer à droite » depuis le groupe gauche, « Déplacer à gauche »
+  // depuis le groupe droit). Le modèle (`moveTo`) ne recrée jamais le
+  // document — le rendu d'`IdeShell` conserve l'élément (grille + v-show).
+  if (doc.group === 'left' || doc.group === 'right') {
+    const target: IdeDocumentGroup = doc.group === 'left' ? 'right' : 'left';
+    entries.push({ sep: true });
+    entries.push({
+      label: target === 'right' ? 'Déplacer à droite' : 'Déplacer à gauche',
+      action: () => emit('move', doc.id, target),
+    });
+    // Réordonnancement au clavier (glisser-déposer sans souris) : un cran
+    // avant / après — l'index émis est celui du groupe d'ARRIVÉE après
+    // retrait du document source (contrat de `moveTo`), donc `index ± 1`.
+    const index = props.documents.findIndex((d) => d.id === doc.id);
+    if (index > 0) {
+      entries.push({
+        label: 'Déplacer avant',
+        action: () => emit('move', doc.id, doc.group, index - 1),
+      });
+    }
+    if (index !== -1 && index < props.documents.length - 1) {
+      entries.push({
+        label: 'Déplacer après',
+        action: () => emit('move', doc.id, doc.group, index + 1),
+      });
+    }
   }
   return entries;
 }
@@ -200,6 +311,8 @@ function onTabClick(doc: IdeDocument, event: MouseEvent): void {
     role="tablist"
     aria-label="Documents ouverts"
     @keydown="onTablistKeydown"
+    @dragover.prevent
+    @drop="onBarDrop"
   >
     <ContextMenu v-for="(doc, index) in documents" :key="doc.id" :entries="entriesFor(doc)">
       <!-- Un conteneur par onglet : le `role="tab"` (titre + point de
@@ -208,7 +321,13 @@ function onTabClick(doc: IdeDocument, event: MouseEvent): void {
            onglets »). -->
       <div
         class="ide-tabs__item"
+        :class="{ 'ide-tabs__item--drag-over': dragOverId === doc.id }"
         :data-doc-id="doc.id"
+        draggable="true"
+        @dragstart="onDragStart(doc, $event)"
+        @dragend="onDragEnd"
+        @dragover="onTabDragOver(doc, $event)"
+        @drop="onTabDrop(doc, $event)"
         @click="onTabClick(doc, $event)"
         @mouseenter="hovered = doc.id"
         @mouseleave="hovered = null"
@@ -269,6 +388,12 @@ function onTabClick(doc: IdeDocument, event: MouseEvent): void {
   align-items: stretch;
   flex: none;
   border-right: 1px solid var(--border);
+}
+
+/* Onglet survolé par un drag : marque du point de dépôt. */
+.ide-tabs__item--drag-over > .tab {
+  background: var(--surface-2);
+  border-top-color: var(--accent);
 }
 
 .tab {

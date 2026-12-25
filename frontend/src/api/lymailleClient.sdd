@@ -57,9 +57,9 @@ Scenario: ouverture d'une session
   Then `POST` avec `{ context: "G_home" }` (champ `agent` omis) et la `SessionBody` rendue
 
 Scenario: ouverture avec un agent
-  Given le contexte `H_project_web` et l'agent `G_vanyline_project`
-  When `createConversation("H_project_web", "G_vanyline_project")`
-  Then `POST` avec `{ context: "H_project_web", agent: "G_vanyline_project" }`
+  Given le contexte `H_project_web` et l'agent `G_project`
+  When `createConversation("H_project_web", "G_project")`
+  Then `POST` avec `{ context: "H_project_web", agent: "G_project" }`
 
 Scenario: flux d'événements
   Given une réponse SSE portant un commentaire `keepalive`, un `text_delta`, un `lagged` de 3 puis la fin

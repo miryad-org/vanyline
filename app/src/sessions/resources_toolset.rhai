@@ -1,4 +1,4 @@
-// Toolset `G_vanyline_resources` (`./toolsets.sdd`) : une fonction par fonction du
+// Toolset `G_resources` (`./toolsets.sdd`) : une fonction par fonction du
 // module `resources` de miryad-core, mêmes noms et mêmes arités, arguments transmis
 // sans transformation. `search` n'est pas exposée (feature `embedding` non activée).
 

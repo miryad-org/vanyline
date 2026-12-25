@@ -58,15 +58,22 @@ const BoomPanel = defineComponent({
 
 /** Slots par défaut : un composant ou un nœud identifiable par zone. Le
  *  terminal factice est créé UNE fois (le récréer à chaque rendu du slot
- *  changerait de type de composant et Vue le remonterait légitimement). */
+ *  changerait de type de composant et Vue le remonterait légitimement).
+ *  Lot IDE-C (ide.sdd 0.1.1) : les quatre nouveaux onglets de la barre
+ *  d'activité ont leur slot de panneau (`sidebar-workflows`,
+ *  `sidebar-artifacts`, `sidebar-feed`, `sidebar-memory`) ; le panneau
+ *  inférieur n'a plus de slot `bottom-workflows`. */
 function defaultSlots(counter: MountCounter = { mounts: 0 }) {
   const Terminal = makeCountedTerminal(counter);
   return {
     'sidebar-files': () => h('div', { class: 'fake-files' }, 'fichiers'),
     'sidebar-git': () => h('div', { class: 'fake-git' }, 'git'),
+    'sidebar-workflows': () => h('div', { class: 'fake-workflows' }, 'workflows'),
+    'sidebar-artifacts': () => h('div', { class: 'fake-artifacts' }, 'artifacts'),
+    'sidebar-feed': () => h('div', { class: 'fake-feed' }, 'flux'),
+    'sidebar-memory': () => h('div', { class: 'fake-memory' }, 'mémoire'),
     center: () => h('div', { class: 'fake-center' }, 'centre'),
     'bottom-terminal': () => h(Terminal),
-    'bottom-workflows': () => h('div', { class: 'fake-workflows' }, 'workflows'),
     'bottom-actions': () => h('button', { type: 'button', class: 'fake-plus' }, '+'),
   };
 }
@@ -188,12 +195,15 @@ describe('trois zones au chargement (Scenario trois_zones_au_chargement)', () =>
     // Centre.
     expect(wrapper.find('.fake-center').exists()).toBe(true);
 
-    // Panneau inférieur : onglet Terminal actif, terminal monté, workflows
-    // monté mais masqué.
+    // Panneau inférieur : un seul onglet — Terminal (actif), terminal monté.
+    // Lot IDE-C (ide.sdd 0.1.1) : l'onglet « Workflows » du panneau inférieur
+    // est retiré (les workflows vivent dans la barre d'activité).
     expect(tabByText(wrapper, 'TERMINAL').attributes('aria-selected')).toBe('true');
-    expect(tabByText(wrapper, 'WORKFLOWS').attributes('aria-selected')).toBe('false');
+    expect(wrapper.findAll('.ide-layout__bottom-tab')).toHaveLength(1);
+    expect(
+      wrapper.findAll('.ide-layout__bottom-tab').some((t) => t.text() === 'WORKFLOWS'),
+    ).toBe(false);
     expect(wrapper.find('.fake-terminal').exists()).toBe(true);
-    expect(isHidden(bottomPanelOf(wrapper, 'fake-workflows'))).toBe(true);
     expect(wrapper.find('.fake-plus').exists()).toBe(true);
   });
 
@@ -341,6 +351,66 @@ describe('showSidebar exposé (action « Ouvrir l\'explorateur » d\'IdeShell)',
   });
 });
 
+// --- Lot IDE-C (ide.sdd 0.1.1, Scenario `nouveaux outils de la barre d'activité`) :
+//     la barre d'activité porte « Fichiers », « Git », « Workflows », « Artefacts »,
+//     « Flux » et « Mémoire » ; les quatre dernières réutilisent les vues du PROJET
+//     de la sandbox et sont ABSENTES sans projet connu.
+
+describe('barre d\'activité 0.1.1 (Scenario nouveaux outils de la barre d\'activité)', () => {
+  it('avec projet connu : six entrées — Fichiers, Git, Workflows, Artefacts, Flux, Mémoire', () => {
+    const counter: MountCounter = { mounts: 0 };
+    const wrapper = mountLayout(defaultSlots(counter), { hasProject: true });
+
+    const labels = wrapper
+      .findAll('.ide-layout__activity [role="tab"]')
+      .map((t) => t.attributes('aria-label'));
+    expect(labels).toEqual(['Fichiers', 'Git', 'Workflows', 'Artefacts', 'Flux', 'Mémoire']);
+  });
+
+  it('sans projet connu : les quatre entrées projet sont absentes — Fichiers et Git seulement', () => {
+    const counter: MountCounter = { mounts: 0 };
+    const wrapper = mountLayout(defaultSlots(counter));
+
+    const labels = wrapper
+      .findAll('.ide-layout__activity [role="tab"]')
+      .map((t) => t.attributes('aria-label'));
+    expect(labels).toEqual(['Fichiers', 'Git']);
+  });
+
+  it('clic sur une nouvelle entrée : son panneau s\'affiche (en-tête en capitales), les autres restent montés masqués', async () => {
+    const counter: MountCounter = { mounts: 0 };
+    const wrapper = mountLayout(defaultSlots(counter), { hasProject: true });
+
+    const expected: Array<[label: string, nodeClass: string, title: string]> = [
+      ['Workflows', 'fake-workflows', 'WORKFLOWS'],
+      ['Artefacts', 'fake-artifacts', 'ARTEFACTS'],
+      ['Flux', 'fake-feed', 'FLUX'],
+      ['Mémoire', 'fake-memory', 'MÉMOIRE'],
+    ];
+    for (const [label, nodeClass, title] of expected) {
+      wrapper.get(`[aria-label="${label}"]`).trigger('click');
+      await nextTick();
+      expect(wrapper.get(`[aria-label="${label}"]`).attributes('aria-selected')).toBe('true');
+      const panel = sidebarPanelOf(wrapper, nodeClass);
+      expect(isHidden(panel)).toBe(false);
+      expect(panel.text()).toContain(title);
+      // Le panneau Fichiers reste monté, masqué (v-show, jamais v-if).
+      expect(isHidden(sidebarPanelOf(wrapper, 'fake-files'))).toBe(true);
+    }
+  });
+
+  it('showSidebar(onglet projet) sélectionne l\'entrée et déplie la barre latérale', async () => {
+    const counter: MountCounter = { mounts: 0 };
+    const wrapper = mountLayout(defaultSlots(counter), { hasProject: true });
+
+    wrapper.vm.showSidebar('memory');
+    await nextTick();
+    expect(wrapper.get('[aria-label="Mémoire"]').attributes('aria-selected')).toBe('true');
+    expect(isHidden(sidebarPanelOf(wrapper, 'fake-memory'))).toBe(false);
+    expect(isHidden(wrapper.get('.ide-layout__sidebar'))).toBe(false);
+  });
+});
+
 describe('panneau inférieur (Scenarios panneau_inferieur_replie et raccourcis)', () => {
   it('Ctrl+` deux fois : le panneau se replie puis se rouvre et le terminal n\'est PAS recréé (même instance, 1 seul montage)', async () => {
     const counter: MountCounter = { mounts: 0 };
@@ -362,33 +432,31 @@ describe('panneau inférieur (Scenarios panneau_inferieur_replie et raccourcis)'
     expect(counter.mounts).toBe(1);
   });
 
-  it('Ctrl+` rouvre sur l\'onglet Terminal même si « Workflows » était choisi', async () => {
+  // Lot IDE-C (ide.sdd 0.1.1) : l'onglet « Workflows » du panneau inférieur a
+  // été retiré — un état mémorisé avant la refonte (bottom.tab « workflows »)
+  // retombe sur le défaut : Terminal actif, un seul onglet en bas.
+  it('un bottom.tab « workflows » mémorisé avant la refonte → Terminal actif au chargement', () => {
+    localStorage.setItem(
+      layoutStorageKey(SANDBOX),
+      JSON.stringify({
+        version: 2,
+        sidebar: { width: 260, tab: 'files', collapsed: false },
+        bottom: { height: 240, tab: 'workflows', collapsed: false },
+      }),
+    );
     const counter: MountCounter = { mounts: 0 };
     const wrapper = mountLayout(defaultSlots(counter));
 
-    tabByText(wrapper, 'WORKFLOWS').trigger('click');
-    await nextTick();
-    expect(tabByText(wrapper, 'WORKFLOWS').attributes('aria-selected')).toBe('true');
-    expect(isHidden(bottomPanelOf(wrapper, 'fake-workflows'))).toBe(false);
-
-    pressKey(wrapper, '`', { ctrlKey: true });
-    await nextTick();
-    pressKey(wrapper, '`', { ctrlKey: true });
-    await nextTick();
     expect(tabByText(wrapper, 'TERMINAL').attributes('aria-selected')).toBe('true');
+    expect(wrapper.findAll('.ide-layout__bottom-tab')).toHaveLength(1);
     expect(isHidden(bottomPanelOf(wrapper, 'fake-terminal'))).toBe(false);
   });
 
-  it('showBottom(tab) exposé : sélectionne l\'onglet et déplie le panneau', async () => {
+  it('showBottom(terminal) exposé : sélectionne l\'onglet et déplie le panneau', async () => {
     const counter: MountCounter = { mounts: 0 };
     const wrapper = mountLayout(defaultSlots(counter));
 
-    wrapper.vm.showBottom('workflows');
-    await nextTick();
-    expect(tabByText(wrapper, 'WORKFLOWS').attributes('aria-selected')).toBe('true');
-    expect(isHidden(bottomPanelOf(wrapper, 'fake-workflows'))).toBe(false);
-
-    // Repli par le bouton, puis showBottom rouvre sur l'onglet demandé.
+    // Repli par le bouton, puis showBottom rouvre sur l'onglet Terminal.
     wrapper.get('.ide-layout__bottom-toggle').trigger('click');
     await nextTick();
     expect(isHidden(bottomBody(wrapper))).toBe(true);
@@ -428,13 +496,12 @@ describe('panneau inférieur (Scenarios panneau_inferieur_replie et raccourcis)'
     expect(isHidden(bottomBody(wrapper))).toBe(false);
   });
 
-  it('panneau inférieur : role=tablist/tab/tabpanel avec aria-selected sur les deux onglets', () => {
+  it('panneau inférieur : role=tablist/tab/tabpanel — un seul onglet (Terminal, lot IDE-C)', () => {
     const counter: MountCounter = { mounts: 0 };
     const wrapper = mountLayout(defaultSlots(counter));
     const terminal = tabByText(wrapper, 'TERMINAL');
-    const workflows = tabByText(wrapper, 'WORKFLOWS');
     expect(terminal.attributes('role')).toBe('tab');
-    expect(workflows.attributes('role')).toBe('tab');
+    expect(terminal.attributes('aria-selected')).toBe('true');
     const tablist = wrapper.find('[aria-label="Panneau inférieur"]');
     expect(tablist.exists()).toBe(true);
     expect(tablist.attributes('role')).toBe('tablist');
@@ -606,18 +673,37 @@ describe('persistance via ideLayoutState.ts (loadLayout au setup, saveLayout deb
       layoutStorageKey(SANDBOX),
       JSON.stringify({
         version: 2,
-        sidebar: { width: 300, tab: 'git', collapsed: false },
-        bottom: { height: 300, tab: 'workflows', collapsed: false },
+        sidebar: { width: 300, tab: 'memory', collapsed: false },
+        bottom: { height: 300, tab: 'terminal', collapsed: false },
+      }),
+    );
+    const counter: MountCounter = { mounts: 0 };
+    const wrapper = mountLayout(defaultSlots(counter), { hasProject: true });
+
+    expect(wrapper.get('[aria-label="Mémoire"]').attributes('aria-selected')).toBe('true');
+    expect(isHidden(sidebarPanelOf(wrapper, 'fake-memory'))).toBe(false);
+    expect(tabByText(wrapper, 'TERMINAL').attributes('aria-selected')).toBe('true');
+    expect(wrapper.get('.ide-layout__sidebar').attributes('style')).toContain('300px');
+  });
+
+  // Lot IDE-C (ide.sdd 0.1.1) : un onglet latéral mémorisé mais non visible
+  // (pas de projet connu : les quatre entrées projet sont absentes) retombe
+  // sur Fichiers À L'AFFICHAGE — la largeur mémorisée est conservée (contraire
+  // à un état illisible, qui repart tout du défaut).
+  it('un onglet latéral mémorisé non visible (pas de projet) → Fichiers actif, largeur conservée', () => {
+    localStorage.setItem(
+      layoutStorageKey(SANDBOX),
+      JSON.stringify({
+        version: 2,
+        sidebar: { width: 300, tab: 'memory', collapsed: false },
+        bottom: { height: 240, tab: 'terminal', collapsed: false },
       }),
     );
     const counter: MountCounter = { mounts: 0 };
     const wrapper = mountLayout(defaultSlots(counter));
 
-    expect(wrapper.get('[aria-label="Git"]').attributes('aria-selected')).toBe('true');
-    expect(isHidden(sidebarPanelOf(wrapper, 'fake-git'))).toBe(false);
-    expect(tabByText(wrapper, 'WORKFLOWS').attributes('aria-selected')).toBe('true');
-    expect(isHidden(bottomPanelOf(wrapper, 'fake-workflows'))).toBe(false);
-    expect(isHidden(bottomPanelOf(wrapper, 'fake-terminal'))).toBe(true);
+    expect(wrapper.get('[aria-label="Fichiers"]').attributes('aria-selected')).toBe('true');
+    expect(isHidden(sidebarPanelOf(wrapper, 'fake-files'))).toBe(false);
     expect(wrapper.get('.ide-layout__sidebar').attributes('style')).toContain('300px');
   });
 });
@@ -748,23 +834,24 @@ describe('panneau défaillant isolé (Scenario panneau_defaillant_isole)', () =>
     expect(wrapper.find('.ide-layout__activity').exists()).toBe(true);
     expect(wrapper.find('.fake-files').exists()).toBe(true);
     expect(wrapper.find('.fake-center').exists()).toBe(true);
-    expect(wrapper.find('.fake-workflows').exists()).toBe(true);
     // Le terminal défaillant n'est pas monté (son remplacement l'est).
     expect(wrapper.find('.fake-terminal').exists()).toBe(false);
   });
 
   it('deux zones défaillantes sont isolées chacune dans sa propre zone', async () => {
     const counter: MountCounter = { mounts: 0 };
-    const wrapper = mountLayout({
-      ...defaultSlots(counter),
-      'bottom-terminal': () => h(BoomPanel),
-      'bottom-workflows': () => h(BoomPanel),
-    });
+    const wrapper = mountLayout(
+      {
+        ...defaultSlots(counter),
+        'bottom-terminal': () => h(BoomPanel),
+        'sidebar-memory': () => h(BoomPanel),
+      },
+      { hasProject: true },
+    );
     await nextTick();
 
     const alerts = wrapper.findAll('[role="alert"]');
     expect(alerts).toHaveLength(2);
-    expect(wrapper.find('.fake-files').exists()).toBe(true);
     expect(wrapper.find('.fake-center').exists()).toBe(true);
   });
 });

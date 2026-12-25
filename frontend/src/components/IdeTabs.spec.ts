@@ -18,12 +18,12 @@ const SOURCE = readFileSync(
 
 function editorDoc(path: string): IdeDocument {
   const base = path.slice(path.lastIndexOf('/') + 1);
-  return { id: `editor:${path}`, kind: 'editor', path, title: base };
+  return { id: `editor:${path}`, kind: 'editor', path, title: base, group: 'left' };
 }
 
 function diffDoc(path: string): IdeDocument {
   const base = path.slice(path.lastIndexOf('/') + 1);
-  return { id: `diff:${path}`, kind: 'diff', path, title: `Diff · ${base}` };
+  return { id: `diff:${path}`, kind: 'diff', path, title: `Diff · ${base}`, group: 'left' };
 }
 
 const DOCS: IdeDocument[] = [
@@ -41,6 +41,7 @@ function mountTabs(overrides: Record<string, unknown> = {}) {
       documents: DOCS,
       activeId: 'editor:src/main.rs',
       dirty: {} as Record<string, boolean>,
+      group: 'left' as const,
       ...overrides,
     },
   });
@@ -184,6 +185,27 @@ describe('IdeTabs', () => {
     const labels = items.map((el) => el.textContent ?? '');
     expect(labels.some((l) => l.includes('Copier le chemin'))).toBe(false);
     expect(labels.some((l) => l.includes('Fermer les autres'))).toBe(true);
+  });
+
+  it('un document du groupe gauche propose « Déplacer à droite » et émet move(id, right)', async () => {
+    const wrapper = mountTabs();
+    const items = await openMenuOf(wrapper, 'editor:src/main.rs');
+    const item = items.find((el) => el.textContent?.includes('Déplacer à droite'));
+    expect(item, 'un item « Déplacer à droite » doit exister').toBeTruthy();
+    item!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('move')).toEqual([['editor:src/main.rs', 'right']]);
+  });
+
+  it('un document du groupe droit propose « Déplacer à gauche » et émet move(id, left)', async () => {
+    const rightDoc: IdeDocument = { ...editorDoc('src/main.rs'), group: 'right' };
+    const wrapper = mountTabs({ documents: [rightDoc], activeId: rightDoc.id });
+    const items = await openMenuOf(wrapper, 'editor:src/main.rs');
+    const item = items.find((el) => el.textContent?.includes('Déplacer à gauche'));
+    expect(item, 'un item « Déplacer à gauche » doit exister').toBeTruthy();
+    item!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('move')).toEqual([['editor:src/main.rs', 'left']]);
   });
 
   it('garde : aucune couleur hexadécimale ni console.log dans IdeTabs.vue', () => {
@@ -341,5 +363,152 @@ describe('IdeTabs — structure du bouton de fermeture et marque de modification
     const item = wrapper.get('[data-doc-id="editor:Cargo.toml"]');
     expect(item.find('button[aria-label="Fermer Cargo.toml"]').exists()).toBe(true);
     expect(item.find('.dirty-dot').exists()).toBe(false);
+  });
+});
+
+// --- Lot IDE-B2 (ide.sdd 0.1.1, Scenario `un terminal monte dans l'éditeur
+//     sans redémarrer`) : le menu contextuel d'un onglet terminal propose
+//     « Remettre dans le panneau » — le déplacement d'un terminal est donc
+//     aussi utilisable au clavier (contrat 0.1.1 « Déplacer et réordonner »).
+//     L'émission `move(id, 'bottom')` est câblée par `IdeShell` sur
+//     `useIdeDocuments().moveTo` ; le « même instance » côté rendu relève du
+//     Teleport (tests dans `IdeShell.spec.ts`).
+
+function terminalDoc(group: IdeDocument['group'] = 'left'): IdeDocument {
+  return { id: 'terminal:1', kind: 'terminal', title: 'Terminal', group };
+}
+
+describe('IdeTabs — menu contextuel d\'un onglet terminal (lot IDE-B2)', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  it('« Remettre dans le panneau » émet move(id, \'bottom\')', async () => {
+    const wrapper = mountTabs({ documents: [terminalDoc()], activeId: 'terminal:1' });
+    const items = await openMenuOf(wrapper, 'terminal:1');
+    const labels = items.map((el) => el.textContent ?? '');
+    expect(labels.some((l) => l.includes('Remettre dans le panneau'))).toBe(true);
+    const item = items.find((el) => el.textContent?.includes('Remettre dans le panneau'));
+    expect(item).toBeTruthy();
+    item!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('move')).toEqual([['terminal:1', 'bottom']]);
+  });
+
+  it('un onglet editor n\'a pas « Remettre dans le panneau »', async () => {
+    const wrapper = mountTabs();
+    const items = await openMenuOf(wrapper, 'editor:src/main.rs');
+    const labels = items.map((el) => el.textContent ?? '');
+    expect(labels.some((l) => l.includes('Remettre dans le panneau'))).toBe(false);
+    // Les entrées habituelles d'un éditeur restent là.
+    expect(labels.some((l) => l.includes('Copier le chemin'))).toBe(true);
+  });
+});
+// --- Glisser-déposer des onglets (lot « Déplacer et réordonner ») -------------------------------------------------
+// Lâcher un onglet sur un autre onglet émet `move(id, groupe, index)` — index
+// = position de l'onglet cible dans la liste d'arrivée ; le modèle
+// (`useIdeDocuments().moveTo`) ajuste la suppression du document source.
+
+/** `dataTransfer` minimal contrôlable (jsdom n'implémente pas `DataTransfer`). */
+function createDataTransfer(): DataTransfer {
+  const store = new Map<string, string>();
+  return {
+    setData: (format: string, value: string) => store.set(format, value),
+    getData: (format: string) => store.get(format) ?? '',
+    effectAllowed: 'none',
+    dropEffect: 'none',
+  } as unknown as DataTransfer;
+}
+
+/** Événement de drag porteur d'un `dataTransfer` contrôlable. */
+function dragEvent(type: string, dataTransfer: DataTransfer): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+  return event;
+}
+
+describe('IdeTabs — glisser-déposer des onglets', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  it('lâcher un onglet sur un autre onglet émet move(id, groupe, index)', () => {
+    const wrapper = mountTabs({ group: 'left' });
+    const dt = createDataTransfer();
+    const items = wrapper.findAll('.ide-tabs__item');
+    items[0]!.element.dispatchEvent(dragEvent('dragstart', dt));
+    items[2]!.element.dispatchEvent(dragEvent('dragover', dt));
+    items[2]!.element.dispatchEvent(dragEvent('drop', dt));
+    expect(wrapper.emitted('move')).toEqual([['editor:src/main.rs', 'left', 2]]);
+  });
+
+  it('les onglets portent draggable="true"', () => {
+    const wrapper = mountTabs();
+    const items = wrapper.findAll('.ide-tabs__item');
+    expect(items.length).toBe(DOCS.length);
+    for (const item of items) {
+      expect(item.attributes('draggable')).toBe('true');
+    }
+  });
+
+  it('lâcher sur la zone vide de la barre ajoute à la fin du groupe', () => {
+    const wrapper = mountTabs({ group: 'right' });
+    const dt = createDataTransfer();
+    wrapper.findAll('.ide-tabs__item')[0]!.element.dispatchEvent(
+      dragEvent('dragstart', dt),
+    );
+    wrapper.get('[role="tablist"]').element.dispatchEvent(dragEvent('drop', dt));
+    // Index = longueur du groupe (fin de liste, contrat de `moveTo`).
+    expect(wrapper.emitted('move')).toEqual([['editor:src/main.rs', 'right', DOCS.length]]);
+  });
+
+  it('un drag sans drop n\'émet rien et dragend efface l\'état', async () => {
+    const wrapper = mountTabs();
+    const dt = createDataTransfer();
+    const items = wrapper.findAll('.ide-tabs__item');
+    items[0]!.element.dispatchEvent(dragEvent('dragstart', dt));
+    items[1]!.element.dispatchEvent(dragEvent('dragover', dt));
+    await wrapper.vm.$nextTick();
+    expect(items[1]!.classes()).toContain('ide-tabs__item--drag-over');
+    items[0]!.element.dispatchEvent(dragEvent('dragend', dt));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('move')).toBeUndefined();
+    expect(items[1]!.classes()).not.toContain('ide-tabs__item--drag-over');
+  });
+
+  it('le menu contextuel propose « Déplacer avant » et « Déplacer après » avec l\'index cible', async () => {
+    const wrapper = mountTabs();
+    // lib.rs (diff) est au milieu : les deux entrées sont proposées.
+    const items = await openMenuOf(wrapper, 'diff:src/lib.rs');
+    const before = items.find((el) => el.textContent?.includes('Déplacer avant'));
+    const after = items.find((el) => el.textContent?.includes('Déplacer après'));
+    expect(before, 'un item « Déplacer avant » doit exister').toBeTruthy();
+    expect(after, 'un item « Déplacer après » doit exister').toBeTruthy();
+    before!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await wrapper.vm.$nextTick();
+    after!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('move')).toEqual([
+      ['diff:src/lib.rs', 'left', 0],
+      ['diff:src/lib.rs', 'left', 2],
+    ]);
+  });
+
+  // Deux menus dans le MÊME test = deux portails dans `document.body` : les
+  // requêtes `openMenuOf` (globales) se contamineraient — un test par menu.
+  it('le premier onglet n\'a pas « Déplacer avant » mais a « Déplacer après »', async () => {
+    const wrapper = mountTabs();
+    const first = await openMenuOf(wrapper, 'editor:src/main.rs');
+    expect(first.some((el) => el.textContent?.includes('Déplacer avant'))).toBe(false);
+    expect(first.some((el) => el.textContent?.includes('Déplacer après'))).toBe(true);
+  });
+
+  it('le dernier onglet a « Déplacer avant » mais pas « Déplacer après »', async () => {
+    const wrapper = mountTabs();
+    const last = await openMenuOf(wrapper, 'editor:Cargo.toml');
+    expect(last.some((el) => el.textContent?.includes('Déplacer avant'))).toBe(true);
+    expect(last.some((el) => el.textContent?.includes('Déplacer après'))).toBe(false);
   });
 });

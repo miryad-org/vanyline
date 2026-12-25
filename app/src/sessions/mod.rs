@@ -85,9 +85,9 @@ pub(crate) fn lymaille_shared_host_des(
 /// `domain` (`./domain_module.sdd`, tâche « Domaine » de `mod.sdd`), `workflows`
 /// (`./workflows_module.sdd`, tâche « Montage ») et `project_feeds`
 /// (`./feeds_module.sdd`, tâche « Montage ») dans `host_modules` : sans
-/// eux l'assemblage omet `G_vanyline_ui` et `G_vanyline_artifacts`, que les contextes
-/// `H_` nomment (`host.sdd`), `G_vanyline_domain`, que `G_home` nomme
-/// (`catalog.sdd`), et `G_vanyline_workflows`, que les contextes `H_` nomment
+/// eux l'assemblage omet `G_ui` et `G_artifacts`, que les contextes
+/// `H_` nomment (`host.sdd`), `G_domain`, que `G_home` nomme
+/// (`catalog.sdd`), et `G_workflows`, que les contextes `H_` nomment
 /// (`host.sdd`). `state` vaut `None` chez les appelants sans domaine (registre vide
 /// exigé par leurs `Must not`). Séam `pub(crate)`
 /// (jurisprudence `start_with`) : `lymaille_session_manager` en est le SEUL consommateur
@@ -173,8 +173,8 @@ pub(crate) fn lymaille_session_manager(
 /// `domain` (`./domain_module.sdd`), `workflows` (`./workflows_module.sdd`, tâche
 /// « Montage ») et `project_feeds` (`./feeds_module.sdd`, tâche « Montage ») quand
 /// l'état de l'app est fourni — chemin de production (`../main.rs`) : sans eux
-/// l'assemblage omet `G_vanyline_domain`, que `G_home` nomme (`catalog.sdd`), et
-/// `G_vanyline_workflows`, que les contextes `H_` nomment (`host.sdd`). Sans
+/// l'assemblage omet `G_domain`, que `G_home` nomme (`catalog.sdd`), et
+/// `G_workflows`, que les contextes `H_` nomment (`host.sdd`). Sans
 /// `AppState` (appelants sans domaine — registre vide exigé par leurs specs), seuls
 /// `ui` et `artifacts` sont montés. Les noms sont valides et non réservés
 /// (`./ui_module.sdd`, `./artifacts_module.sdd`, `./domain_module.sdd`,
@@ -449,8 +449,8 @@ mod tests {
     }
 
     // ── Scenario `AC-9` (`dsd/app/sessions.md`) : sessions réellement assemblées, un
-    // agent par écran, chacun appelle une fonction de `G_vanyline_resources` ; seule la
-    // session sandbox appelle une fonction de `G_vanyline_sandbox`, qui atteint le
+    // agent par écran, chacun appelle une fonction de `G_resources` ; seule la
+    // session sandbox appelle une fonction de `G_sandbox`, qui atteint le
     // serveur MCP (`DEC-12`, `FR-13`, `FR-14`). ──
 
     /// Gateway factice de l'`AC-9` : le projet `mon-projet` et la sandbox `ma-sandbox`
@@ -657,7 +657,7 @@ mod tests {
     /// Verrou du montage de production (`mod.sdd`) : le séam `deps_assemblage_des_sessions`
     /// — seul constructeur des dépendances d'assemblage, appelé par `lymaille_session_manager` —
     /// porte les modules d'hôte des écrans `ui` et `artifacts`. Sans eux l'assemblage omet
-    /// `G_vanyline_ui` et `G_vanyline_artifacts`, que les contextes `H_` nomment (`host.sdd`).
+    /// `G_ui` et `G_artifacts`, que les contextes `H_` nomment (`host.sdd`).
     #[tokio::test]
     async fn les_deps_d_assemblage_portent_les_modules_des_ecrans() {
         let db = real_db().await;
@@ -861,8 +861,8 @@ mod tests {
 
     /// Scenario `AC-9` : quatre sessions réellement assemblées — accueil, configuration,
     /// projet, sandbox — l'agent de chaque écran appelle une fonction de
-    /// `G_vanyline_resources` ; seule la session sandbox appelle une fonction de
-    /// `G_vanyline_sandbox`, qui atteint le serveur MCP factice ; aucun avis
+    /// `G_resources` ; seule la session sandbox appelle une fonction de
+    /// `G_sandbox`, qui atteint le serveur MCP factice ; aucun avis
     /// d'omission de rôle sur aucune session.
     #[tokio::test(flavor = "multi_thread")]
     async fn ac9_les_agents_de_chaque_ecran_agissent() {
@@ -917,9 +917,9 @@ mod tests {
             .expect("sandbox");
 
         // Les dépendances d'assemblage, montées par le séam de production (`mod.rs`) avec
-        // l'`AppState` — sans les modules d'hôte des écrans, `G_vanyline_ui` et
-        // `G_vanyline_artifacts` nommés par les contextes `H_` seraient omis à
-        // l'assemblage, comme `G_vanyline_domain` que `G_home` nomme (`catalog.sdd`).
+        // l'`AppState` — sans les modules d'hôte des écrans, `G_ui` et
+        // `G_artifacts` nommés par les contextes `H_` seraient omis à
+        // l'assemblage, comme `G_domain` que `G_home` nomme (`catalog.sdd`).
         let assemble = deps_assemblage_des_sessions(Some(hote), db.clone(), Some(state))
             .expect("les dépendances d'assemblage se montent");
 
@@ -952,10 +952,10 @@ mod tests {
 
     /// Scenario « le module `ui` est enregistré » (`mod.sdd`) — adapté à la vérité
     /// observable : la liste du contexte est autoritaire (`select_toolsets`) et c'est la
-    /// session d'un écran `H_` qui nomme `G_vanyline_ui` (`host.sdd` le nomme depuis la
-    /// passe planification ; `G_home` ne nomme que `G_vanyline_resources`, `catalog.sdd`).
+    /// session d'un écran `H_` qui nomme `G_ui` (`host.sdd` le nomme depuis la
+    /// passe planification ; `G_home` ne nomme que `G_resources`, `catalog.sdd`).
     /// Une session projet réellement ouverte et assemblée avec les dépendances montées
-    /// comme en production : `G_vanyline_ui` n'est pas omis et un appel `open` publie
+    /// comme en production : `G_ui` n'est pas omis et un appel `open` publie
     /// `navigate` dans cette session.
     #[tokio::test(flavor = "multi_thread")]
     async fn le_module_ui_est_enregistre() {
@@ -988,7 +988,7 @@ mod tests {
         // Dépendances d'assemblage montées par le séam de production (`mod.rs`) : le hub
         // qu'elles portent reçoit l'enregistrement de la session et l'abonné, pour
         // recevoir l'événement publié par `open`. L'`AppState` est fourni comme en
-        // production : le contexte `H_` du projet nomme `G_vanyline_workflows`, dont le
+        // production : le contexte `H_` du projet nomme `G_workflows`, dont le
         // module d'hôte se monte avec l'état (`./workflows_module.sdd`).
         let assemble =
             deps_assemblage_des_sessions(Some(hote), db.clone(), Some(etat_de_test(db.clone())))
@@ -1016,7 +1016,7 @@ mod tests {
                 .notices()
                 .iter()
                 .all(|avis| !avis.contains("toolset omitted")),
-            "G_vanyline_ui n'est pas omis sur le projet, avis : {:?}",
+            "G_ui n'est pas omis sur le projet, avis : {:?}",
             assembled.notices()
         );
 
@@ -1026,11 +1026,7 @@ mod tests {
         let redactor = Redactor::default();
         let env = RunEnv::new(projet.agent_id.as_str(), &redactor, &clock);
         let sortie = pad
-            .run(
-                "G_vanyline_ui::open(#{ to: \"home\" })",
-                &CancelHandle::new(),
-                &env,
-            )
+            .run("G_ui::open(#{ to: \"home\" })", &CancelHandle::new(), &env)
             .await;
         assert!(
             matches!(sortie.status(), RunStatus::Ok),
@@ -1118,7 +1114,7 @@ mod tests {
     /// ni cluster — il ne sert qu'au montage des modules d'hôte `domain` et `workflows`
     /// (`./domain_module.sdd`, `./workflows_module.sdd`), dont les fonctions ne sont pas
     /// invoquées ici. `pub(crate)` : les tests de `./host.rs` (sessions assemblées sur un
-    /// `H_` qui nomme `G_vanyline_workflows`) en montent les modules.
+    /// `H_` qui nomme `G_workflows`) en montent les modules.
     pub(crate) fn etat_de_test(db: sea_orm::DatabaseConnection) -> AppState {
         AppState {
             config: crate::config::Config {
@@ -1160,11 +1156,11 @@ mod tests {
     }
 
     /// Une session assemblée pour de vrai (`AC-9`) : l'agent appelle une fonction de
-    /// `G_vanyline_resources` ; la fonction sandbox n'atteint le serveur MCP factice que
+    /// `G_resources` ; la fonction sandbox n'atteint le serveur MCP factice que
     /// sur la session sandbox (`NotFound` ailleurs — module non monté). Aucun avis
     /// d'omission ne subsiste : le module d'hôte `domain` est monté (l'`AppState` est
     /// fourni au montage — `./domain_module.sdd`, tâche « Montage »), donc l'avis
-    /// transitoire de `G_vanyline_domain` sur `G_home`, toléré tant que le module
+    /// transitoire de `G_domain` sur `G_home`, toléré tant que le module
     /// n'était pas monté, n'est plus admis.
     async fn verifier_session_ac9(
         assemble: &miryad_core::lymaille::interactive::assemble::AssembleDeps,
@@ -1200,21 +1196,17 @@ mod tests {
         let redactor = Redactor::default();
         let env = RunEnv::new(anse.agent_id.as_str(), &redactor, &clock);
         let sortie = pad
-            .run(
-                "G_vanyline_resources::describe()",
-                &CancelHandle::new(),
-                &env,
-            )
+            .run("G_resources::describe()", &CancelHandle::new(), &env)
             .await;
         assert!(
             matches!(sortie.status(), RunStatus::Ok),
-            "l'agent de {} appelle une fonction de `G_vanyline_resources` : {:?}",
+            "l'agent de {} appelle une fonction de `G_resources` : {:?}",
             anse.context,
             sortie.status()
         );
         let sortie = pad
             .run(
-                "G_vanyline_sandbox::read_file(#{path: \"a\"})",
+                "G_sandbox::read_file(#{path: \"a\"})",
                 &CancelHandle::new(),
                 &env,
             )

@@ -426,10 +426,10 @@ describe('sessionEventsToUIStream', () => {
     expect(textDeltas(chunks)).toEqual([]);
   });
 
-  // Scenario: statistiques ignorées (lymailleTransport.sdd, 0.7.0) :
-  // `turn_stats` et `context_usage` ne produisent aucun morceau visible et le
-  // tour se termine normalement.
-  it('statistiques ignorées', async () => {
+  // Scenario: statistiques transmises (lymailleTransport.sdd) : `turn_stats`
+  // et `context_usage` donnent chacun leur morceau `data-…` transitoire,
+  // aucun morceau visible, et le tour se termine normalement.
+  it('statistiques transmises', async () => {
     const chunks = await drain(
       sessionEventsToUIStream(
         iterable([
@@ -443,7 +443,10 @@ describe('sessionEventsToUIStream', () => {
             steps: 2,
             prompt_tokens: 100,
             completion_tokens: 50,
+            reasoning_tokens: 20,
             ttft_ms: [120],
+            mean_ttft_ms: 120,
+            tokens_per_second_milli: 41500,
           }),
           ev({ type: 'context_usage', used: 150, max: 8000, estimated: false }),
           ev({ type: 'text_delta', turn: 1, text: 'a' }),
@@ -452,13 +455,45 @@ describe('sessionEventsToUIStream', () => {
       ),
     );
 
+    // Chacun son morceau `data-…`, dans l'ordre des événements ; le tour se
+    // termine normalement (`finish`), sans erreur.
     expect(chunks.map((c) => c.type)).toEqual([
       'start',
+      'data-turn_stats',
+      'data-context_usage',
       'text-start',
       'text-delta',
       'text-end',
       'finish',
     ]);
+    const stats = chunks.find((c) => c.type === 'data-turn_stats') as {
+      data: Record<string, unknown>;
+      transient?: boolean;
+    };
+    expect(stats.transient).toBe(true);
+    expect(stats.data).toEqual({
+      turn: 1,
+      elapsed_ms: 1200,
+      inference_ms: 900,
+      tools_ms: 300,
+      steps: 2,
+      prompt_tokens: 100,
+      completion_tokens: 50,
+      reasoning_tokens: 20,
+      ttft_ms: [120],
+      mean_ttft_ms: 120,
+      tokens_per_second_milli: 41500,
+    });
+    const usage = chunks.find((c) => c.type === 'data-context_usage') as {
+      data: Record<string, unknown>;
+      transient?: boolean;
+    };
+    expect(usage.transient).toBe(true);
+    expect(usage.data).toEqual({ used: 150, max: 8000, estimated: false });
+    // Aucun morceau visible au-delà de ceux du texte et de la clôture du
+    // tour : le texte ne vient que du `text_delta` / du `response`.
+    expect(textDeltas(chunks)).toEqual(['a']);
+    expect(chunks.some((c) => c.type === 'error')).toBe(false);
   });
 
   // Scenario: contexte compacté (lymailleTransport.sdd, 0.7.0) : la même
@@ -505,6 +540,88 @@ describe('sessionEventsToUIStream', () => {
     const data = (scripts[0] as { data: Record<string, unknown> }).data;
     expect(data.calls).toEqual([{ role: 'sandbox', function: 'f', status: 'ok', duration_ms: 1 }]);
     expect(data.result).toBe('');
+  });
+
+  // Scenario: recherche de skill (chat.sdd, 0.1.1 — miryad-core 0.9.0) : un
+  // événement `skill` de forme `search` ou `list`, EN DIRECT, devient une
+  // partie `data-skill` portant la forme, la requête et le résultat ; un échec
+  // porte son erreur. Rien n'est masqué : la partie existe (aucun morceaux
+  // d'erreur) et le tour se termine normalement.
+  it('recherche de skill : search et list portent forme, requête et résultat en direct', async () => {
+    const chunks = await drain(
+      sessionEventsToUIStream(
+        iterable([
+          ev({ type: 'turn_started', turn: 1 }),
+          ev({ type: 'skill', agent: '', form: 'search', query: 'deploy', result: 'skills: deploy, backup' }),
+          ev({ type: 'skill', agent: '', form: 'list', result: 'skills: a, b' }),
+          ev({ type: 'skill', agent: '', form: 'search', query: 'x', error: 'échec de recherche' }),
+          ev({ type: 'turn_ended', turn: 1, outcome: 'valid', response: '' }),
+        ]),
+      ),
+    );
+
+    const skills = dataParts(chunks, 'skill');
+    expect(skills).toHaveLength(3);
+    expect(skills[0]).toMatchObject({ form: 'search', query: 'deploy', result: 'skills: deploy, backup' });
+    expect(skills[1]).toMatchObject({ form: 'list', result: 'skills: a, b' });
+    // Un échec porte son erreur et pas de résultat.
+    expect(skills[2]).toMatchObject({ form: 'search', query: 'x', error: 'échec de recherche' });
+    expect(skills[2]?.result).toBeNull();
+    // Rien n'est masqué : pas de morceau d'erreur, le tour se termine.
+    expect(chunks.some((c) => c.type === 'error')).toBe(false);
+    expect(chunks.some((c) => c.type === 'finish')).toBe(true);
+  });
+
+  // Scenario: chargement de skill (chat.sdd, 0.1.1) : un événement `skill` de
+  // forme `load` EN DIRECT porte le nom du skill et le document demandé s'il y
+  // en a un ; un échec de chargement porte son erreur.
+  it('chargement de skill : la forme load porte le nom et le document en direct', async () => {
+    const chunks = await drain(
+      sessionEventsToUIStream(
+        iterable([
+          ev({ type: 'turn_started', turn: 1 }),
+          ev({ type: 'skill', agent: '', form: 'load', name: 'deploy', document: 'runbook.md' }),
+          ev({ type: 'skill', agent: '', form: 'load', name: 'backup', error: 'skill introuvable' }),
+          ev({ type: 'turn_ended', turn: 1, outcome: 'valid', response: '' }),
+        ]),
+      ),
+    );
+
+    const skills = dataParts(chunks, 'skill');
+    expect(skills).toHaveLength(2);
+    expect(skills[0]).toMatchObject({ form: 'load', name: 'deploy', document: 'runbook.md' });
+    // Un load sans document : le champ vaut null (rien d'inventé).
+    expect(skills[1]).toMatchObject({ form: 'load', name: 'backup', error: 'skill introuvable' });
+    expect(skills[1]?.document).toBeNull();
+  });
+
+  // Scenario: chargement de skill (chat.sdd, 0.1.1) : la partie `data-skill`
+  // est ENTRE ce qui précède et ce qui suit — le texte écrit après un appel de
+  // skill ouvre une nouvelle plage (comme après un script).
+  it('chargement de skill : la partie est entre le texte avant et le texte après', async () => {
+    const chunks = await drain(
+      sessionEventsToUIStream(
+        iterable([
+          ev({ type: 'turn_started', turn: 1 }),
+          ev({ type: 'text_delta', turn: 1, text: 'avant' }),
+          ev({ type: 'skill', agent: '', form: 'load', name: 'deploy' }),
+          ev({ type: 'text_delta', turn: 1, text: 'après' }),
+          ev({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'après' }),
+        ]),
+      ),
+    );
+
+    expect(chunks.map((c) => c.type)).toEqual([
+      'start',
+      'text-start',
+      'text-delta',
+      'text-end',
+      'data-skill',
+      'text-start',
+      'text-delta',
+      'text-end',
+      'finish',
+    ]);
   });
 });
 
@@ -795,5 +912,72 @@ describe('historyToAssistantParts — script relu', () => {
       ['data-script', '3'],
       ['data-tool_call_summary', 'c4'],
     ]);
+  });
+
+  // Scenario: script en échec relu (chat.sdd, 0.1.1 — miryad-core 0.9.0,
+  // #152) : l'historique rechargé rend la durée et l'échec de chaque script ;
+  // la partie `data-script` les porte tels quels — le rendu est celui du direct
+  // (en échec, avec sa durée). Test de non-régression : la partie les portait
+  // déjà, l'amont ne les rendait pas avant 0.9.0.
+  it('script en échec relu : error et duration_ms sont conservés dans la partie', () => {
+    const parts = historyToAssistantParts([
+      ses({ type: 'tool_call_summary', turn: 1, tool: 'rhai_pad', call_id: 'c1', has_result: true }),
+      ses({
+        type: 'script',
+        agent: 'G_vanyline_home',
+        script: 'let x = 1;\nx',
+        script_truncated: false,
+        duration_ms: 123,
+        result: '',
+        truncated: false,
+        error: 'boom',
+      }),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'valid', response: '' }),
+    ]);
+
+    const scripts = parts.filter((p) => loose(p).type === 'data-script');
+    expect(scripts).toHaveLength(1);
+    expect(loose(scripts[0]!).data).toMatchObject({ error: 'boom', duration_ms: 123 });
+  });
+});
+
+// Scenario « recherche de skill » et « chargement de skill » À LA RELECTURE
+// (chat.sdd, 0.1.1) : l'historique (`?scripts=true`) rend un résumé d'appel
+// `skill` suivi de l'événement `skill` reconstruit — l'événement remplace le
+// résumé (parité avec `rhai_pad`, lymailleTransport.sdd) ; un résumé sans
+// événement `skill` derrière (état antérieur au format qui le porte) reste
+// visible : rien n'est masqué.
+describe('historyToAssistantParts — skill relu', () => {
+  it('recherche de skill : l\'événement skill remplace le résumé d\'appel qui le précède', () => {
+    const parts = historyToAssistantParts([
+      ses({ type: 'tool_call_summary', turn: 1, tool: 'skill', call_id: 'c1', has_result: true }),
+      ses({ type: 'skill', agent: 'G_vanyline_home', form: 'search', query: 'deploy', result: 'skills: deploy' }),
+      // Un résumé sans événement `skill` derrière : il reste (rien n'est masqué).
+      ses({ type: 'tool_call_summary', turn: 1, tool: 'skill', call_id: 'c2', has_result: true }),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'valid', response: '' }),
+    ]);
+
+    expect(parts.map((p) => loose(p).type)).toEqual(['data-skill', 'data-tool_call_summary']);
+    expect(loose(parts[0]!).data).toMatchObject({
+      agent: 'G_vanyline_home',
+      form: 'search',
+      query: 'deploy',
+      result: 'skills: deploy',
+    });
+    expect(loose(parts[1]!).data?.call_id).toBe('c2');
+  });
+
+  it('chargement de skill : la forme load est rejouée telle quelle, échec compris', () => {
+    const parts = historyToAssistantParts([
+      ses({ type: 'tool_call_summary', turn: 1, tool: 'skill', call_id: 'c1', has_result: true }),
+      ses({ type: 'skill', agent: 'G_vanyline_home', form: 'load', name: 'deploy', document: 'runbook.md' }),
+      ses({ type: 'skill', agent: 'G_vanyline_home', form: 'load', name: 'backup', error: 'skill introuvable' }),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'valid', response: '' }),
+    ]);
+
+    const skills = parts.filter((p) => loose(p).type === 'data-skill');
+    expect(skills).toHaveLength(2);
+    expect(loose(skills[0]!).data).toMatchObject({ form: 'load', name: 'deploy', document: 'runbook.md' });
+    expect(loose(skills[1]!).data).toMatchObject({ form: 'load', name: 'backup', error: 'skill introuvable' });
   });
 });

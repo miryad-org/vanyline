@@ -26,6 +26,7 @@ interface Item {
     | 'start-agent-session'
     | 'open-explorer'
     | 'new-terminal'
+    | 'show-code-health'
     | 'find-in-active-file'
     | 'replace-in-active-file';
 }
@@ -117,6 +118,9 @@ const menus: { label: string; items: (Item | Sep)[] }[] = [
     items: [
       { label: 'Explorer', action: 'open-explorer' },
       { label: 'Nouveau terminal', shortcut: '⌃`', action: 'new-terminal' },
+      // Lot IDE-C (ide.sdd 0.1.1, Scenario `santé du code en onglet`) : ouvre
+      // le widget de santé de la sandbox dans un onglet du centre.
+      { label: 'Santé du code', action: 'show-code-health' },
       { sep: true },
       { label: 'Configuration', shortcut: '⌘,', action: 'toggle-settings' },
     ],
@@ -158,6 +162,9 @@ function onSelect(item: Item) {
       break;
     case 'new-terminal':
       ideActions.value.newTerminal?.();
+      break;
+    case 'show-code-health':
+      ideActions.value.showCodeHealth?.();
       break;
     case 'find-in-active-file':
       ideActions.value.findInActiveFile?.();

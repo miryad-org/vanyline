@@ -121,19 +121,68 @@ describe('loadLayout / saveLayout', () => {
     expect(loaded).toEqual(LAYOUT_DEFAULT);
     expect(loaded).not.toBe(LAYOUT_DEFAULT);
     loaded.sidebar.width = 999;
-    loaded.bottom.tab = 'workflows';
+    loaded.bottom.height = 999;
     expect(LAYOUT_DEFAULT.sidebar.width).toBe(260);
-    expect(LAYOUT_DEFAULT.bottom.tab).toBe('terminal');
+    expect(LAYOUT_DEFAULT.bottom.height).toBe(240);
   });
 
   it('aller-retour : save puis load restitue l’état', () => {
     const state: IdeLayoutState = {
       version: 2,
       sidebar: { width: 300, tab: 'git', collapsed: true },
-      bottom: { height: 260, tab: 'workflows', collapsed: false },
+      bottom: { height: 260, tab: 'terminal', collapsed: false },
     };
     saveLayout('foo', state);
     expect(loadLayout('foo')).toEqual(state);
+  });
+
+  // Scenario « disposition enregistrée par la 0.1.0 » (ide.sdd) : la
+  // disposition mémorisée par la 0.1.0 porte `bottom.tab: 'workflows'`
+  // (l'onglet « Workflows » du bas a été retiré en 0.1.1) — elle est RELUE :
+  // largeurs et replis conservés, seul l'onglet du bas retombe sur le
+  // terminal.
+  it('disposition enregistrée par la 0.1.0 : relue — largeurs et replis conservés, seul l\'onglet du bas retombe sur le terminal', () => {
+    localStorage.setItem(
+      layoutStorageKey('foo'),
+      JSON.stringify({
+        version: 2,
+        sidebar: { width: 300, tab: 'git', collapsed: true },
+        bottom: { height: 260, tab: 'workflows', collapsed: true },
+      }),
+    );
+    expect(loadLayout('foo')).toEqual({
+      version: 2,
+      sidebar: { width: 300, tab: 'git', collapsed: true },
+      bottom: { height: 260, tab: 'terminal', collapsed: true },
+    });
+  });
+
+  // Un onglet du bas inconnu — autre que celui de la 0.1.0 — reste illisible :
+  // la règle « onglet inconnu → défaut » de la persistance s'applique.
+  it('bottom.tab inconnu (autre que « workflows ») → défaut', () => {
+    localStorage.setItem(
+      layoutStorageKey('foo'),
+      JSON.stringify({
+        version: 2,
+        sidebar: { width: 300, tab: 'files', collapsed: false },
+        bottom: { height: 240, tab: 'fantaisie', collapsed: false },
+      }),
+    );
+    expect(loadLayout('foo')).toEqual(LAYOUT_DEFAULT);
+  });
+
+  // Lot IDE-C (ide.sdd 0.1.1) : les quatre nouveaux onglets de la barre
+  // d'activité (Workflows, Artefacts, Flux, Mémoire) sont des onglets de
+  // barre latérale valides — mémorisés et restaurés comme les autres.
+  it('les nouveaux onglets de la barre d\'activité se mémorisent et se restaurent', () => {
+    for (const tab of ['workflows', 'artifacts', 'feed', 'memory'] as const) {
+      saveLayout('foo', {
+        version: 2,
+        sidebar: { width: 300, tab, collapsed: false },
+        bottom: { ...LAYOUT_DEFAULT.bottom },
+      });
+      expect(loadLayout('foo').sidebar.tab).toBe(tab);
+    }
   });
 
   it('deux sandboxes ne se marchent pas dessus', () => {

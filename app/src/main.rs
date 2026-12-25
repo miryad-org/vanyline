@@ -23,8 +23,10 @@ mod k8s;
 mod mcp_domain;
 mod migration;
 mod notifications;
+mod provisioning;
 mod secrets;
 mod sessions;
+mod user_secrets;
 mod widgets;
 mod workflow;
 mod ws;
@@ -150,6 +152,25 @@ async fn main() {
             std::process::exit(1);
         });
 
+    // Jeton de provisionnement (`provisioning.sdd`, tâche 0.1.1) : appelé
+    // APRÈS les migrations (les tables `miryad_users`/`miryad_api_tokens`
+    // doivent exister) et AVANT de servir. Variable posée : compte
+    // `system:provisioning` (groupe `admin`) + jeton `provisioning` garantis,
+    // tout autre jeton du sujet retiré (rotation) ; variable absente/vide ou
+    // jeton trop court (`VNL-APP-PROV-001` journalisé) : aucun compte,
+    // anciens jetons retirés, l'app démarre. Échec de base : refus fermé,
+    // l'app ne démarre pas (comme une migration), identifiant
+    // `VNL-APP-PROV-002`. Le poivre est celui des jetons de l'app
+    // (`COOKIE_SECRET`, même valeur que `token_pepper` de l'état d'auth).
+    provisioning::provision_from_env(&db, &config.cookie_secret)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!(
+                "VNL-APP-PROV-002: provisioning du compte system:provisioning impossible: {e}"
+            );
+            std::process::exit(1);
+        });
+
     // B9 sessions lymaille (`sessions/mod.sdd`, `main.sdd` amendé) : le catalogue est publié
     // AVANT le bind (idempotent, `sessions/catalog.sdd`) ; panne = refus fermé, l'app ne
     // démarre pas — identifiant `VNL-APP-SES-109`, suite des identifiants du montage.
@@ -159,6 +180,17 @@ async fn main() {
             tracing::error!("VNL-APP-SES-109: catalogue lymaille non publié: {e}");
             std::process::exit(1);
         });
+
+    // Jetons personnels des fournisseurs d'inférence (`user_secrets.sdd`, tâche 0.1.1) :
+    // magasin configuré UNE fois APRÈS les migrations (la table `vanyline_user_secrets`
+    // doit exister) et AVANT de servir — clé AES-256 dérivée de `COOKIE_SECRET` par HKDF
+    // avec un libellé dédié ; une rotation du secret rend les valeurs existantes
+    // indéchiffrables, elles comptent alors comme absentes (repli environnement). Panne :
+    // refus fermé, l'app ne démarre pas — identifiant `VNL-APP-USEC-005`.
+    user_secrets::configurer(db.clone(), &config.cookie_secret).unwrap_or_else(|e| {
+        tracing::error!("VNL-APP-USEC-005: magasin des jetons personnels non configuré: {e}");
+        std::process::exit(1);
+    });
 
     let miryad_oidc_client = OidcClient::new(&config.oidc_config())
         .await
@@ -353,6 +385,11 @@ fn build_router(state: AppState, static_dir: &str) -> Result<Router, AppError> {
             "/api/ws/sandbox-state",
             get(ws::sandbox_state::ws_sandbox_state_handler),
         )
+        // Jetons personnels des fournisseurs (`user_secrets.sdd`, tâche 0.1.1) : chemins
+        // complets `/api/me/secrets…` montés À LA RACINE, comme la route ws ci-dessus —
+        // les segments littéraux priment sur le nest `/api` (jurisprudence matchit,
+        // `main.sdd`).
+        .merge(user_secrets::router())
         .with_state(state)
         .fallback_service(
             ServeDir::new(static_dir).fallback(ServeFile::new(format!("{static_dir}/index.html"))),
@@ -1226,6 +1263,7 @@ mod tests {
             ("GET", "/api/v1/notifications/count"),
             ("POST", "/mcp"),
             ("POST", "/mcp/domain"),
+            ("GET", "/api/me/secrets"),
         ] {
             let resp = app
                 .clone()

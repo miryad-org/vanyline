@@ -1,19 +1,19 @@
 ---
 name: vanyline-domain
-description: Créer et piloter les projets et les sandboxes de l'utilisateur — lister, créer un projet puis une sandbox, suspendre et reprendre — avec les fonctions du toolset G_vanyline_domain, les erreurs VNL-APP-DOM-001 à 004 et leurs corrections.
+description: Créer et piloter les projets et les sandboxes de l'utilisateur — lister, créer un projet puis une sandbox, suspendre et reprendre, supprimer une sandbox sans rien perdre — avec les fonctions du toolset G_domain, les erreurs VNL-APP-DOM-001 à 005 et leurs corrections.
 ---
 
 # Le domaine de l'utilisateur : projets et sandboxes
 
 Les projets et les sandboxes sont des ressources Kubernetes de l'utilisateur.
-Le toolset `G_vanyline_domain` les expose par six fonctions — toutes prennent
+Le toolset `G_domain` les expose par sept fonctions — toutes prennent
 UNE map d'arguments, en rendent une map ou une liste de maps, et agissent sous
 l'identité de l'utilisateur (son Owner est créé au premier besoin).
 
 ## Lister ses projets
 
 ```rhai
-let projets = G_vanyline_domain::list_projects(#{})
+let projets = G_domain::list_projects(#{})
 // => [{ name, repo_url, phase }] — la phase vaut "Unknown" pour un projet
 ```
 
@@ -23,14 +23,14 @@ Une sandbox appartient à un projet : crée le projet d'abord, sa branche vient
 du dépôt. `default_branch` est optionnel.
 
 ```rhai
-let projet = G_vanyline_domain::create_project(#{
+let projet = G_domain::create_project(#{
     name: "vynil",
     repo_url: "git@github.com:vynil-org/vynil.git",
     default_branch: "main"
 })
 // => #{ name, repo_url }
 
-let sandbox = G_vanyline_domain::create_sandbox(#{
+let sandbox = G_domain::create_sandbox(#{
     name: "dev",
     project: "vynil",
     branch: "main"
@@ -42,16 +42,16 @@ let sandbox = G_vanyline_domain::create_sandbox(#{
 ## Lister les sandboxes
 
 ```rhai
-G_vanyline_domain::list_sandboxes(#{})                 // toutes
-G_vanyline_domain::list_sandboxes(#{ project: "vynil" }) // d'un seul projet
+G_domain::list_sandboxes(#{})                 // toutes
+G_domain::list_sandboxes(#{ project: "vynil" }) // d'un seul projet
 // => [{ name, project, branch, phase, vscode }]
 ```
 
 ## Suspendre et reprendre
 
 ```rhai
-G_vanyline_domain::set_suspended(#{ name: "dev", suspended: true })   // suspend
-G_vanyline_domain::set_suspended(#{ name: "dev", suspended: false })  // reprend
+G_domain::set_suspended(#{ name: "dev", suspended: true })   // suspend
+G_domain::set_suspended(#{ name: "dev", suspended: false })  // reprend
 // => #{ name, suspended }
 ```
 
@@ -61,12 +61,12 @@ L'option VS Code s'ajoute à une sandbox, au moment de la création ou ensuite :
 
 ```rhai
 // À la création :
-G_vanyline_domain::create_sandbox(#{
+G_domain::create_sandbox(#{
     name: "dev", project: "vynil", branch: "main", vscode: true
 })
 
 // Sur une sandbox existante :
-G_vanyline_domain::set_vscode(#{ name: "dev", enabled: true })
+G_domain::set_vscode(#{ name: "dev", enabled: true })
 // => #{ name, vscode, restart_required }
 ```
 
@@ -79,11 +79,27 @@ la valeur a changé et que la sandbox a un Pod (phase autre que `Suspended`) ;
 il vaut `false` quand la sandbox est déjà suspendue : sa prochaine reprise
 recréera le Pod avec la nouvelle valeur, rien d'autre à faire.
 
-## Jamais de suppression
+## Supprimer une sandbox
 
-Aucune fonction ne supprime un projet ni une sandbox : la suppression est un
-geste de l'utilisateur, pas un geste de l'agent. Si l'utilisateur demande une
-suppression, explique-lui qu'il doit le faire lui-même (écran projet/sandbox).
+`delete_sandbox` supprime une sandbox — mais SEULEMENT s'il n'y a rien à
+perdre : avant toute suppression, l'état git de la sandbox est vérifié
+(fichiers modifiés, indexés, non suivis ou en conflit ; commits non poussés).
+
+```rhai
+G_domain::delete_sandbox(#{ name: "dev" })
+// => #{ name, deleted: true }
+```
+
+Règles :
+
+- DEMANDE L'ACCORD de l'utilisateur avant de supprimer — la suppression est
+  irréversible.
+- Si la réponse est `VNL-APP-DOM-005`, du travail serait perdu (ou l'état git
+  est invérifiable) : montre-lui ce qui serait perdu et laisse-le décider. Ne
+  commite et ne pousse JAMAIS de toi-même pour débloquer un refus — c'est son
+  travail, à lui.
+- La suppression d'un PROJET n'est exposée par aucune fonction : c'est un geste
+  de l'utilisateur (écran projet).
 
 ## Les erreurs et ce que tu peux corriger
 
@@ -105,6 +121,13 @@ Chaque échec rend un code `VNL-APP-DOM-00N` dans le message :
 - **`VNL-APP-DOM-004`** — cluster indisponible. Ce n'est pas ta faute et rien
   dans tes arguments ne le corrige : préviens l'utilisateur et propose de
   réessayer plus tard.
+- **`VNL-APP-DOM-005`** — suppression refusée : du travail serait perdu (le
+  message dit combien de fichiers et de commits, avec les premiers chemins) ou
+  l'état git est invérifiable (sandbox suspendue ou pas prête, HEAD détaché,
+  relais en erreur, réponse illisible). RIEN n'est supprimé. Correction :
+  montre le détail à l'utilisateur ; sandbox suspendue → reprends-la
+  (`set_suspended` à `false`) puis réessaie ; travail à perdre → c'est à lui de
+  le committer et le pousser, jamais à toi de le faire pour débloquer.
 
 ## Règles
 

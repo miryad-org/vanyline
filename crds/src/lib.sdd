@@ -311,7 +311,13 @@ Handles:
     controller exercent ce chemin sans cluster.
   Entrée vide de @service_name : retourne exactement `"sandbox-"` (aucun contrôle).
 
+Scenario: application_spec_provisioning_token_secret_ref
+  Given une CR sans `provisioningTokenSecretRef`, puis une CR avec `"provisioningTokenSecretRef":"vanyline-provisioning"`
+  When elles sont désérialisées, et le CRD généré
+  Then le champ vaut `None` puis `Some(..)` (nom d'un Secret du namespace de l'Application, clé `token`), facultatif dans le schéma : les CR existantes restent acceptées
+
 Tasks:
+  [x] 0.1.1 champ `provisioningTokenSecretRef` de l'Application (#72) et CRD régénéré ; test d'abord.
   [x] alpha.21 : ajouter @EffectiveToolchain et `SandboxStatus.toolchains` (rétrocompatible : un status sans le champ se désérialise) ; le CRD généré porte le champ ; tests d'abord (aller-retour serde, absence).
   [x] Planification (`dsd/app/planning.md#P-3`) : `specdd` rejoint les valeurs possibles de
     `languages` (/sandbox/src/maint.sdd) — FAIT 2026-12-17 (doc de @ProjectStatus::languages).

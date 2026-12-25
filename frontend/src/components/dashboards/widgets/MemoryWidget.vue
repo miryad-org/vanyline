@@ -17,10 +17,11 @@
 // Erreur : `role="alert"` avec « Réessayer » ; 503 : « La mémoire n'est pas
 // disponible sur ce serveur », sans réessai automatique.
 
-import { onMounted, ref } from 'vue';
+import { inject, onMounted, ref } from 'vue';
 import { ApiError } from '../../../api/client';
 import { getMemory, listMemories, removeMemory } from '../../../api/memoryClient';
 import type { MemoryEntry, MemoryScope, MemorySummary } from '../../../api/memoryClient';
+import type { IdeOpenFn } from '../../ideDocuments';
 import DialogShell from '../../common/DialogShell.vue';
 import MemoryFormDialog from '../../common/MemoryFormDialog.vue';
 import WidgetHeader from '../../common/WidgetHeader.vue';
@@ -31,6 +32,12 @@ const props = defineProps<{
   /** Projet de l'écran — EXIGÉ par ce widget (le registre refuse le montage sans lui). */
   project?: string;
 }>();
+
+// Ouvreur injecté par `IdeShell` (ide.sdd 0.1.1, « les widgets reçoivent un
+// ouvreur injecté `ide-open` ») : dans l'IDE, « Modifier » ouvre l'édition
+// dans un onglet du centre au lieu de monter le formulaire partagé par-dessus
+// l'IDE. Hors de l'IDE (non injecté), comportement inchangé.
+const ideOpen = inject<IdeOpenFn | undefined>('ide-open', undefined);
 
 /** État d'une section : chargement, servie (triée par identifiant, `FR-1`), erreur
  *  (avec « Réessayer ») ou store indisponible (503, message dédié, pas de réessai). */
@@ -178,6 +185,12 @@ let editSeq = 0;
  *  autre demande est arrivée entre-temps, la réponse est tardive : elle ne change
  *  rien (tâche « Dernière demande seule »). */
 async function askEdit(entry: MemorySummary): Promise<void> {
+  // Dans l'IDE (ide.sdd 0.1.1) : l'édition vit dans un onglet — ni relecture
+  // ni formulaire côté widget (l'onglet relit le contenu FRAIS à son ouverture).
+  if (ideOpen !== undefined) {
+    ideOpen('memory', entry.id, entry.title);
+    return;
+  }
   const seq = ++editSeq;
   let complet: MemoryEntry;
   try {

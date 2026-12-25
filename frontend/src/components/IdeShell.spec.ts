@@ -27,6 +27,13 @@ import Editor from './panels/Editor.vue';
 import DiffView from './panels/DiffView.vue';
 import Terminal from './panels/Terminal.vue';
 import AssistantPanel from './shell/AssistantPanel.vue';
+// Lot IDE-C : composants d'onglets de ressource (stubbés ci-dessus — les
+// assertions lisent leurs props via findComponent).
+import MemoryFormDialog from './common/MemoryFormDialog.vue';
+import ArtifactView from './artifacts/ArtifactView.vue';
+import RunDetail from './workflows/RunDetail.vue';
+import WorkflowEditor from './workflows/WorkflowEditor.vue';
+import CodeHealthWidget from './dashboards/widgets/CodeHealthWidget.vue';
 import { clearIdeActions, registerIdeActions, useIdeSession } from '../composables/useIdeSession';
 import ideShellSource from './IdeShell.vue?raw';
 
@@ -92,6 +99,17 @@ const captured = vi.hoisted(() => ({
   closeFile: undefined as ((path: string) => void) | undefined,
   openDiff: undefined as ((path: string, staged?: boolean) => void) | undefined,
   projectName: undefined as unknown,
+  /** Ouvreur injecté `ide-open` (ide.sdd 0.1.1) capté par les stubs de widgets :
+   *  les tests l'appellent comme le ferait un widget (« Modifier » une mémoire,
+   *  choisir un artefact, sélectionner un run). */
+  ideOpen: undefined as
+    | ((kind: 'memory' | 'artifact' | 'workflow' | 'run', key: string, title?: string) => void)
+    | undefined,
+  /** Valeurs de la prop `line` reçues par le stub d'Editor, dans l'ordre des
+   *  rendus (« Ouvrir à une position », ide.sdd : la position est une commande
+   *  à usage unique — IdeShell la retire une fois transmise, d'où la séquence
+   *  et pas l'état final). */
+  editorLineValues: [] as Array<number | undefined>,
 }));
 
 const terminalMounts = vi.hoisted(() => ({ count: 0 }));
@@ -130,16 +148,25 @@ vi.mock('./panels/GitPanel.vue', async () => {
 });
 
 vi.mock('./panels/Editor.vue', async () => {
-  const { defineComponent: dc, h: hj } = await import('vue');
+  const { defineComponent: dc, h: hj, watchEffect: we } = await import('vue');
   return {
     default: dc({
       name: 'EditorStub',
       props: {
         path: { type: String, required: true },
         active: { type: Boolean, default: false },
+        // « Ouvrir à une position » (ide.sdd) : IdeShell transmet la ligne
+        // issue des paramètres de requête — le stub la déclare pour que les
+        // tests la lisent.
+        line: { type: Number, default: undefined },
       },
       emits: ['dirty'],
-      setup() {
+      setup(props: { line?: number }) {
+        // Enregistre chaque valeur de `line` reçue (commande à usage unique :
+        // IdeShell la retire après transmission — cf. `captured`).
+        we(() => {
+          captured.editorLineValues.push(props.line);
+        });
         return () => hj('div', { class: 'editor-stub' });
       },
     }),
@@ -186,11 +213,170 @@ vi.mock('./panels/Workflow.vue', async () => {
       name: 'WorkflowStub',
       setup() {
         captured.projectName = inj('project-name', null);
+        // Lot IDE-C : le panneau reçoit l'ouvreur `ide-open` (choisir un run
+        // l'ouvre dans un onglet du centre).
+        captured.ideOpen = inj('ide-open', undefined);
         return () => hj('div', { class: 'workflow-stub' });
       },
     }),
   };
 });
+
+// --- Lot IDE-C (ide.sdd 0.1.1) : stubs des widgets de ressource et des
+//     contenus d'onglets — IdeShell teste le CÂBLAGE (provide `ide-open`,
+//     documents `memory`/`artifact`/`workflow`/`run`/`health`), pas le rendu
+//     de ces composants (propres specs).
+
+vi.mock('./dashboards/widgets/MemoryWidget.vue', async () => {
+  const { defineComponent: dc, h: hj, inject: inj } = await import('vue');
+  return {
+    default: dc({
+      name: 'MemoryWidgetStub',
+      setup() {
+        captured.ideOpen = inj('ide-open', undefined);
+        return () => hj('div', { class: 'memory-widget-stub' });
+      },
+    }),
+  };
+});
+
+vi.mock('./dashboards/widgets/ArtifactsWidget.vue', async () => {
+  const { defineComponent: dc, h: hj, inject: inj } = await import('vue');
+  return {
+    default: dc({
+      name: 'ArtifactsWidgetStub',
+      setup() {
+        captured.ideOpen = inj('ide-open', undefined);
+        return () => hj('div', { class: 'artifacts-widget-stub' });
+      },
+    }),
+  };
+});
+
+vi.mock('./dashboards/widgets/FeedWidget.vue', async () => {
+  const { defineComponent: dc, h: hj } = await import('vue');
+  return {
+    default: dc({
+      name: 'FeedWidgetStub',
+      setup() {
+        return () => hj('div', { class: 'feed-widget-stub' });
+      },
+    }),
+  };
+});
+
+vi.mock('./dashboards/widgets/CodeHealthWidget.vue', async () => {
+  const { defineComponent: dc, h: hj } = await import('vue');
+  return {
+    default: dc({
+      name: 'CodeHealthWidgetStub',
+      props: {
+        sandbox: { type: String, default: undefined },
+        project: { type: String, default: undefined },
+      },
+      setup() {
+        return () => hj('div', { class: 'code-health-stub' });
+      },
+    }),
+  };
+});
+
+vi.mock('./common/MemoryFormDialog.vue', async () => {
+  const { defineComponent: dc, h: hj } = await import('vue');
+  return {
+    default: dc({
+      name: 'MemoryFormDialogStub',
+      props: {
+        open: { type: Boolean, default: false },
+        mode: { type: String, default: 'create' },
+        scope: { type: Object, default: undefined },
+        id: { type: String, default: undefined },
+        title: { type: String, default: undefined },
+        body: { type: String, default: undefined },
+      },
+      emits: ['saved', 'update:open'],
+      setup() {
+        return () => hj('div', { class: 'memory-form-stub' });
+      },
+    }),
+  };
+});
+
+vi.mock('./artifacts/ArtifactView.vue', async () => {
+  const { defineComponent: dc, h: hj } = await import('vue');
+  return {
+    default: dc({
+      name: 'ArtifactViewStub',
+      props: {
+        projectName: { type: String, required: true },
+        artifactId: { type: Number, required: true },
+      },
+      setup() {
+        return () => hj('div', { class: 'artifact-view-stub' });
+      },
+    }),
+  };
+});
+
+vi.mock('./workflows/RunDetail.vue', async () => {
+  const { defineComponent: dc, h: hj } = await import('vue');
+  return {
+    default: dc({
+      name: 'RunDetailStub',
+      props: {
+        runId: { type: String, required: true },
+      },
+      setup() {
+        return () => hj('div', { class: 'run-detail-stub' });
+      },
+    }),
+  };
+});
+
+vi.mock('./workflows/WorkflowEditor.vue', async () => {
+  const { defineComponent: dc, h: hj } = await import('vue');
+  return {
+    default: dc({
+      name: 'WorkflowEditorStub',
+      props: {
+        workflow: { type: Object, default: undefined },
+        saving: { type: Boolean, default: false },
+        error: { type: undefined, default: undefined },
+      },
+      emits: ['save', 'cancel'],
+      setup() {
+        return () => hj('div', { class: 'workflow-editor-stub' });
+      },
+    }),
+  };
+});
+
+// --- Lot IDE-C : clients des onglets de ressource mockés (les lectures du
+//     conteneur `memory:` / `workflow:` d'IdeShell ; les panneaux qui les
+//     consomment sont stubbés ci-dessus).
+
+const { getMemory } = vi.hoisted(() => ({ getMemory: vi.fn() }));
+
+vi.mock('../api/memoryClient', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/memoryClient')>()),
+  getMemory,
+}));
+
+const { wfClient } = vi.hoisted(() => {
+  const client = {
+    getWorkflow: vi.fn(),
+    updateWorkflow: vi.fn(),
+    listWorkflows: vi.fn(async () => []),
+    listSandboxRuns: vi.fn(async () => []),
+    listProjectRuns: vi.fn(async () => []),
+  };
+  return { wfClient: client };
+});
+
+vi.mock('../api/workflowsClient', () => ({
+  createWorkflowsClient: () => wfClient,
+  EngineUnavailable: class EngineUnavailable extends Error {},
+}));
 
 vi.mock('./panels/Chat.vue', async () => {
   const { defineComponent: dc, h: hj } = await import('vue');
@@ -256,8 +442,13 @@ beforeEach(() => {
   captured.closeFile = undefined;
   captured.openDiff = undefined;
   captured.projectName = undefined;
+  captured.ideOpen = undefined;
+  captured.editorLineValues.length = 0;
   terminalMounts.count = 0;
   sandboxPhases.value = new Map();
+  getMemory.mockReset();
+  wfClient.getWorkflow.mockReset();
+  wfClient.updateWorkflow.mockReset();
 });
 
 afterEach(() => {
@@ -1175,5 +1366,604 @@ describe('IdeShell — sous-onglets de terminal accessibles (tâche F3)', () => 
     const styles = panels.map((p) => p.attributes('style') ?? '');
     expect(styles[0]).toContain('display: none');
     expect(styles[1]).not.toContain('display: none');
+  });
+});
+
+// --- Lot « Ouvrir à une position » (ide.sdd, paragraphe « Ouvrir à une
+//     position », Scenarios `ouvrir un fichier à une ligne` et `position
+//     invalide`) : la route de l'IDE accepte `file` (chemin relatif à la racine
+//     du workspace) et `line` (entier ≥ 1) en paramètres de requête. L'IDE
+//     ouvre ou active l'onglet du fichier, transmet la position à l'éditeur
+//     (prop `line` — le curseur, appliqué une fois le contenu chargé, est
+//     vérifié dans `panels/Editor.spec.ts`), puis retire les paramètres de
+//     l'URL (un rechargement ne la rejoue pas).
+
+describe('IdeShell — ouvrir à une position (ide.sdd « Ouvrir à une position »)', () => {
+  /** Monte l'IDE sur `/p/demo/s/<sandboxName>` portant `query`, la navigation
+   *  étant achevée avant le montage (params présents au setup). */
+  async function mountShellWithQuery(
+    query: Record<string, string>,
+    sandboxName = 'foo',
+  ): Promise<ReturnType<typeof testRouter>> {
+    const router = testRouter();
+    await router.push({ path: `/p/demo/s/${sandboxName}`, query });
+    current = mount(IdeShell, {
+      props: { sandboxName, projectName: 'demo' },
+      global: { plugins: [router] },
+    });
+    await flush();
+    return router;
+  }
+
+  /** Le stub d'Editor monté pour `path`. */
+  function editorFor(wrapper: VueWrapper, path: string) {
+    return wrapper.findAllComponents(Editor).find((e) => e.props('path') === path);
+  }
+
+  it('ouvrir un fichier à une ligne : onglet ouvert et actif, position transmise à l\'éditeur, params retirés de l\'URL', async () => {
+    const router = await mountShellWithQuery({ file: 'sandbox/src/a.rs', line: '92' });
+    const wrapper = current!;
+
+    // Un seul onglet, celui du fichier, actif.
+    const tabs = wrapper.findComponent(IdeTabs);
+    expect(tabs.findAll('.tab')).toHaveLength(1);
+    expect(tabs.findAll('.tab-title').map((t) => t.text())).toEqual(['a.rs']);
+    expect(tabs.get('[role="tab"][aria-selected="true"]').text()).toBe('a.rs');
+
+    // La position est bien transmise à l'éditeur (commande à usage unique :
+    // la séquence des valeurs reçues, pas l'état final).
+    expect(captured.editorLineValues).toContain(92);
+
+    // L'URL ne porte plus file ni line (un rechargement ne la rejoue pas).
+    expect(router.currentRoute.value.query).toEqual({});
+  });
+
+  it('position invalide : file=../secret (segment ..) ne ouvre rien', async () => {
+    // Passe d'emblée : garde contre une implémentation qui ouvrirait malgré
+    // tout un chemin hors du workspace.
+    await mountShellWithQuery({ file: '../secret' });
+    const wrapper = current!;
+    expect(wrapper.findAllComponents(Editor)).toHaveLength(0);
+    expect(wrapper.findComponent(IdeTabs).findAll('.tab')).toHaveLength(0);
+    expect(wrapper.find('.ide-shell__empty').exists()).toBe(true);
+  });
+
+  it('position invalide : file=a.rs&line=abc ouvre a.rs sans déplacer le curseur (aucune position transmise)', async () => {
+    await mountShellWithQuery({ file: 'a.rs', line: 'abc' });
+    const wrapper = current!;
+    expect(wrapper.findComponent(IdeTabs).findAll('.tab-title').map((t) => t.text())).toEqual([
+      'a.rs',
+    ]);
+    expect(editorFor(wrapper, 'a.rs')).toBeTruthy();
+    expect(captured.editorLineValues.every((v) => v === undefined)).toBe(true);
+  });
+
+  it('un chemin absolu est ignoré : rien ne s\'ouvre', async () => {
+    await mountShellWithQuery({ file: '/etc/passwd', line: '3' });
+    const wrapper = current!;
+    expect(wrapper.findAllComponents(Editor)).toHaveLength(0);
+    expect(wrapper.findComponent(IdeTabs).findAll('.tab')).toHaveLength(0);
+  });
+
+  it('line absente : le fichier s\'ouvre sans position', async () => {
+    await mountShellWithQuery({ file: 'src/main.rs' });
+    const wrapper = current!;
+    expect(wrapper.findComponent(IdeTabs).findAll('.tab-title').map((t) => t.text())).toEqual([
+      'main.rs',
+    ]);
+    expect(editorFor(wrapper, 'src/main.rs')).toBeTruthy();
+    expect(captured.editorLineValues.every((v) => v === undefined)).toBe(true);
+  });
+
+  it('file déjà ouvert : la requête avec line active l\'onglet et transmet la position (l\'IDE n\'est pas remonté au changement de requête)', async () => {
+    const router = testRouter();
+    await router.push('/p/demo/s/foo');
+    current = mount(IdeShell, {
+      props: { sandboxName: 'foo', projectName: 'demo' },
+      global: { plugins: [router] },
+    });
+    await flush();
+    const wrapper = current;
+
+    captured.openFile!('a.rs');
+    await flush();
+    expect(captured.editorLineValues.every((v) => v === undefined)).toBe(true);
+
+    // Navigation vers la même route avec file/line : l'instance d'IDE existante
+    // traite la requête (App.vue ne clé que les écrans de tableau — router.ts).
+    await router.push({ path: '/p/demo/s/foo', query: { file: 'a.rs', line: '5' } });
+    await flush();
+
+    expect(wrapper.findAllComponents(Editor)).toHaveLength(1);
+    expect(captured.editorLineValues).toContain(5);
+    expect(router.currentRoute.value.query).toEqual({});
+  });
+
+  it('la position est à usage unique : fermer puis rouvrir le fichier depuis l\'explorateur ne la rejoue pas', async () => {
+    await mountShellWithQuery({ file: 'a.rs', line: '92' });
+    const wrapper = current!;
+    expect(captured.editorLineValues).toContain(92);
+    captured.editorLineValues.length = 0;
+
+    // Fermeture puis réouverture via le handler `open-file` de l'Explorer.
+    captured.closeFile!('a.rs');
+    await flush();
+    captured.openFile!('a.rs');
+    await flush();
+
+    expect(wrapper.findAllComponents(Editor)).toHaveLength(1);
+    expect(captured.editorLineValues).not.toContain(92);
+  });
+});
+
+// --- Lot IDE-C (ide.sdd 0.1.1, Scenarios `nouveaux outils de la barre d'activité`,
+//     `ouvrir une ressource dans un onglet` et `santé du code en onglet`) : les
+//     widgets de ressource reçoivent l'ouvreur injecté `ide-open` ; une mémoire,
+//     un artefact, un workflow ou un run s'ouvre dans un onglet du centre (jamais
+//     de doublon) ; « Affichage » → « Santé du code » ouvre le widget de santé de
+//     la sandbox dans un onglet `health`.
+
+describe('IdeShell — ressources en onglets (lot IDE-C, ide.sdd 0.1.1)', () => {
+  /** Monte l'IDE d'une sandbox AVEC projet connu (les quatre entrées projet
+   *  de la barre d'activité sont alors présentes). */
+  async function mountShellWithProject(): Promise<VueWrapper> {
+    current = mount(IdeShell, {
+      props: { sandboxName: 'foo', projectName: 'demo' },
+      global: { plugins: [testRouter()] },
+    });
+    await flush();
+    return current;
+  }
+
+  it('nouveaux outils : has-project transmis ; six entrées avec projet, deux sans ; le panneau inférieur n\'a plus d\'onglet Workflows', async () => {
+    const wrapper = await mountShellWithProject();
+
+    expect(wrapper.findComponent(IdeLayout).props('hasProject')).toBe(true);
+    expect(
+      wrapper.findAll('.ide-layout__activity [role="tab"]').map((t) => t.attributes('aria-label')),
+    ).toEqual(['Fichiers', 'Git', 'Workflows', 'Artefacts', 'Flux', 'Mémoire']);
+    // Le panneau inférieur ne porte plus que des terminaux.
+    expect(wrapper.find('#ide-bottom-tab-workflows').exists()).toBe(false);
+    expect(wrapper.findAll('.ide-layout__bottom-tab')).toHaveLength(1);
+
+    // Sans projet connu : les quatre entrées projet sont absentes.
+    wrapper.unmount();
+    current = undefined;
+    const sansProjet = await mountShell();
+    expect(sansProjet.findComponent(IdeLayout).props('hasProject')).toBe(false);
+    expect(
+      sansProjet.findAll('.ide-layout__activity [role="tab"]').map((t) => t.attributes('aria-label')),
+    ).toEqual(['Fichiers', 'Git']);
+  });
+
+  it('ouvrir une ressource dans un onglet : la mémoire choisie s\'ouvre en édition (un seul onglet), l\'artefact et le run de même', async () => {
+    getMemory.mockResolvedValue({
+      id: 'm-1',
+      title: 'Convention du dépôt',
+      body: 'corps de la mémoire',
+    });
+    const wrapper = await mountShellWithProject();
+
+    // Les widgets reçoivent l'ouvreur injecté `ide-open` (ide.sdd 0.1.1).
+    expect(typeof captured.ideOpen).toBe('function');
+
+    // « Modifier » une mémoire depuis le widget Mémoire : l'édition s'ouvre dans
+    // un onglet, préremplie du contenu FRAIS (portée projet, comme le widget).
+    captured.ideOpen!('memory', 'm-1', 'Convention du dépôt');
+    await flush();
+    await flush();
+    expect(getMemory).toHaveBeenCalledWith('m-1', { level: 'shared', reference: 'demo' });
+
+    const tabs = wrapper.findComponent(IdeTabs);
+    expect(tabs.findAll('.tab-title').map((t) => t.text())).toEqual(['Convention du dépôt']);
+
+    const form = wrapper.findComponent(MemoryFormDialog);
+    expect(form.exists()).toBe(true);
+    expect(form.props('mode')).toBe('edit');
+    expect(form.props('id')).toBe('m-1');
+    expect(form.props('title')).toBe('Convention du dépôt');
+    expect(form.props('body')).toBe('corps de la mémoire');
+
+    // Une seconde fois : un seul onglet d'édition, actif (jamais de doublon).
+    captured.ideOpen!('memory', 'm-1', 'Convention du dépôt');
+    await flush();
+    expect(tabs.findAll('.tab')).toHaveLength(1);
+    expect(tabs.findAll('.tab-title').map((t) => t.text())).toEqual(['Convention du dépôt']);
+
+    // L'enregistrement (`saved`) ferme l'onglet.
+    form.vm.$emit('saved', { id: 'm-1', title: 'Convention du dépôt', body: 'corps' });
+    await flush();
+    expect(tabs.findAll('.tab')).toHaveLength(0);
+
+    // La fermeture du formulaire (Annuler) ferme aussi l'onglet.
+    captured.ideOpen!('memory', 'm-2', 'Autre mémoire');
+    await flush();
+    await flush();
+    const form2 = wrapper.findComponent(MemoryFormDialog);
+    expect(form2.props('id')).toBe('m-2');
+    form2.vm.$emit('update:open', false);
+    await flush();
+    expect(tabs.findAll('.tab')).toHaveLength(0);
+
+    // Un artefact choisi s'ouvre dans un onglet de consultation.
+    captured.ideOpen!('artifact', '7', 'Maquette accueil');
+    await flush();
+    expect(tabs.findAll('.tab-title').map((t) => t.text())).toEqual(['Maquette accueil']);
+    const artifactView = wrapper.findComponent(ArtifactView);
+    expect(artifactView.props('projectName')).toBe('demo');
+    expect(artifactView.props('artifactId')).toBe(7);
+
+    // Un run choisi s'ouvre dans un onglet.
+    captured.ideOpen!('run', 'run-current');
+    await flush();
+    expect(tabs.findAll('.tab-title').map((t) => t.text())).toEqual([
+      'Maquette accueil',
+      'run-current',
+    ]);
+    expect(wrapper.findComponent(RunDetail).props('runId')).toBe('run-current');
+  });
+
+  it('ouvrir une ressource dans un onglet : la lecture d\'une mémoire en échec affiche une erreur lisible', async () => {
+    getMemory.mockRejectedValue(new Error('mémoire introuvable'));
+    const wrapper = await mountShellWithProject();
+
+    captured.ideOpen!('memory', 'm-x', 'Mémoire');
+    await flush();
+    await flush();
+
+    const alert = wrapper.get('.ide-shell__document [role="alert"]');
+    expect(alert.text()).toContain('mémoire introuvable');
+  });
+
+  it('un workflow choisi s\'ouvre dans un onglet : consultation, enregistrement puis fermeture ; annuler ferme aussi', async () => {
+    wfClient.getWorkflow.mockResolvedValue({
+      id: 5,
+      name: 'lint-sandbox',
+      scope: 'sandbox',
+      kinds: ['shell'],
+      steps: [],
+    });
+    wfClient.updateWorkflow.mockResolvedValue(undefined);
+    const wrapper = await mountShellWithProject();
+
+    captured.ideOpen!('workflow', '5', 'lint-sandbox');
+    await flush();
+    await flush();
+    expect(wfClient.getWorkflow).toHaveBeenCalledWith('demo', 5);
+
+    const editor = wrapper.findComponent(WorkflowEditor);
+    expect(editor.exists()).toBe(true);
+    expect(editor.props('workflow')).toMatchObject({ id: 5, name: 'lint-sandbox' });
+
+    // Enregistrement : updateWorkflow puis fermeture de l'onglet.
+    editor.vm.$emit('save', { name: 'lint-sandbox', scope: 'sandbox', kinds: ['shell'], steps: [] });
+    await flush();
+    await flush();
+    expect(wfClient.updateWorkflow).toHaveBeenCalledWith(
+      'demo',
+      5,
+      expect.objectContaining({ name: 'lint-sandbox' }),
+    );
+    expect(wrapper.findComponent(IdeTabs).findAll('.tab')).toHaveLength(0);
+
+    // Annuler : fermeture de l'onglet sans requête d'écriture.
+    wfClient.updateWorkflow.mockClear();
+    captured.ideOpen!('workflow', '5', 'lint-sandbox');
+    await flush();
+    await flush();
+    wrapper.findComponent(WorkflowEditor).vm.$emit('cancel');
+    await flush();
+    expect(wfClient.updateWorkflow).not.toHaveBeenCalled();
+    expect(wrapper.findComponent(IdeTabs).findAll('.tab')).toHaveLength(0);
+  });
+
+  it('santé du code en onglet : l\'action showCodeHealth ouvre le widget de santé de la sandbox', async () => {
+    const wrapper = await mountShell({ sandboxName: 'foo' });
+
+    const { ideActions } = useIdeSession();
+    expect(typeof ideActions.value.showCodeHealth).toBe('function');
+    ideActions.value.showCodeHealth!();
+    await flush();
+
+    const tabs = wrapper.findComponent(IdeTabs);
+    expect(tabs.findAll('.tab-title').map((t) => t.text())).toEqual(['Santé du code']);
+    const health = wrapper.findComponent(CodeHealthWidget);
+    expect(health.exists()).toBe(true);
+    expect(health.props('sandbox')).toBe('foo');
+
+    // Une seconde fois : un seul onglet (jamais de doublon).
+    ideActions.value.showCodeHealth!();
+    await flush();
+    expect(tabs.findAll('.tab')).toHaveLength(1);
+  });
+});
+
+// --- Lot IDE-B2 (ide.sdd 0.1.1, Scenario `un terminal monte dans l'éditeur
+//     sans redémarrer`) : un onglet terminal peut monter dans la zone d'édition
+//     et redescendre SANS être remonté — une seule connexion /ws/terminal
+//     ouverte — grâce au <Teleport> de son élément vers la zone de son
+//     emplacement. Le panneau inférieur garde au moins la possibilité d'ouvrir
+//     un terminal.
+
+describe('IdeShell — un terminal monte dans l\'éditeur sans redémarrer (lot IDE-B2)', () => {
+  // Montage attaché au document : le portail du menu contextuel (reka-ui) vit
+  // dans `document.body`, comme les tests d'accessibilité de la tâche F3.
+  async function mountShellAttached(): Promise<VueWrapper> {
+    current = mount(IdeShell, {
+      props: { sandboxName: 'foo' },
+      global: { plugins: [testRouter()] },
+      attachTo: document.body,
+    });
+    await flush();
+    return current;
+  }
+
+  afterEach(() => {
+    // Démontage avant le purge du body (les hooks onBeforeUnmount d'IdeShell
+    // doivent tourner), puis nettoyage des nœuds attachés.
+    if (current?.exists()) current.unmount();
+    current = undefined;
+    document.body.innerHTML = '';
+  });
+
+  /** Ouvre le menu contextuel d'un élément (contextmenu sur l'élément) : le
+   *  portail de reka-ui téléporte les items dans `document.body`. */
+  async function openMenuOn(selector: string): Promise<void> {
+    current!.get(selector).element.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+    );
+    await flush();
+  }
+
+  /** Clique l'item de menu dont le libellé contient `label`. */
+  async function clickMenuItem(label: string): Promise<void> {
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (el) => (el.textContent ?? '').includes(label),
+    );
+    expect(item, `un item « ${label} » doit exister`).toBeTruthy();
+    item!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await flush();
+  }
+
+  it('« Déplacer dans l\'éditeur » puis « Remettre dans le panneau » : même instance, une seule connexion, le panneau garde le « + »', async () => {
+    const wrapper = await mountShellAttached();
+
+    // Given : un terminal connecté dans le panneau inférieur (une instance).
+    expect(wrapper.findAllComponents(Terminal)).toHaveLength(1);
+    const instance = wrapper.findComponent(Terminal).vm;
+    expect(terminalMounts.count).toBe(1);
+
+    // When : « Déplacer dans l'éditeur » (menu contextuel du sous-onglet).
+    await openMenuOn('.ide-shell__terminal-item');
+    await clickMenuItem('Déplacer dans l\'éditeur');
+
+    // Then : c'est la même instance de composant — jamais remontée, donc une
+    // seule connexion /ws/terminal ouverte.
+    expect(wrapper.findComponent(Terminal).vm).toBe(instance);
+    expect(terminalMounts.count).toBe(1);
+
+    // Le terminal est un document du centre : son onglet est dans la barre,
+    // son élément est téléporté dans la zone d'édition (il y porte le
+    // `role="tabpanel"` pointé par l'onglet) et n'est plus dans le panneau
+    // inférieur.
+    expect(wrapper.findComponent(IdeTabs).find('[data-doc-id="terminal:1"]').exists()).toBe(true);
+    expect(
+      wrapper.find(`.ide-shell__documents #${docPanelId('terminal:1')}`).exists(),
+    ).toBe(true);
+    expect(wrapper.get('#ide-bottom-terminal-body').find('.ide-shell__terminal').exists()).toBe(false);
+
+    // Le panneau inférieur garde au moins la possibilité d'ouvrir un terminal.
+    expect(wrapper.find('button[aria-label="Nouveau terminal"]').exists()).toBe(true);
+
+    // When : « Remettre dans le panneau » (menu contextuel de l'onglet).
+    await openMenuOn('[data-doc-id="terminal:1"]');
+    await clickMenuItem('Remettre dans le panneau');
+
+    // Then : toujours la même instance, toujours une seule connexion.
+    expect(wrapper.findComponent(Terminal).vm).toBe(instance);
+    expect(terminalMounts.count).toBe(1);
+
+    // De retour dans le panneau inférieur : sous-onglet et élément y, plus
+    // dans la zone d'édition.
+    expect(wrapper.get('.ide-shell__terminal-item').text()).toContain('Terminal');
+    expect(wrapper.find('#ide-bottom-terminal-body .ide-shell__terminal').exists()).toBe(true);
+    expect(
+      wrapper.find(`.ide-shell__documents #${docPanelId('terminal:1')}`).exists(),
+    ).toBe(false);
+  });
+
+  it('un terminal dans l\'éditeur ne ferme pas la voie : « + » ouvre un second terminal sans le remonter', async () => {
+    const wrapper = await mountShellAttached();
+
+    await openMenuOn('.ide-shell__terminal-item');
+    await clickMenuItem('Déplacer dans l\'éditeur');
+    const instance = wrapper.findComponent(Terminal).vm;
+
+    await wrapper.get('button[aria-label="Nouveau terminal"]').trigger('click');
+    await flush();
+
+    // Deux instances, chacune montée UNE fois : le premier n'a pas été remonté.
+    expect(wrapper.findAllComponents(Terminal)).toHaveLength(2);
+    expect(terminalMounts.count).toBe(2);
+    expect(wrapper.findComponent(Terminal).vm).toBe(instance);
+
+    // Le premier reste dans la zone d'édition ; le second est dans le panneau
+    // inférieur (sous-onglet « Terminal 2 »).
+    expect(
+      wrapper.find(`.ide-shell__documents #${docPanelId('terminal:1')}`).exists(),
+    ).toBe(true);
+    const items = wrapper.findAll('.ide-shell__terminal-item');
+    expect(items).toHaveLength(1);
+    expect(items[0].text()).toContain('Terminal 2');
+  });
+});
+
+// --- Deux groupes d'onglets côte à côte -------------------------------------------
+// La rangée du centre porte DEUX barres d'onglets : gauche et droit. La zone
+// des documents est une grille d'une ou deux colonnes ; chaque conteneur (et
+// l'élément téléporté d'un terminal) porte sa colonne selon son groupe. Aucun
+// composant n'est remonté quand un document change de groupe.
+
+describe('IdeShell — deux groupes d\'onglets côte à côte', () => {
+  // Montage attaché au document : le portail du menu contextuel (reka-ui) vit
+  // dans `document.body`.
+  async function mountShellAttached(): Promise<VueWrapper> {
+    current = mount(IdeShell, {
+      props: { sandboxName: 'foo' },
+      global: { plugins: [testRouter()] },
+      attachTo: document.body,
+    });
+    await flush();
+    return current;
+  }
+
+  afterEach(() => {
+    if (current?.exists()) current.unmount();
+    current = undefined;
+    document.body.innerHTML = '';
+  });
+
+  /** Ouvre le menu contextuel d'un élément (contextmenu sur l'élément). */
+  async function openMenuOn(selector: string): Promise<void> {
+    current!.get(selector).element.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+    );
+    await flush();
+  }
+
+  /** Clique l'item de menu dont le libellé contient `label`. */
+  async function clickMenuItem(label: string): Promise<void> {
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (el) => (el.textContent ?? '').includes(label),
+    );
+    expect(item, `un item « ${label} » doit exister`).toBeTruthy();
+    item!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await flush();
+  }
+
+  it('déplacer un fichier à droite : deux barres d\'onglets, les deux documents visibles sans remontage ; fermer le dernier de droite rend une seule colonne', async () => {
+    const wrapper = await mountShellAttached();
+
+    // Given : deux fichiers ouverts — tous deux dans le groupe gauche.
+    captured.openFile!('src/main.rs');
+    captured.openFile!('Cargo.toml');
+    await flush();
+
+    // Une seule colonne et une seule barre d'onglets au départ.
+    expect(wrapper.findAllComponents(IdeTabs)).toHaveLength(1);
+    const docZone = wrapper.get('.ide-shell__documents');
+    expect(docZone.classes()).not.toContain('ide-shell__documents--split');
+
+    // Références DOM/instances AVANT le déplacement (preuve du non-remontage).
+    const mainDocEl = wrapper.get(`#${CSS.escape(docPanelId('editor:src/main.rs'))}`).element;
+    const mainEditorVm = wrapper
+      .findAllComponents(Editor)
+      .find((e) => e.props('path') === 'src/main.rs')!
+      .vm;
+
+    // When : « Déplacer à droite » au menu contextuel de l'onglet.
+    await openMenuOn('[data-doc-id="editor:src/main.rs"]');
+    await clickMenuItem('Déplacer à droite');
+
+    // Then : deux barres d'onglets — gauche (Cargo.toml) et droite (main.rs,
+    // le document déplacé y est actif).
+    const bars = wrapper.findAllComponents(IdeTabs);
+    expect(bars).toHaveLength(2);
+    expect(bars[0].findAll('.tab-title').map((t) => t.text())).toEqual(['Cargo.toml']);
+    expect(bars[1].findAll('.tab-title').map((t) => t.text())).toEqual(['main.rs']);
+    // Le groupe droit a des documents → la zone devient une grille à deux
+    // colonnes.
+    expect(docZone.classes()).toContain('ide-shell__documents--split');
+
+    // Les DEUX documents sont visibles (chacun est l'actif de son groupe) et
+    // AUCUN n'est remonté : mêmes éléments DOM, même instance d'Editor.
+    const containers = wrapper.findAll('.ide-shell__document');
+    expect(containers).toHaveLength(2);
+    for (const container of containers) {
+      expect(container.attributes('style') ?? '').not.toContain('display: none');
+    }
+    expect(wrapper.get(`#${CSS.escape(docPanelId('editor:src/main.rs'))}`).element).toBe(mainDocEl);
+    expect(
+      wrapper.findAllComponents(Editor).find((e) => e.props('path') === 'src/main.rs')!.vm,
+    ).toBe(mainEditorVm);
+    // Colonne de grille selon le groupe.
+    const moved = wrapper.get(`#${CSS.escape(docPanelId('editor:src/main.rs'))}`);
+    expect(moved.attributes('style') ?? '').toContain('grid-column: 2');
+    const kept = wrapper.get(`#${CSS.escape(docPanelId('editor:Cargo.toml'))}`);
+    expect(kept.attributes('style') ?? '').toContain('grid-column: 1');
+
+    // When : fermeture du dernier document du groupe droit (son onglet est
+    // actif → son bouton de fermeture est visible).
+    await bars[1].get('[data-doc-id="editor:src/main.rs"] .tab-close').trigger('click');
+    await flush();
+
+    // Then : le groupe droit est vidé — une seule barre d'onglets, une seule
+    // colonne, et le document restant visible.
+    expect(wrapper.findAllComponents(IdeTabs)).toHaveLength(1);
+    expect(docZone.classes()).not.toContain('ide-shell__documents--split');
+    const remaining = wrapper.findAll('.ide-shell__document');
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].attributes('style') ?? '').not.toContain('display: none');
+    expect(remaining[0].attributes('style') ?? '').toContain('grid-column: 1');
+  });
+
+  // --- Glisser-déposer des onglets : `IdeTabs` émet move(id, groupe, index)
+  //     et `IdeShell` le transmet à `useIdeDocuments().moveTo` (réordonner
+  //     ou changer de groupe — lot « Déplacer et réordonner »).
+
+  it('le move d\'IdeTabs transmet l\'index cible à moveTo : réordonner dans le groupe', async () => {
+    const wrapper = await mountShellAttached();
+    captured.openFile!('src/main.rs');
+    captured.openFile!('Cargo.toml');
+    captured.openFile!('README.md');
+    await flush();
+
+    const bar = wrapper.findAllComponents(IdeTabs)[0]!;
+    expect(bar.findAll('.tab-title').map((t) => t.text())).toEqual([
+      'main.rs',
+      'Cargo.toml',
+      'README.md',
+    ]);
+
+    // When : lâcher main.rs sur Cargo.toml (index 1 du groupe d'arrivée).
+    bar.vm.$emit('move', 'editor:src/main.rs', 'left', 1);
+    await flush();
+
+    // Then : main.rs prend la place de Cargo.toml — l'index a bien été transmis.
+    expect(bar.findAll('.tab-title').map((t) => t.text())).toEqual([
+      'Cargo.toml',
+      'main.rs',
+      'README.md',
+    ]);
+  });
+
+  it('le move d\'IdeTabs transmet le groupe d\'arrivée : changer de groupe à l\'index demandé', async () => {
+    const wrapper = await mountShellAttached();
+    captured.openFile!('src/main.rs');
+    captured.openFile!('Cargo.toml');
+    await flush();
+
+    const left = wrapper.findAllComponents(IdeTabs)[0]!;
+    // When : lâcher main.rs sur le premier onglet du groupe droit.
+    left.vm.$emit('move', 'editor:src/main.rs', 'right', 0);
+    await flush();
+
+    // Then : le groupe droit existe et main.rs y est (seul → index respecté).
+    const bars = wrapper.findAllComponents(IdeTabs);
+    expect(bars).toHaveLength(2);
+    expect(bars[1].findAll('.tab-title').map((t) => t.text())).toEqual(['main.rs']);
+    expect(bars[0].findAll('.tab-title').map((t) => t.text())).toEqual(['Cargo.toml']);
+  });
+
+  it('chaque barre d\'onglets reçoit son groupe (prop group)', async () => {
+    const wrapper = await mountShellAttached();
+    captured.openFile!('src/main.rs');
+    captured.openFile!('Cargo.toml');
+    await flush();
+    wrapper.findAllComponents(IdeTabs)[0]!.vm.$emit('move', 'editor:src/main.rs', 'right', 0);
+    await flush();
+    const bars = wrapper.findAllComponents(IdeTabs);
+    expect(bars[0].props('group')).toBe('left');
+    expect(bars[1].props('group')).toBe('right');
   });
 });

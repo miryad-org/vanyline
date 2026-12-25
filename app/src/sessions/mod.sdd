@@ -48,8 +48,8 @@ Must:
     à une requête.
   Assembler toute session avec les modules d'hôte des écrans dans les `host_modules` des
     dépendances (@modules_hote_des_ecrans : `ui` puis `artifacts`, plus `domain` et `workflows` quand l'`AppState` est fourni — jamais pour `workflow/runtime.rs` ni `widgets/runtime.rs` —, seuls accès agents de
-    ./ui_module.sdd et ./artifacts_module.sdd) ; sans eux les toolsets `G_vanyline_ui` et
-    `G_vanyline_artifacts` nommés par les contextes `H_` (./host.sdd) seraient omis à
+    ./ui_module.sdd et ./artifacts_module.sdd) ; sans eux les toolsets `G_ui` et
+    `G_artifacts` nommés par les contextes `H_` (./host.sdd) seraient omis à
     l'assemblage. Les dépendances d'assemblage sont construites par @deps_assemblage_des_sessions
     en production comme dans les tests du montage (séam `pub(crate)`) ; un test d'unité basse qui
     assemble ses propres deps ne peut le faire que si rien de ce qu'il nomme ne dépend des modules
@@ -76,9 +76,9 @@ Depends on:
 
 Scenario: le module `ui` est enregistré
   Given le `SessionManager` construit par l'app (dépendances d'assemblage par @deps_assemblage_des_sessions)
-  When une session d'un écran qui nomme `G_vanyline_ui` (projet ou sandbox — `G_home` ne le
+  When une session d'un écran qui nomme `G_ui` (projet ou sandbox — `G_home` ne le
     nomme pas, ./catalog.sdd) est assemblée
-  Then `G_vanyline_ui` n'est pas omis et un appel `open` publie un événement `navigate` dans
+  Then `G_ui` n'est pas omis et un appel `open` publie un événement `navigate` dans
     cette session (tests `les_deps_d_assemblage_portent_les_modules_des_ecrans` — verrou du
     montage — et `le_module_ui_est_enregistre`)
 
@@ -102,7 +102,7 @@ Scenario: chaque écran agit par ses toolsets (`AC-9`)
   Given le catalogue publié, un utilisateur lié à un Owner, un Project et une Sandbox à sa portée, un serveur MCP
     factice pour la sandbox et un fournisseur d'inférence scripté
   When une session est assemblée sur `G_home`, sur le `H_` du projet puis sur le `H_` de la sandbox, et que le
-    fournisseur appelle `G_vanyline_resources::describe()` puis `G_vanyline_sandbox::read_file(#{path: "a"})`
+    fournisseur appelle `G_resources::describe()` puis `G_sandbox::read_file(#{path: "a"})`
   Then `describe` répond sur les trois ; `read_file` n'atteint le serveur MCP factice que sur la session de la
     sandbox, et n'existe pas sur les deux autres ; aucune des trois n'a d'avis « toolset omitted »
 

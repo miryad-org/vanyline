@@ -56,7 +56,8 @@ Handles:
     plage consécutive) puis `reasoning-delta` ; la plage de raisonnement est close (`reasoning-end`) avant le premier
     `text_delta`, avant tout autre morceau visible, et à la fin du tour ; elle s'affiche comme le bloc repliable
     « Raisonnement » existant de `ChatMessageList`. `context_compacted` → partie « notice » « Contexte compacté
-    (<before> → <after> jetons). » ; `turn_stats` et `context_usage` (0.7.0) ignorés (aucun affichage prévu). À la
+    (<before> → <after> jetons). » ; `turn_stats` et `context_usage` (0.7.0) → morceaux de données `data-turn_stats` et `data-context_usage` portant les champs de l'événement, `transient` (jamais
+    une partie de message), consommés par `ChatSession` (0.1.1, ./chat.sdd). À la
     relecture, `historyToAssistantParts` regroupe les `reasoning_delta` consécutifs en une seule partie `reasoning`
     (état terminé), dans l'ordre des événements ; `context_compacted` donne la même notice qu'au direct.
   Fin de flux, quelle qu'en soit la cause (`turn_ended`, annulation, erreur) : l'abonnement est abandonné et la
@@ -177,12 +178,13 @@ Scenario: contexte compacté
   When le flux est traduit, puis à la relecture d'historique
   Then la même notice « Contexte compacté (9000 → 3000 jetons). » dans les deux cas
 
-Scenario: statistiques ignorées
+Scenario: statistiques transmises
   Given des événements `turn_stats` et `context_usage` dans un tour
   When le flux est traduit
-  Then aucun morceau visible n'est produit pour eux et le tour se termine normalement
+  Then chacun donne son morceau `data-…` transitoire, aucun morceau visible, et le tour se termine normalement
 
 Tasks:
+  [x] 0.1.1 statistiques transmises en morceaux de données (remplace « statistiques ignorées ») ; test d'abord.
   [x] Événements de raisonnement et `context_compacted` (miryad-core 0.7.0, 2026-12-22) : tests d'abord (Scenarios
     ci-dessus), puis `sessionEventsToUIStream.ts` (direct et `historyToAssistantParts`) ; mettre à jour
     `chatRender.sdd` si le bloc `reasoning` y change.

@@ -126,10 +126,10 @@ describe('contextChatBackend (lymaille)', () => {
     const client = fakeClient();
 
     await findOrOpenSession('project', { project_name: 'web' }, client);
-    expect(client.createConversation).toHaveBeenNthCalledWith(1, 'H_project_web', 'G_vanyline_project');
+    expect(client.createConversation).toHaveBeenNthCalledWith(1, 'H_project_web', 'G_project');
 
     await findOrOpenSession('sandbox', { owner: 'ana', sandbox: 'dev' }, client);
-    expect(client.createConversation).toHaveBeenNthCalledWith(2, 'H_sandbox_ana_dev', 'G_vanyline_sandbox');
+    expect(client.createConversation).toHaveBeenNthCalledWith(2, 'H_sandbox_ana_dev', 'G_sandbox');
   });
 
   // Scenario: deux projets ne partagent pas de session
@@ -140,7 +140,7 @@ describe('contextChatBackend (lymaille)', () => {
     const opened = await findOrOpenSession('project', { project_name: 'api' }, client);
 
     expect(opened).toBe('new-1');
-    expect(client.createConversation).toHaveBeenCalledWith('H_project_api', 'G_vanyline_project');
+    expect(client.createConversation).toHaveBeenCalledWith('H_project_api', 'G_project');
   });
 
   // Scenario: session disparue
@@ -194,14 +194,14 @@ describe('contextChatBackend (lymaille)', () => {
       {
         session: 's1',
         at: '2026-12-01T00:00:01Z',
-        kind: { type: 'mcp_call', role: 'sandbox', function: 'G_vanyline_sandbox::read', status: 'ok', duration_ms: 120 },
+        kind: { type: 'mcp_call', role: 'sandbox', function: 'G_sandbox::read', status: 'ok', duration_ms: 120 },
       },
       {
         session: 's1',
         at: '2026-12-01T00:00:02Z',
         kind: {
           type: 'script',
-          agent: 'G_vanyline_sandbox',
+          agent: 'G_sandbox',
           script: 'lire()',
           script_truncated: false,
           duration_ms: 1200,
@@ -238,9 +238,9 @@ describe('contextChatBackend (lymaille)', () => {
     // Vue lâche : les parties `data-*` portent `{type, id, data}`, la partie texte un `text`.
     const script = parts[0] as unknown as { data?: Record<string, unknown> };
     expect(script.data).toMatchObject({
-      agent: 'G_vanyline_sandbox',
+      agent: 'G_sandbox',
       duration_ms: 1200,
-      calls: [{ role: 'sandbox', function: 'G_vanyline_sandbox::read', status: 'ok', duration_ms: 120 }],
+      calls: [{ role: 'sandbox', function: 'G_sandbox::read', status: 'ok', duration_ms: 120 }],
     });
     const summary = parts[1] as unknown as { data?: Record<string, unknown> };
     expect(summary.data).toMatchObject({ tool: 'read', call_id: 'c1', has_result: true });
@@ -264,7 +264,7 @@ describe('contextChatBackend (lymaille)', () => {
         at: '2026-12-01T00:00:02Z',
         kind: {
           type: 'script',
-          agent: 'G_vanyline_home',
+          agent: 'G_home',
           script: 'pad.lire("note.txt")',
           script_truncated: false,
           duration_ms: 30,
@@ -283,7 +283,7 @@ describe('contextChatBackend (lymaille)', () => {
         at: '2026-12-01T00:00:04Z',
         kind: {
           type: 'script',
-          agent: 'G_vanyline_home',
+          agent: 'G_home',
           script: 'pad.ecrire("note.txt", "v2")',
           script_truncated: false,
           duration_ms: 25,
@@ -481,8 +481,8 @@ describe('contextChatBackend (lymaille)', () => {
 
   // Couverture Exposes : table d'agents figée.
   it('Exposes : contextAgent — agent du contexte, undefined pour G_', () => {
-    expect(contextAgent('project')).toBe('G_vanyline_project');
-    expect(contextAgent('sandbox')).toBe('G_vanyline_sandbox');
+    expect(contextAgent('project')).toBe('G_project');
+    expect(contextAgent('sandbox')).toBe('G_sandbox');
     expect(contextAgent('home')).toBeUndefined();
     expect(contextAgent('settings')).toBeUndefined();
   });
@@ -558,7 +558,7 @@ describe('contextChatBackend (lymaille)', () => {
     const created = await backend.createConversation();
 
     expect(created).toBe('new-1');
-    expect(client.createConversation).toHaveBeenCalledWith('H_project_web', 'G_vanyline_project');
+    expect(client.createConversation).toHaveBeenCalledWith('H_project_web', 'G_project');
     expect(readMemory('H_project_web')[0]?.id).toBe('new-1');
 
     await expect(backend.loadMessages('s1')).resolves.toEqual([]);

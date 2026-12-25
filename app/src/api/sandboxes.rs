@@ -265,27 +265,48 @@ pub async fn create_sandbox(
     Ok((StatusCode::CREATED, Json(sandbox)))
 }
 
+/// Supprime la sandbox de l'utilisateur : même scoping que les autres fonctions
+/// de service (`resolve_user`, `resolve_owner_name`, la sandbox et son projet du
+/// même Owner), puis suppression de la CR K8s, PUIS retrait de la ligne
+/// d'identité (idempotent). La route REST `DELETE /api/sandboxes/{name}` ET le
+/// module d'hôte `domain` (`delete_sandbox`) l'appellent — la MÊME fonction
+/// (`./sandboxes.sdd` « Fonctions de service »).
+///
+/// # Errors
+/// `AppError::Forbidden` (aucun Owner, ou sandbox/projet d'un autre Owner),
+/// panne de base (`VNL-DB-006`), client K8s indisponible (`VNL-K8S-001` → 502)
+/// ou erreur de l'API Kubernetes.
+pub(crate) async fn delete_sandbox_for(
+    state: &AppState,
+    subject: &str,
+    email: Option<&str>,
+    name: &str,
+) -> Result<(), AppError> {
+    let principal_user = resolve_user(&state.auth.db, subject, email)
+        .await
+        .map_err(AppError::from)?;
+    let Some(owner) = owners::resolve_owner_name(state, principal_user.id).await? else {
+        return Err(AppError::Forbidden);
+    };
+    let client = k8s::client(state).await?;
+    let sandbox = client.get_sandbox(&owner, name).await?;
+    let project = client.get_project(&owner, &sandbox.spec.project).await?;
+    if project.spec.owner != owner {
+        return Err(AppError::Forbidden);
+    }
+    client.delete_sandbox(&owner, name).await?;
+    // Écriture immédiate de l'identité (bloc « Identité », 2026-12-18) : la CR est
+    // supprimée, PUIS la ligne (idempotente : une ligne absente n'est pas une erreur).
+    remove_sandbox_identity(&state.auth.db, principal_user.id, name).await?;
+    Ok(())
+}
+
 pub async fn delete_sandbox(
     State(state): State<AppState>,
     user: AuthUser,
     Path(name): Path<String>,
 ) -> Result<StatusCode, AppError> {
-    let principal_user = resolve_user(&state.auth.db, &user.subject, user.email.as_deref())
-        .await
-        .map_err(AppError::from)?;
-    let Some(owner) = owners::resolve_owner_name(&state, principal_user.id).await? else {
-        return Err(AppError::Forbidden);
-    };
-    let client = k8s::client(&state).await?;
-    let sandbox = client.get_sandbox(&owner, &name).await?;
-    let project = client.get_project(&owner, &sandbox.spec.project).await?;
-    if project.spec.owner != owner {
-        return Err(AppError::Forbidden);
-    }
-    client.delete_sandbox(&owner, &name).await?;
-    // Écriture immédiate de l'identité (bloc « Identité », 2026-12-18) : la CR est
-    // supprimée, PUIS la ligne (idempotente : une ligne absente n'est pas une erreur).
-    remove_sandbox_identity(&state.auth.db, principal_user.id, &name).await?;
+    delete_sandbox_for(&state, &user.subject, user.email.as_deref(), &name).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -557,7 +578,8 @@ pub async fn git_proxy(
     let raw_path = raw_git_tail(req.uri().path())?;
 
     // 1. scoping owner identique à ws_ticket (factorisé dans scope_owned_sandbox)
-    let (owner, client) = scope_owned_sandbox(&state, &user, &name).await?;
+    let (owner, client) =
+        scope_owned_sandbox(&state, &user.subject, user.email.as_deref(), &name).await?;
 
     // 2. URL interne
     let mut base_url = client.sandbox_git_url(&owner, &name, &raw_path).await?;
@@ -604,16 +626,18 @@ pub async fn git_proxy(
     Ok((status, Json(value)))
 }
 
-/// Scoping owner complet d'une sandbox (`./sandboxes.sdd` §Must : `AuthUser` →
+/// Scoping owner complet d'une sandbox (`./sandboxes.sdd` §Must : identité →
 /// `resolve_user` → `resolve_owner_name` → `get_sandbox` → `get_project` → match
-/// d'owner), partagé par `git_proxy` et les relais `/code-health`. Ne demande
-/// AUCUN jeton : l'appelant le fait APRÈS ce contrôle.
+/// d'owner), partagé par `git_proxy`, les relais `/code-health` et les lectures
+/// git du module `domain` (`read_sandbox_git_for`). Ne demande AUCUN jeton :
+/// l'appelant le fait APRÈS ce contrôle.
 async fn scope_owned_sandbox(
     state: &AppState,
-    user: &AuthUser,
+    subject: &str,
+    email: Option<&str>,
     name: &str,
 ) -> Result<(String, VnlK8sClient), AppError> {
-    let principal_user = resolve_user(&state.auth.db, &user.subject, user.email.as_deref())
+    let principal_user = resolve_user(&state.auth.db, subject, email)
         .await
         .map_err(AppError::from)?;
     let Some(owner) = owners::resolve_owner_name(state, principal_user.id).await? else {
@@ -626,6 +650,91 @@ async fn scope_owned_sandbox(
         return Err(AppError::Forbidden);
     }
     Ok((owner, client))
+}
+
+/// Lectures git brutes d'une sandbox pour la décision de suppression
+/// (`delete_sandbox`, `../../../sessions/domain_module.sdd` 0.1.1) : chaque
+/// extrémité a son propre résultat, pour qu'une extrémité en erreur ne masque
+/// pas la cause de l'autre (HEAD détaché, relais en erreur).
+pub(crate) struct RelaisGit {
+    /// Corps de `GET /git/status` (200), ou l'erreur du relais.
+    pub statut: Result<serde_json::Value, AppError>,
+    /// Corps de `GET /git/branches` (200), ou l'erreur du relais — seule la
+    /// décision de `delete_sandbox` le lit (booléen `merging`, fusion en cours ;
+    /// `../../../sessions/domain_module.sdd` 0.1.1, Scenario « fusion en cours »).
+    pub branches: Result<serde_json::Value, AppError>,
+    /// Corps de `GET /git/unpushed` (200), ou l'erreur du relais.
+    pub non_pousses: Result<serde_json::Value, AppError>,
+}
+
+/// Lit `GET /git/status`, `GET /git/branches` et `GET /git/unpushed` de la
+/// sandbox de l'utilisateur par le relais, pour la décision de `delete_sandbox`
+/// (`../../../sessions/domain_module.sdd` 0.1.1) : même scoping owner
+/// (`scope_owned_sandbox`) et même jeton Bearer (SA de l'Owner,
+/// `VnlK8sClient::owner_token`) que les relais REST — jamais l'`id_token` de
+/// l'utilisateur. SANS route REST : seul le module `domain` l'appelle
+/// (`./sandboxes.sdd` « Fonctions de service »).
+///
+/// # Errors
+/// `Err` extérieur : échec du scoping (résolution utilisateur/Owner, sandbox ou
+/// projet introuvable, sandbox d'un autre Owner — `Forbidden`), client K8s
+/// indisponible, jeton d'Owner ou URL interne injoignable. Par extrémité :
+/// `Err(AppError::SandboxRelayUnavailable)` sur panne de transport ou statut
+/// non 200 (cause consignée en `tracing::warn!`, JAMAIS l'URL interne).
+pub(crate) async fn read_sandbox_git_for(
+    state: &AppState,
+    subject: &str,
+    email: Option<&str>,
+    name: &str,
+) -> Result<RelaisGit, AppError> {
+    let (owner, client) = scope_owned_sandbox(state, subject, email, name).await?;
+    // Jeton d'Owner : demandé seulement après la chaîne de scoping complète —
+    // un non-owner a été rejeté plus haut et n'obtient jamais de jeton
+    // (spécification `Must`, 2026-10-04).
+    let owner_token = client.owner_token(&owner).await?;
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(AppError::RequestError)?;
+    let url_statut = client.sandbox_git_url(&owner, name, "status").await?;
+    let url_branches = client.sandbox_git_url(&owner, name, "branches").await?;
+    let url_non_pousses = client.sandbox_git_url(&owner, name, "unpushed").await?;
+    Ok(RelaisGit {
+        statut: relire_git(&http, &url_statut, &owner_token.token).await,
+        branches: relire_git(&http, &url_branches, &owner_token.token).await,
+        non_pousses: relire_git(&http, &url_non_pousses, &owner_token.token).await,
+    })
+}
+
+/// Une lecture git par le relais : 200 → corps JSON ; panne de transport ou
+/// statut non 200 → erreur OPAQUE (`SandboxRelayUnavailable`, cause consignée
+/// en journal — JAMAIS l'URL interne, revue 2026-10-14, cf. `map_relay_err`).
+async fn relire_git(
+    http: &reqwest::Client,
+    url: &str,
+    token: &str,
+) -> Result<serde_json::Value, AppError> {
+    let (status, value) = proxy_git_request(
+        http,
+        url,
+        reqwest::Method::GET,
+        Vec::new(),
+        Bytes::new(),
+        token,
+    )
+    .await?;
+    if status != StatusCode::OK {
+        tracing::warn!(
+            status = %status,
+            error = value
+                .get("error")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("corps sans message"),
+            "lecture git de la sandbox en erreur"
+        );
+        return Err(AppError::SandboxRelayUnavailable);
+    }
+    Ok(value)
 }
 
 /// URL interne d'un sous-chemin `/code-health*` de la sandbox, dérivée de son
@@ -646,7 +755,8 @@ pub async fn code_health(
     user: AuthUser,
     Path(name): Path<String>,
 ) -> Result<axum::response::Response, AppError> {
-    let (owner, client) = scope_owned_sandbox(&state, &user, &name).await?;
+    let (owner, client) =
+        scope_owned_sandbox(&state, &user.subject, user.email.as_deref(), &name).await?;
     let mcp_url = client.sandbox_mcp_url(&owner, &name).await?;
     let url = code_health_url(&mcp_url, "")?;
     let owner_token = client.owner_token(&owner).await?;
@@ -683,7 +793,8 @@ pub async fn code_health_refresh(
     Path(name): Path<String>,
     body: Bytes,
 ) -> Result<axum::response::Response, AppError> {
-    let (owner, client) = scope_owned_sandbox(&state, &user, &name).await?;
+    let (owner, client) =
+        scope_owned_sandbox(&state, &user.subject, user.email.as_deref(), &name).await?;
     let mcp_url = client.sandbox_mcp_url(&owner, &name).await?;
     let url = code_health_url(&mcp_url, "/refresh")?;
     // Corps brut (pas d'extracteur `Json`, qui rendrait 415 sans Content-Type) :

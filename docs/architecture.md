@@ -320,6 +320,23 @@ JS) sert toujours au relais de ticket WS vers la sandbox (cf. section "WebSocket
 éditeur" plus bas) et au relais `/git/*`. `app/src/auth/{cookie,middleware,oidc}.rs`
 (implémentation maison précédente) supprimés.
 
+**Provisionnement initial** (`app/src/provisioning.sdd`, tâche 0.1.1) : une instance
+neuve peut être configurée sans connexion humaine — installer pose la variable
+`VNL_PROVISIONING_TOKEN` (injectée par le controller depuis le Secret référencé par
+`spec.provisioningTokenSecretRef` de la CR Application, clé `token`). Au démarrage,
+APRÈS les migrations et AVANT de servir, `app/src/provisioning.rs` garantit le compte
+de service `system:provisioning` (groupe `admin`, jeton nommé `provisioning`, sans
+expiration) avec ce jeton, puis retire tout AUTRE jeton de ce sujet — rejouable à
+chaque démarrage, sûr à plusieurs répliques. Variable absente ou vide : aucun compte
+créé, les jetons que le sujet aurait encore sont retirés (retirer le Secret coupe
+l'accès) ; jeton de moins de 32 caractères : ni compte ni jeton, `VNL-APP-PROV-001`
+journalisé sans la valeur, l'app démarre ; échec de base : `VNL-APP-PROV-002`, l'app
+ne démarre pas. **Rotation** : modifier le Secret fait changer l'annotation
+`vanyline.solidite.fr/provisioning-secret-version` du gabarit de pod (=`resourceVersion`
+du Secret, jamais sa valeur) — le Deployment relance ses pods, et le nouveau démarrage
+de l'app applique le nouveau jeton (l'ancien ne vaut plus rien). Le jeton et son
+empreinte ne sont jamais journalisés.
+
 **Stockage** : PostgreSQL/SeaORM (`sea-orm`/`sea-orm-migration`, plus sqlx direct) —
 entités `app/src/db/entities/*.rs`, tables préfixées `vanyline_*`, migrations
 `app/src/migration/m20260825_*.rs` (table de suivi dédiée `seaql_migrations_app`, pour

@@ -138,7 +138,7 @@ describe('ContextChat', () => {
 
     const posts = calledWith('POST', '/api/v1/lymaille/conversations');
     expect(posts).toHaveLength(1);
-    expect(posts[0].body).toEqual({ context: 'H_project_demo', agent: 'G_vanyline_project' });
+    expect(posts[0].body).toEqual({ context: 'H_project_demo', agent: 'G_project' });
   });
 
   // Scenario: session_imposee_par_l_appelant

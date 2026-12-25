@@ -4,8 +4,10 @@
  *  couleur : la présentation appartient aux composants de `chatRender.sdd`.
  *  Total : toute partie, même malformée, ne lève jamais d'exception. */
 
-/** Un pas d'activité : une partie `data-script` (script et appels MCP) ou une
- *  partie `data-tool_call_summary` (ligne de résumé d'un outil). */
+/** Un pas d'activité : une partie `data-script` (script et appels MCP), une
+ *  partie `data-tool_call_summary` (ligne de résumé d'un outil) ou une partie
+ *  `data-skill` de forme `search`/`list` (`chat.sdd`, Scenario
+ *  `recherche de skill`). */
 export interface ActivityStep {
   /** Fonctions appelées jointes par « , », à défaut le nom de l'outil, à
    *  défaut « Script » (`chatRender.sdd` — l'agent n'est jamais le libellé). */
@@ -65,7 +67,12 @@ export type ChatBlock =
   | { kind: 'reasoning'; text: string; streaming: boolean }
   | { kind: 'activity'; steps: ActivityEntry[] }
   | { kind: 'notice'; text: string }
-  | { kind: 'unavailable'; server: string; reason: string };
+  | { kind: 'unavailable'; server: string; reason: string }
+  /** Ligne de séparation d'un chargement de skill (`chat.sdd`, Scenario
+   *  `chargement de skill`) : le nom du skill centré, le document demandé
+   *  s'il y en a un, l'échec de chargement dit sur la ligne (`error`, chaîne
+   *  vide s'il n'y en a pas). Jamais repliée dans un groupe d'activité. */
+  | { kind: 'skill'; name: string; document: string; error: string };
 
 /** Corps d'un pas après formatage : le texte (ré-indenté s'il est un JSON
  *  valide) et le drapeau de troncature — le composant ajoute « … tronqué ». */
@@ -112,7 +119,11 @@ function partData(part: unknown): Record<string, unknown> {
  *  type raisonnement) ; un texte non vide, une notice ou un serveur
  *  indisponible coupent le groupe ; un raisonnement qui précède la première
  *  étape ou suit la dernière reste hors du groupe. Une partie inconnue est
- *  ignorée ; une partie malformée donne un bloc vide, jamais une exception. */
+ *  ignorée ; une partie malformée donne un bloc vide, jamais une exception.
+ *  Les parties `data-skill` (`chat.sdd`, Scenario 0.1.1) : les formes
+ *  `search` et `list` sont des ÉTAPES du groupe d'activité ; la forme `load`
+ *  est une LIGNE DE SÉPARATION (bloc `skill`) qui coupe le groupe — jamais
+ *  repliée dans un groupe, entre ce qui précède et ce qui suit. */
 export function groupParts(parts: readonly unknown[]): ChatBlock[] {
   const blocks: ChatBlock[] = [];
   /** Le groupe d'activité en cours, ou `null` hors groupe : les parties
@@ -141,6 +152,29 @@ export function groupParts(parts: readonly unknown[]): ChatBlock[] {
         blocks.push({ kind: 'activity', steps: group });
       }
       // Les raisonnements en attente rejoignent le groupe avant ce pas.
+      for (const entry of pending) group.push(entry);
+      pending = [];
+      group.push(describeStep(part));
+      continue;
+    }
+    if (type === 'data-skill') {
+      const d = partData(part);
+      if (str(d.form) === 'load') {
+        // Chargement de skill (`chat.sdd`, Scenario `chargement de skill`) :
+        // une LIGNE DE SÉPARATION, jamais repliée dans un groupe — elle coupe
+        // le groupe en cours et est entre ce qui précède et ce qui suit ; les
+        // raisonnements en attente sortent du groupe, avant elle.
+        releasePending();
+        group = null;
+        blocks.push({ kind: 'skill', name: str(d.name), document: str(d.document), error: str(d.error) });
+        continue;
+      }
+      // Recherche ou liste (`chat.sdd`, Scenario `recherche de skill`) : une
+      // ÉTAPE du groupe d'activité, comme un script.
+      if (group === null) {
+        group = [];
+        blocks.push({ kind: 'activity', steps: group });
+      }
       for (const entry of pending) group.push(entry);
       pending = [];
       group.push(describeStep(part));
@@ -190,8 +224,44 @@ export function groupParts(parts: readonly unknown[]): ChatBlock[] {
   return blocks;
 }
 
-/** Décrit un pas d'activité à partir d'une partie `data-script` ou
- *  `data-tool_call_summary` (`chatRender.sdd`) : `label` = fonctions appelées
+/** Libellé d'une étape skill (`chat.sdd`, Scenario `recherche de skill`) : la
+ *  requête (`search`), « liste des skills » (`list`). Repli défensif pour une
+ *  forme inattendue (requête, puis nom, puis « Skill ») : l'étape montre la
+ *  recherche, jamais l'agent — et jamais d'exception. */
+function skillLabel(form: string, query: string, name: string): string {
+  if (form === 'list') return 'liste des skills';
+  if (form === 'search') return query !== '' ? query : 'Recherche';
+  return query !== '' ? query : name !== '' ? name : 'Skill';
+}
+
+/** Décrit un pas d'activité à partir d'une partie `data-skill`
+ *  (`chat.sdd`, Scenario `recherche de skill`) : libellé = la requête
+ *  (`search`) ou « liste des skills » (`list`) ; corps = l'erreur, sinon le
+ *  résultat ; un appel de skill n'a ni source ni durée. Un échec est marqué
+ *  (`failed`), son texte visible comme celui d'un script. */
+function describeSkillStep(d: Record<string, unknown>, form: string): ActivityStep {
+  const agent = str(d.agent);
+  const label = skillLabel(form, str(d.query), str(d.name));
+  const error = str(d.error);
+  const body = error !== '' ? error : str(d.result);
+  return {
+    label,
+    // L'agent n'est un détail que s'il existe et qu'il n'est pas le libellé.
+    detail: agent !== '' && agent !== label ? agent : '',
+    // Un appel de skill ne porte pas de durée (l'événement n'en a pas).
+    durationMs: 0,
+    failed: error !== '',
+    body,
+    script: '',
+    scriptTruncated: false,
+    // Le résultat (ou l'erreur) est le détail de l'étape.
+    hasDetail: body !== '',
+  };
+}
+
+/** Décrit un pas d'activité à partir d'une partie `data-script`,
+ *  `data-tool_call_summary` ou `data-skill` (`chatRender.sdd`,
+ *  `chat.sdd` Scenario `recherche de skill`) : `label` = fonctions appelées
  *  jointes par « , », à défaut le nom de l'outil, à défaut « Script » ;
  *  `detail` = l'agent quand il existe et diffère du libellé ; `failed` si
  *  `error` ; `body` = l'erreur, sinon le résultat ; `script` = le source du
@@ -201,6 +271,11 @@ export function groupParts(parts: readonly unknown[]): ChatBlock[] {
  *  fonctions ou un outil sont connus (`chatRender.sdd`). */
 export function describeStep(part: unknown): ActivityStep {
   const d = partData(part);
+  // Partie `data-skill` (`chat.sdd`, Scenario `recherche de skill`) : ses pas
+  // portent la forme réellement exécutée ; les parties `data-script` et
+  // `data-tool_call_summary` n'ont pas de champ `form`.
+  const form = str(d.form);
+  if (form !== '') return describeSkillStep(d, form);
   const agent = str(d.agent);
   const tool = str(d.tool);
   const error = str(d.error);

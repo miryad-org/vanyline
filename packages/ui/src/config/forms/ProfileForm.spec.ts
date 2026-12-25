@@ -231,4 +231,45 @@ describe('ProfileForm', () => {
     expect(patch.profile).toHaveProperty('reasoning_events', null);
     expect('reasoning_events' in (patch.profile as object)).toBe(true);
   });
+
+  // Scenario « effort de raisonnement » (tâche 0.1.1) : champ « Effort de raisonnement » porté
+  // par sampling.extra.reasoning_effort — vide par défaut, suggestions minimal/low/medium/high
+  // ou valeur libre ; revenu à vide, la clé est retirée (jamais null dans extra).
+  it('effort de raisonnement : choisir « élevé » porte sampling.extra.reasoning_effort "high", autres clés de extra intactes', async () => {
+    const repo = fakeRepo();
+    vi.mocked(repo.update).mockResolvedValue({});
+    updateMock = vi.mocked(repo.update);
+    const row = profileRow({ sampling: { extra: { min_p: 0.1 } } }); // sans reasoning_effort
+
+    const wrapper = monter(repo, { row });
+    await flushPromises();
+
+    const champ = wrapper.get('#profile-reasoning-effort');
+    expect((champ.element as HTMLInputElement).value, 'le champ est vide par défaut').toBe('');
+    await champ.setValue('high');
+    await wrapper.get('form').trigger('submit');
+
+    const patch = updateMock.mock.calls[0][2] as { profile?: { sampling?: Record<string, unknown> } };
+    expect(patch.profile?.sampling).toHaveProperty('extra', { min_p: 0.1, reasoning_effort: 'high' });
+  });
+
+  it('effort de raisonnement : revenu à vide, la clé est retirée (jamais null dans extra)', async () => {
+    const repo = fakeRepo();
+    vi.mocked(repo.update).mockResolvedValue({});
+    updateMock = vi.mocked(repo.update);
+    const row = profileRow({ sampling: { extra: { reasoning_effort: 'low', min_p: 0.1 } } });
+
+    const wrapper = monter(repo, { row });
+    await flushPromises();
+
+    const champ = wrapper.get('#profile-reasoning-effort');
+    expect((champ.element as HTMLInputElement).value, 'le champ affiche la valeur courante').toBe('low');
+    await champ.setValue('');
+    await wrapper.get('form').trigger('submit');
+
+    const patch = updateMock.mock.calls[0][2] as { profile?: { sampling?: Record<string, unknown> } };
+    const extra = (patch.profile?.sampling as { extra?: Record<string, unknown> }).extra;
+    expect(extra, 'les autres clés de extra survivent').toEqual({ min_p: 0.1 });
+    expect('reasoning_effort' in (extra as object)).toBe(false);
+  });
 });

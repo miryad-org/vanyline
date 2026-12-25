@@ -42,8 +42,8 @@ Scenario: bornes
   Then chacune rend `VNL-APP-FDS-010`, rien n'est écrit
 
 Scenario: migration réversible
-  Given une base migrée (la chaîne se termine désormais par `m20261222_000001_migrate_schedules_to_triggers`, dont le `down` est un no-op)
-  When la migration des flux est rejouée : `down` de DEUX pas (planification no-op, puis flux) puis `up`
+  Given une base migrée (la chaîne se termine par les flux, `m20261222_000001_migrate_schedules_to_triggers`, dont le `down` est un no-op, puis les jetons personnels `m20261224_000001`)
+  When la migration des flux est rejouée : `down` de TROIS pas (jetons, planification no-op, puis flux) puis `up`
   Then la table `vanyline_project_feeds` existe, disparaît, puis revient
 
 Tasks:

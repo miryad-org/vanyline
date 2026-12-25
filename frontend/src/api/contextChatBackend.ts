@@ -18,8 +18,8 @@ const DNS_1123_SUBDOMAIN = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*
  *  (`dsd/app/sessions.md#DEC-6`) ; `home` et `settings` (`G_`) prennent leur agent
  *  du type du contexte. */
 const CONTEXT_AGENTS: Partial<Record<ContextKind, string>> = {
-  project: 'G_vanyline_project',
-  sandbox: 'G_vanyline_sandbox',
+  project: 'G_project',
+  sandbox: 'G_sandbox',
 };
 
 /** Identifiant de contexte d'un écran : `home` → `G_home` ; `settings` → `G_config` ;
@@ -46,8 +46,8 @@ function dnsLabel(value: unknown, field: string): string {
   return value;
 }
 
-/** L'agent du contexte : `project` → `G_vanyline_project`, `sandbox` →
- *  `G_vanyline_sandbox`, `home` et `settings` → `undefined` (l'agent vient du type
+/** L'agent du contexte : `project` → `G_project`, `sandbox` →
+ *  `G_sandbox`, `home` et `settings` → `undefined` (l'agent vient du type
  *  du contexte). Table figée — aucun autre choix d'agent n'existe. */
 export function contextAgent(kind: ContextKind): string | undefined {
   return CONTEXT_AGENTS[kind];

@@ -19,7 +19,7 @@ Exposes:
   `contextId(kind, data)` -> identifiant de contexte : `home` → `G_home` ; `settings` → `G_config` ; `project` →
     `H_project_<nom>` ; `sandbox` → `H_sandbox_<owner>_<cr_name>` (`data.owner`, `data.sandbox` : nom K8s de la CR ; les noms
     sont ceux de K8s, sans encodage). Refuse (`Error`) une donnée manquante ou un nom hors DNS-1123.
-  `contextAgent(kind)` -> `string | undefined` : `project` → `G_vanyline_project`, `sandbox` → `G_vanyline_sandbox`
+  `contextAgent(kind)` -> `string | undefined` : `project` → `G_project`, `sandbox` → `G_sandbox`
     (un contexte `H_` n'a pas de type : miryad-core exige un agent explicite, `dsd/app/sessions.md#DEC-6`) ; `home` et
     `settings` → `undefined` (l'agent vient du type du contexte). Table figée, miroir de `app/src/sessions/catalog.rs`.
   `findOrOpenSession(kind, data)` -> id de session : la plus récente session mémorisée du contexte qui existe encore côté
@@ -72,7 +72,7 @@ Scenario: session réutilisée sinon ouverte
 Scenario: agent explicite sur un contexte H_
   Given une mémoire vide
   When `findOrOpenSession('project', …)` puis `findOrOpenSession('sandbox', …)`
-  Then les ouvertures portent `G_vanyline_project` puis `G_vanyline_sandbox`
+  Then les ouvertures portent `G_project` puis `G_sandbox`
 
 Scenario: deux projets ne partagent pas de session
   Given une session mémorisée pour `H_project_web`

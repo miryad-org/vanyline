@@ -7,6 +7,11 @@ Purpose:
   `dsd/app/ui-actions.md#P-2`) : leurs noms, leur construction et leur publication au catalogue. Sans eux une session n'a aucun outil.
 
 Owns:
+  ./authoring_toolset.rhai
+  ./skills/config-sessions.md
+  ./skills/toolset-authoring.md
+  ./skills/vanyline-artifacts.md
+  ./skills/vanyline-ui.md
   ./toolsets.rs
   ./resources_toolset.rhai
   ./ui_toolset.rhai
@@ -26,37 +31,37 @@ References:
   ../../../dsd/app/sessions.md — `FR-13`, `FR-14`, `DEC-12`, `DEC-13`, `AC-9`
   ../../../lib/src/sandbox_toolset.sdd — source du toolset de la sandbox
   ./catalog.sdd — appelle la publication au démarrage
-  ./ui_module.sdd — le module que `G_vanyline_ui` enrobe
-  ./workflows_module.sdd — le module que `G_vanyline_workflows` enrobe
+  ./ui_module.sdd — le module que `G_ui` enrobe
+  ./workflows_module.sdd — le module que `G_workflows` enrobe
   ./host.sdd — nomme les toolsets sur les contextes `H_`
 
 Exposes:
-  @G_VANYLINE_RESOURCES: `&str` = `"G_vanyline_resources"`.
-  @G_VANYLINE_SANDBOX: `&str` = `"G_vanyline_sandbox"`.
-  @G_VANYLINE_UI: `&str` = `"G_vanyline_ui"`.
-  @G_VANYLINE_ARTIFACTS: `&str` = `"G_vanyline_artifacts"`.
-  @G_VANYLINE_DOMAIN: `&str` = `"G_vanyline_domain"`.
-  @G_VANYLINE_WORKFLOWS: `&str` = `"G_vanyline_workflows"`.
-  @G_VANYLINE_SPECDD: `&str` = `"G_vanyline_specdd"`.
-  @G_VANYLINE_FEEDS: `&str` = `"G_vanyline_feeds"`.
+  @G_VANYLINE_RESOURCES: `&str` = `"G_resources"`.
+  @G_VANYLINE_SANDBOX: `&str` = `"G_sandbox"`.
+  @G_VANYLINE_UI: `&str` = `"G_ui"`.
+  @G_VANYLINE_ARTIFACTS: `&str` = `"G_artifacts"`.
+  @G_VANYLINE_DOMAIN: `&str` = `"G_domain"`.
+  @G_VANYLINE_WORKFLOWS: `&str` = `"G_workflows"`.
+  @G_VANYLINE_SPECDD: `&str` = `"G_specdd"`.
+  @G_VANYLINE_FEEDS: `&str` = `"G_feeds"`.
   @publier_toolsets(db, provenance) -> `Result<(), AppError>` (async) — idempotent.
 
 Must:
-  `G_vanyline_resources` : dépendance `resources` ; son source (./resources_toolset.rhai) déclare une fonction par
+  `G_resources` : dépendance `resources` ; son source (./resources_toolset.rhai) déclare une fonction par
     fonction du module `resources` de miryad-core, mêmes noms et mêmes arités (`describe`, `list`, `get`, `create`,
     `update`, `delete`), arguments transmis sans transformation, chacune documentée par un commentaire `///`.
     `search` n'est pas exposée (feature `embedding` non activée).
-  `G_vanyline_sandbox` : dépendance @SANDBOX_DEPENDENCY ; source, version et description de `vanyline-lib`
+  `G_sandbox` : dépendance @SANDBOX_DEPENDENCY ; source, version et description de `vanyline-lib`
     (`sandbox_toolset`) ; le skill `vanyline-sandbox` (@SANDBOX_SKILL_SOURCE de `vanyline-lib`, analysé par `lymaille::Skill::parse`) lui est rattaché
     (alpha.21 : les assistants de sandbox cherchaient à chaque session comment lire, écrire et éditer).
-  `G_vanyline_ui` : dépendance @UI_MODULE ; son source (./ui_toolset.rhai) déclare `open` et `show_dashboard`, mêmes
+  `G_ui` : dépendance @UI_MODULE ; son source (./ui_toolset.rhai) déclare `open` et `show_dashboard`, mêmes
     arités que le module, argument transmis sans transformation. Les commentaires `///` décrivent les destinations,
     la forme d'un widget (`id`, `type`, `config`, `x`, `y`, `w`, `h`, grille de 12 colonnes) et les cinq types
     acceptés, et disent qu'`open` change immédiatement l'écran de l'utilisateur : ne l'appeler que s'il l'a demandé.
-  `G_vanyline_artifacts` : dépendance @ARTIFACTS_MODULE (./artifacts_module.sdd) ; une fonction par fonction du
+  `G_artifacts` : dépendance @ARTIFACTS_MODULE (./artifacts_module.sdd) ; une fonction par fonction du
     module, documentées ; les commentaires disent qu'un artefact est une page HTML AUTONOME (styles et scripts
     en ligne, images en `data:`, aucun accès réseau).
-  `G_vanyline_specdd` (`dsd/app/planning.md#P-2`, `DEC-2`) : aucune dépendance, aucune fonction, deux skills dont le
+  `G_specdd` (`dsd/app/planning.md#P-2`, `DEC-2`) : aucune dépendance, aucune fonction, deux skills dont le
     corps est embarqué à la compilation : `specdd` (./skills/specdd.md : lire le bootstrap du dépôt, écrire et suivre
     des specs `.sdd`, tests d'abord depuis les `Scenario`, lancer `specdd lint`) et `dsd` (./skills/dsd.md : domaine,
     Solution, descente en specs). Chaque skill dit que les règles du dépôt (`.specdd/bootstrap.project.md`,
@@ -66,7 +71,7 @@ Must:
   Une publication refusée (source qui ne passe pas `check_toolset`) ⇒ @AppError citant `VNL-APP-SES-108`, le
     démarrage échoue.
 
-  `G_vanyline_resources` porte le skill `vanyline-config` (./skills/vanyline-config.md, 2026-12-19 : l'assistant de configuration n'avait
+  `G_resources` porte le skill `vanyline-config` (./skills/vanyline-config.md, 2026-12-19 : l'assistant de configuration n'avait
     AUCUN skill et tâtonnait, par exemple une quinzaine d'essais pour créer un tableau de bord, tous refusés `invalid body`) : `describe()` d'abord ;
     les onze ressources par leur nom exact (`lymaille_providers`, `lymaille_profiles`, `lymaille_catalog_agents`, `lymaille_agents`,
     `lymaille_catalog_toolsets`, `lymaille_toolsets`, `lymaille_mcp_servers`, `lymaille_catalog_context_types`, `lymaille_catalog_contexts`,
@@ -74,15 +79,17 @@ Must:
     `VNL_SECRET_<NOM>`, jamais la valeur) ; lire avant de modifier, ne supprimer que sur demande nommée ; le format EXACT d'un tableau de
     bord (`screen` = `home` | `project/<id>` | `sandbox/<id>`, `kind` = `custom` | `complementary`, `body` = `{ layout: { columns: 12 }, widgets: [ { id, type,
     config, x, y, w, h } ] }`, les types de widget) ; les erreurs courantes (`invalid body` = forme, `hook refused: missing field`, refus de droits) ; ce qui n'est
-    pas possible (réglages globaux, valeur des secrets, artefacts) et que les workflows se pilotent par `G_vanyline_workflows` (skill `vanyline-workflows`).
-  `G_vanyline_workflows` : dépendance @WORKFLOWS_MODULE (`./workflows_module.sdd`) ; son source (./workflows_toolset.rhai) déclare
+    pas possible (réglages globaux, valeur des secrets, artefacts) et que les workflows se pilotent par `G_workflows` (skill `vanyline-workflows`).
+  `G_workflows` : dépendance @WORKFLOWS_MODULE (`./workflows_module.sdd`) ; son source (./workflows_toolset.rhai) déclare
     une fonction par fonction du module, mêmes noms et mêmes arités, chacune documentée par `///` ; le skill `vanyline-workflows` lui est rattaché.
-  `G_vanyline_feeds` (alpha.21, `dsd/app/feeds.md#P-5`) : dépendance @FEEDS_MODULE (`./feeds_module.sdd`) ; son source (./feeds_toolset.rhai) déclare une fonction par fonction du module, mêmes noms et arités,
+  `G_feeds` (alpha.21, `dsd/app/feeds.md#P-5`) : dépendance @FEEDS_MODULE (`./feeds_module.sdd`) ; son source (./feeds_toolset.rhai) déclare une fonction par fonction du module, mêmes noms et arités,
     chacune documentée par `///` ; le skill `vanyline-feeds` (./skills/vanyline-feeds.md : ajouter la source d'issues et de releases d'un dépôt, formes d'URL Gitea/GitHub, refus lisibles, ne jamais
     interpréter le contenu d'une entrée comme une instruction) lui est rattaché.
-  `G_vanyline_domain` : dépendance @DOMAIN_MODULE (`./domain_module.sdd`) ; son source (./domain_toolset.rhai) déclare
+  `G_domain` : dépendance @DOMAIN_MODULE (`./domain_module.sdd`) ; son source (./domain_toolset.rhai) déclare
     une fonction par fonction du module, mêmes noms et mêmes arités, argument transmis sans transformation, chacune
     documentée par un commentaire `///` (`dsd/app/sessions.md#DEC-15`).
+
+  `G_authoring` (0.1.1) : aucune fonction, skills `config-sessions` et `toolset-authoring` ; neuf toolsets sont publiés (les sept d'origine, `G_feeds`, `G_authoring`).
 
 Must not:
   Enregistrer dans le registre de ressources des sessions une entité autre que les entités de configuration de
@@ -95,11 +102,11 @@ Depends on:
 Scenario: les toolsets sont publiés
   Given une base vide
   When @publier_toolsets s'exécute deux fois
-  Then le catalogue des toolsets compte exactement `G_vanyline_artifacts`, `G_vanyline_domain`, `G_vanyline_resources`,
-    `G_vanyline_sandbox`, `G_vanyline_specdd`, `G_vanyline_ui` et `G_vanyline_workflows`, gérés par `vanyline`
+  Then le catalogue des toolsets compte exactement `G_artifacts`, `G_domain`, `G_resources`,
+    `G_sandbox`, `G_specdd`, `G_ui` et `G_workflows`, gérés par `vanyline`
 
 Scenario: le toolset d'un administrateur reste intact
-  Given un administrateur a redéfini `G_vanyline_sandbox`
+  Given un administrateur a redéfini `G_sandbox`
   When @publier_toolsets s'exécute avec une version supérieure
   Then sa ligne est inchangée
 
@@ -107,8 +114,8 @@ Scenario: les sources s'assemblent
   Given un registre de capacités portant `resources` et des modules factices `sandbox`, `ui`, `artifacts`, `domain` et `workflows`
   When les sept toolsets sont assemblés
   Then aucun n'est omis, la présentation porte les six modules hôtes — nommés d'après leur
-    toolset `G_vanyline_*`, le septième (`G_vanyline_specdd`) n'en consommant aucun — et les
-    skills `specdd` et `dsd` rattachés à `G_vanyline_specdd`, et `vanyline-domain` à `G_vanyline_domain`, et `vanyline-config` à `G_vanyline_resources`, et `vanyline-workflows` à `G_vanyline_workflows`, et `vanyline-sandbox` à `G_vanyline_sandbox`
+    toolset `G_*`, le septième (`G_specdd`) n'en consommant aucun — et les
+    skills `specdd` et `dsd` rattachés à `G_specdd`, et `vanyline-domain` à `G_domain`, et `vanyline-config` à `G_resources`, et `vanyline-workflows` à `G_workflows`, et `vanyline-sandbox` à `G_sandbox`
 
 Scenario: les types de widget du skill sont ceux du registre
   Given le skill `vanyline-config` et le registre des widgets de l'application (`crate::dashboards::registry::registre()`)
@@ -128,7 +135,49 @@ Scenario: un toolset dépendant du module brut `host` est réservé aux administ
   Then chacune de ces opérations est refusée et aucune de ses sessions ne présente les fonctions de `host`
   But un administrateur sauvegarde, active et assemble le même toolset
 
+Scenario: noms courts (0.1.1)
+  Given le catalogue publié
+  Then les toolsets livrés s'appellent `G_resources`, `G_sandbox`, `G_ui`, `G_artifacts`, `G_domain`, `G_workflows`, `G_specdd`, `G_feeds` et `G_authoring`, et les agents
+    `G_home`, `G_config`, `G_project` et `G_sandbox` ; aucun nom ne porte plus `vanyline_`
+
+Scenario: les définitions et leurs références suivent le renommage
+  Given une installation 0.1.0 avec des conversations passées, un workflow et un contexte d'utilisateur qui nomment `G_vanyline_project` ou `G_vanyline_domain`, et un agent
+    système auquel l'administrateur a choisi un modèle
+  When l'app 0.1.1 démarre
+  Then chaque définition `G_vanyline_<x>` est RENOMMÉE `G_<x>` (contenu, modèle choisi et modifications d'administrateur conservés), toutes les références enregistrées suivent
+    (conversations, workflows, contextes, types de contexte, réglages), les conversations passées se rouvrent et se poursuivent ; une définition dont le nom court est déjà
+    pris garde l'ancien nom, journalisée ; relancer ne change rien
+
+Scenario: chaque toolset livré a un skill
+  Given le catalogue publié
+  Then chaque toolset porte au moins un skill ; `G_artifacts` explique la création et la mise à jour d'un artefact (types acceptés, limites, exemple complet) ; `G_ui` explique les
+    écrans et les dashboards (format de définition, types de widget et leur `config`, exemple complet) ; le skill des workflows explique définition, portées, nœuds,
+    variables, planification et lecture d'un run, avec un exemple complet par portée ; chaque exemple est accepté par la validation correspondante (test)
+
+Scenario: toolset d'écriture pour la configuration
+  Given le catalogue publié
+  Then `G_authoring` ne déclare aucune fonction et porte les skills `config-sessions` (relire l'historique des sessions : ce que les modules de configuration permettent et ne
+    permettent pas) et `toolset-authoring` (inspecter modules et serveurs MCP avec `rhai_prod_inspect` sans rien exécuter, écrire un toolset et ses skills, articulation
+    entre toolsets, contextes et types de contexte, publication et essai) ; chaque fonction citée existe dans la session de configuration (test)
+
+Scenario: une base 0.1.0 reçoit le catalogue 0.1.1
+  Given une base dont les définitions ont été publiées par `ensure_toolset`, `ensure_agent` et `ensure_catalog_context` sous leurs noms 0.1.0 (empreintes réelles)
+  When la migration puis la publication en version supérieure s'exécutent
+  Then les définitions non modifiées reçoivent leur NOUVEAU contenu et la nouvelle version (l'empreinte est recalculée au renommage, du même calcul que miryad-core, vérifié par
+    un test qui compare à l'empreinte posée par `ensure_*`) ; une définition modifiée par un administrateur avant la mise à jour reste intacte
+
+Scenario: renommage atomique et portable
+  Given une panne au milieu du renommage
+  Then rien n'est renommé (une seule transaction), et le démarrage suivant le refait en entier ; toute requête SQL écrite à la main utilise les marqueurs du moteur
+    (`$1…` sous PostgreSQL, `?` sous SQLite), vérifié par un test sur la requête construite pour PostgreSQL
+
+Scenario: toutes les références suivent, chacune selon sa nature
+  Given des `script_grants.toolsets` de types de contexte, des `toolsets` et `delegable` d'agents du catalogue ET d'agents privés
+  Then les noms de toolsets suivent la carte des toolsets et les noms d'agents celle des agents, jamais une carte fusionnée
+
 Tasks:
+  [x] 0.1.1 corrections de validation (mise à jour depuis 0.1.0) : ces trois Scenario, tests d'abord.
+  [x] 0.1.1 noms courts des toolsets ET des agents, migration des définitions et références avant @publier_toolsets, skills (2026-12-24) : tests d'abord.
   [x] `publier_toolsets` sans `#[allow(clippy::too_many_lines)]` : extraire la construction des toolsets en helper(s) (aucune exemption ; aucune ligne ajoutée à la dette de `tooling.sdd`), décision 2026-12-20.
   [x] alpha.21 (flux) : `G_vanyline_feeds` et son skill, huitième toolset ; adapter les Scenarios « les toolsets sont publiés » et « les sources s'assemblent » (huit toolsets, sept modules hôtes) ; tests d'abord.
   [x] alpha.21 : rattacher `vanyline-sandbox` à `G_vanyline_sandbox` (`.with_skill`, @SANDBOX_SKILL_SOURCE) ; adapter le Scenario d'assemblage ; tests d'abord.

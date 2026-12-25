@@ -8,9 +8,10 @@
 // États : chargement, vide (« demandez à l'assistant une maquette »), erreur avec
 // Réessayer. Usage à 360 px (Must) : aucune largeur fixe, tout s'enroule.
 
-import { computed, onMounted, ref } from 'vue';
+import { computed, inject, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { createApiClient } from '../../api/client';
+import type { IdeOpenFn } from '../ideDocuments';
 
 /** Artefact rendu par la route projet (app/src/api/artifacts.sdd — jamais `html`). */
 interface ArtifactSummary {
@@ -24,6 +25,11 @@ const props = defineProps<{
   /** Projet de l'écran : nom résolu en projet côté serveur ; sert aussi à la navigation. */
   projectName: string;
 }>();
+
+// Ouvreur injecté par `IdeShell` (ide.sdd 0.1.1) : dans l'IDE, le choix d'un
+// artefact l'ouvre dans un onglet du centre au lieu de naviguer vers la route
+// `artifact`. Hors de l'IDE (non injecté), la navigation est inchangée.
+const ideOpen = inject<IdeOpenFn | undefined>('ide-open', undefined);
 
 const router = useRouter();
 const client = createApiClient();
@@ -73,8 +79,14 @@ const groups = computed<ArtifactGroup[]>(() => {
     }));
 });
 
-/** Clic sur un artefact : sa page s'ouvre (route `artifact`, params entiers — router.sdd). */
+/** Clic sur un artefact : dans l'IDE, l'ouvreur injecté `ide-open` l'ouvre
+ *  dans un onglet du centre (ide.sdd 0.1.1) ; hors de l'IDE, sa page s'ouvre
+ *  (route `artifact`, params entiers — router.sdd). */
 function open(row: ArtifactSummary): void {
+  if (ideOpen !== undefined) {
+    ideOpen('artifact', String(row.id), row.title);
+    return;
+  }
   void router.push({
     name: 'artifact',
     params: { projectName: props.projectName, artifactId: row.id },

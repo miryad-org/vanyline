@@ -56,7 +56,7 @@ Must:
 
 Must not:
   Ajouter une fonction composite, un défaut d'argument ou une validation : la sandbox valide.
-  Porter un nom de toolset : il appartient à l'hôte (`G_vanyline_sandbox` dans `app`, `sandbox` dans la CLI).
+  Porter un nom de toolset : il appartient à l'hôte (`G_sandbox` dans `app`, `sandbox` dans la CLI).
 
 Scenario: chaque outil de la sandbox est enrobé (`AC-10`)
   Given le résultat de `tools/list` du serveur MCP de la sandbox

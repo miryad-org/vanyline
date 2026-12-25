@@ -1,14 +1,18 @@
 import { defineComponent, h } from 'vue';
-import { mount } from '@vue/test-utils';
+import { mount, type VueWrapper } from '@vue/test-utils';
+import { createMemoryHistory, createRouter } from 'vue-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CheckStatus, HealthReport, HealthState, HealthSummary } from '@vanyline/protocol';
 import CodeHealthWidget from './CodeHealthWidget.vue';
 import { provideDashboardData, type DashboardContext } from '../useDashboardData';
 
-// Scenarios de CodeHealthWidget.sdd. Le widget lit la santé via `useDashboardData`
-// (relais de l'app `GET /api/sandboxes/{name}/code-health`) ; « Recalculer » poste le
-// refresh puis relit la clé. Statut et pourcentages viennent de l'API, jamais d'un
-// calcul client.
+// Scenarios de CodeHealthWidget.sdd (triage en trois onglets, maquette 2026-12-24).
+// Le widget lit la santé via `useDashboardData` (relais de l'app
+// `GET /api/sandboxes/{name}/code-health`) ; « Recalculer » poste le refresh puis relit la
+// clé. Statut et pourcentages viennent de l'API, jamais d'un calcul client. Le détail de
+// l'entrée diagnostic choisie (« choisir un diagnostic », « ouvrir dans l'IDE ») est testé
+// en fin de fichier : il montre l'issue et la sortie de SA vérification, copie `chemin:ligne`
+// et mène à l'IDE de la sandbox (route nommée `ide`, requête `file` et `line`).
 
 type Responder = (method: string, url: string, init?: RequestInit) => Response | undefined;
 
@@ -34,22 +38,59 @@ function setViewportWidth(px: number): void {
   Object.defineProperty(window, 'innerWidth', { value: px, configurable: true });
 }
 
+/** Routeur mémoire de test : la route `ide` (l'IDE de la sandbox, `/p/:projectName/s/:sandboxName`)
+ *  pour vérifier la navigation de « Ouvrir dans l'IDE » (Scenario `ouvrir dans l'IDE`). */
+function createTestRouter() {
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: { template: '<div/>' } },
+      { path: '/p/:projectName/s/:sandboxName', name: 'ide', component: { template: '<div/>' } },
+      { path: '/:pathMatch(.*)*', component: { template: '<div/>' } },
+    ],
+  });
+}
+
 /** Monte le widget sous un hôte qui fournit les données du tableau (racine d'écran).
- *  Le contexte est transmis en props, comme le fait `WidgetFrame` (câblage). */
-function mountWidget(context: DashboardContext = {}) {
+ *  Le contexte est transmis en props, comme le fait `WidgetFrame` (câblage). Un routeur
+ *  mémoire est installé (le widget en a besoin pour « Ouvrir dans l'IDE »). */
+function mountWidgetWithRouter(context: DashboardContext = {}) {
+  const router = createTestRouter();
   const Host = defineComponent({
     setup() {
       provideDashboardData(context);
       return () => h(CodeHealthWidget, { config: {}, project: context.project, sandbox: context.sandbox });
     },
   });
-  return mount(Host);
+  return { wrapper: mount(Host, { global: { plugins: [router] } }), router };
+}
+
+function mountWidget(context: DashboardContext = {}): VueWrapper {
+  return mountWidgetWithRouter(context).wrapper;
+}
+
+/** Ouvre un onglet du triage (`role="tab"`). */
+async function openTab(wrapper: VueWrapper, tab: 'diagnostics' | 'checks' | 'coverage'): Promise<void> {
+  await wrapper.get(`[data-test="tab-${tab}"]`).trigger('click');
 }
 
 type Check = HealthReport['checks'][number];
 
 function check(id: string, status: CheckStatus): Check {
   return { id, kind: 'lint', status, exit_code: status === 'passed' ? 0 : 1, duration_ms: 10, output_tail: '' };
+}
+
+function issue(overrides: Partial<HealthReport['issues'][number]>): HealthReport['issues'][number] {
+  return {
+    check_id: 'clippy',
+    path: 'src/a.rs',
+    line: 1,
+    column: 1,
+    severity: 'error',
+    code: null,
+    message: 'x',
+    ...overrides,
+  };
 }
 
 function healthState(
@@ -75,10 +116,27 @@ function healthState(
   };
 }
 
+/** Rapport avec « Recalculer » fonctionnel (POST refresh 204 + relecture de la clé). */
+function setupFetchWithRefresh(states: (HealthState & { report: HealthReport; summary: HealthSummary })[]) {
+  let lectures = 0;
+  setupFetch((method, url) => {
+    if (method === 'GET' && url === '/api/sandboxes/sb1/code-health') {
+      const etat = states[Math.min(lectures, states.length - 1)]!;
+      lectures += 1;
+      return json(etat);
+    }
+    if (method === 'POST' && url === '/api/sandboxes/sb1/code-health/refresh') {
+      return new Response(null, { status: 204 });
+    }
+    return undefined;
+  });
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   setViewportWidth(1024);
+  delete (globalThis.navigator as { clipboard?: unknown }).clipboard;
 });
 
 describe('CodeHealthWidget', () => {
@@ -92,17 +150,47 @@ describe('CodeHealthWidget', () => {
     const wrapper = mountWidget({ sandbox: 'sb1' });
     await settle();
 
-    // Statut et pourcentage tels que rendus par l'API.
+    // Statut tel que rendu par l'API, en tête (toujours visible).
     expect(wrapper.get('[data-test="health-status"]').text()).toContain('Réussi');
-    expect(wrapper.get('[data-test="health-coverage"]').text()).toContain('82');
-    // Une ligne par vérification.
-    expect(wrapper.findAll('[data-test="health-check"]')).toHaveLength(3);
     // L'heure du calcul est visible.
     const computed = wrapper.get('[data-test="health-computed"]');
     expect(computed.text()).not.toContain('—');
     expect(computed.text()).toContain('2026');
-    // Fraîcheur : `fresh` est présenté à jour.
-    expect(wrapper.get('[data-test="health-freshness"]').text()).toContain('À jour');
+    // Pastille : le nombre de vérifications.
+    expect(wrapper.get('[data-test="pill-checks"]').text()).toContain('3');
+
+    // 82 % : dans l'onglet « Couverture ».
+    await openTab(wrapper, 'coverage');
+    expect(wrapper.get('[data-test="health-coverage"]').text()).toContain('82');
+
+    // Trois lignes : dans l'onglet « Vérifications ».
+    await openTab(wrapper, 'checks');
+    expect(wrapper.findAll('[data-test="health-check"]')).toHaveLength(3);
+    wrapper.unmount();
+  });
+
+  it('pastilles : erreurs, avertissements, couverture, nombre de vérifications', async () => {
+    const etat = healthState('fresh', 'failed', [
+      check('clippy', 'failed'),
+      check('fmt', 'failed'),
+      check('test', 'passed'),
+    ]);
+    etat.report.issues = [
+      issue({ check_id: 'clippy', severity: 'error', message: 'une' }),
+      issue({ check_id: 'fmt', severity: 'error', message: 'deux' }),
+      issue({ check_id: 'test', severity: 'warning', message: 'trois' }),
+    ];
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes/sb1/code-health' ? json(etat) : undefined,
+    );
+
+    const wrapper = mountWidget({ sandbox: 'sb1' });
+    await settle();
+
+    expect(wrapper.get('[data-test="pill-errors"]').text()).toContain('2 erreurs');
+    expect(wrapper.get('[data-test="pill-warnings"]').text()).toContain('1 avertissement');
+    expect(wrapper.get('[data-test="pill-coverage"]').text()).toContain('82');
+    expect(wrapper.get('[data-test="pill-checks"]').text()).toContain('3 vérifications');
     wrapper.unmount();
   });
 
@@ -132,12 +220,75 @@ describe('CodeHealthWidget', () => {
     const wrapper = mountWidget({ sandbox: 'sb1' });
     await settle();
 
-    // La vérification en erreur ET le langage non vérifié : deux avertissements.
+    // La vérification en erreur ET le langage non vérifié : deux avertissements, en tête.
     const avertissements = wrapper.findAll('[data-test="health-warning"]');
     expect(avertissements).toHaveLength(2);
     expect(wrapper.text()).toContain('python');
     // Aucun vert trompeur : le statut global n'est pas présenté comme réussi.
     expect(wrapper.get('[data-test="health-status"]').text()).not.toContain('Réussi');
+    wrapper.unmount();
+  });
+
+  it('Scenario: recherche et filtres — chemin puis sévérité ; le compteur garde le total ; vide : message', async () => {
+    const etat = healthState('fresh', 'failed', [
+      check('clippy', 'failed'),
+      check('fmt', 'failed'),
+      check('test', 'passed'),
+    ]);
+    etat.report.issues = [
+      issue({ check_id: 'clippy', path: 'src/a.rs', line: 1, column: 2, severity: 'error', code: 'E0308', message: 'première' }),
+      issue({ check_id: 'clippy', path: 'src/a.rs', line: 9, column: 1, severity: 'warning', message: 'seconde' }),
+      issue({ check_id: 'fmt', path: 'src/b.rs', line: 3, column: 1, severity: 'error', message: 'troisième' }),
+      issue({ check_id: 'test', path: 'src/c.rs', line: 4, column: 1, severity: 'warning', message: 'quatrième' }),
+    ];
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes/sb1/code-health' ? json(etat) : undefined,
+    );
+
+    const wrapper = mountWidget({ sandbox: 'sb1' });
+    await settle();
+
+    // Quatre issues sur trois vérifications : l'onglet porte le total.
+    expect(wrapper.get('[data-test="tab-diagnostics"]').text()).toContain('Diagnostics (4)');
+    expect(wrapper.findAll('[data-test="diagnostic-entry"]')).toHaveLength(4);
+
+    // Un fragment de chemin (insensible à la casse) : les deux issues de src/a.rs.
+    await wrapper.get('[data-test="diagnostic-search"]').setValue('A.RS');
+    expect(wrapper.findAll('[data-test="diagnostic-entry"]')).toHaveLength(2);
+
+    // Puis la sévérité « erreur » : seule l'issue qui satisfait les DEUX critères reste.
+    await wrapper.get('[data-test="filter-severity"]').setValue('error');
+    const restantes = wrapper.findAll('[data-test="diagnostic-entry"]');
+    expect(restantes).toHaveLength(1);
+    expect(restantes[0]!.text()).toContain('src/a.rs');
+    expect(restantes[0]!.text()).toContain('E0308');
+    // Le compteur de l'onglet garde le TOTAL, pas la liste filtrée.
+    expect(wrapper.get('[data-test="tab-diagnostics"]').text()).toContain('Diagnostics (4)');
+
+    // Un critère sans résultat : le message de liste vide.
+    await wrapper.get('[data-test="diagnostic-search"]').setValue('zzz');
+    expect(wrapper.findAll('[data-test="diagnostic-entry"]')).toHaveLength(0);
+    expect(wrapper.get('[data-test="diagnostic-empty"]').text()).toBe('Aucun diagnostic ne correspond.');
+    wrapper.unmount();
+  });
+
+  it('Scenario: échec sans diagnostic — la liste porte une entrée pour la vérification en échec', async () => {
+    const etat = healthState('fresh', 'failed', [
+      { id: 'coverage', kind: 'coverage', status: 'failed', exit_code: 2, duration_ms: 850, output_tail: 'lcov: introuvable' },
+    ]);
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes/sb1/code-health' ? json(etat) : undefined,
+    );
+
+    const wrapper = mountWidget({ sandbox: 'sb1' });
+    await settle();
+
+    // Onglet « Diagnostics » ouvert par défaut : la liste n'est pas vide, elle porte une
+    // entrée pour la vérification `failed` SANS issue (identifiant, statut).
+    const entrees = wrapper.findAll('[data-test="diagnostic-entry"]');
+    expect(entrees).toHaveLength(1);
+    expect(entrees[0]!.text()).toContain('coverage');
+    expect(entrees[0]!.text()).toContain('Échec');
     wrapper.unmount();
   });
 
@@ -177,6 +328,7 @@ describe('CodeHealthWidget', () => {
 
     const wrapper = mountWidget({ sandbox: 'sb1' });
     await settle();
+    await openTab(wrapper, 'checks');
     expect(wrapper.findAll('[data-test="health-check"]')).toHaveLength(3);
     expect(wrapper.get('[data-test="health-freshness"]').text()).toContain('À jour');
     expect(wrapper.find('[data-test="health-poll-error"]').exists()).toBe(false);
@@ -225,16 +377,22 @@ describe('CodeHealthWidget', () => {
     const wrapper = mountWidget({ sandbox: 'sb1' });
     await settle();
 
-    // Jamais un « 0 % » qui passerait une mesure absente pour une mesure nulle.
+    // Jamais un « 0 % » qui passerait une mesure absente pour une mesure nulle — ni dans
+    // l'onglet, ni dans les pastilles.
     expect(wrapper.text()).not.toContain('0 %');
+
+    // Dans l'onglet « Couverture » : un avertissement, PAS de bouton ni de chevron (rien
+    // à montrer), jamais « 0 % ».
+    await openTab(wrapper, 'coverage');
     const bloc = wrapper.get('[data-test="health-coverage"]');
     expect(bloc.text()).toContain('non mesurée');
-    // Mesure absente : un avertissement, PAS de bouton ni de chevron (rien à montrer).
     expect(bloc.classes()).toContain('hw-coverage--warn');
     expect(bloc.find('button').exists()).toBe(false);
     expect(bloc.text()).not.toContain('▸');
     expect(bloc.text()).not.toContain('▾');
     expect(wrapper.findAll('[data-test="file-coverage"]')).toHaveLength(0);
+    // La pastille couverture ne dit pas une mesure nulle.
+    expect(wrapper.get('[data-test="pill-coverage"]').text()).not.toContain('0 %');
     wrapper.unmount();
   });
 
@@ -242,17 +400,7 @@ describe('CodeHealthWidget', () => {
     setViewportWidth(360);
     const etat = healthState('fresh', 'failed', [check('clippy', 'failed')]);
     const long = 'very/long/nested/directory/structure/that/goes/on/and/on/file.rs';
-    etat.report.issues = [
-      {
-        check_id: 'clippy',
-        path: long,
-        line: 4,
-        column: 1,
-        severity: 'warning',
-        code: null,
-        message: 'message',
-      },
-    ];
+    etat.report.issues = [issue({ path: long, line: 4, severity: 'warning', message: 'message' })];
     setupFetch((method, url) =>
       method === 'GET' && url === '/api/sandboxes/sb1/code-health' ? json(etat) : undefined,
     );
@@ -260,7 +408,7 @@ describe('CodeHealthWidget', () => {
     const wrapper = mountWidget({ sandbox: 'sb1' });
     await settle();
 
-    // Aucun tableau : les issues restent des listes.
+    // Onglet « Diagnostics » ouvert par défaut ; aucun tableau : les issues restent des listes.
     expect(wrapper.find('table').exists()).toBe(false);
     // Le chemin très long est tronqué au milieu, le nom de fichier reste visible.
     const chemin = wrapper.get('[data-test="issue-path"]');
@@ -271,7 +419,7 @@ describe('CodeHealthWidget', () => {
     wrapper.unmount();
   });
 
-  it('Scenario: couverture par fichier — replié aucun fichier dans le DOM ; déplié la liste ; un nouveau clic la replie', async () => {
+  it('Scenario: couverture par fichier — aucun fichier dans le DOM tant que l\'onglet n\'est pas ouvert ; ouvert : pourcentage global et liste', async () => {
     const etat = healthState('fresh', 'passed', [check('coverage', 'passed')]);
     etat.summary.coverage_percent = 89.1;
     etat.summary.files = [
@@ -309,21 +457,15 @@ describe('CodeHealthWidget', () => {
     const wrapper = mountWidget({ sandbox: 'sb1' });
     await settle();
 
-    // Replié par défaut : UNE ligne « Couverture » et le pourcentage global ;
-    // aucun fichier dans le DOM.
-    const bloc = wrapper.get('[data-test="health-coverage"]');
-    expect(bloc.text()).toContain('Couverture');
-    expect(bloc.text()).toContain('89.1');
+    // Onglet « Diagnostics » ouvert par défaut : aucun fichier dans le DOM.
     expect(wrapper.findAll('[data-test="file-coverage"]')).toHaveLength(0);
-    const ligne = bloc.get('[data-test="coverage-row"]');
-    expect(ligne.attributes('type')).toBe('button');
-    expect(ligne.attributes('aria-expanded')).toBe('false');
-    expect(ligne.text()).toContain('▸');
+    expect(wrapper.find('[data-test="panel-coverage"]').exists()).toBe(false);
 
-    // Déplié : la liste des fichiers avec leur pourcentage et « non couvert : lignes ».
-    await ligne.trigger('click');
-    expect(ligne.attributes('aria-expanded')).toBe('true');
-    expect(ligne.text()).toContain('▾');
+    // Onglet « Couverture » : le pourcentage global et la liste des fichiers avec leur
+    // pourcentage et « non couvert : lignes ».
+    await openTab(wrapper, 'coverage');
+    expect(wrapper.find('[data-test="panel-coverage"]').exists()).toBe(true);
+    expect(wrapper.get('[data-test="health-coverage"]').text()).toContain('89.1');
     const fichiers = wrapper.findAll('[data-test="file-coverage"]');
     expect(fichiers).toHaveLength(2);
     // Pourcentage tel que rendu par l'API, chemins tronqués au milieu.
@@ -334,50 +476,6 @@ describe('CodeHealthWidget', () => {
     // Lignes non couvertes (comme l'ancienne carte Santé) ; plus de trois plages : tronquées.
     expect(fichiers[0]!.text()).toContain('non couvert : 10–20, 30–35');
     expect(fichiers[1]!.text()).toContain('non couvert : 1–2, 5–6, 9–10…');
-
-    // Un nouveau clic replie : la liste quitte le DOM.
-    await ligne.trigger('click');
-    expect(ligne.attributes('aria-expanded')).toBe('false');
-    expect(wrapper.findAll('[data-test="file-coverage"]')).toHaveLength(0);
-    wrapper.unmount();
-  });
-
-  it("la couverture ouverte survit à un recalcul", async () => {
-    const etat = healthState('fresh', 'passed', [check('coverage', 'passed')]);
-    etat.summary.coverage_percent = 89.1;
-    etat.summary.files = [{ path: 'src/lib.rs', percent: 91.5 }];
-    etat.report.coverage = {
-      files: [{ path: 'src/lib.rs', lines_found: 100, lines_hit: 91, uncovered: [] }],
-    };
-    let lectures = 0;
-    setupFetch((method, url) => {
-      if (method === 'GET' && url === '/api/sandboxes/sb1/code-health') {
-        lectures += 1;
-        return json(
-          lectures === 1 ? etat : { ...etat, summary: { ...etat.summary, coverage_percent: 90.2 } },
-        );
-      }
-      if (method === 'POST' && url === '/api/sandboxes/sb1/code-health/refresh') {
-        return new Response(null, { status: 204 });
-      }
-      return undefined;
-    });
-
-    const wrapper = mountWidget({ sandbox: 'sb1' });
-    await settle();
-
-    await wrapper.get('[data-test="coverage-row"]').trigger('click');
-    expect(wrapper.get('[data-test="coverage-row"]').attributes('aria-expanded')).toBe('true');
-    expect(wrapper.findAll('[data-test="file-coverage"]')).toHaveLength(1);
-
-    // « Recalculer » : POST refresh puis relecture — l'ouverture survit au recalcul.
-    await wrapper.get('[data-test="health-refresh"]').trigger('click');
-    await settle();
-
-    expect(wrapper.get('[data-test="coverage-row"]').attributes('aria-expanded')).toBe('true');
-    expect(wrapper.findAll('[data-test="file-coverage"]')).toHaveLength(1);
-    // Le pourcentage global est relu, jamais figé.
-    expect(wrapper.get('[data-test="health-coverage"]').text()).toContain('90.2');
     wrapper.unmount();
   });
 
@@ -387,24 +485,8 @@ describe('CodeHealthWidget', () => {
       base: 'main',
       coverage: { files: [] },
       issues: [
-        {
-          check_id: 'clippy',
-          path: 'src/lib.rs',
-          line: 3,
-          column: 1,
-          severity: 'warning',
-          code: null,
-          message: 'première',
-        },
-        {
-          check_id: 'fmt',
-          path: 'src/main.rs',
-          line: 8,
-          column: 1,
-          severity: 'error',
-          code: null,
-          message: 'seconde',
-        },
+        issue({ check_id: 'clippy', path: 'src/lib.rs', line: 3, severity: 'warning', message: 'première' }),
+        issue({ check_id: 'fmt', path: 'src/main.rs', line: 8, severity: 'error', message: 'seconde' }),
       ],
     };
     setupFetch((method, url) =>
@@ -414,6 +496,9 @@ describe('CodeHealthWidget', () => {
     const wrapper = mountWidget({ sandbox: 'sb1' });
     await settle();
 
+    // La section « Code neuf » vit dans l'onglet « Couverture ».
+    expect(wrapper.find('[data-test="new-code"]').exists()).toBe(false);
+    await openTab(wrapper, 'coverage');
     const section = wrapper.get('[data-test="new-code"]');
     expect(section.text()).toContain('Code neuf (base main)');
     expect(section.text()).toContain('2 issue(s)');
@@ -426,19 +511,14 @@ describe('CodeHealthWidget', () => {
     vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
       warns.push(args);
     });
-    const issue = (path: string, line: number, message: string): HealthReport['issues'][number] => ({
-      check_id: 'clippy',
-      path,
-      line,
-      column: 1,
-      severity: 'error',
-      code: null,
-      message,
-    });
     const etat = healthState('fresh', 'failed', [check('clippy', 'failed')]);
     // Deux issues au MÊME chemin et à la MÊME ligne, plus une troisième (réordonnée au
     // sondage suivant : le diff des clés atteignent les doublons).
-    etat.report.issues = [issue('src/lib.rs', 3, 'première'), issue('src/lib.rs', 3, 'seconde'), issue('src/other.rs', 9, 'tierce')];
+    etat.report.issues = [
+      issue({ path: 'src/lib.rs', line: 3, message: 'première' }),
+      issue({ path: 'src/lib.rs', line: 3, message: 'seconde' }),
+      issue({ path: 'src/other.rs', line: 9, message: 'tierce' }),
+    ];
     let sondage = 0;
     setupFetch((method, url) => {
       if (method === 'GET' && url === '/api/sandboxes/sb1/code-health') {
@@ -448,7 +528,11 @@ describe('CodeHealthWidget', () => {
           ...etat,
           report: {
             ...etat.report,
-            issues: [issue('src/other.rs', 9, 'tierce'), issue('src/lib.rs', 3, 'première'), issue('src/lib.rs', 3, 'seconde')],
+            issues: [
+              issue({ path: 'src/other.rs', line: 9, message: 'tierce' }),
+              issue({ path: 'src/lib.rs', line: 3, message: 'première' }),
+              issue({ path: 'src/lib.rs', line: 3, message: 'seconde' }),
+            ],
           },
         });
       }
@@ -458,7 +542,7 @@ describe('CodeHealthWidget', () => {
     const wrapper = mountWidget({ sandbox: 'sb1' });
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(wrapper.findAll('.hw-issue')).toHaveLength(3);
+    expect(wrapper.findAll('[data-test="diagnostic-entry"]')).toHaveLength(3);
     expect(wrapper.text()).toContain('première');
     expect(wrapper.text()).toContain('seconde');
 
@@ -466,7 +550,7 @@ describe('CodeHealthWidget', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     const doublons = warns.filter((args) => String(args[0]).includes('Duplicate keys'));
     expect(doublons, 'aucune clé dupliquée').toHaveLength(0);
-    expect(wrapper.findAll('.hw-issue')).toHaveLength(3);
+    expect(wrapper.findAll('[data-test="diagnostic-entry"]')).toHaveLength(3);
     expect(wrapper.text()).toContain('première');
     expect(wrapper.text()).toContain('seconde');
     wrapper.unmount();
@@ -497,6 +581,38 @@ describe('CodeHealthWidget', () => {
     wrapper.unmount();
   });
 
+  it("l'onglet, la recherche et les filtres survivent à un recalcul", async () => {
+    const etat = healthState('fresh', 'failed', [check('clippy', 'failed'), check('fmt', 'failed')]);
+    etat.report.issues = [
+      issue({ check_id: 'clippy', path: 'src/a.rs', severity: 'error', message: 'gardée' }),
+      issue({ check_id: 'fmt', path: 'src/b.rs', severity: 'warning', message: 'filtrée' }),
+    ];
+    setupFetchWithRefresh([etat, etat]);
+
+    const wrapper = mountWidget({ sandbox: 'sb1' });
+    await settle();
+
+    await wrapper.get('[data-test="diagnostic-search"]').setValue('src/a');
+    await wrapper.get('[data-test="filter-severity"]').setValue('error');
+    expect(wrapper.findAll('[data-test="diagnostic-entry"]')).toHaveLength(1);
+
+    // « Recalculer » : POST refresh puis relecture — recherche et filtres sont conservés.
+    await wrapper.get('[data-test="health-refresh"]').trigger('click');
+    await settle();
+    expect((wrapper.get('[data-test="diagnostic-search"]').element as HTMLInputElement).value).toBe('src/a');
+    expect((wrapper.get('[data-test="filter-severity"]').element as HTMLSelectElement).value).toBe('error');
+    expect(wrapper.findAll('[data-test="diagnostic-entry"]')).toHaveLength(1);
+
+    // L'onglet actif survit lui aussi au recalcul.
+    await openTab(wrapper, 'coverage');
+    expect(wrapper.get('[data-test="tab-coverage"]').attributes('aria-selected')).toBe('true');
+    await wrapper.get('[data-test="health-refresh"]').trigger('click');
+    await settle();
+    expect(wrapper.get('[data-test="tab-coverage"]').attributes('aria-selected')).toBe('true');
+    expect(wrapper.find('[data-test="panel-coverage"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
   // --- Détail d'une vérification (CodeHealthWidget.sdd, « Détail d'une vérification ») --
 
   it('Scenario: detail_d_une_verification — déplier montre faits, issues et sortie (aria-expanded vrai) ; replier masque', async () => {
@@ -511,25 +627,16 @@ describe('CodeHealthWidget', () => {
       },
       check('clippy', 'passed'),
     ]);
-    const issue = (over: Partial<HealthReport['issues'][number]>): HealthReport['issues'][number] => ({
-      check_id: 'ts-check:frontend',
-      path: 'src/a.ts',
-      line: 1,
-      column: 1,
-      severity: 'error',
-      code: null,
-      message: 'x',
-      ...over,
-    });
     etat.report.issues = [
       issue({
+        check_id: 'ts-check:frontend',
         path: 'src/a.ts',
         line: 12,
         column: 5,
         code: 'TS2322',
         message: "Type 'string' is not assignable to type 'number'.",
       }),
-      issue({ path: 'src/b.ts', line: 3, column: 1, severity: 'warning', message: 'Unused variable.' }),
+      issue({ check_id: 'ts-check:frontend', path: 'src/b.ts', line: 3, column: 1, severity: 'warning', message: 'Unused variable.' }),
       issue({ check_id: 'clippy', path: 'src/lib.rs', line: 1, message: "issue d'un autre check" }),
     ];
     setupFetch((method, url) =>
@@ -538,6 +645,7 @@ describe('CodeHealthWidget', () => {
 
     const wrapper = mountWidget({ sandbox: 'sb1' });
     await settle();
+    await openTab(wrapper, 'checks');
 
     const ligne = wrapper.get('[data-check-id="ts-check:frontend"]');
     const bouton = ligne.get('[data-test="health-check-row"]');
@@ -582,6 +690,7 @@ describe('CodeHealthWidget', () => {
 
     const wrapper = mountWidget({ sandbox: 'sb1' });
     await settle();
+    await openTab(wrapper, 'checks');
 
     const lignes = wrapper.findAll('[data-test="health-check"]');
     await lignes[0]!.get('[data-test="health-check-row"]').trigger('click');
@@ -593,7 +702,7 @@ describe('CodeHealthWidget', () => {
     wrapper.unmount();
   });
 
-  it("Scenario: avertissement_qui_deplie — cliquer l'avertissement déplie la vérification et fait défiler jusqu'à elle", async () => {
+  it("Scenario: avertissement_qui_deplie — cliquer l'avertissement ouvre l'onglet, déplie la vérification et fait défiler jusqu'à elle", async () => {
     const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView');
     const etat = healthState(
       'fresh',
@@ -614,6 +723,9 @@ describe('CodeHealthWidget', () => {
     await lien.trigger('click');
     await settle();
 
+    // La vérification vit dans l'onglet « Vérifications » : le lien l'y amène, la déplie
+    // et fait défiler jusqu'à elle.
+    expect(wrapper.get('[data-test="tab-checks"]').attributes('aria-selected')).toBe('true');
     const ligne = wrapper.get('[data-check-id="ruff"]');
     expect(ligne.get('[data-test="health-check-row"]').attributes('aria-expanded')).toBe('true');
     expect(ligne.get('[data-test="check-detail"]').text()).toContain('Statut : erreur');
@@ -634,20 +746,11 @@ describe('CodeHealthWidget', () => {
     const second = healthState('fresh', 'failed', [
       { id: 'clippy', kind: 'lint', status: 'failed', exit_code: 1, duration_ms: 900, output_tail: 'nouvelle sortie' },
     ]);
-    let lectures = 0;
-    setupFetch((method, url) => {
-      if (method === 'GET' && url === '/api/sandboxes/sb1/code-health') {
-        lectures += 1;
-        return json(lectures === 1 ? premier : second);
-      }
-      if (method === 'POST' && url === '/api/sandboxes/sb1/code-health/refresh') {
-        return new Response(null, { status: 204 });
-      }
-      return undefined;
-    });
+    setupFetchWithRefresh([premier, second]);
 
     const wrapper = mountWidget({ sandbox: 'sb1' });
     await settle();
+    await openTab(wrapper, 'checks');
 
     await wrapper.get('[data-test="health-check-row"]').trigger('click');
     expect(wrapper.get('[data-test="health-check-row"]').attributes('aria-expanded')).toBe('true');
@@ -661,6 +764,183 @@ describe('CodeHealthWidget', () => {
     // Le détail montre les données nouvelles : le rapport brut est relu, jamais figé.
     expect(wrapper.get('[data-test="check-detail"]').text()).toContain('nouvelle sortie');
     expect(wrapper.get('[data-test="check-detail"]').text()).not.toContain('ancienne sortie');
+    wrapper.unmount();
+  });
+
+  // --- Détail de l'entrée diagnostic choisie (Scenarios `choisir un diagnostic` et
+  //     `ouvrir dans l'IDE`) ----------------------------------------------------------------
+
+  it("Scenario: choisir un diagnostic — le détail montre l'issue choisie et la sortie de SA vérification ; « Copier chemin:ligne » copie chemin:ligne", async () => {
+    const spyClipboard = { writeText: vi.fn().mockResolvedValue(undefined) };
+    Object.defineProperty(navigator, 'clipboard', { value: spyClipboard, configurable: true });
+
+    const etat = healthState('fresh', 'failed', [
+      { id: 'clippy', kind: 'lint', status: 'failed', exit_code: 1, duration_ms: 1200, output_tail: 'sortie de clippy' },
+      { id: 'ruff', kind: 'lint', status: 'failed', exit_code: 1, duration_ms: 300, output_tail: 'sortie de ruff' },
+    ]);
+    etat.report.issues = [
+      issue({ check_id: 'clippy', path: 'src/a.rs', line: 1, column: 2, code: 'E0308', message: 'première issue' }),
+      issue({ check_id: 'ruff', path: 'src/b.rs', line: 9, column: 3, severity: 'warning', message: 'seconde issue' }),
+    ];
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes/sb1/code-health' ? json(etat) : undefined,
+    );
+
+    const { wrapper } = mountWidgetWithRouter({ project: 'demo', sandbox: 'sb1' });
+    await settle();
+
+    // La première entrée est choisie par défaut : son détail est rendu — chemin, ligne,
+    // colonne, message, code, les faits de SA vérification et sa sortie.
+    const detail = wrapper.get('[data-test="diagnostic-detail"]');
+    expect(detail.text()).toContain('src/a.rs:1:2');
+    expect(detail.text()).toContain('E0308');
+    expect(detail.text()).toContain('première issue');
+    expect(detail.text()).toContain('Code de sortie : 1');
+    expect(detail.text()).toContain('1,2 s');
+    expect(detail.text()).toContain('sortie de clippy');
+
+    // Choisir la seconde issue : le détail montre SON chemin, SON message et la sortie
+    // de SA vérification (ruff — pas celle de clippy).
+    await wrapper.findAll('[data-test="diagnostic-entry"]')[1]!.trigger('click');
+
+    const seconde = wrapper.get('[data-test="diagnostic-detail"]');
+    expect(seconde.text()).toContain('src/b.rs:9:3');
+    expect(seconde.text()).toContain('seconde issue');
+    expect(seconde.text()).toContain('300 ms');
+    expect(seconde.text()).toContain('sortie de ruff');
+    expect(seconde.text()).not.toContain('sortie de clippy');
+
+    // « Copier chemin:ligne » copie `chemin:ligne` (la colonne n'y entre pas).
+    await seconde.get('[data-test="copy-path-line"]').trigger('click');
+    expect(spyClipboard.writeText).toHaveBeenCalledWith('src/b.rs:9');
+    wrapper.unmount();
+  });
+
+  it('les entrées de la liste des diagnostics sont sélectionnables au clavier (focusables, Entrée et Espace)', async () => {
+    const etat = healthState('fresh', 'failed', [
+      { id: 'clippy', kind: 'lint', status: 'failed', exit_code: 1, duration_ms: 100, output_tail: 'sortie de clippy' },
+      { id: 'ruff', kind: 'lint', status: 'failed', exit_code: 1, duration_ms: 100, output_tail: 'sortie de ruff' },
+    ]);
+    etat.report.issues = [
+      issue({ check_id: 'clippy', path: 'src/a.rs', line: 1, column: 2, code: 'E0308', message: 'première issue' }),
+      issue({ check_id: 'ruff', path: 'src/b.rs', line: 9, column: 3, severity: 'warning', message: 'seconde issue' }),
+    ];
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes/sb1/code-health' ? json(etat) : undefined,
+    );
+
+    const { wrapper } = mountWidgetWithRouter({ project: 'demo', sandbox: 'sb1' });
+    await settle();
+
+    // Chaque entrée est atteignable au clavier (focusable par Tab).
+    const entrees = wrapper.findAll('[data-test="diagnostic-entry"]');
+    expect(entrees).toHaveLength(2);
+    for (const entree of entrees) {
+      expect(entree.attributes('tabindex')).toBe('0');
+    }
+
+    // Entrée sur la seconde : son détail s'affiche.
+    await entrees[1]!.trigger('keydown', { key: 'Enter' });
+    const seconde = wrapper.get('[data-test="diagnostic-detail"]');
+    expect(seconde.text()).toContain('src/b.rs:9:3');
+    expect(seconde.text()).toContain('seconde issue');
+    expect(seconde.text()).not.toContain('sortie de clippy');
+
+    // Espace sur la première : le détail revient à elle.
+    await entrees[0]!.trigger('keydown', { key: ' ' });
+    const premiere = wrapper.get('[data-test="diagnostic-detail"]');
+    expect(premiere.text()).toContain('src/a.rs:1:2');
+    expect(premiere.text()).toContain('première issue');
+    wrapper.unmount();
+  });
+
+  it("Scenario: ouvrir dans l'IDE — la route devient l'IDE de la sandbox avec file et line ; à 800 px le bouton est désactivé avec sa raison", async () => {
+    setViewportWidth(1280);
+    const etat = healthState('fresh', 'failed', [
+      { id: 'clippy', kind: 'lint', status: 'failed', exit_code: 1, duration_ms: 100, output_tail: '' },
+    ]);
+    etat.report.issues = [
+      issue({ check_id: 'clippy', path: 'sandbox/src/a.rs', line: 92, column: 4, message: 'erreur de lint' }),
+    ];
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes/sb1/code-health' ? json(etat) : undefined,
+    );
+
+    const { wrapper, router } = mountWidgetWithRouter({ project: 'demo', sandbox: 'sb1' });
+    await settle();
+
+    // À 1280 px : « Ouvrir dans l'IDE » mène à l'IDE de la sandbox avec `file` et `line`.
+    const bouton = wrapper.get('[data-test="open-in-ide"]');
+    expect(bouton.attributes('disabled')).toBeUndefined();
+    await bouton.trigger('click');
+    await settle();
+
+    expect(router.currentRoute.value.name).toBe('ide');
+    expect(router.currentRoute.value.params).toMatchObject({ projectName: 'demo', sandboxName: 'sb1' });
+    expect(router.currentRoute.value.query).toMatchObject({ file: 'sandbox/src/a.rs', line: '92' });
+
+    // À 800 px : le bouton est désactivé, avec sa raison (l'IDE n'y est pas disponible).
+    setViewportWidth(800);
+    window.dispatchEvent(new Event('resize'));
+    await settle();
+
+    const etroit = wrapper.get('[data-test="open-in-ide"]');
+    expect(etroit.attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-test="ide-reason"]').text()).toContain('1024');
+    wrapper.unmount();
+  });
+
+  it("le détail d'une entrée « vérification en échec » (sans issue) montre les faits et la sortie, sans « Ouvrir dans l'IDE »", async () => {
+    const etat = healthState('fresh', 'failed', [
+      { id: 'coverage', kind: 'coverage', status: 'failed', exit_code: 2, duration_ms: 850, output_tail: 'lcov: introuvable' },
+    ]);
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes/sb1/code-health' ? json(etat) : undefined,
+    );
+
+    const { wrapper } = mountWidgetWithRouter({ project: 'demo', sandbox: 'sb1' });
+    await settle();
+
+    // Scenario `échec sans diagnostic` (sa seconde partie) : le détail montre le code de
+    // sortie, la durée et la sortie ; « Ouvrir dans l'IDE » est absent (entrée sans fichier).
+    const detail = wrapper.get('[data-test="diagnostic-detail"]');
+    expect(detail.text()).toContain('Code de sortie : 2');
+    expect(detail.text()).toContain('Durée : 850 ms');
+    expect(detail.text()).toContain('lcov: introuvable');
+    expect(detail.find('[data-test="copy-path-line"]').exists()).toBe(false);
+    expect(detail.find('[data-test="open-in-ide"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('la sélection survit à un recalcul tant que la même issue (vérification, chemin, ligne, colonne, code) existe', async () => {
+    const etat = (sortieRuff: string) => {
+      const e = healthState('fresh', 'failed', [
+        { id: 'clippy', kind: 'lint', status: 'failed', exit_code: 1, duration_ms: 100, output_tail: 'sortie clippy' },
+        { id: 'ruff', kind: 'lint', status: 'failed', exit_code: 1, duration_ms: 100, output_tail: sortieRuff },
+      ]);
+      e.report.issues = [
+        issue({ check_id: 'clippy', path: 'src/a.rs', line: 1, column: 1, message: 'première' }),
+        issue({ check_id: 'ruff', path: 'src/b.rs', line: 9, column: 2, severity: 'warning', message: 'choisie' }),
+      ];
+      return e;
+    };
+    setupFetchWithRefresh([etat('sortie ruff'), etat('nouvelle sortie ruff')]);
+
+    const { wrapper } = mountWidgetWithRouter({ project: 'demo', sandbox: 'sb1' });
+    await settle();
+
+    // Choisir la seconde issue (avertissement : après l'erreur dans la liste).
+    await wrapper.findAll('[data-test="diagnostic-entry"]')[1]!.trigger('click');
+    expect(wrapper.get('[data-test="diagnostic-detail"]').text()).toContain('src/b.rs');
+
+    // « Recalculer » : la même issue existe → la sélection survit, avec les données nouvelles.
+    await wrapper.get('[data-test="health-refresh"]').trigger('click');
+    await settle();
+
+    const detail = wrapper.get('[data-test="diagnostic-detail"]');
+    expect(detail.text()).toContain('src/b.rs');
+    expect(detail.text()).toContain('nouvelle sortie ruff');
+    expect(detail.text()).not.toContain('sortie clippy');
     wrapper.unmount();
   });
 });

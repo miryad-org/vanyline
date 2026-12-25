@@ -1,20 +1,22 @@
 //! Les toolsets de catalogue par lesquels les agents de `app` agissent — contrat :
-//! `./toolsets.sdd`. Huit toolsets : `G_vanyline_resources` (dépendance
-//! `resources`, tous les écrans, skill `vanyline-config`), `G_vanyline_sandbox` (dépendance `sandbox`,
+//! `./toolsets.sdd`. Neuf toolsets : `G_resources` (dépendance
+//! `resources`, tous les écrans, skill `vanyline-config`), `G_sandbox` (dépendance `sandbox`,
 //! écran sandbox seulement — source et skill `vanyline-sandbox` portés par `vanyline-lib`),
-//! `G_vanyline_artifacts` (dépendance du module d'hôte `artifacts`),
-//! `G_vanyline_ui` (dépendance du module d'hôte `ui`), `G_vanyline_domain`
+//! `G_artifacts` (dépendance du module d'hôte `artifacts`, skill `vanyline-artifacts`),
+//! `G_ui` (dépendance du module d'hôte `ui`, skill `vanyline-ui`), `G_domain`
 //! (dépendance du module d'hôte `domain` — `dsd/app/sessions.md#DEC-15`),
-//! `G_vanyline_workflows` (dépendance du module d'hôte `workflows` —
+//! `G_workflows` (dépendance du module d'hôte `workflows` —
 //! `./workflows_module.sdd`, skill `vanyline-workflows`),
-//! `G_vanyline_feeds` (dépendance du module d'hôte `project_feeds` —
-//! `./feeds_module.sdd`, skill `vanyline-feeds`) et
-//! `G_vanyline_specdd` (aucune dépendance, deux skills embarqués —
-//! `dsd/app/planning.md#P-2`).
+//! `G_feeds` (dépendance du module d'hôte `project_feeds` —
+//! `./feeds_module.sdd`, skill `vanyline-feeds`),
+//! `G_specdd` (aucune dépendance, deux skills embarqués —
+//! `dsd/app/planning.md#P-2`) et `G_authoring` (aucune dépendance ni fonction,
+//! skills `config-sessions` et `toolset-authoring` — Scenario « toolset d'écriture
+//! pour la configuration »).
 
 use lymaille::{RoleDecl, Toolset};
 use miryad_core::lymaille::store::publish::{Provenance, ensure_toolset};
-use sea_orm::DatabaseConnection;
+use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use vanyline_lib::sandbox_toolset::{
     SANDBOX_DEPENDENCY, SANDBOX_SKILL_SOURCE, SANDBOX_TOOLSET_DESCRIPTION, SANDBOX_TOOLSET_SOURCE,
     SANDBOX_TOOLSET_VERSION,
@@ -28,30 +30,34 @@ use super::workflows_module::WORKFLOWS_MODULE;
 
 /// Identifiant du toolset des ressources — nommé par tous les contextes d'écran
 /// (`toolsets.sdd` `Exposes`, `dsd/app/sessions.md#DEC-12`).
-pub(crate) const G_VANYLINE_RESOURCES: &str = "G_vanyline_resources";
+pub(crate) const G_VANYLINE_RESOURCES: &str = "G_resources";
 /// Identifiant du toolset de la sandbox — nommé par le seul `H_sandbox_…`
 /// (`toolsets.sdd` `Exposes`, `dsd/app/sessions.md#DEC-12`).
-pub(crate) const G_VANYLINE_SANDBOX: &str = "G_vanyline_sandbox";
+pub(crate) const G_VANYLINE_SANDBOX: &str = "G_sandbox";
 /// Identifiant du toolset des artefacts — le seul accès des agents aux artefacts
 /// (`toolsets.sdd` `Exposes`, `./artifacts_module.sdd`).
-pub(crate) const G_VANYLINE_ARTIFACTS: &str = "G_vanyline_artifacts";
+pub(crate) const G_VANYLINE_ARTIFACTS: &str = "G_artifacts";
 /// Identifiant du toolset des actions d'interface — le seul accès des agents aux
 /// actions d'interface (`toolsets.sdd` `Exposes`, `./ui_module.sdd`).
-pub(crate) const G_VANYLINE_UI: &str = "G_vanyline_ui";
+pub(crate) const G_VANYLINE_UI: &str = "G_ui";
 /// Identifiant du toolset de la méthode `SpecDD` — skills seuls, aucune
 /// dépendance (`toolsets.sdd` `Exposes`, `dsd/app/planning.md#P-2`).
-pub(crate) const G_VANYLINE_SPECDD: &str = "G_vanyline_specdd";
+pub(crate) const G_VANYLINE_SPECDD: &str = "G_specdd";
 /// Identifiant du toolset du domaine — le seul accès des agents aux projets et
 /// sandboxes de l'utilisateur (`toolsets.sdd` `Exposes`, `./domain_module.sdd`,
 /// `dsd/app/sessions.md#DEC-15`).
-pub(crate) const G_VANYLINE_DOMAIN: &str = "G_vanyline_domain";
+pub(crate) const G_VANYLINE_DOMAIN: &str = "G_domain";
 /// Identifiant du toolset des workflows — le seul accès des agents aux workflows
 /// d'un projet de l'utilisateur (`toolsets.sdd` `Exposes`, `./workflows_module.sdd`).
-pub(crate) const G_VANYLINE_WORKFLOWS: &str = "G_vanyline_workflows";
+pub(crate) const G_VANYLINE_WORKFLOWS: &str = "G_workflows";
 /// Identifiant du toolset des sources de veille — le seul accès des agents aux
 /// sources d'un projet de l'utilisateur (`toolsets.sdd` `Exposes`,
 /// `./feeds_module.sdd`, `dsd/app/feeds.md#P-5`).
-pub(crate) const G_VANYLINE_FEEDS: &str = "G_vanyline_feeds";
+pub(crate) const G_VANYLINE_FEEDS: &str = "G_feeds";
+/// Identifiant du toolset d'écriture pour la configuration — skills seuls
+/// (`config-sessions`, `toolset-authoring`), aucune fonction, aucune dépendance
+/// (`toolsets.sdd`, Scenario « toolset d'écriture pour la configuration »).
+pub(crate) const G_VANYLINE_AUTHORING: &str = "G_authoring";
 /// Version du contrat des fonctions du toolset des ressources (`toolsets.sdd` `Must`) :
 /// les sept fonctions du module `resources`, mêmes noms et mêmes arités.
 const VERSION_RESSOURCES: &str = "1.0.0";
@@ -78,11 +84,11 @@ const VERSION_SPECDD: &str = "1.0.0";
 /// refusée à la construction d'un `Toolset` lymaille).
 const DESCRIPTION_SPECDD: &str = "Méthode SpecDD + DSD : skills de planification — lire le bootstrap du dépôt, écrire et suivre des specs `.sdd`, tests d'abord depuis les Scenario, lancer `specdd lint`.";
 /// Version du contrat des fonctions du toolset du domaine (`toolsets.sdd` `Must`) :
-/// les six fonctions du module `domain`, mêmes noms et mêmes arités.
+/// les sept fonctions du module `domain`, mêmes noms et mêmes arités.
 const VERSION_DOMAIN: &str = "1.0.0";
 /// Description du toolset du domaine — non blanche (une description blanche est
 /// refusée à la construction d'un `Toolset` lymaille).
-const DESCRIPTION_DOMAIN: &str = "Domaine de l'utilisateur : lister et créer ses projets et ses sandboxes, les suspendre et les reprendre — sans aucune suppression.";
+const DESCRIPTION_DOMAIN: &str = "Domaine de l'utilisateur : lister et créer ses projets et ses sandboxes, les suspendre et les reprendre, supprimer une sandbox sans rien perdre — aucune suppression de projet.";
 /// Version du contrat des fonctions du toolset des workflows (`toolsets.sdd` `Must`) :
 /// les huit fonctions du module `workflows`, mêmes noms et mêmes arités.
 const VERSION_WORKFLOWS: &str = "1.0.0";
@@ -96,6 +102,13 @@ const VERSION_FEEDS: &str = "1.0.0";
 /// Description du toolset des sources de veille — non blanche (une description
 /// blanche est refusée à la construction d'un `Toolset` lymaille).
 const DESCRIPTION_FEEDS: &str = "Sources de veille des projets de l'utilisateur : lister, ajouter et retirer les sources d'un projet et lire leurs entrées — sans lecture globale ni contenu tiers rendu au modèle.";
+/// Version du contrat du toolset d'écriture (`toolsets.sdd`, Scenario « toolset
+/// d'écriture pour la configuration ») : deux skills (`config-sessions`,
+/// `toolset-authoring`), aucune fonction, aucune dépendance.
+const VERSION_AUTHORING: &str = "1.0.0";
+/// Description du toolset d'écriture — non blanche (une description blanche est
+/// refusée à la construction d'un `Toolset` lymaille).
+const DESCRIPTION_AUTHORING: &str = "Écriture pour la configuration : skills — relire l'historique des sessions et écrire un toolset et ses skills, inspecter sans rien exécuter, publier et essayer — sans aucune fonction ni dépendance.";
 
 /// Publie les toolsets du catalogue, de façon idempotente, avec la provenance du
 /// catalogue : mêmes règles que les agents (une ligne modifiée ou créée par un
@@ -128,6 +141,11 @@ pub(crate) async fn publier_toolsets(
     // dépendance sans rôle (le module vit dans l'app — pas un serveur MCP à
     // déclarer).
     let feeds = toolset_feeds()?;
+    // Le toolset d'écriture pour la configuration (`toolsets.sdd`, Scenario
+    // « toolset d'écriture pour la configuration ») : skills seuls, aucune
+    // fonction ni dépendance — nommé par le contexte `G_config`
+    // (`catalog.sdd`, Scenario « aide de l'agent de configuration (0.1.1) »).
+    let authoring = toolset_authoring()?;
     ensure_toolset(db, provenance, &ressources)
         .await
         .map(|_| ())
@@ -160,6 +178,10 @@ pub(crate) async fn publier_toolsets(
         .await
         .map(|_| ())
         .map_err(panne_crate)?;
+    ensure_toolset(db, provenance, &authoring)
+        .await
+        .map(|_| ())
+        .map_err(panne_crate)?;
     Ok(())
 }
 
@@ -172,7 +194,896 @@ fn panne_crate(cause: impl std::fmt::Display) -> crate::error::AppError {
     ))
 }
 
-/// Construit le toolset `G_vanyline_resources` : source `./resources_toolset.rhai`,
+/// Renomme les définitions `G_vanyline_<x>` du catalogue (toolsets ET agents) en `G_<x>` et
+/// fait suivre toutes les références enregistrées (conversations, workflows, contextes, types
+/// de contexte, agents privés, réglages) — `toolsets.sdd`, Scenario « les définitions et leurs
+/// références suivent le renommage ». Appelée au démarrage AVANT la publication du catalogue
+/// (`catalog.sdd`, `ensure_catalog_version`) : publier avant reviendrait à créer les noms
+/// courts à côté des anciennes définitions, et le renommage serait refusé (nom déjà pris).
+///
+/// Tout se passe dans UNE SEULE transaction (`toolsets.sdd`, Scenario « renommage atomique
+/// et portable ») : une panne au milieu ne laisse RIEN renommé — le démarrage suivant refait
+/// la passe en entier. Les références suivent DEUX cartes séparées, jamais fusionnées : les
+/// noms de toolsets suivent la carte des toolsets, les noms d'agents celle des agents
+/// (Scenario « toutes les références suivent, chacune selon sa nature ») ; le texte libre
+/// (workflows, réglages globaux) applique les deux cartes en séquence.
+///
+/// L'empreinte d'une définition renommée est recalculée — du même calcul que miryad-core
+/// ([`empreinte`]) — UNIQUEMENT si l'empreinte stockée correspondait au contenu d'avant la
+/// passe : une ligne déjà modifiée par un administrateur n'est pas re-marquée, la
+/// publication suivante la traitera comme modifiée et la laissera intacte (Scenario « une
+/// base 0.1.0 reçoit le catalogue 0.1.1 »).
+///
+/// Une définition dont le nom court est déjà pris garde l'ancien nom (journalisé) ; une
+/// référence à une définition non renommée reste inchangée. Idempotent : sans définition
+/// `G_vanyline_`, aucune écriture — « relancer ne change rien ».
+///
+/// # Errors
+///
+/// [`crate::error::AppError::InternalError`] quand la base panche pendant le renommage —
+/// le démarrage échoue, comme une publication refusée ; la transaction est annulée, rien
+/// n'est renommé.
+pub(crate) async fn renommer_avant_publication(
+    db: &DatabaseConnection,
+) -> Result<(), crate::error::AppError> {
+    use sea_orm::TransactionTrait as _;
+
+    let txn = db.begin().await.map_err(panne_crate)?;
+    let (carte_outils, carte_agents) = carte_renommage(&txn).await?;
+    if carte_outils.is_empty() && carte_agents.is_empty() {
+        return Ok(());
+    }
+    tracing::info!(
+        toolsets = carte_outils.len(),
+        agents = carte_agents.len(),
+        "renommage du catalogue — définitions et références renommées avant publication"
+    );
+    renommer_definitions(&txn, &carte_outils, &carte_agents).await?;
+    renommer_references(&txn, &carte_outils, &carte_agents).await?;
+    txn.commit().await.map_err(panne_crate)?;
+    Ok(())
+}
+
+/// Préfixe des noms d'avant la passe « noms courts » (`toolsets.sdd`, Scenario
+/// « noms courts (0.1.1) ») : toute définition `G_vanyline_<x>` devient `G_<x>`.
+const PREFIXE_ANCIEN: &str = "G_vanyline_";
+
+/// Carte ancien nom → nouveau nom, restreinte aux définitions réellement renommées : une
+/// référence à une définition non renommée (nom court déjà pris) reste inchangée.
+type Carte = std::collections::HashMap<String, String>;
+
+/// Le nom court de `nom` — `None` si `nom` n'est pas un nom d'avant la passe.
+fn nom_court(nom: &str) -> Option<String> {
+    let suite = nom.strip_prefix(PREFIXE_ANCIEN)?;
+    Some(format!("G_{suite}"))
+}
+
+/// Réflexion d'une passe de renommage : un nom court déjà pris par une définition qui
+/// n'est pas renommée — ou réclamé par un ancien nom antérieur — garde l'ancien nom
+/// (journalisé : la trace est un `warn`, pas relisible par l'appelant).
+fn conflits(candidats: Vec<(String, String)>, intactes: &[String]) -> Carte {
+    let mut carte = Carte::new();
+    let mut pris: std::collections::HashSet<String> = intactes.iter().cloned().collect();
+    for (ancien, nouveau) in candidats {
+        if pris.contains(&nouveau) {
+            tracing::warn!(
+                ancien = %ancien,
+                nouveau = %nouveau,
+                "renommage du catalogue — nom court déjà pris : la définition garde l'ancien nom"
+            );
+            continue;
+        }
+        pris.insert(nouveau.clone());
+        carte.insert(ancien, nouveau);
+    }
+    carte
+}
+
+/// Récolte les définitions à renommer et construit DEUX cartes ancien → nouveau — une par
+/// table : le renommage d'une définition ne dépend que des conflits de SA table (un nom
+/// court déjà pris par un toolset d'administrateur ne doit pas renommer l'agent homonyme,
+/// et inversement). Les DEUX cartes restent séparées partout — définitions et références :
+/// un nom de toolset suit la carte des toolsets, un nom d'agent celle des agents
+/// (`toolsets.sdd`, Scenario « toutes les références suivent, chacune selon sa nature »).
+async fn carte_renommage<C: ConnectionTrait>(
+    db: &C,
+) -> Result<(Carte, Carte), crate::error::AppError> {
+    use miryad_core::lymaille::definitions::{agent, toolset};
+    use sea_orm::EntityTrait as _;
+
+    let outils: Vec<toolset::Model> = toolset::Entity::find().all(db).await.map_err(panne_crate)?;
+    let candidats_outils: Vec<(String, String)> = outils
+        .iter()
+        .filter_map(|ligne| {
+            nom_court(&ligne.toolset_id).map(|nouveau| (ligne.toolset_id.clone(), nouveau))
+        })
+        .collect();
+    let intactes_outils: Vec<String> = outils
+        .iter()
+        .map(|ligne| ligne.toolset_id.clone())
+        .filter(|id| !candidats_outils.iter().any(|(ancien, _)| ancien == id))
+        .collect();
+    let carte_outils = conflits(candidats_outils, &intactes_outils);
+
+    let agents: Vec<agent::Model> = agent::Entity::find().all(db).await.map_err(panne_crate)?;
+    let candidats_agents: Vec<(String, String)> = agents
+        .iter()
+        .filter_map(|ligne| {
+            nom_court(&ligne.agent_id).map(|nouveau| (ligne.agent_id.clone(), nouveau))
+        })
+        .collect();
+    let intactes_agents: Vec<String> = agents
+        .iter()
+        .map(|ligne| ligne.agent_id.clone())
+        .filter(|id| !candidats_agents.iter().any(|(ancien, _)| ancien == id))
+        .collect();
+    let carte_agents = conflits(candidats_agents, &intactes_agents);
+    Ok((carte_outils, carte_agents))
+}
+
+/// Renomme les définitions elles-mêmes : toolsets et agents (identifiant et copie
+/// `name`/`id` de leurs versions sérialisées). Le contenu — et le modèle choisi par
+/// l'administrateur — est conservé tel quel. Chaque table suit SA carte : un nom court
+/// déjà pris dans une table ne renomme pas la définition de l'autre. L'empreinte des
+/// lignes gérées non modifiées est recalculée sur le contenu renommé ([`empreinte_a_poser`]).
+async fn renommer_definitions<C: ConnectionTrait>(
+    db: &C,
+    carte_outils: &Carte,
+    carte_agents: &Carte,
+) -> Result<(), crate::error::AppError> {
+    renommer_toolsets(db, carte_outils).await?;
+    renommer_agents(db, carte_outils, carte_agents).await
+}
+
+/// Renomme chaque toolset de la carte : `toolset_id`, `active.name` et `draft.name` — et
+/// recalcule l'empreinte gérée si elle correspondait au contenu d'avant la passe. Le
+/// `Model` de l'entité n'expose pas les colonnes `managed_*` : la marque est lue et posée
+/// en brut (motif de miryad-core `lymaille/store/publish.rs`, `relire_toolset`).
+async fn renommer_toolsets<C: ConnectionTrait>(
+    db: &C,
+    carte: &Carte,
+) -> Result<(), crate::error::AppError> {
+    use miryad_core::lymaille::definitions::toolset;
+    use sea_orm::{
+        ActiveModelTrait as _, ActiveValue::Set, EntityTrait as _, IntoActiveModel as _,
+    };
+
+    let lignes = toolset::Entity::find().all(db).await.map_err(panne_crate)?;
+    for ligne in lignes {
+        let Some(nouveau) = carte.get(&ligne.toolset_id) else {
+            continue;
+        };
+        let actif = ligne
+            .active
+            .as_ref()
+            .map(|version| poser_nom(version, nouveau));
+        let brouillon = ligne
+            .draft
+            .as_ref()
+            .map(|version| poser_nom(version, nouveau));
+        let stockee = empreinte_toolset_stockee(db, &ligne.toolset_id).await?;
+        let digest = empreinte_a_poser(
+            stockee.as_deref(),
+            &[("active", ligne.active.clone())],
+            &[("active", actif.clone())],
+        );
+        if let Some(digest) = digest {
+            poser_empreinte_toolset(db, &ligne.toolset_id, &digest).await?;
+        }
+        let mut modele = ligne.into_active_model();
+        modele.toolset_id = Set(nouveau.clone());
+        modele.active = Set(actif);
+        modele.draft = Set(brouillon);
+        modele.update(db).await.map_err(panne_crate)?;
+    }
+    Ok(())
+}
+
+/// La version sérialisée avec `name` posé à `nom` — la copie que les hooks tiennent à
+/// jour du nom de la définition.
+fn poser_nom(version: &serde_json::Value, nom: &str) -> serde_json::Value {
+    let mut copie = version.clone();
+    if let Some(objet) = copie.as_object_mut() {
+        objet.insert(
+            "name".to_string(),
+            serde_json::Value::String(nom.to_string()),
+        );
+    }
+    copie
+}
+
+/// Renomme chaque agent de la carte : `agent_id` et `definition.id`. POUR TOUS les agents
+/// du catalogue — renommés ou non — les listes `toolsets` et `delegable` de la définition
+/// suivent leur carte ([`suivre_listes_definition`]) : un agent privé ou non renommé peut
+/// nommer des définitions renommées. L'empreinte gérée est recalculée si elle correspondait
+/// au contenu d'avant la passe.
+async fn renommer_agents<C: ConnectionTrait>(
+    db: &C,
+    carte_outils: &Carte,
+    carte_agents: &Carte,
+) -> Result<(), crate::error::AppError> {
+    use miryad_core::lymaille::definitions::agent;
+    use sea_orm::{
+        ActiveModelTrait as _, ActiveValue::Set, EntityTrait as _, IntoActiveModel as _,
+    };
+
+    let lignes = agent::Entity::find().all(db).await.map_err(panne_crate)?;
+    for ligne in lignes {
+        let ancien_definition = ligne.definition.clone();
+        let mut definition = ancien_definition.clone();
+        suivre_listes_definition(&mut definition, carte_outils, carte_agents);
+        let renomme = carte_agents.get(&ligne.agent_id).cloned();
+        if let (Some(objet), Some(nouveau)) = (definition.as_object_mut(), &renomme) {
+            objet.insert("id".to_string(), serde_json::Value::String(nouveau.clone()));
+        }
+        let modifie = renomme.is_some() || definition != ancien_definition;
+        if !modifie {
+            continue;
+        }
+        let digest = empreinte_a_poser(
+            ligne.managed_digest.as_deref(),
+            &[("definition", Some(ancien_definition))],
+            &[("definition", Some(definition.clone()))],
+        );
+        let mut modele = ligne.into_active_model();
+        if let Some(nouveau) = renomme {
+            modele.agent_id = Set(nouveau);
+        }
+        modele.definition = Set(definition);
+        if let Some(digest) = digest {
+            modele.managed_digest = Set(Some(digest));
+        }
+        modele.update(db).await.map_err(panne_crate)?;
+    }
+    Ok(())
+}
+
+/// Les listes `toolsets` et `delegable` d'une définition d'agent : les noms de toolsets
+/// suivent la carte des toolsets, les noms d'agents celle des agents — jamais une carte
+/// fusionnée (`toolsets.sdd`, Scenario « toutes les références suivent, chacune selon sa
+/// nature »). Correspondance de nom exact.
+fn suivre_listes_definition(
+    definition: &mut serde_json::Value,
+    carte_outils: &Carte,
+    carte_agents: &Carte,
+) {
+    let Some(objet) = definition.as_object_mut() else {
+        return;
+    };
+    for (colonne, carte) in [("toolsets", carte_outils), ("delegable", carte_agents)] {
+        let Some(liste) = objet.get(colonne).cloned() else {
+            continue;
+        };
+        let suivie = suivre_liste(&liste, carte);
+        if suivie != liste {
+            objet.insert(colonne.to_string(), suivie);
+        }
+    }
+}
+
+/// Fait suivre toutes les références enregistrées (Scenario « les définitions et leurs
+/// références suivent le renommage », « toutes les références suivent, chacune selon sa
+/// nature ») : types de contexte, contextes stockés, conversations, workflows, réglages,
+/// agents privés. Les noms de toolsets suivent `carte_outils`, les noms d'agents
+/// `carte_agents` — deux cartes séparées, jamais fusionnées.
+async fn renommer_references<C: ConnectionTrait>(
+    db: &C,
+    carte_outils: &Carte,
+    carte_agents: &Carte,
+) -> Result<(), crate::error::AppError> {
+    renommer_types_de_contexte(db, carte_outils, carte_agents).await?;
+    renommer_contextes_stockes(db, carte_outils).await?;
+    renommer_conversations(db, carte_outils, carte_agents).await?;
+    renommer_workflows(db, carte_outils, carte_agents).await?;
+    renommer_reglages(db, carte_outils, carte_agents).await?;
+    renommer_agents_prives(db, carte_outils, carte_agents).await
+}
+
+/// Types de contexte : `default_agent` (versions active et brouillon) et `allowed_agents`
+/// suivent la carte des agents ; `script_grants.toolsets` suit la carte des toolsets
+/// (`toolsets.sdd`, Scenario « toutes les références suivent, chacune selon sa nature »).
+/// L'empreinte gérée est recalculée si elle correspondait au contenu d'avant la passe.
+async fn renommer_types_de_contexte<C: ConnectionTrait>(
+    db: &C,
+    carte_outils: &Carte,
+    carte_agents: &Carte,
+) -> Result<(), crate::error::AppError> {
+    use miryad_core::lymaille::definitions::context_type;
+    use sea_orm::{
+        ActiveModelTrait as _, ActiveValue::Set, EntityTrait as _, IntoActiveModel as _,
+    };
+
+    let types = context_type::Entity::find()
+        .all(db)
+        .await
+        .map_err(panne_crate)?;
+    for ligne in types {
+        let membres = suivre_liste(&ligne.allowed_agents, carte_agents);
+        let grants = suivre_script_grants(&ligne.script_grants, carte_outils);
+        let actif = ligne
+            .active
+            .as_ref()
+            .map(|version| suivre_agent_defaut(version, carte_agents));
+        let brouillon = ligne
+            .draft
+            .as_ref()
+            .map(|version| suivre_agent_defaut(version, carte_agents));
+        if membres == ligne.allowed_agents
+            && grants == ligne.script_grants
+            && actif == ligne.active
+            && brouillon == ligne.draft
+        {
+            continue;
+        }
+        let digest = empreinte_a_poser(
+            ligne.managed_digest.as_deref(),
+            &[
+                ("active", ligne.active.clone()),
+                ("allowed_agents", Some(ligne.allowed_agents.clone())),
+                ("script_grants", Some(ligne.script_grants.clone())),
+            ],
+            &[
+                ("active", actif.clone()),
+                ("allowed_agents", Some(membres.clone())),
+                ("script_grants", Some(grants.clone())),
+            ],
+        );
+        let mut modele = ligne.into_active_model();
+        modele.allowed_agents = Set(membres);
+        modele.script_grants = Set(grants);
+        modele.active = Set(actif);
+        modele.draft = Set(brouillon);
+        if let Some(digest) = digest {
+            modele.managed_digest = Set(Some(digest));
+        }
+        modele.update(db).await.map_err(panne_crate)?;
+    }
+    Ok(())
+}
+
+/// Le tableau JSON dont chaque élément est remplacé par son nouveau nom s'il figure dans
+/// la carte — correspondance de nom exact.
+fn suivre_liste(valeur: &serde_json::Value, carte: &Carte) -> serde_json::Value {
+    let Some(liste) = valeur.as_array() else {
+        return valeur.clone();
+    };
+    serde_json::Value::Array(
+        liste
+            .iter()
+            .map(
+                |element| match element.as_str().and_then(|nom| carte.get(nom)) {
+                    Some(nouveau) => serde_json::Value::String(nouveau.clone()),
+                    None => element.clone(),
+                },
+            )
+            .collect(),
+    )
+}
+
+/// La version d'un type de contexte avec `default_agent` suivi s'il figure dans la carte.
+fn suivre_agent_defaut(version: &serde_json::Value, carte: &Carte) -> serde_json::Value {
+    let mut copie = version.clone();
+    let ancien = copie
+        .get("default_agent")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    let Some(ancien) = ancien else {
+        return copie;
+    };
+    let Some(nouveau) = carte.get(&ancien).cloned() else {
+        return copie;
+    };
+    if let Some(objet) = copie.as_object_mut() {
+        objet.insert(
+            "default_agent".to_string(),
+            serde_json::Value::String(nouveau),
+        );
+    }
+    copie
+}
+
+/// Contextes stockés (du catalogue et personnels) : la liste `toolsets` de chaque
+/// contexte suit la carte des toolsets. Les contextes du catalogue portent l'empreinte
+/// gérée — recalculée si elle correspondait au contenu d'avant la passe ; les contextes
+/// personnels n'ont pas de colonne `managed_*`.
+async fn renommer_contextes_stockes<C: ConnectionTrait>(
+    db: &C,
+    carte: &Carte,
+) -> Result<(), crate::error::AppError> {
+    use miryad_core::lymaille::definitions::{catalog_context, user_context};
+    use sea_orm::{
+        ActiveModelTrait as _, ActiveValue::Set, EntityTrait as _, IntoActiveModel as _,
+    };
+
+    let contextes = catalog_context::Entity::find()
+        .all(db)
+        .await
+        .map_err(panne_crate)?;
+    for ligne in contextes {
+        let contexte = suivre_toolsets(&ligne.context, carte);
+        if contexte == ligne.context {
+            continue;
+        }
+        let reference = ligne.context_type.clone().map(serde_json::Value::String);
+        let digest = empreinte_a_poser(
+            ligne.managed_digest.as_deref(),
+            &[
+                ("context", Some(ligne.context.clone())),
+                ("context_type", reference.clone()),
+            ],
+            &[
+                ("context", Some(contexte.clone())),
+                ("context_type", reference),
+            ],
+        );
+        let mut modele = ligne.into_active_model();
+        modele.context = Set(contexte);
+        if let Some(digest) = digest {
+            modele.managed_digest = Set(Some(digest));
+        }
+        modele.update(db).await.map_err(panne_crate)?;
+    }
+    let personnels = user_context::Entity::find()
+        .all(db)
+        .await
+        .map_err(panne_crate)?;
+    for ligne in personnels {
+        let contexte = suivre_toolsets(&ligne.context, carte);
+        if contexte == ligne.context {
+            continue;
+        }
+        let mut modele = ligne.into_active_model();
+        modele.context = Set(contexte);
+        modele.update(db).await.map_err(panne_crate)?;
+    }
+    Ok(())
+}
+
+/// Le contexte stocké avec sa liste `toolsets` suivie.
+fn suivre_toolsets(contexte: &serde_json::Value, carte: &Carte) -> serde_json::Value {
+    let mut copie = contexte.clone();
+    let Some(objet) = copie.as_object_mut() else {
+        return copie;
+    };
+    let Some(liste) = objet.get("toolsets") else {
+        return copie;
+    };
+    let suivie = suivre_liste(liste, carte);
+    if suivie != *liste {
+        objet.insert("toolsets".to_string(), suivie);
+    }
+    copie
+}
+
+/// Les `script_grants` d'un type de contexte avec leur liste `toolsets` suivie : les noms
+/// y sont des toolsets — ils suivent la carte des toolsets, jamais celle des agents
+/// (`toolsets.sdd`, Scenario « toutes les références suivent, chacune selon sa nature »).
+fn suivre_script_grants(grants: &serde_json::Value, carte: &Carte) -> serde_json::Value {
+    let mut copie = grants.clone();
+    let Some(objet) = copie.as_object_mut() else {
+        return copie;
+    };
+    let Some(liste) = objet.get("toolsets") else {
+        return copie;
+    };
+    let suivie = suivre_liste(liste, carte);
+    if suivie != *liste {
+        objet.insert("toolsets".to_string(), suivie);
+    }
+    copie
+}
+
+/// Agents privés (`miryad_lymaille_agents`) : jamais renommés — leur identifiant est choisi
+/// par l'utilisateur — mais leurs définitions portent des références : `toolsets` suit la
+/// carte des toolsets, `delegable` celle des agents. Aucune colonne `managed_*` sur cette
+/// table : aucune empreinte à recalculer.
+async fn renommer_agents_prives<C: ConnectionTrait>(
+    db: &C,
+    carte_outils: &Carte,
+    carte_agents: &Carte,
+) -> Result<(), crate::error::AppError> {
+    use miryad_core::lymaille::definitions::private_agent;
+    use sea_orm::{
+        ActiveModelTrait as _, ActiveValue::Set, EntityTrait as _, IntoActiveModel as _,
+    };
+
+    let lignes = private_agent::Entity::find()
+        .all(db)
+        .await
+        .map_err(panne_crate)?;
+    for ligne in lignes {
+        let mut definition = ligne.definition.clone();
+        suivre_listes_definition(&mut definition, carte_outils, carte_agents);
+        if definition == ligne.definition {
+            continue;
+        }
+        let mut modele = ligne.into_active_model();
+        modele.definition = Set(definition);
+        modele.update(db).await.map_err(panne_crate)?;
+    }
+    Ok(())
+}
+
+/// Conversations : seuls les champs structurels suivent (`agent.name` — carte des agents,
+/// clés de `toolset_versions` — carte des toolsets) — l'historique, les segments et les
+/// sources de fonctions sont le CONTENU de la conversation et gardent les noms d'origine.
+/// La table ne porte pas d'entité (miryad-core, DEC-14) : lecture et écriture brutes, la
+/// requête d'écriture est construite au builder sea-query pour porter les marqueurs du
+/// moteur (`toolsets.sdd`, Scenario « renommage atomique et portable »).
+async fn renommer_conversations<C: ConnectionTrait>(
+    db: &C,
+    carte_outils: &Carte,
+    carte_agents: &Carte,
+) -> Result<(), crate::error::AppError> {
+    let lecture = Statement::from_string(
+        db.get_database_backend(),
+        "SELECT subject, session_id, state FROM miryad_lymaille_sessions",
+    );
+    let lignes = db.query_all_raw(lecture).await.map_err(panne_crate)?;
+    for ligne in lignes {
+        let sujet: String = ligne.try_get_by_index(0).map_err(panne_crate)?;
+        let session: String = ligne.try_get_by_index(1).map_err(panne_crate)?;
+        let etat: String = ligne.try_get_by_index(2).map_err(panne_crate)?;
+        let Some(brut) = suivre_etat(&etat, carte_outils, carte_agents) else {
+            continue;
+        };
+        let texte = serde_json::to_string(&brut).map_err(panne_crate)?;
+        let ecriture = requete_session_suivie(db.get_database_backend(), &texte, &sujet, &session);
+        db.execute_raw(ecriture).await.map_err(panne_crate)?;
+    }
+    Ok(())
+}
+
+/// La mise à jour de l'état d'une conversation pour le backend donné — construite au
+/// builder sea-query : les placeholders sont ceux du moteur (`$1…` sous PostgreSQL, `?`
+/// sous SQLite), jamais écrits en dur (`toolsets.sdd`, Scenario « renommage atomique et
+/// portable », motif de la migration `m20261222_000001`).
+fn requete_session_suivie(
+    backend: DatabaseBackend,
+    etat: &str,
+    sujet: &str,
+    session: &str,
+) -> Statement {
+    use sea_orm::StatementBuilder;
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+
+    let mut requete = Query::update();
+    requete
+        .table(Alias::new("miryad_lymaille_sessions"))
+        .value(Alias::new("state"), etat.to_owned())
+        .and_where(Expr::col(Alias::new("subject")).eq(sujet.to_owned()))
+        .and_where(Expr::col(Alias::new("session_id")).eq(session.to_owned()));
+    StatementBuilder::build(&requete, &backend)
+}
+
+/// L'état d'une conversation avec `agent.name` (carte des agents) et les clés de
+/// `toolset_versions` (carte des toolsets) suivis ; `None` si rien ne change ou si le
+/// texte n'est pas un JSON lisible (laissé tel quel).
+fn suivre_etat(
+    etat: &str,
+    carte_outils: &Carte,
+    carte_agents: &Carte,
+) -> Option<serde_json::Value> {
+    let mut brut: serde_json::Value = serde_json::from_str(etat).ok()?;
+    let mut modifie = suivre_agent_etat(&mut brut, carte_agents);
+    if let Some(versions) = brut
+        .get("toolset_versions")
+        .and_then(serde_json::Value::as_object)
+    {
+        let nouvelles: serde_json::Map<String, serde_json::Value> = versions
+            .iter()
+            .map(|(cle, valeur)| {
+                let cle_suivie = carte_outils
+                    .get(cle.as_str())
+                    .cloned()
+                    .unwrap_or_else(|| cle.clone());
+                (cle_suivie, valeur.clone())
+            })
+            .collect();
+        if nouvelles != *versions {
+            brut["toolset_versions"] = serde_json::Value::Object(nouvelles);
+            modifie = true;
+        }
+    }
+    modifie.then_some(brut)
+}
+
+/// `agent.name` de l'état brut suit la carte ; vaut si la conversation nommait un agent
+/// renommé (et que l'agent de l'état est bien un objet).
+fn suivre_agent_etat(brut: &mut serde_json::Value, carte: &Carte) -> bool {
+    let ancien = brut
+        .get("agent")
+        .and_then(|agent| agent.get("name"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    let Some(nouveau) = ancien.and_then(|nom| carte.get(&nom).cloned()) else {
+        return false;
+    };
+    let Some(agent) = brut
+        .get_mut("agent")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return false;
+    };
+    agent.insert("name".to_string(), serde_json::Value::String(nouveau));
+    true
+}
+
+/// Workflows : chaque chaîne du DAG suit les deux cartes en séquence (carte des toolsets
+/// puis carte des agents), en frontière de mots — les scripts rhai embarquent des noms
+/// dans du texte (`G_domain::list_projects(…)`).
+async fn renommer_workflows<C: ConnectionTrait>(
+    db: &C,
+    carte_outils: &Carte,
+    carte_agents: &Carte,
+) -> Result<(), crate::error::AppError> {
+    use miryad_core::workflow::WorkflowDefinition;
+    use sea_orm::{
+        ActiveModelTrait as _, ActiveValue::Set, EntityTrait as _, IntoActiveModel as _,
+    };
+
+    let definitions = WorkflowDefinition::find()
+        .all(db)
+        .await
+        .map_err(panne_crate)?;
+    for ligne in definitions {
+        let brut = serde_json::to_value(&ligne.steps).map_err(panne_crate)?;
+        let (apres_outils, modifie_outils) = suivre_dans(&brut, carte_outils);
+        let (suit, modifie) = suivre_dans(&apres_outils, carte_agents);
+        if !modifie && !modifie_outils {
+            continue;
+        }
+        let steps: miryad_core::workflow::DagSteps =
+            serde_json::from_value(suit).map_err(panne_crate)?;
+        let mut modele = ligne.into_active_model();
+        modele.steps = Set(steps);
+        modele.update(db).await.map_err(panne_crate)?;
+    }
+    Ok(())
+}
+
+/// Le JSON dont chaque feuille chaîne porte les noms suivis, et si quelque chose a
+/// changé — parcours complet, sans court-circuit : la modification est de toute façon
+/// posée au fur et à mesure.
+fn suivre_dans(valeur: &serde_json::Value, carte: &Carte) -> (serde_json::Value, bool) {
+    match valeur {
+        serde_json::Value::String(texte) => {
+            let (nouvelle, modifie) = suivre_noms(texte, carte);
+            (serde_json::Value::String(nouvelle), modifie)
+        }
+        serde_json::Value::Array(liste) => {
+            let mut modifie = false;
+            let elements: Vec<serde_json::Value> = liste
+                .iter()
+                .map(|element| {
+                    let (suivi, m) = suivre_dans(element, carte);
+                    modifie |= m;
+                    suivi
+                })
+                .collect();
+            (serde_json::Value::Array(elements), modifie)
+        }
+        serde_json::Value::Object(objet) => {
+            let mut modifie = false;
+            let paires: serde_json::Map<String, serde_json::Value> = objet
+                .iter()
+                .map(|(cle, valeur)| {
+                    let (suivi, m) = suivre_dans(valeur, carte);
+                    modifie |= m;
+                    (cle.clone(), suivi)
+                })
+                .collect();
+            (serde_json::Value::Object(paires), modifie)
+        }
+        autre => (autre.clone(), false),
+    }
+}
+
+/// Le texte dont chaque ancien nom figure dans la carte est remplacé par son nouveau.
+fn suivre_noms(texte: &str, carte: &Carte) -> (String, bool) {
+    let mut resultat = texte.to_string();
+    let mut modifie = false;
+    for (ancien, nouveau) in carte {
+        let (remplace, m) = suivre_un_nom(&resultat, ancien, nouveau);
+        resultat = remplace;
+        modifie |= m;
+    }
+    (resultat, modifie)
+}
+
+/// Remplace `ancien` par `nouveau` dans `texte`, uniquement là où le nom tient seul :
+/// aucun caractère alphanumérique ni underscore adjacent — `G_vanyline_domain` dans
+/// `G_vanyline_domain_extra` n'est pas renommé.
+fn suivre_un_nom(texte: &str, ancien: &str, nouveau: &str) -> (String, bool) {
+    let mut sortie = String::with_capacity(texte.len());
+    let mut reste = texte;
+    let mut modifie = false;
+    while let Some(pos) = reste.find(ancien) {
+        let (avant, apres_nom) = reste.split_at(pos);
+        let (_, apres) = apres_nom.split_at(ancien.len());
+        let liberee =
+            avant.is_empty() || !avant.ends_with(|c: char| c.is_alphanumeric() || c == '_');
+        let suivie = !apres.starts_with(|c: char| c.is_alphanumeric() || c == '_');
+        sortie.push_str(avant);
+        if liberee && suivie {
+            sortie.push_str(nouveau);
+            modifie = true;
+        } else {
+            sortie.push_str(ancien);
+        }
+        reste = apres;
+    }
+    sortie.push_str(reste);
+    (sortie, modifie)
+}
+
+/// Réglages : la liste `toolsets` des préférences d'écran suit la carte des toolsets
+/// (correspondance exacte) ; les valeurs des réglages globaux suivent leurs feuilles
+/// chaîne, les deux cartes en séquence.
+async fn renommer_reglages<C: ConnectionTrait>(
+    db: &C,
+    carte_outils: &Carte,
+    carte_agents: &Carte,
+) -> Result<(), crate::error::AppError> {
+    use crate::db::entities::{app_settings, screen_toolsets};
+    use sea_orm::{
+        ActiveModelTrait as _, ActiveValue::Set, EntityTrait as _, IntoActiveModel as _,
+    };
+
+    let preferences = screen_toolsets::Entity::find()
+        .all(db)
+        .await
+        .map_err(panne_crate)?;
+    for ligne in preferences {
+        let toolsets = suivre_liste(&ligne.toolsets, carte_outils);
+        if toolsets == ligne.toolsets {
+            continue;
+        }
+        let mut modele = ligne.into_active_model();
+        modele.toolsets = Set(toolsets);
+        modele.update(db).await.map_err(panne_crate)?;
+    }
+    let reglages = app_settings::Entity::find()
+        .all(db)
+        .await
+        .map_err(panne_crate)?;
+    for ligne in reglages {
+        let (apres_outils, modifie_outils) = suivre_dans(&ligne.value, carte_outils);
+        let (value, modifie) = suivre_dans(&apres_outils, carte_agents);
+        if !modifie && !modifie_outils {
+            continue;
+        }
+        let mut modele = ligne.into_active_model();
+        modele.value = Set(value);
+        modele.update(db).await.map_err(panne_crate)?;
+    }
+    Ok(())
+}
+
+/// JSON canonique : sérialisation compacte à clés triées récursivement — reproduction du
+/// calcul de miryad-core (`lymaille/store/publish.rs`, `pub(crate)` : le résultat n'est pas
+/// exporté, le calcul est reproduit à l'identique — jamais une valeur comparée à elle-même,
+/// les tests comparent à l'empreinte posée par `ensure_*` sur une base neuve).
+fn canonique(valeur: &serde_json::Value) -> String {
+    match valeur {
+        serde_json::Value::Object(carte) => {
+            let mut cles: Vec<&String> = carte.keys().collect();
+            cles.sort();
+            let mut sortie = String::from("{");
+            for (index, cle) in cles.iter().enumerate() {
+                if index > 0 {
+                    sortie.push(',');
+                }
+                sortie.push_str(&serde_json::Value::String((*cle).clone()).to_string());
+                sortie.push(':');
+                if let Some(entre) = carte.get(cle.as_str()) {
+                    sortie.push_str(&canonique(entre));
+                }
+            }
+            sortie.push('}');
+            sortie
+        }
+        serde_json::Value::Array(elements) => {
+            let mut sortie = String::from("[");
+            for (index, element) in elements.iter().enumerate() {
+                if index > 0 {
+                    sortie.push(',');
+                }
+                sortie.push_str(&canonique(element));
+            }
+            sortie.push(']');
+            sortie
+        }
+        autre => autre.to_string(),
+    }
+}
+
+/// Empreinte : SHA-256 hexadécimal (minuscules) de la sérialisation canonique de l'objet des
+/// colonnes de contenu **telles que stockées** — même calcul que miryad-core
+/// (`lymaille/store/publish.rs`, `empreinte`, `pub(crate)` : reproduit, jamais importé).
+/// SHA-256 via `ring` (dépendance directe de l'app) ; une colonne absente (`None`) entre
+/// comme `null`.
+fn empreinte(colonnes: &[(&str, Option<serde_json::Value>)]) -> String {
+    // Hexadécimal minuscule, table des chiffres par nibble — aucune allocation ni
+    // opération arithmétique par octet (harnais `arithmetic_side_effects`).
+    const HEXA: &[u8; 16] = b"0123456789abcdef";
+    let mut carte = serde_json::Map::new();
+    for (nom, valeur) in colonnes {
+        carte.insert(
+            (*nom).to_owned(),
+            valeur.clone().unwrap_or(serde_json::Value::Null),
+        );
+    }
+    let brut = ring::digest::digest(
+        &ring::digest::SHA256,
+        canonique(&serde_json::Value::Object(carte)).as_bytes(),
+    );
+    let mut sortie = String::with_capacity(brut.as_ref().len().saturating_mul(2));
+    for octet in brut.as_ref() {
+        sortie.push(char::from(HEXA[(octet >> 4) as usize]));
+        sortie.push(char::from(HEXA[(octet & 0x0f) as usize]));
+    }
+    sortie
+}
+
+/// L'empreinte à poser sur une ligne renommée, ou `None` pour laisser la colonne telle
+/// quelle : seulement si l'empreinte stockée correspondait au contenu **d'avant** la passe
+/// (`toolsets.sdd`, Scenario « une base 0.1.0 reçoit le catalogue 0.1.1 »). Une ligne déjà
+/// modifiée par un administrateur (empreinte absente ou désaccordée avec son contenu) n'est
+/// pas re-marquée : la publication suivante la traitera comme modifiée et la laissera
+/// intacte.
+fn empreinte_a_poser(
+    stockee: Option<&str>,
+    ancien: &[(&str, Option<serde_json::Value>)],
+    nouveau: &[(&str, Option<serde_json::Value>)],
+) -> Option<String> {
+    if stockee == Some(empreinte(ancien).as_str()) {
+        Some(empreinte(nouveau))
+    } else {
+        None
+    }
+}
+
+/// Lecture brute de l'empreinte gérée d'un toolset par sa clé : le `Model` de l'entité
+/// n'expose pas les colonnes `managed_*` (motif de miryad-core `publish.rs`,
+/// `relire_toolset`). Requête au builder sea-query — placeholders du moteur.
+async fn empreinte_toolset_stockee<C: ConnectionTrait>(
+    db: &C,
+    toolset_id: &str,
+) -> Result<Option<String>, crate::error::AppError> {
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+
+    let mut requete = Query::select();
+    requete
+        .column(Alias::new("managed_digest"))
+        .from(Alias::new("miryad_lymaille_catalog_toolsets"))
+        .and_where(Expr::col(Alias::new("toolset_id")).eq(toolset_id.to_owned()));
+    let ligne = db.query_one(&requete).await.map_err(panne_crate)?;
+    match ligne {
+        Some(ligne) => ligne.try_get_by_index(0).map_err(panne_crate),
+        None => Ok(None),
+    }
+}
+
+/// Pose brute de l'empreinte gérée d'un toolset par sa clé — même raison que
+/// [`empreinte_toolset_stockee`]. Requête au builder sea-query, placeholders du moteur.
+async fn poser_empreinte_toolset<C: ConnectionTrait>(
+    db: &C,
+    toolset_id: &str,
+    digest: &str,
+) -> Result<(), crate::error::AppError> {
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+
+    let mut requete = Query::update();
+    requete
+        .table(Alias::new("miryad_lymaille_catalog_toolsets"))
+        .value(Alias::new("managed_digest"), digest.to_owned())
+        .and_where(Expr::col(Alias::new("toolset_id")).eq(toolset_id.to_owned()));
+    db.execute(&requete).await.map_err(panne_crate)?;
+    Ok(())
+}
+
+/// Construit le toolset `G_resources` : source `./resources_toolset.rhai`,
 /// dépendance `resources` et skill `vanyline-config` rattaché (`toolsets.sdd` `Must`).
 /// Consommé par [`publier_toolsets`].
 ///
@@ -199,7 +1110,7 @@ fn toolset_ressources() -> Result<Toolset, crate::error::AppError> {
     .map_err(panne_crate)
 }
 
-/// Construit le toolset `G_vanyline_sandbox` : source et skill `vanyline-sandbox`
+/// Construit le toolset `G_sandbox` : source et skill `vanyline-sandbox`
 /// portés par `vanyline-lib` (`toolsets.sdd` `Must`, alpha.21). Consommé par
 /// [`publier_toolsets`].
 ///
@@ -231,10 +1142,12 @@ fn toolset_sandbox() -> Result<Toolset, crate::error::AppError> {
     .map_err(panne_crate)
 }
 
-/// Construit le toolset `G_vanyline_artefacts` : source `./artifacts_toolset.rhai`,
+/// Construit le toolset `G_artifacts` : source `./artifacts_toolset.rhai`,
 /// dépendance du module d'hôte `artifacts` (`../sessions/artifacts_module.sdd`) —
 /// une fonction par fonction du module, dépendance sans rôle (le module vit dans
-/// l'app — pas un serveur MCP à déclarer). Consommé par [`publier_toolsets`].
+/// l'app — pas un serveur MCP à déclarer), plus le skill `vanyline-artifacts`
+/// (`toolsets.sdd`, Scenario « chaque toolset livré a un skill »). Consommé par
+/// [`publier_toolsets`].
 ///
 /// # Errors
 ///
@@ -249,13 +1162,22 @@ fn toolset_artefacts() -> Result<Toolset, crate::error::AppError> {
     )
     .map_err(panne_crate)?
     .with_dependency(ARTIFACTS_MODULE.to_string())
+    .map_err(panne_crate)?
+    // Le skill `vanyline-artifacts` (`toolsets.sdd`, Scenario « chaque toolset
+    // livré a un skill ») : sans lui, les assistants créaient des pages non
+    // autonomes ou ignoraient les bornes de l'entité.
+    .with_skill(
+        lymaille::Skill::parse(include_str!("./skills/vanyline-artifacts.md"))
+            .map_err(panne_crate)?,
+    )
     .map_err(panne_crate)
 }
 
-/// Construit le toolset `G_vanyline_ui` : source `./ui_toolset.rhai`, dépendance du
+/// Construit le toolset `G_ui` : source `./ui_toolset.rhai`, dépendance du
 /// module d'hôte `ui` (`./ui_module.sdd`) — `open` et `show_dashboard`, dépendance
-/// sans rôle (le module vit dans l'app — pas un serveur MCP à déclarer). Consommé
-/// par [`publier_toolsets`].
+/// sans rôle (le module vit dans l'app — pas un serveur MCP à déclarer), plus le
+/// skill `vanyline-ui` (`toolsets.sdd`, Scenario « chaque toolset livré a un
+/// skill »). Consommé par [`publier_toolsets`].
 ///
 /// # Errors
 ///
@@ -270,10 +1192,46 @@ fn toolset_ui() -> Result<Toolset, crate::error::AppError> {
     )
     .map_err(panne_crate)?
     .with_dependency(UI_MODULE.to_string())
+    .map_err(panne_crate)?
+    // Le skill `vanyline-ui` (`toolsets.sdd`, Scenario « chaque toolset livré a
+    // un skill ») : sans lui, les assistants appelaient `open` sans demande et
+    // proposaient des types de widget refusés en éphémère.
+    .with_skill(
+        lymaille::Skill::parse(include_str!("./skills/vanyline-ui.md")).map_err(panne_crate)?,
+    )
     .map_err(panne_crate)
 }
 
-/// Construit le toolset `G_vanyline_specdd` : source `./specdd_toolset.rhai`
+/// Construit le toolset `G_authoring` : source `./authoring_toolset.rhai`
+/// (commentaire seul — aucune fonction), skills `config-sessions` et
+/// `toolset-authoring` embarqués depuis `./skills/`, aucune dépendance ni rôle
+/// (`toolsets.sdd`, Scenario « toolset d'écriture pour la configuration »).
+/// Consommé par [`publier_toolsets`].
+///
+/// # Errors
+///
+/// [`crate::error::AppError::InternalError`] citant `VNL-APP-SES-108` quand la
+/// construction est refusée — même fatalité que la publication.
+fn toolset_authoring() -> Result<Toolset, crate::error::AppError> {
+    Toolset::new(
+        G_VANYLINE_AUTHORING.to_string(),
+        DESCRIPTION_AUTHORING.to_string(),
+        vynil_core::Semver::parse(VERSION_AUTHORING).map_err(panne_crate)?,
+        include_str!("./authoring_toolset.rhai").to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_skill(
+        lymaille::Skill::parse(include_str!("./skills/config-sessions.md")).map_err(panne_crate)?,
+    )
+    .map_err(panne_crate)?
+    .with_skill(
+        lymaille::Skill::parse(include_str!("./skills/toolset-authoring.md"))
+            .map_err(panne_crate)?,
+    )
+    .map_err(panne_crate)
+}
+
+/// Construit le toolset `G_specdd` : source `./specdd_toolset.rhai`
 /// (commentaire seul), skills `specdd` et `dsd` embarqués depuis `./skills/` —
 /// aucune fonction ni dépendance (`toolsets.sdd` `Must`, `dsd/app/planning.md#P-2`,
 /// `DEC-2`). La méthode guide, les toolsets du contexte bornent
@@ -297,7 +1255,7 @@ fn toolset_specdd() -> Result<Toolset, crate::error::AppError> {
     .map_err(panne_crate)
 }
 
-/// Construit le toolset `G_vanyline_domain` : source `./domain_toolset.rhai`,
+/// Construit le toolset `G_domain` : source `./domain_toolset.rhai`,
 /// dépendance du module d'hôte `domain` (`./domain_module.sdd`,
 /// `dsd/app/sessions.md#DEC-15`) — une fonction par fonction du module, plus le
 /// skill `vanyline-domain` qui explique au modèle comment créer un projet, puis une
@@ -324,7 +1282,7 @@ fn toolset_domain() -> Result<Toolset, crate::error::AppError> {
     .map_err(panne_crate)
 }
 
-/// Construit le toolset `G_vanyline_workflows` : source `./workflows_toolset.rhai`,
+/// Construit le toolset `G_workflows` : source `./workflows_toolset.rhai`,
 /// dépendance du module d'hôte `workflows` (`./workflows_module.sdd`), skill
 /// `vanyline-workflows` rattaché (`toolsets.sdd` `Must` Workflows). Consommé par
 /// [`publier_toolsets`] et par les tests d'assemblage du source.
@@ -350,7 +1308,7 @@ fn toolset_workflows() -> Result<Toolset, crate::error::AppError> {
     .map_err(panne_crate)
 }
 
-/// Construit le toolset `G_vanyline_feeds` : source `./feeds_toolset.rhai`,
+/// Construit le toolset `G_feeds` : source `./feeds_toolset.rhai`,
 /// dépendance du module d'hôte `project_feeds` (`./feeds_module.sdd`), skill
 /// `vanyline-feeds` rattaché (`toolsets.sdd` `Must`, tâche « alpha.21 (flux) »).
 /// Consommé par [`publier_toolsets`] et par les tests d'assemblage du source.
@@ -389,7 +1347,7 @@ mod tests {
     };
     use miryad_core::lymaille::definitions::toolset;
     use sea_orm::{ActiveValue::NotSet, ActiveValue::Set};
-    use sea_orm::{ColumnTrait, ConnectionTrait as _, EntityTrait, QueryFilter, Statement};
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Statement};
 
     /// Provenance de test — la marque `vanyline` du catalogue.
     fn provenance(version: &str) -> Provenance {
@@ -491,7 +1449,9 @@ mod tests {
         );
     }
 
-    /// Le toolset des artefacts : dépendance du module d'hôte `artifacts`, sans rôle.
+    /// Le toolset des artefacts : dépendance du module d'hôte `artifacts`, sans
+    /// rôle, et le skill `vanyline-artifacts` rattaché (`toolsets.sdd`, Scenario
+    /// « chaque toolset livré a un skill »).
     async fn verifier_toolset_artefacts(db: &DatabaseConnection) {
         let (_, artefacts) = ligne(db, G_VANYLINE_ARTIFACTS)
             .await
@@ -507,10 +1467,18 @@ mod tests {
             artefacts.roles().is_empty(),
             "les artefacts ne sont pas un rôle MCP"
         );
+        let mut noms: Vec<&str> = artefacts.skills().keys().map(String::as_str).collect();
+        noms.sort_unstable();
+        assert_eq!(
+            noms,
+            vec!["vanyline-artifacts"],
+            "exactement le skill des artefacts, rattaché à son toolset"
+        );
     }
 
-    /// Le toolset des actions d'interface : dépendance du module d'hôte `ui`, sans rôle,
-    /// et porte le source de `./ui_toolset.rhai`.
+    /// Le toolset des actions d'interface : dépendance du module d'hôte `ui`, sans
+    /// rôle, porte le source de `./ui_toolset.rhai` et le skill `vanyline-ui`
+    /// rattaché (`toolsets.sdd`, Scenario « chaque toolset livré a un skill »).
     async fn verifier_toolset_ui(db: &DatabaseConnection) {
         let (_, ui) = ligne(db, G_VANYLINE_UI)
             .await
@@ -529,6 +1497,13 @@ mod tests {
             ui.source(),
             include_str!("./ui_toolset.rhai"),
             "le source publié est celui de `./ui_toolset.rhai`"
+        );
+        let mut noms: Vec<&str> = ui.skills().keys().map(String::as_str).collect();
+        noms.sort_unstable();
+        assert_eq!(
+            noms,
+            vec!["vanyline-ui"],
+            "exactement le skill des interfaces, rattaché à son toolset"
         );
     }
 
@@ -565,7 +1540,7 @@ mod tests {
 
     /// Le toolset du domaine : dépendance du module d'hôte `domain`, sans rôle,
     /// source = `./domain_toolset.rhai`, et le skill `vanyline-domain` rattaché
-    /// (`toolsets.sdd` `Must` pour `G_vanyline_domain`, `dsd/app/sessions.md#DEC-15`).
+    /// (`toolsets.sdd` `Must` pour `G_domain`, `dsd/app/sessions.md#DEC-15`).
     async fn verifier_toolset_domain(db: &DatabaseConnection) {
         let (_, domain) = ligne(db, G_VANYLINE_DOMAIN)
             .await
@@ -597,7 +1572,7 @@ mod tests {
 
     /// Le toolset des workflows : dépendance du module d'hôte `workflows`, sans rôle,
     /// source = `./workflows_toolset.rhai`, et le skill `vanyline-workflows` rattaché
-    /// (`toolsets.sdd` `Must` pour `G_vanyline_workflows`, `./workflows_module.sdd`).
+    /// (`toolsets.sdd` `Must` pour `G_workflows`, `./workflows_module.sdd`).
     async fn verifier_toolset_workflows(db: &DatabaseConnection) {
         let (_, workflows) = ligne(db, G_VANYLINE_WORKFLOWS)
             .await
@@ -629,7 +1604,7 @@ mod tests {
 
     /// Le toolset des sources de veille : dépendance du module d'hôte
     /// `project_feeds`, sans rôle, source = `./feeds_toolset.rhai`, et le skill
-    /// `vanyline-feeds` rattaché (`toolsets.sdd` `Must` pour `G_vanyline_feeds`,
+    /// `vanyline-feeds` rattaché (`toolsets.sdd` `Must` pour `G_feeds`,
     /// `./feeds_module.sdd`, `dsd/app/feeds.md#P-5`).
     async fn verifier_toolset_feeds(db: &DatabaseConnection) {
         let (_, feeds) = ligne(db, G_VANYLINE_FEEDS)
@@ -690,13 +1665,16 @@ mod tests {
             G_VANYLINE_SPECDD.to_string(),
             G_VANYLINE_WORKFLOWS.to_string(),
             G_VANYLINE_FEEDS.to_string(),
+            // Scenario « toolset d'écriture pour la configuration » (`toolsets.sdd`,
+            // 0.1.1) : le neuvième toolset, skills seuls.
+            "G_authoring".to_string(),
         ];
         expectes.sort();
         let mut observes = noms;
         observes.sort();
         assert_eq!(
             observes, expectes,
-            "exactement les huit toolsets du catalogue, sans doublon"
+            "exactement les neuf toolsets du catalogue, sans doublon"
         );
         for id in [
             &G_VANYLINE_RESOURCES,
@@ -707,6 +1685,7 @@ mod tests {
             &G_VANYLINE_SPECDD,
             &G_VANYLINE_WORKFLOWS,
             &G_VANYLINE_FEEDS,
+            &"G_authoring",
         ] {
             assert_eq!(
                 managed_by(&db, id).await.as_deref(),
@@ -723,10 +1702,44 @@ mod tests {
         verifier_toolset_workflows(&db).await;
         verifier_toolset_feeds(&db).await;
         verifier_toolset_specdd(&db).await;
+        verifier_toolset_authoring(&db).await;
+    }
+
+    /// Scenario « toolset d'écriture pour la configuration » (`toolsets.sdd`) : la
+    /// ligne `G_authoring` publiée ne déclare AUCUNE fonction (source commentaire
+    /// seul, comme `G_specdd`), n'accorde aucune dépendance ni rôle, et porte
+    /// exactement les skills `config-sessions` et `toolset-authoring`.
+    async fn verifier_toolset_authoring(db: &DatabaseConnection) {
+        let (_, brut) = ligne(db, "G_authoring")
+            .await
+            .expect("le toolset d'écriture est publié");
+        let authoring: Toolset =
+            serde_json::from_value(brut).expect("la colonne active relit un Toolset");
+        assert!(
+            authoring.dependencies().is_empty(),
+            "aucune dépendance : ce toolset n'accorde aucun droit"
+        );
+        assert!(authoring.roles().is_empty(), "aucun rôle MCP");
+        let declarations = authoring
+            .source()
+            .lines()
+            .filter(|ligne| ligne.trim().starts_with("fn "))
+            .count();
+        assert_eq!(
+            declarations, 0,
+            "G_authoring ne déclare aucune fonction : son source est commentaire seul"
+        );
+        let mut noms: Vec<&str> = authoring.skills().keys().map(String::as_str).collect();
+        noms.sort_unstable();
+        assert_eq!(
+            noms,
+            vec!["config-sessions", "toolset-authoring"],
+            "exactement les deux skills d'écriture, rattachés à leur toolset"
+        );
     }
 
     /// Scenario « le toolset d'un administrateur reste intact » : une ligne
-    /// `G_vanyline_sandbox` posée hors gestion (administrateur) traverse une
+    /// `G_sandbox` posée hors gestion (administrateur) traverse une
     /// publication à version supérieure inchangée.
     #[tokio::test]
     async fn le_toolset_d_un_administrateur_reste_intact() {
@@ -865,7 +1878,7 @@ mod tests {
         );
     }
 
-    /// Le `Must` de `toolsets.sdd` pour `G_vanyline_ui` : le source déclare exactement
+    /// Le `Must` de `toolsets.sdd` pour `G_ui` : le source déclare exactement
     /// `open/1` et `show_dashboard/1` — les deux fonctions du module `ui`, mêmes noms et
     /// mêmes arités — et sa documentation décrit les destinations, la forme d'un widget
     /// (`id`, `type`, `config`, `x`, `y`, `w`, `h`, grille de 12 colonnes), les cinq types
@@ -932,11 +1945,13 @@ mod tests {
         }
     }
 
-    /// Le `Must` de `toolsets.sdd` pour `G_vanyline_domain` : le source déclare
+    /// Le `Must` de `toolsets.sdd` pour `G_domain` : le source déclare
     /// exactement `list_projects/1`, `create_project/1`, `list_sandboxes/1`,
-    /// `create_sandbox/1`, `set_suspended/1`, `set_vscode/1` — les six fonctions du
-    /// module `domain`, mêmes noms et mêmes arités — et dit qu'aucune suppression
-    /// n'est exposée (geste de l'utilisateur, `./domain_module.sdd` `Must not`).
+    /// `create_sandbox/1`, `set_suspended/1`, `delete_sandbox/1`,
+    /// `set_vscode/1` — les sept fonctions du module `domain`, mêmes noms et
+    /// mêmes arités — et dit que la suppression d'une sandbox est refusée si du
+    /// travail serait perdu, qu'aucune suppression de projet n'est exposée
+    /// (`./domain_module.sdd` `Must not`).
     #[test]
     fn le_source_domain_declare_les_fonctions_du_module() {
         let source = include_str!("./domain_toolset.rhai");
@@ -957,6 +1972,7 @@ mod tests {
         let mut attendues = vec![
             ("create_project".to_string(), 1usize),
             ("create_sandbox".to_string(), 1),
+            ("delete_sandbox".to_string(), 1),
             ("list_projects".to_string(), 1),
             ("list_sandboxes".to_string(), 1),
             ("set_suspended".to_string(), 1),
@@ -973,6 +1989,7 @@ mod tests {
             "list_sandboxes",
             "create_sandbox",
             "set_suspended",
+            "delete_sandbox",
             "set_vscode",
         ] {
             let lignes: Vec<&str> = source.lines().collect();
@@ -992,16 +2009,18 @@ mod tests {
         }
         assert!(
             source.contains("suppression"),
-            "le source dit qu'aucune suppression n'est exposée (geste de l'utilisateur)"
+            "le source dit ce qui est exposé concernant la suppression (delete_sandbox refusée si du travail serait perdu, aucune suppression de projet)"
         );
     }
 
     /// Le skill `vanyline-domain` (`toolsets.sdd` `Tasks`, tâche Domaine) : un
     /// `SKILL.md` lisible (`Skill::parse` — frontmatter `name`/`description`) qui
     /// explique au modèle COMMENT faire — lister ses projets, créer un projet puis
-    /// une sandbox, suspendre et reprendre — avec des exemples de scripts rhai
-    /// courts, les quatre codes d'erreur `VNL-APP-DOM-00N` et la règle « jamais de
-    /// suppression ».
+    /// une sandbox, suspendre et reprendre, supprimer une sandbox sans rien
+    /// perdre — avec des exemples de scripts rhai courts, les cinq codes
+    /// d'erreur `VNL-APP-DOM-00N` et la règle de suppression (accord de
+    /// l'utilisateur, jamais commiter/pousser de soi-même pour débloquer un
+    /// refus).
     #[test]
     fn le_skill_vanyline_domain_explique_le_domaine() {
         let skill = lymaille::Skill::parse(include_str!("./skills/vanyline-domain.md"))
@@ -1014,19 +2033,21 @@ mod tests {
             "list_sandboxes",
             "create_sandbox",
             "set_suspended",
+            "delete_sandbox",
             // Les champs du contrat.
             "repo_url",
             "default_branch",
             "branch",
             "suspended",
             // Des exemples de scripts rhai courts.
-            "G_vanyline_domain::",
-            // Les quatre codes d'erreur et leur correction.
+            "G_domain::",
+            // Les cinq codes d'erreur et leur correction.
             "VNL-APP-DOM-001",
             "VNL-APP-DOM-002",
             "VNL-APP-DOM-003",
             "VNL-APP-DOM-004",
-            // La règle de non-suppression.
+            "VNL-APP-DOM-005",
+            // La règle de suppression.
             "suppression",
         ] {
             assert!(
@@ -1036,7 +2057,7 @@ mod tests {
         }
     }
 
-    /// Le `Must` de `toolsets.sdd` pour `G_vanyline_workflows` : le source déclare
+    /// Le `Must` de `toolsets.sdd` pour `G_workflows` : le source déclare
     /// exactement `list_workflows/1`, `get_workflow/1`, `create_workflow/1`,
     /// `update_workflow/1`, `launch_workflow/1`, `list_runs/1`, `get_run/1`,
     /// `cancel_run/1` — les huit fonctions du module `workflows`
@@ -1131,7 +2152,7 @@ mod tests {
             "get_run",
             "cancel_run",
             // Des exemples de scripts rhai courts.
-            "G_vanyline_workflows::",
+            "G_workflows::",
             // Les portées et les kinds par portée.
             "project",
             "sandbox",
@@ -1167,7 +2188,7 @@ mod tests {
         }
     }
 
-    /// Le `Must` de `toolsets.sdd` pour `G_vanyline_feeds` : le source déclare
+    /// Le `Must` de `toolsets.sdd` pour `G_feeds` : le source déclare
     /// exactement `list_sources/1`, `add_source/1`, `remove_source/1`,
     /// `list_entries/1` — les quatre fonctions du module `project_feeds`
     /// (`./feeds_module.sdd` `Exposes`), mêmes noms et mêmes arités — chacune
@@ -1228,7 +2249,7 @@ mod tests {
         );
     }
 
-    /// Le skill `vanyline-feeds` (`toolsets.sdd` `Must` pour `G_vanyline_feeds`,
+    /// Le skill `vanyline-feeds` (`toolsets.sdd` `Must` pour `G_feeds`,
     /// tâche « alpha.21 (flux) ») : un `SKILL.md` lisible (`Skill::parse` —
     /// frontmatter `name`/`description`) qui explique au modèle COMMENT ajouter
     /// la source d'issues et de releases d'un dépôt (formes d'URL GitHub, Gitea —
@@ -1248,7 +2269,7 @@ mod tests {
             "remove_source",
             "list_entries",
             // Un exemple de script rhai.
-            "G_vanyline_feeds::",
+            "G_feeds::",
             // Les trois kinds de source.
             "issues",
             "releases",
@@ -1455,9 +2476,9 @@ mod tests {
         rhai::Shared::new(rhai::Module::new())
     }
 
-    /// Les huit toolsets du catalogue, construits comme `publier_toolsets` le fait
+    /// Les neuf toolsets du catalogue, construits comme `publier_toolsets` le fait
     /// (mêmes sources, mêmes dépendances, mêmes skills) — pour l'assemblage pur.
-    fn les_toolsets_du_catalogue() -> [Toolset; 8] {
+    fn les_toolsets_du_catalogue() -> [Toolset; 9] {
         let ressources = Toolset::new(
             G_VANYLINE_RESOURCES.to_string(),
             DESCRIPTION_RESSOURCES.to_string(),
@@ -1493,7 +2514,12 @@ mod tests {
         )
         .expect("le toolset se construit")
         .with_dependency(ARTIFACTS_MODULE.to_string())
-        .expect("la dépendance est distincte du nom du toolset");
+        .expect("la dépendance est distincte du nom du toolset")
+        .with_skill(
+            lymaille::Skill::parse(include_str!("./skills/vanyline-artifacts.md"))
+                .expect("le skill des artefacts se lit"),
+        )
+        .expect("le skill des artefacts est accepté");
         let ui = Toolset::new(
             G_VANYLINE_UI.to_string(),
             DESCRIPTION_UI.to_string(),
@@ -1502,7 +2528,12 @@ mod tests {
         )
         .expect("le toolset se construit")
         .with_dependency(UI_MODULE.to_string())
-        .expect("la dépendance est distincte du nom du toolset");
+        .expect("la dépendance est distincte du nom du toolset")
+        .with_skill(
+            lymaille::Skill::parse(include_str!("./skills/vanyline-ui.md"))
+                .expect("le skill des interfaces se lit"),
+        )
+        .expect("le skill des interfaces est accepté");
         let specdd = Toolset::new(
             G_VANYLINE_SPECDD.to_string(),
             DESCRIPTION_SPECDD.to_string(),
@@ -1535,26 +2566,31 @@ mod tests {
         .expect("le skill du domaine est accepté");
         let workflows = toolset_workflows().expect("le toolset des workflows se construit");
         let feeds = toolset_feeds().expect("le toolset des sources de veille se construit");
+        let authoring = toolset_authoring().expect("le toolset d'écriture se construit");
         [
-            ressources, sandbox, artefacts, ui, specdd, domain, workflows, feeds,
+            ressources, sandbox, artefacts, ui, specdd, domain, workflows, feeds, authoring,
         ]
     }
 
     /// Scenario « les sources s'assemblent » (`toolsets.sdd`) : un registre de
     /// capacités portant `resources` et des modules factices `sandbox`, `ui`,
-    /// `artifacts`, `domain`, `workflows` et `project_feeds` ; les huit toolsets
+    /// `artifacts`, `domain`, `workflows` et `project_feeds` ; les neuf toolsets
     /// assemblés — aucun n'est omis (failures vides), la présentation porte les
     /// modules et les skills `specdd`, `dsd`, `vanyline-domain`,
     /// `vanyline-workflows`, `vanyline-feeds`, `vanyline-config` (rattaché à
-    /// `G_vanyline_resources`, `toolsets.sdd` `Must`) et `vanyline-sandbox`
-    /// (rattaché à `G_vanyline_sandbox`, alpha.21).
+    /// `G_resources`, `toolsets.sdd` `Must`), `vanyline-sandbox` (rattaché à
+    /// `G_sandbox`, alpha.21), `vanyline-artifacts` (rattaché à `G_artifacts`) et
+    /// `vanyline-ui` (rattaché à `G_ui`) — « chaque toolset livré a un skill » —,
+    /// et `config-sessions` + `toolset-authoring` (rattachés à `G_authoring`,
+    /// 0.1.1).
     ///
-    /// Clause « la présentation porte les sept modules hôtes » : la présentation de
+    /// Clause « la présentation porte les modules hôtes » : la présentation de
     /// lymaille nomme chaque module d'après son toolset (`Presentation::modules`)
-    /// — donc huit modules nommés `G_vanyline_*`, portant les sept modules hôtes
+    /// — donc neuf modules nommés `G_*`, portant les sept modules hôtes
     /// (`resources`, `sandbox`, `ui`, `artifacts`, `domain`, `workflows`,
-    /// `project_feeds`) consommés par les sept toolsets enveloppants. Le huitième
-    /// (`G_vanyline_specdd`) ne consomme aucun module : il porte les skills.
+    /// `project_feeds`) consommés par les sept toolsets enveloppants. Les deux
+    /// autres (`G_specdd`, `G_authoring`) ne consomment aucun module : ils portent
+    /// les skills.
     #[test]
     fn les_sources_s_assemblent() {
         let capacites = Capabilities::compiled()
@@ -1584,7 +2620,7 @@ mod tests {
         );
         assert!(
             assemblage.failures().is_empty(),
-            "aucun des huit toolsets n'est omis : {:?}",
+            "aucun des neuf toolsets n'est omis : {:?}",
             assemblage.failures()
         );
         let presentation = assemblage.presentation();
@@ -1603,16 +2639,17 @@ mod tests {
             G_VANYLINE_SPECDD,
             G_VANYLINE_WORKFLOWS,
             G_VANYLINE_FEEDS,
+            "G_authoring",
         ];
         attendus.sort_unstable();
         assert_eq!(
             modules, attendus,
-            "la présentation nomme chaque module d'après son toolset — les huit"
+            "la présentation nomme chaque module d'après son toolset — les neuf"
         );
         assert_eq!(
             presentation.toolsets().len(),
-            8,
-            "les huit toolsets sont présentés"
+            9,
+            "les neuf toolsets sont présentés"
         );
         let mut skills: Vec<(&str, Option<&str>)> = presentation
             .skills()
@@ -1623,19 +2660,72 @@ mod tests {
         assert_eq!(
             skills,
             vec![
+                ("config-sessions", Some("G_authoring")),
                 ("dsd", Some(G_VANYLINE_SPECDD)),
                 ("specdd", Some(G_VANYLINE_SPECDD)),
+                ("toolset-authoring", Some("G_authoring")),
+                ("vanyline-artifacts", Some(G_VANYLINE_ARTIFACTS)),
                 ("vanyline-config", Some(G_VANYLINE_RESOURCES)),
                 ("vanyline-domain", Some(G_VANYLINE_DOMAIN)),
                 ("vanyline-feeds", Some(G_VANYLINE_FEEDS)),
                 ("vanyline-sandbox", Some(G_VANYLINE_SANDBOX)),
+                ("vanyline-ui", Some(G_VANYLINE_UI)),
                 ("vanyline-workflows", Some(G_VANYLINE_WORKFLOWS)),
             ],
-            "les skills `specdd`, `dsd`, `vanyline-config`, `vanyline-domain`, \
-             `vanyline-feeds`, `vanyline-workflows` et `vanyline-sandbox` suivent \
-             leur toolset — `vanyline-config` au toolset des ressources, \
-             `vanyline-sandbox` au toolset de la sandbox"
+            "les onze skills suivent leur toolset — `vanyline-config` au toolset des \
+             ressources, `vanyline-sandbox` au toolset de la sandbox, \
+             `vanyline-artifacts` et `vanyline-ui` à leurs toolsets, \
+             `config-sessions` et `toolset-authoring` à `G_authoring`"
         );
+    }
+
+    /// Scenario « chaque toolset livré a un skill » (`toolsets.sdd`) : chaque
+    /// toolset du catalogue porte AU MOINS UN skill — un toolset sans skill laisse
+    /// le modèle sans mode d'emploi. Correspondance skill ↔ toolset lue dans la
+    /// présentation de l'assemblage (même montage que `les_sources_s_assemblent`).
+    #[test]
+    fn chaque_toolset_publie_a_au_moins_un_skill() {
+        let capacites = Capabilities::compiled()
+            .with_module("resources", module_factice_vide())
+            .expect("un nom frais au registre")
+            .with_module(SANDBOX_DEPENDENCY, module_factice_vide())
+            .expect("un nom frais au registre")
+            .with_module(UI_MODULE, module_factice_vide())
+            .expect("un nom frais au registre")
+            .with_module(ARTIFACTS_MODULE, module_factice_vide())
+            .expect("un nom frais au registre")
+            .with_module(DOMAIN_MODULE, module_factice_vide())
+            .expect("un nom frais au registre")
+            .with_module(WORKFLOWS_MODULE, module_factice_vide())
+            .expect("un nom frais au registre")
+            .with_module(FEEDS_MODULE, module_factice_vide())
+            .expect("un nom frais au registre");
+        let contexte = ToolsetContext::new("ctx-skills".to_owned(), ContextLevel::Session)
+            .expect("un contexte valide se construit")
+            .resolve(Vec::<(String, String, serde_json::Value)>::new())
+            .expect("un contexte vide se résout");
+        let assemblage = assemble(
+            &les_toolsets_du_catalogue(),
+            &capacites,
+            &contexte,
+            &ScratchpadLimits::new(),
+        );
+        assert!(
+            assemblage.failures().is_empty(),
+            "aucun toolset n'est omis : {:?}",
+            assemblage.failures()
+        );
+        let presentation = assemblage.presentation();
+        for toolset in presentation.toolsets() {
+            let nom = toolset.name();
+            assert!(
+                presentation
+                    .skills()
+                    .iter()
+                    .any(|skill| skill.toolset() == Some(nom)),
+                "le toolset {nom} porte au moins un skill"
+            );
+        }
     }
 
     /// Le module factice enregistré sous `ui` : enregistre le nom et l'argument (représentation
@@ -1658,7 +2748,7 @@ mod tests {
         rhai::Shared::new(module)
     }
 
-    /// Le toolset réel `G_vanyline_ui`, assemblé par `lymaille::assemble` avec un module
+    /// Le toolset réel `G_ui`, assemblé par `lymaille::assemble` avec un module
     /// factice enregistré sous `ui`, puis le moteur de session construit sur la présentation
     /// rendue.
     fn moteur_du_toolset_ui(journal: &Journal) -> ScratchpadEngine {
@@ -1689,7 +2779,7 @@ mod tests {
             .expect("le moteur se construit sur la présentation")
     }
 
-    /// Scenario « les sources s'assemblent » (volet `G_vanyline_ui`) et son `Must` : le
+    /// Scenario « les sources s'assemblent » (volet `G_ui`) et son `Must` : le
     /// source est évalué avec un module factice enregistré sous `ui` ; chaque appel atteint la
     /// fonction de son propre nom et la map revient sans transformation.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1699,12 +2789,12 @@ mod tests {
         let attendus = [
             (
                 "open",
-                "G_vanyline_ui::open(#{ to: \"project\", project: \"web\" })",
+                "G_ui::open(#{ to: \"project\", project: \"web\" })",
                 "#{\"project\": \"web\", \"to\": \"project\"}",
             ),
             (
                 "show_dashboard",
-                "G_vanyline_ui::show_dashboard(#{ title: \"Vue\" })",
+                "G_ui::show_dashboard(#{ title: \"Vue\" })",
                 "#{\"title\": \"Vue\"}",
             ),
         ];
@@ -1745,7 +2835,7 @@ mod tests {
 
     /// Le module factice enregistré sous `domain` : enregistre le nom et l'argument
     /// (représentation Rhai) de chaque appel, et rend un marqueur qui nomme la
-    /// fonction — les six fonctions du contrat (`./domain_module.sdd` `Exposes`).
+    /// fonction — les sept fonctions du contrat (`./domain_module.sdd` `Exposes`).
     fn module_factice_domain(journal: &Journal) -> rhai::Shared<rhai::Module> {
         let mut module = rhai::Module::new();
         for nom in [
@@ -1754,6 +2844,7 @@ mod tests {
             "list_sandboxes",
             "create_sandbox",
             "set_suspended",
+            "delete_sandbox",
             "set_vscode",
         ] {
             let journal = Arc::clone(journal);
@@ -1771,7 +2862,7 @@ mod tests {
         rhai::Shared::new(module)
     }
 
-    /// Scenario « les sources s'assemblent » (volet `G_vanyline_domain`) et son `Must` :
+    /// Scenario « les sources s'assemblent » (volet `G_domain`) et son `Must` :
     /// le source est évalué avec un module factice enregistré sous `domain` ; chaque
     /// fonction du contrat atteint la fonction de son propre nom et la map revient sans
     /// transformation.
@@ -1806,34 +2897,35 @@ mod tests {
                 .expect("le moteur se construit sur la présentation"),
         ));
         let attendus = [
-            (
-                "list_projects",
-                "G_vanyline_domain::list_projects(#{})",
-                "#{}",
-            ),
+            ("list_projects", "G_domain::list_projects(#{})", "#{}"),
             (
                 "create_project",
-                "G_vanyline_domain::create_project(#{ name: \"vynil\", repo_url: \"git@github.com:vynil-org/vynil.git\" })",
+                "G_domain::create_project(#{ name: \"vynil\", repo_url: \"git@github.com:vynil-org/vynil.git\" })",
                 "#{\"name\": \"vynil\", \"repo_url\": \"git@github.com:vynil-org/vynil.git\"}",
             ),
             (
                 "list_sandboxes",
-                "G_vanyline_domain::list_sandboxes(#{ project: \"vynil\" })",
+                "G_domain::list_sandboxes(#{ project: \"vynil\" })",
                 "#{\"project\": \"vynil\"}",
             ),
             (
                 "create_sandbox",
-                "G_vanyline_domain::create_sandbox(#{ name: \"dev\", project: \"vynil\", branch: \"main\" })",
+                "G_domain::create_sandbox(#{ name: \"dev\", project: \"vynil\", branch: \"main\" })",
                 "#{\"branch\": \"main\", \"name\": \"dev\", \"project\": \"vynil\"}",
             ),
             (
                 "set_suspended",
-                "G_vanyline_domain::set_suspended(#{ name: \"dev\", suspended: true })",
+                "G_domain::set_suspended(#{ name: \"dev\", suspended: true })",
                 "#{\"name\": \"dev\", \"suspended\": true}",
             ),
             (
+                "delete_sandbox",
+                "G_domain::delete_sandbox(#{ name: \"dev\" })",
+                "#{\"name\": \"dev\"}",
+            ),
+            (
                 "set_vscode",
-                "G_vanyline_domain::set_vscode(#{ name: \"dev\", enabled: true })",
+                "G_domain::set_vscode(#{ name: \"dev\", enabled: true })",
                 "#{\"enabled\": true, \"name\": \"dev\"}",
             ),
         ];
@@ -1902,7 +2994,7 @@ mod tests {
         rhai::Shared::new(module)
     }
 
-    /// Scenario « les sources s'assemblent » (volet `G_vanyline_workflows`) et son
+    /// Scenario « les sources s'assemblent » (volet `G_workflows`) et son
     /// `Must` : le source est évalué avec un module factice enregistré sous
     /// `workflows` ; chaque fonction du contrat atteint la fonction de son propre nom
     /// et la map revient sans transformation.
@@ -1931,42 +3023,42 @@ mod tests {
         let attendus = [
             (
                 "list_workflows",
-                "G_vanyline_workflows::list_workflows(#{ project: \"vynil\" })",
+                "G_workflows::list_workflows(#{ project: \"vynil\" })",
                 "#{\"project\": \"vynil\"}",
             ),
             (
                 "get_workflow",
-                "G_vanyline_workflows::get_workflow(#{ project: \"vynil\", id: 1 })",
+                "G_workflows::get_workflow(#{ project: \"vynil\", id: 1 })",
                 "#{\"id\": 1, \"project\": \"vynil\"}",
             ),
             (
                 "create_workflow",
-                "G_vanyline_workflows::create_workflow(#{ project: \"vynil\", name: \"ci\", scope: \"project\", steps: [] })",
+                "G_workflows::create_workflow(#{ project: \"vynil\", name: \"ci\", scope: \"project\", steps: [] })",
                 "#{\"name\": \"ci\", \"project\": \"vynil\", \"scope\": \"project\", \"steps\": []}",
             ),
             (
                 "update_workflow",
-                "G_vanyline_workflows::update_workflow(#{ project: \"vynil\", id: 1, steps: [] })",
+                "G_workflows::update_workflow(#{ project: \"vynil\", id: 1, steps: [] })",
                 "#{\"id\": 1, \"project\": \"vynil\", \"steps\": []}",
             ),
             (
                 "launch_workflow",
-                "G_vanyline_workflows::launch_workflow(#{ project: \"vynil\", id: 1 })",
+                "G_workflows::launch_workflow(#{ project: \"vynil\", id: 1 })",
                 "#{\"id\": 1, \"project\": \"vynil\"}",
             ),
             (
                 "list_runs",
-                "G_vanyline_workflows::list_runs(#{ project: \"vynil\", limit: 10 })",
+                "G_workflows::list_runs(#{ project: \"vynil\", limit: 10 })",
                 "#{\"limit\": 10, \"project\": \"vynil\"}",
             ),
             (
                 "get_run",
-                "G_vanyline_workflows::get_run(#{ run_id: \"run-1\" })",
+                "G_workflows::get_run(#{ run_id: \"run-1\" })",
                 "#{\"run_id\": \"run-1\"}",
             ),
             (
                 "cancel_run",
-                "G_vanyline_workflows::cancel_run(#{ run_id: \"run-1\" })",
+                "G_workflows::cancel_run(#{ run_id: \"run-1\" })",
                 "#{\"run_id\": \"run-1\"}",
             ),
         ];
@@ -2055,7 +3147,7 @@ mod tests {
         rhai::Shared::new(module)
     }
 
-    /// Le toolset réel `G_vanyline_sandbox`, assemblé par `lymaille::assemble` avec un
+    /// Le toolset réel `G_sandbox`, assemblé par `lymaille::assemble` avec un
     /// module factice enregistré sous `sandbox`, puis le moteur de session construit
     /// sur la présentation rendue.
     fn moteur_du_toolset_assemble(journal: &Journal) -> ScratchpadEngine {
@@ -2539,7 +3631,7 @@ mod tests {
             .catalog()
             .functions()
             .iter()
-            .find(|entree| entree.path() == "G_vanyline_sandbox::read_file")
+            .find(|entree| entree.path() == "G_sandbox::read_file")
             .expect("`read_file` est au catalogue du toolset assemblé");
         let doc = entree
             .doc()
@@ -2555,9 +3647,1686 @@ mod tests {
         );
     }
 
+    // ── Scenario « noms courts (0.1.1) » et « les définitions et leurs références
+    // suivent le renommage » (`toolsets.sdd`) ─────────────────────────────────
+
+    /// Scenario « noms courts (0.1.1) » : le catalogue publié s'appelle en noms courts —
+    /// toolsets `G_*`, agents `G_*`, et aucun nom ne porte plus `vanyline_`. Les neuf
+    /// toolsets livrés, `G_authoring` compris (Scenario « toolset d'écriture pour la
+    /// configuration », `toolsets.sdd`).
+    #[tokio::test]
+    async fn noms_cours_du_catalogue_publie() {
+        use miryad_core::lymaille::definitions::{agent, catalog_context, context_type, toolset};
+        use sea_orm::EntityTrait as _;
+
+        let db = real_db().await;
+        crate::sessions::catalog::ensure_catalog(&db)
+            .await
+            .expect("catalogue publié");
+
+        let mut toolsets: Vec<String> = toolset::Entity::find()
+            .all(&db)
+            .await
+            .expect("la lecture réussit")
+            .into_iter()
+            .map(|ligne| ligne.toolset_id)
+            .collect();
+        toolsets.sort();
+        assert_eq!(
+            toolsets,
+            vec![
+                "G_artifacts",
+                "G_authoring",
+                "G_domain",
+                "G_feeds",
+                "G_resources",
+                "G_sandbox",
+                "G_specdd",
+                "G_ui",
+                "G_workflows",
+            ],
+            "exactement les neuf toolsets du catalogue, en noms courts"
+        );
+
+        let mut agents: Vec<String> = agent::Entity::find()
+            .all(&db)
+            .await
+            .expect("la lecture réussit")
+            .into_iter()
+            .map(|ligne| ligne.agent_id)
+            .collect();
+        agents.sort();
+        assert_eq!(
+            agents,
+            vec!["G_config", "G_home", "G_project", "G_sandbox"],
+            "exactement les quatre agents système, en noms courts"
+        );
+
+        // Aucun nom ne porte plus `vanyline_` : toolsets, agents, types et contextes.
+        let mut noms = toolsets;
+        noms.extend(agents);
+        noms.extend(
+            context_type::Entity::find()
+                .all(&db)
+                .await
+                .expect("la lecture réussit")
+                .into_iter()
+                .map(|ligne| ligne.name),
+        );
+        noms.extend(
+            catalog_context::Entity::find()
+                .all(&db)
+                .await
+                .expect("la lecture réussit")
+                .into_iter()
+                .map(|ligne| ligne.name),
+        );
+        for nom in noms {
+            assert!(
+                !nom.contains("vanyline_"),
+                "aucun nom ne porte plus `vanyline_` : {nom}"
+            );
+        }
+    }
+
+    /// Nom d'une définition d'avant la passe « noms courts » (`toolsets.sdd`,
+    /// Scenario « noms courts (0.1.1) »).
+    fn ancien(nom: &str) -> String {
+        format!("G_vanyline_{nom}")
+    }
+
+    /// La version `active` du toolset `id`, telle que stockée.
+    async fn outil_actif(db: &DatabaseConnection, id: &str) -> Option<serde_json::Value> {
+        toolset::Entity::find()
+            .filter(toolset::Column::ToolsetId.eq(id))
+            .one(db)
+            .await
+            .expect("la lecture réussit")
+            .and_then(|ligne| ligne.active)
+    }
+
+    /// Sème une installation 0.1.0 : catalogues `G_vanyline_*` (trois toolsets gérés, un
+    /// toolset d'administrateur qui prend le nom court `G_sandbox`, quatre agents —
+    /// `G_vanyline_project` porte un modèle choisi par l'administrateur), types et
+    /// contextes portant les vieux noms, une conversation, un workflow (script rhai et
+    /// step subagent), un contexte d'utilisateur, la réglage d'écran et le réglage
+    /// global `default_profile`.
+    async fn semer_installation_avant_rennommage(db: &DatabaseConnection) {
+        semer_toolsets_avant_rennommage(db).await;
+        semer_agents_avant_rennommage(db).await;
+        semer_types_avant_rennommage(db).await;
+        semer_contextes_avant_rennommage(db).await;
+        semer_conversation_avant_rennommage(db).await;
+        semer_workflow_avant_rennommage(db).await;
+        semer_reglages_avant_rennommage(db).await;
+    }
+
+    /// Toolsets de 0.1.0, gérés par `vanyline` — la marque de gestion est posée par
+    /// lecture brute (l'entité ne porte pas les colonnes `managed_*`, comme dans
+    /// `publish.rs`) ; le digest reste `NULL` : la ligne renommée sera traitée comme
+    /// modifiée, son contenu reste tel quel. Plus le toolset d'administrateur qui
+    /// prend le nom court `G_sandbox`, ligne non gérée.
+    async fn semer_toolsets_avant_rennommage(db: &DatabaseConnection) {
+        use chrono::Utc;
+        use sea_orm::{ActiveModelTrait as _, ConnectionTrait as _, Value};
+
+        for nom in ["resources", "domain", "sandbox"] {
+            let id = ancien(nom);
+            toolset::ActiveModel {
+                id: NotSet,
+                toolset_id: Set(id.clone()),
+                version: Set("1.0.0".to_string()),
+                active: Set(Some(serde_json::json!({
+                    "name": id,
+                    "description": "toolset de l'installation 0.1.0",
+                    "version": "1.0.0",
+                    "source": format!("// source de {id}"),
+                    "skills": {},
+                    "requirements": {},
+                    "params": {},
+                    "roles": {},
+                    "dependencies": [],
+                }))),
+                draft: Set(None),
+                created_at: Set(Utc::now()),
+            }
+            .insert(db)
+            .await
+            .expect("le toolset de 0.1.0 est posé");
+            let marque = Statement::from_sql_and_values(
+                db.get_database_backend(),
+                "UPDATE miryad_lymaille_catalog_toolsets \
+                 SET managed_by = 'vanyline', managed_version = '0.1.0' \
+                 WHERE toolset_id = ?",
+                [Value::from(id)],
+            );
+            db.execute_raw(marque)
+                .await
+                .expect("la marque de gestion est posée");
+        }
+        toolset::ActiveModel {
+            id: NotSet,
+            toolset_id: Set("G_sandbox".to_string()),
+            version: Set("1.0.0".to_string()),
+            active: Set(Some(serde_json::json!({
+                "name": "G_sandbox",
+                "description": "toolset de l'administrateur",
+                "version": "1.0.0",
+                "source": "// source admin",
+                "skills": {},
+                "requirements": {},
+                "params": {},
+                "roles": {},
+                "dependencies": [],
+            }))),
+            draft: Set(None),
+            created_at: Set(Utc::now()),
+        }
+        .insert(db)
+        .await
+        .expect("le toolset de l'administrateur est posé");
+    }
+
+    /// Agents de 0.1.0 — `G_vanyline_project` porte un modèle choisi par l'administrateur.
+    async fn semer_agents_avant_rennommage(db: &DatabaseConnection) {
+        use chrono::Utc;
+        use lymaille::{AgentDefinition, AgentKind};
+        use miryad_core::lymaille::definitions::agent;
+        use sea_orm::ActiveModelTrait as _;
+
+        for (nom, nature, texte_nature, profil) in [
+            ("home", AgentKind::Work, "work", ""),
+            ("config", AgentKind::Config, "config", ""),
+            ("project", AgentKind::Work, "work", "profil-choisi"),
+            ("sandbox", AgentKind::Work, "work", ""),
+        ] {
+            let id = ancien(nom);
+            let base = AgentDefinition::new(id.clone(), nature, format!("prompt de {id}"));
+            let definition = if profil.is_empty() {
+                base
+            } else {
+                base.with_profile(profil.to_string())
+            };
+            agent::ActiveModel {
+                id: NotSet,
+                agent_id: Set(id.clone()),
+                kind: Set(texte_nature.to_string()),
+                profile: Set(profil.to_string()),
+                definition: Set(
+                    serde_json::to_value(definition).expect("la définition se sérialise")
+                ),
+                created_at: Set(Utc::now()),
+                managed_by: Set(Some("vanyline".to_string())),
+                managed_version: Set(Some("0.1.0".to_string())),
+                managed_digest: Set(None),
+            }
+            .insert(db)
+            .await
+            .expect("l'agent de 0.1.0 est posé");
+        }
+    }
+
+    /// Types de contexte portant les vieux noms d'agents.
+    async fn semer_types_avant_rennommage(db: &DatabaseConnection) {
+        use chrono::Utc;
+        use miryad_core::lymaille::definitions::context_type;
+        use sea_orm::ActiveModelTrait as _;
+
+        for (nom, agent_defaut, nature) in [
+            ("G_home", ancien("home"), "work"),
+            ("G_config", ancien("config"), "config"),
+            ("G_project", ancien("project"), "work"),
+            ("G_sandbox", ancien("sandbox"), "work"),
+        ] {
+            context_type::ActiveModel {
+                id: NotSet,
+                name: Set(nom.to_string()),
+                version: Set("1.0.0".to_string()),
+                allowed_agents: Set(serde_json::json!([agent_defaut])),
+                script_grants: Set(serde_json::json!({"toolsets": [], "modules": []})),
+                active: Set(Some(serde_json::json!({
+                    "name": nom,
+                    "version": "1.0.0",
+                    "schema": {"type": "object"},
+                    "roles": [],
+                    "includes": [],
+                    "default_agent": agent_defaut,
+                    "session_kind": nature,
+                }))),
+                draft: Set(None),
+                created_at: Set(Utc::now()),
+                managed_by: Set(Some("vanyline".to_string())),
+                managed_version: Set(Some("0.1.0".to_string())),
+                managed_digest: Set(None),
+            }
+            .insert(db)
+            .await
+            .expect("le type de contexte de 0.1.0 est posé");
+        }
+    }
+
+    /// Contextes stockés (du catalogue et personnel) nommant les vieux toolsets.
+    async fn semer_contextes_avant_rennommage(db: &DatabaseConnection) {
+        use chrono::Utc;
+        use miryad_core::lymaille::definitions::{catalog_context, user_context};
+        use sea_orm::ActiveModelTrait as _;
+
+        for (nom, nommes) in [
+            ("G_home", vec![ancien("resources"), ancien("domain")]),
+            ("G_config", vec![ancien("resources")]),
+        ] {
+            let mut contexte =
+                ToolsetContext::new(nom.to_string(), ContextLevel::Shared).expect("le contexte");
+            for toolset in &nommes {
+                contexte = contexte
+                    .with_toolset(toolset.clone())
+                    .expect("le toolset est nommé");
+            }
+            catalog_context::ActiveModel {
+                id: NotSet,
+                name: Set(nom.to_string()),
+                context: Set(serde_json::to_value(contexte).expect("le contexte se sérialise")),
+                context_type: Set(Some(nom.to_string())),
+                created_at: Set(Utc::now()),
+                managed_by: Set(Some("vanyline".to_string())),
+                managed_version: Set(Some("0.1.0".to_string())),
+                managed_digest: Set(None),
+            }
+            .insert(db)
+            .await
+            .expect("le contexte de 0.1.0 est posé");
+        }
+        let personnel = ToolsetContext::new("mon-contexte".to_string(), ContextLevel::User)
+            .expect("le contexte")
+            .with_toolset(ancien("domain"))
+            .expect("le toolset est nommé");
+        user_context::ActiveModel {
+            id: NotSet,
+            owner_id: Set(1),
+            name: Set("mon-contexte".to_string()),
+            context: Set(serde_json::to_value(personnel).expect("le contexte se sérialise")),
+            context_type: Set(None),
+            created_at: Set(Utc::now()),
+        }
+        .insert(db)
+        .await
+        .expect("le contexte d'utilisateur est posé");
+    }
+
+    /// Conversation de 0.1.0 : agent `G_vanyline_project`, versions de toolsets épinglées.
+    async fn semer_conversation_avant_rennommage(db: &DatabaseConnection) {
+        use chrono::Utc;
+        use sea_orm::{ConnectionTrait as _, Value};
+
+        let etat = serde_json::json!({
+            "id": "sess-1",
+            "format": {"major": 1, "minor": 2},
+            "agent": {"name": ancien("project"), "fingerprint": "empreinte-0.1.0"},
+            "toolset_versions": {
+                ancien("resources"): "1.0.0",
+                ancien("domain"): "1.0.0",
+            },
+        });
+        let conversation = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "INSERT INTO miryad_lymaille_sessions \
+             (subject, session_id, kind, state, updated_at) VALUES (?, ?, ?, ?, ?)",
+            [
+                Value::from("sub-ana"),
+                Value::from("sess-1"),
+                Value::from("work"),
+                Value::from(serde_json::to_string(&etat).expect("l'état se sérialise")),
+                Value::from(Utc::now()),
+            ],
+        );
+        db.execute_raw(conversation)
+            .await
+            .expect("la conversation est posée");
+    }
+
+    /// Workflow nommant `G_vanyline_domain` (script rhai) et `G_vanyline_project`
+    /// (étape subagent).
+    async fn semer_workflow_avant_rennommage(db: &DatabaseConnection) {
+        use chrono::Utc;
+        use sea_orm::ActiveModelTrait as _;
+
+        let steps = serde_json::from_value::<miryad_core::workflow::DagSteps>(serde_json::json!([
+            {
+                "id": "lister",
+                "depends_on": [],
+                "kind": "rhai",
+                "config": {"script": format!("let projets = {}::list_projects({{}})\nprojets", ancien("domain"))},
+                "on_failure": "fail",
+                "run_if_skipped": false,
+            },
+            {
+                "id": "resumer",
+                "depends_on": ["lister"],
+                "kind": "subagent",
+                "config": {"agent": ancien("project"), "task": "résume les projets"},
+                "on_failure": "fail",
+                "run_if_skipped": false,
+            },
+        ]))
+        .expect("le DAG se désérialise");
+        miryad_core::workflow::WorkflowDefinitionActiveModel {
+            id: NotSet,
+            name: Set("veille".to_string()),
+            steps: Set(steps),
+            owner_id: Set(Some(1)),
+            created_at: Set(Utc::now()),
+        }
+        .insert(db)
+        .await
+        .expect("le workflow est posé");
+    }
+
+    /// Réglage d'écran nommant le vieux toolset ; réglage global au nom de profil —
+    /// jamais un nom du catalogue, laissé tel quel.
+    async fn semer_reglages_avant_rennommage(db: &DatabaseConnection) {
+        use sea_orm::ActiveModelTrait as _;
+
+        use crate::db::entities::{app_settings, screen_toolsets};
+
+        screen_toolsets::ActiveModel {
+            id: NotSet,
+            owner_id: Set(1),
+            screen: Set("project".to_string()),
+            toolsets: Set(serde_json::json!([ancien("resources")])),
+        }
+        .insert(db)
+        .await
+        .expect("le réglage d'écran est posé");
+        app_settings::ActiveModel {
+            id: NotSet,
+            key: Set("default_profile".to_string()),
+            value: Set(serde_json::json!({"profile": "default"})),
+        }
+        .insert(db)
+        .await
+        .expect("le réglage global est posé");
+    }
+
+    /// Le texte `state` stocké de la session (`subject`, `session_id`) — lecture brute, la
+    /// table des sessions ne porte pas d'entité (miryad-core, DEC-14).
+    async fn lire_etat_session(db: &DatabaseConnection, subject: &str, session_id: &str) -> String {
+        use sea_orm::{ConnectionTrait as _, Value};
+
+        let stmt = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT state FROM miryad_lymaille_sessions WHERE subject = ? AND session_id = ?",
+            [Value::from(subject), Value::from(session_id)],
+        );
+        db.query_one_raw(stmt)
+            .await
+            .expect("la lecture réussit")
+            .expect("la conversation est posée")
+            .try_get_by_index::<String>(0)
+            .expect("l'état est lu en texte")
+    }
+
+    /// Snapshot de l'installation : les lignes stockées de toutes les tables touchées par
+    /// le renommage, sérialisées et triées — la preuve de « relancer ne change rien »
+    /// compare les lignes elles-mêmes, pas seulement des comptes.
+    async fn photo_installation(db: &DatabaseConnection) -> Vec<String> {
+        let mut lignes = photo_definitions(db).await;
+        lignes.extend(photo_references(db).await);
+        lignes.sort();
+        lignes
+    }
+
+    /// Les lignes des tables de définitions : toolsets, agents, types et contextes.
+    async fn photo_definitions(db: &DatabaseConnection) -> Vec<String> {
+        use miryad_core::lymaille::definitions::{
+            agent, catalog_context, context_type, user_context,
+        };
+        use sea_orm::EntityTrait as _;
+
+        let mut lignes = Vec::new();
+        for ligne in toolset::Entity::find()
+            .all(db)
+            .await
+            .expect("la lecture réussit")
+        {
+            lignes.push(
+                serde_json::to_string(&(
+                    ligne.toolset_id,
+                    ligne.version,
+                    ligne.active,
+                    ligne.draft,
+                ))
+                .expect("se sérialise"),
+            );
+        }
+        for ligne in agent::Entity::find()
+            .all(db)
+            .await
+            .expect("la lecture réussit")
+        {
+            lignes.push(
+                serde_json::to_string(&(
+                    ligne.agent_id,
+                    ligne.kind,
+                    ligne.profile,
+                    ligne.definition,
+                ))
+                .expect("se sérialise"),
+            );
+        }
+        for ligne in context_type::Entity::find()
+            .all(db)
+            .await
+            .expect("la lecture réussit")
+        {
+            lignes.push(
+                serde_json::to_string(&(
+                    ligne.name,
+                    ligne.active,
+                    ligne.draft,
+                    ligne.allowed_agents,
+                ))
+                .expect("se sérialise"),
+            );
+        }
+        for ligne in catalog_context::Entity::find()
+            .all(db)
+            .await
+            .expect("la lecture réussit")
+        {
+            lignes.push(
+                serde_json::to_string(&(ligne.name, ligne.context, ligne.context_type))
+                    .expect("se sérialise"),
+            );
+        }
+        for ligne in user_context::Entity::find()
+            .all(db)
+            .await
+            .expect("la lecture réussit")
+        {
+            lignes.push(
+                serde_json::to_string(&(ligne.owner_id, ligne.name, ligne.context))
+                    .expect("se sérialise"),
+            );
+        }
+        lignes
+    }
+
+    /// Les lignes des tables de références : workflows, réglages d'écran, réglages
+    /// globaux et conversations.
+    async fn photo_references(db: &DatabaseConnection) -> Vec<String> {
+        use sea_orm::{ConnectionTrait as _, EntityTrait as _};
+
+        use crate::db::entities::{app_settings, screen_toolsets};
+
+        let mut lignes = Vec::new();
+        for ligne in miryad_core::workflow::WorkflowDefinition::find()
+            .all(db)
+            .await
+            .expect("la lecture réussit")
+        {
+            lignes.push(serde_json::to_string(&(ligne.name, ligne.steps)).expect("se sérialise"));
+        }
+        for ligne in screen_toolsets::Entity::find()
+            .all(db)
+            .await
+            .expect("la lecture réussit")
+        {
+            lignes.push(
+                serde_json::to_string(&(ligne.owner_id, ligne.screen, ligne.toolsets))
+                    .expect("se sérialise"),
+            );
+        }
+        for ligne in app_settings::Entity::find()
+            .all(db)
+            .await
+            .expect("la lecture réussit")
+        {
+            lignes.push(serde_json::to_string(&(ligne.key, ligne.value)).expect("se sérialise"));
+        }
+        let stmt = Statement::from_string(
+            db.get_database_backend(),
+            "SELECT subject || '/' || session_id || '/' || state FROM miryad_lymaille_sessions",
+        );
+        for ligne in db.query_all_raw(stmt).await.expect("la lecture réussit") {
+            lignes.push(
+                ligne
+                    .try_get_by_index::<String>(0)
+                    .expect("l'état est lu en texte"),
+            );
+        }
+        lignes
+    }
+
+    /// Scenario « les définitions et leurs références suivent le renommage »
+    /// (`toolsets.sdd`) : une installation 0.1.0 — définitions `G_vanyline_*` (un agent
+    /// avec un modèle choisi par l'administrateur), conversations, workflow et contexte
+    /// d'utilisateur nommant `G_vanyline_project` ou `G_vanyline_domain`, types de
+    /// contexte, réglages — quand l'app démarre : chaque définition est RENOMMÉE
+    /// (contenu, modèle choisi et modifications d'administrateur conservés), toutes les
+    /// références enregistrées suivent, les conversations passées se rouvrent et se
+    /// poursuivent ; une définition dont le nom court est déjà pris garde l'ancien nom ;
+    /// relancer ne change rien.
+    #[tokio::test]
+    async fn definitions_et_references_suivent_le_rennommage() {
+        let db = real_db().await;
+        semer_installation_avant_rennommage(&db).await;
+
+        crate::sessions::catalog::ensure_catalog(&db)
+            .await
+            .expect("démarrage : renommage puis publication");
+
+        verifier_toolsets_renommes(&db).await;
+        verifier_agents_renommes(&db).await;
+        verifier_types_contextes_renommes(&db).await;
+        verifier_contextes_renommes(&db).await;
+        verifier_conversation_renommee(&db).await;
+        verifier_workflow_renomme(&db).await;
+        verifier_reglages_renommes(&db).await;
+
+        // — Relancer ne change rien.
+        let avant = photo_installation(&db).await;
+        crate::sessions::catalog::ensure_catalog(&db)
+            .await
+            .expect("second démarrage");
+        let apres = photo_installation(&db).await;
+        assert_eq!(avant, apres, "relancer ne change rien");
+    }
+
+    /// Toolsets : renommés, contenu conservé ; le nom court déjà pris garde l'ancien
+    /// nom (journalisé — la trace est un `warn`, pas relisible ici).
+    async fn verifier_toolsets_renommes(db: &DatabaseConnection) {
+        let ressources = outil_actif(db, "G_resources")
+            .await
+            .expect("le toolset `G_vanyline_resources` est renommé `G_resources`");
+        assert_eq!(
+            ressources["name"],
+            serde_json::json!("G_resources"),
+            "la version porte le nom court"
+        );
+        assert_eq!(
+            ressources["source"],
+            serde_json::json!("// source de G_vanyline_resources"),
+            "le contenu est conservé"
+        );
+        let domain = outil_actif(db, "G_domain")
+            .await
+            .expect("le toolset `G_vanyline_domain` est renommé `G_domain`");
+        assert_eq!(domain["name"], serde_json::json!("G_domain"));
+        assert!(
+            outil_actif(db, "G_vanyline_sandbox").await.is_some(),
+            "le nom court `G_sandbox` est déjà pris par le toolset de l'administrateur : \
+             la définition garde l'ancien nom"
+        );
+        let admin = outil_actif(db, "G_sandbox")
+            .await
+            .expect("le toolset administrateur");
+        assert_eq!(
+            admin["name"],
+            serde_json::json!("G_sandbox"),
+            "le toolset de l'administrateur est intact"
+        );
+        assert_eq!(
+            managed_by(db, "G_sandbox").await,
+            None,
+            "la ligne de l'administrateur ne porte aucune marque de gestion"
+        );
+        for nom in ["G_ui", "G_artifacts", "G_specdd", "G_workflows", "G_feeds"] {
+            assert!(
+                outil_actif(db, nom).await.is_some(),
+                "le toolset {nom} est publié"
+            );
+        }
+    }
+
+    /// Agents : renommés, modèle choisi et contenu conservés ; aucun vieux nom ne subsiste.
+    async fn verifier_agents_renommes(db: &DatabaseConnection) {
+        use miryad_core::lymaille::definitions::agent;
+        use sea_orm::EntityTrait as _;
+
+        let projet = agent::Entity::find()
+            .filter(agent::Column::AgentId.eq("G_project"))
+            .one(db)
+            .await
+            .expect("la lecture réussit")
+            .expect("l'agent `G_vanyline_project` est renommé `G_project`");
+        assert_eq!(
+            projet.profile, "profil-choisi",
+            "le modèle choisi par l'administrateur est conservé"
+        );
+        assert_eq!(
+            projet.definition["id"],
+            serde_json::json!("G_project"),
+            "la définition porte le nom court"
+        );
+        assert_eq!(
+            projet.definition["prompt"],
+            serde_json::json!("prompt de G_vanyline_project"),
+            "le contenu est conservé"
+        );
+        for nom in ["G_home", "G_config", "G_sandbox"] {
+            assert!(
+                agent::Entity::find()
+                    .filter(agent::Column::AgentId.eq(nom))
+                    .one(db)
+                    .await
+                    .expect("la lecture réussit")
+                    .is_some(),
+                "l'agent {nom} est renommé"
+            );
+        }
+        for vieux in [
+            "G_vanyline_home",
+            "G_vanyline_config",
+            "G_vanyline_project",
+            "G_vanyline_sandbox",
+        ] {
+            assert!(
+                agent::Entity::find()
+                    .filter(agent::Column::AgentId.eq(vieux))
+                    .one(db)
+                    .await
+                    .expect("la lecture réussit")
+                    .is_none(),
+                "aucun agent ne porte plus l'ancien nom : {vieux}"
+            );
+        }
+    }
+
+    /// Types de contexte : l'agent par défaut et les membres suivent.
+    async fn verifier_types_contextes_renommes(db: &DatabaseConnection) {
+        use miryad_core::lymaille::definitions::context_type;
+        use sea_orm::EntityTrait as _;
+
+        for (nom, agent_attendu) in [
+            ("G_home", "G_home"),
+            ("G_config", "G_config"),
+            ("G_project", "G_project"),
+            ("G_sandbox", "G_sandbox"),
+        ] {
+            let ligne = context_type::Entity::find()
+                .filter(context_type::Column::Name.eq(nom))
+                .one(db)
+                .await
+                .expect("la lecture réussit")
+                .expect("le type est publié");
+            assert_eq!(
+                ligne.active.expect("la version active est posée")["default_agent"],
+                serde_json::json!(agent_attendu),
+                "l'agent par défaut du type {nom} suit le renommage"
+            );
+            assert_eq!(
+                ligne.allowed_agents,
+                serde_json::json!([agent_attendu]),
+                "les membres du type {nom} suivent le renommage"
+            );
+        }
+    }
+
+    /// Contextes stockés (catalogue et personnel) : les toolsets nommés suivent.
+    async fn verifier_contextes_renommes(db: &DatabaseConnection) {
+        use miryad_core::lymaille::definitions::{catalog_context, user_context};
+        use sea_orm::EntityTrait as _;
+
+        for (nom, attendus) in [
+            (
+                "G_home",
+                vec!["G_resources".to_string(), "G_domain".to_string()],
+            ),
+            ("G_config", vec!["G_resources".to_string()]),
+        ] {
+            let contexte = catalog_context::Entity::find()
+                .filter(catalog_context::Column::Name.eq(nom))
+                .one(db)
+                .await
+                .expect("la lecture réussit")
+                .expect("le contexte est publié");
+            let lu = serde_json::from_value::<ToolsetContext>(contexte.context)
+                .expect("la colonne context relit un ToolsetContext");
+            assert_eq!(
+                lu.toolset_names(),
+                attendus.as_slice(),
+                "le contexte {nom} suit le renommage"
+            );
+        }
+        let personnel = user_context::Entity::find()
+            .one(db)
+            .await
+            .expect("la lecture réussit")
+            .expect("le contexte d'utilisateur est posé");
+        let lu = serde_json::from_value::<ToolsetContext>(personnel.context)
+            .expect("la colonne context relit un ToolsetContext");
+        assert_eq!(
+            lu.toolset_names(),
+            ["G_domain".to_string()].as_slice(),
+            "le contexte d'utilisateur suit le renommage"
+        );
+    }
+
+    /// Conversation : l'agent et les versions épinglées suivent ; elle se rouvre.
+    async fn verifier_conversation_renommee(db: &DatabaseConnection) {
+        use miryad_core::lymaille::definitions::agent;
+        use sea_orm::EntityTrait as _;
+
+        let etat = lire_etat_session(db, "sub-ana", "sess-1").await;
+        let rouverte = lymaille::SessionState::from_json(&etat)
+            .expect("la conversation passée se rouvre : l'état stocké se relit");
+        assert_eq!(rouverte.id().as_str(), "sess-1");
+        let brut: serde_json::Value = serde_json::from_str(&etat).expect("l'état est du JSON");
+        assert_eq!(
+            brut["agent"]["name"],
+            serde_json::json!("G_project"),
+            "la conversation nomme l'agent renommé"
+        );
+        assert_eq!(
+            brut["toolset_versions"],
+            serde_json::json!({"G_resources": "1.0.0", "G_domain": "1.0.0"}),
+            "les versions épinglées portent les noms courts des toolsets"
+        );
+        // L'agent nommé existe au catalogue : la conversation se poursuit.
+        assert!(
+            agent::Entity::find()
+                .filter(agent::Column::AgentId.eq("G_project"))
+                .one(db)
+                .await
+                .expect("la lecture réussit")
+                .is_some(),
+            "l'agent nommé par la conversation est publié : elle se poursuit"
+        );
+    }
+
+    /// Workflow : le script rhai et l'étape subagent suivent.
+    async fn verifier_workflow_renomme(db: &DatabaseConnection) {
+        use sea_orm::EntityTrait as _;
+
+        let definition = miryad_core::workflow::WorkflowDefinition::find()
+            .one(db)
+            .await
+            .expect("la lecture réussit")
+            .expect("le workflow est posé");
+        let steps = serde_json::to_value(&definition.steps).expect("le DAG se sérialise");
+        let texte = steps.to_string();
+        assert!(
+            !texte.contains("G_vanyline_"),
+            "le workflow ne porte plus aucun vieux nom : {texte}"
+        );
+        assert!(
+            texte.contains("G_domain::list_projects"),
+            "le script rhai appelle le toolset renommé : {texte}"
+        );
+        assert_eq!(
+            steps[1]["config"]["agent"],
+            serde_json::json!("G_project"),
+            "l'étape subagent nomme l'agent renommé"
+        );
+    }
+
+    /// Réglages : les toolsets nommés suivent ; le réglage global est laissé tel quel.
+    async fn verifier_reglages_renommes(db: &DatabaseConnection) {
+        use sea_orm::EntityTrait as _;
+
+        use crate::db::entities::{app_settings, screen_toolsets};
+
+        let preference = screen_toolsets::Entity::find()
+            .one(db)
+            .await
+            .expect("la lecture réussit")
+            .expect("le réglage d'écran est posé");
+        assert_eq!(
+            preference.toolsets,
+            serde_json::json!(["G_resources"]),
+            "le réglage d'écran suit le renommage"
+        );
+        let reglage = app_settings::Entity::find()
+            .one(db)
+            .await
+            .expect("la lecture réussit")
+            .expect("le réglage global est posé");
+        assert_eq!(
+            reglage.value,
+            serde_json::json!({"profile": "default"}),
+            "le réglage global est intact"
+        );
+    }
+
+    // ── 0.1.1 — Scenarios « une base 0.1.0 reçoit le catalogue 0.1.1 », « renommage
+    //    atomique et portable » et « toutes les références suivent, chacune selon sa
+    //    nature » (`toolsets.sdd`) ─────────────────────────────────────────────────
+
+    /// Scenario « une base 0.1.0 reçoit le catalogue 0.1.1 » (`toolsets.sdd`) : une base
+    /// dont les définitions ont été publiées par `ensure_toolset`, `ensure_agent`,
+    /// `ensure_context_type` et `ensure_catalog_context` sous leurs noms 0.1.0
+    /// (empreintes réelles — jamais `NULL`) ; quand la migration puis la publication en
+    /// version supérieure s'exécutent, les définitions non modifiées reçoivent leur
+    /// NOUVEAU contenu et la nouvelle version, l'empreinte étant recalculée au renommage
+    /// du même calcul que miryad-core — comparée ici à l'empreinte posée par `ensure_*`
+    /// sur une base neuve publiée directement en 0.1.1, jamais recalculée contre elle-même ;
+    /// une définition modifiée par un administrateur avant la mise à jour reste intacte.
+    #[tokio::test]
+    async fn base_010_recoit_le_catalogue_011() {
+        let db = real_db().await;
+        let db_neuve = real_db().await;
+        semer_base_010(&db).await;
+        let (_, empreinte_domain) = marque_toolset(&db, "G_vanyline_domain").await;
+
+        crate::sessions::catalog::ensure_catalog_version(&db, "0.1.1")
+            .await
+            .expect("la migration puis la publication en version supérieure s'exécutent");
+        crate::sessions::catalog::ensure_catalog_version(&db_neuve, "0.1.1")
+            .await
+            .expect("la publication directe en 0.1.1 sur base neuve");
+
+        verifier_contenu_et_empreintes(&db, &db_neuve).await;
+
+        // La définition modifiée par un administrateur avant la mise à jour reste intacte :
+        // son empreinte n'est pas recalculée, sa publication est sautée, son contenu subsiste.
+        let (version, empreinte_apres) = marque_toolset(&db, "G_domain").await;
+        assert_eq!(
+            empreinte_apres,
+            Some(empreinte_domain.expect("l'empreinte 0.1.0 est réelle")),
+            "l'empreinte d'une ligne modifiée par un administrateur n'est pas recalculée"
+        );
+        assert_eq!(
+            version.as_deref(),
+            Some("0.1.0"),
+            "la ligne modifiée est sautée par la publication 0.1.1 : sa version gérée reste"
+        );
+        let actif = outil_actif(&db, "G_domain")
+            .await
+            .expect("le toolset renommé existe");
+        assert_eq!(
+            actif["description"],
+            serde_json::json!("modifié par l'administrateur"),
+            "le contenu de l'administrateur est intact"
+        );
+    }
+
+    /// Sème la base 0.1.0 par les `ensure_*` de miryad-core, sous leurs noms 0.1.0 — les
+    /// empreintes posées sont les leurs, jamais `NULL` (condition du Scenario « une base
+    /// 0.1.0 reçoit le catalogue 0.1.1 »). `G_vanyline_domain` est ensuite modifié comme le
+    /// ferait un administrateur après publication : son empreinte ne correspond plus à son
+    /// contenu — la publication le traitera comme modifié.
+    async fn semer_base_010(db: &DatabaseConnection) {
+        use lymaille::{AgentDefinition, AgentKind, ContextType};
+        use miryad_core::lymaille::host::ScriptGrants;
+        use miryad_core::lymaille::store::publish::{
+            ensure_agent, ensure_catalog_context, ensure_context_type,
+        };
+
+        let avant = provenance("0.1.0");
+        ensure_toolset(db, &avant, &fixture_toolset("G_vanyline_resources"))
+            .await
+            .expect("le toolset des ressources est publié en 0.1.0");
+        ensure_toolset(db, &avant, &fixture_toolset("G_vanyline_domain"))
+            .await
+            .expect("le toolset du domaine est publié en 0.1.0");
+        modifier_comme_administrateur(db, "G_vanyline_domain").await;
+        ensure_agent(
+            db,
+            &avant,
+            &AgentDefinition::new(
+                ancien("home"),
+                AgentKind::Work,
+                "prompt de G_vanyline_home".to_string(),
+            ),
+        )
+        .await
+        .expect("l'agent d'accueil est publié en 0.1.0");
+        ensure_agent(
+            db,
+            &avant,
+            &AgentDefinition::new(
+                ancien("project"),
+                AgentKind::Work,
+                "prompt de G_vanyline_project".to_string(),
+            ),
+        )
+        .await
+        .expect("l'agent de projet est publié en 0.1.0");
+        let type_accueil = serde_json::from_value::<ContextType>(serde_json::json!({
+            "name": "G_home",
+            "version": "1.0.0",
+            "schema": { "type": "object" },
+            "roles": [],
+            "includes": [],
+            "default_agent": ancien("home"),
+            "session_kind": "work",
+        }))
+        .expect("le type de contexte se construit");
+        ensure_context_type(
+            db,
+            &avant,
+            &type_accueil,
+            &[ancien("home")],
+            &ScriptGrants {
+                toolsets: vec![ancien("domain")],
+                modules: vec![],
+            },
+        )
+        .await
+        .expect("le type de contexte est publié en 0.1.0");
+        let contexte = ToolsetContext::new("G_home".to_string(), ContextLevel::Shared)
+            .and_then(|c| c.with_toolset(ancien("resources")))
+            .and_then(|c| c.with_toolset(ancien("domain")))
+            .expect("le contexte se construit");
+        ensure_catalog_context(db, &avant, &contexte, Some("G_home"))
+            .await
+            .expect("le contexte est publié en 0.1.0");
+    }
+
+    /// Le toolset fixture d'une installation 0.1.0 : nom long, source commentaire seul.
+    fn fixture_toolset(nom: &str) -> Toolset {
+        Toolset::new(
+            nom.to_string(),
+            format!("toolset de l'installation 0.1.0 : {nom}"),
+            vynil_core::Semver::parse("1.0.0").expect("la version se parse"),
+            format!("// source de {nom}"),
+        )
+        .expect("le toolset se construit")
+    }
+
+    /// Modifie la ligne comme le ferait un administrateur après publication : le contenu
+    /// d'`active` est altéré, l'empreinte stockée ne correspond plus — la publication la
+    /// traitera comme modifiée et la laissera intacte.
+    async fn modifier_comme_administrateur(db: &DatabaseConnection, id: &str) {
+        use sea_orm::{ActiveModelTrait as _, IntoActiveModel as _};
+
+        let ligne = toolset::Entity::find()
+            .filter(toolset::Column::ToolsetId.eq(id))
+            .one(db)
+            .await
+            .expect("la lecture réussit")
+            .expect("la ligne existe");
+        let mut actif = ligne.active.clone().expect("la version active est posée");
+        actif["description"] = serde_json::json!("modifié par l'administrateur");
+        let mut modele = ligne.into_active_model();
+        modele.active = Set(Some(actif));
+        modele
+            .update(db)
+            .await
+            .expect("la modification d'administrateur tient");
+    }
+
+    /// `(managed_version, managed_digest)` de la ligne du toolset `id` — lecture brute : le
+    /// `Model` de l'entité ne porte pas les colonnes `managed_*` (comme `relire_toolset` de
+    /// miryad-core).
+    async fn marque_toolset(db: &DatabaseConnection, id: &str) -> (Option<String>, Option<String>) {
+        let stmt = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT managed_version, managed_digest \
+             FROM miryad_lymaille_catalog_toolsets WHERE toolset_id = ?",
+            [id.to_string().into()],
+        );
+        let ligne = db
+            .query_one_raw(stmt)
+            .await
+            .expect("la lecture réussit")
+            .expect("la ligne existe");
+        (
+            ligne.try_get_by_index(0).expect("colonne texte nullable"),
+            ligne.try_get_by_index(1).expect("colonne texte nullable"),
+        )
+    }
+
+    /// Les définitions non modifiées reçoivent leur NOUVEAU contenu et la nouvelle version,
+    /// et leur empreinte est celle posée par `ensure_*` — comparée à la base neuve publiée
+    /// directement en 0.1.1 : le calcul testé est celui de miryad-core, pas une recopie
+    /// comparée à elle-même.
+    async fn verifier_contenu_et_empreintes(
+        db: &DatabaseConnection,
+        db_neuve: &DatabaseConnection,
+    ) {
+        verifier_toolset_renomme(db, db_neuve).await;
+        verifier_agent_renomme(db, db_neuve).await;
+        verifier_type_renomme(db, db_neuve).await;
+        verifier_contexte_renomme(db, db_neuve).await;
+    }
+
+    /// Le toolset `G_resources` : nouveau contenu 0.1.1, empreinte posée par
+    /// `ensure_toolset` — comparée à la base neuve, jamais recalculée à elle-même.
+    async fn verifier_toolset_renomme(db: &DatabaseConnection, db_neuve: &DatabaseConnection) {
+        let apres = toolset::Entity::find()
+            .filter(toolset::Column::ToolsetId.eq("G_resources"))
+            .one(db)
+            .await
+            .expect("la lecture réussit")
+            .expect("le toolset est renommé");
+        let reference = toolset::Entity::find()
+            .filter(toolset::Column::ToolsetId.eq("G_resources"))
+            .one(db_neuve)
+            .await
+            .expect("la lecture réussit")
+            .expect("la base neuve porte le même toolset");
+        // La colonne `version` porte la version de la DÉFINITION publiée (celle du
+        // catalogue livré) ; la nouvelle version du catalogue vit dans `managed_version`,
+        // vérifiée plus bas — comparée à la base neuve, jamais recalculée à elle-même.
+        assert_eq!(
+            apres.version, reference.version,
+            "la version de définition suit la publication directe en 0.1.1"
+        );
+        assert_eq!(
+            apres.active, reference.active,
+            "le nouveau contenu est reçu"
+        );
+        let (version, digest) = marque_toolset(db, "G_resources").await;
+        assert_eq!(
+            version.as_deref(),
+            Some("0.1.1"),
+            "la version gérée suit la publication"
+        );
+        let (_, digest_reference) = marque_toolset(db_neuve, "G_resources").await;
+        assert_eq!(
+            digest, digest_reference,
+            "l'empreinte est celle posée par `ensure_toolset` sur la base neuve"
+        );
+    }
+
+    /// L'agent `G_project` : nouvelle définition, empreinte posée par `ensure_agent`.
+    async fn verifier_agent_renomme(db: &DatabaseConnection, db_neuve: &DatabaseConnection) {
+        use miryad_core::lymaille::definitions::agent;
+
+        let projet = agent::Entity::find()
+            .filter(agent::Column::AgentId.eq("G_project"))
+            .one(db)
+            .await
+            .expect("la lecture réussit")
+            .expect("l'agent est renommé");
+        let projet_reference = agent::Entity::find()
+            .filter(agent::Column::AgentId.eq("G_project"))
+            .one(db_neuve)
+            .await
+            .expect("la lecture réussit")
+            .expect("la base neuve porte l'agent");
+        assert_eq!(
+            projet.definition, projet_reference.definition,
+            "le nouveau contenu est reçu"
+        );
+        assert_eq!(
+            projet.managed_version.as_deref(),
+            Some("0.1.1"),
+            "la version gérée suit la publication"
+        );
+        assert!(
+            projet.managed_digest.is_some(),
+            "l'empreinte d'une ligne gérée est réelle"
+        );
+        assert_eq!(
+            projet.managed_digest, projet_reference.managed_digest,
+            "l'empreinte est celle posée par `ensure_agent` sur la base neuve"
+        );
+    }
+
+    /// Le type de contexte `G_home` : `script_grants.toolsets` suivi, empreinte posée par
+    /// `ensure_context_type`.
+    async fn verifier_type_renomme(db: &DatabaseConnection, db_neuve: &DatabaseConnection) {
+        use miryad_core::lymaille::definitions::context_type;
+
+        let type_apres = context_type::Entity::find()
+            .filter(context_type::Column::Name.eq("G_home"))
+            .one(db)
+            .await
+            .expect("la lecture réussit")
+            .expect("le type est publié");
+        let type_reference = context_type::Entity::find()
+            .filter(context_type::Column::Name.eq("G_home"))
+            .one(db_neuve)
+            .await
+            .expect("la lecture réussit")
+            .expect("la base neuve porte le type");
+        assert_eq!(
+            type_apres.active, type_reference.active,
+            "le nouveau contenu est reçu"
+        );
+        assert_eq!(
+            type_apres.allowed_agents, type_reference.allowed_agents,
+            "les membres suivent"
+        );
+        assert_eq!(
+            type_apres.script_grants, type_reference.script_grants,
+            "les droits de script suivent"
+        );
+        assert_eq!(
+            type_apres.managed_version.as_deref(),
+            Some("0.1.1"),
+            "la version gérée suit la publication"
+        );
+        assert_eq!(
+            type_apres.managed_digest, type_reference.managed_digest,
+            "l'empreinte du type est celle posée par `ensure_context_type` sur la base neuve"
+        );
+    }
+
+    /// Le contexte `G_home` : toolsets suivis, empreinte posée par `ensure_catalog_context`.
+    async fn verifier_contexte_renomme(db: &DatabaseConnection, db_neuve: &DatabaseConnection) {
+        use miryad_core::lymaille::definitions::catalog_context;
+
+        let contexte = catalog_context::Entity::find()
+            .filter(catalog_context::Column::Name.eq("G_home"))
+            .one(db)
+            .await
+            .expect("la lecture réussit")
+            .expect("le contexte est publié");
+        let contexte_reference = catalog_context::Entity::find()
+            .filter(catalog_context::Column::Name.eq("G_home"))
+            .one(db_neuve)
+            .await
+            .expect("la lecture réussit")
+            .expect("la base neuve porte le contexte");
+        assert_eq!(
+            contexte.context, contexte_reference.context,
+            "le nouveau contenu est reçu"
+        );
+        assert_eq!(
+            contexte.managed_version.as_deref(),
+            Some("0.1.1"),
+            "la version gérée suit la publication"
+        );
+        assert_eq!(
+            contexte.managed_digest, contexte_reference.managed_digest,
+            "l'empreinte est celle posée par `ensure_catalog_context` sur la base neuve"
+        );
+    }
+
+    /// Scenario « renommage atomique et portable » (`toolsets.sdd`) : une panne au milieu du
+    /// renommage ne laisse RIEN renommé (une seule transaction) et le démarrage suivant le
+    /// refait en entier. La panne est posée par un déclencheur SQLite qui fait échouer la
+    /// mise à jour de l'état des conversations — après que les définitions ont été renommées.
+    #[tokio::test]
+    async fn renommage_atomique_et_portable() {
+        let db = real_db().await;
+        semer_minimal_avant_rennommage(&db).await;
+        poser_le_trigger_de_panne(&db).await;
+
+        let panne = crate::sessions::toolsets::renommer_avant_publication(&db)
+            .await
+            .expect_err("la panne au milieu du renommage fait échouer le démarrage");
+        assert!(
+            panne.to_string().contains("VNL-APP-SES-108"),
+            "la panne traverse avec son identifiant : {panne}"
+        );
+        assert!(
+            outil_actif(&db, "G_vanyline_resources").await.is_some(),
+            "le toolset n'est pas renommé après la panne : la transaction annule tout"
+        );
+        assert!(
+            agent_existe(&db, "G_vanyline_project").await,
+            "l'agent n'est pas renommé après la panne : la transaction annule tout"
+        );
+        let etat = lire_etat_session(&db, "sub-ana", "sess-1").await;
+        assert!(
+            etat.contains("G_vanyline_project"),
+            "l'état de conversation est inchangé : {etat}"
+        );
+
+        // Le démarrage suivant le refait en entier.
+        retirer_le_trigger_de_panne(&db).await;
+        crate::sessions::toolsets::renommer_avant_publication(&db)
+            .await
+            .expect("le démarrage suivant réussit");
+        assert!(
+            outil_actif(&db, "G_resources").await.is_some(),
+            "le toolset est renommé au démarrage suivant"
+        );
+        assert!(
+            agent_existe(&db, "G_project").await,
+            "l'agent est renommé au démarrage suivant"
+        );
+        let etat = lire_etat_session(&db, "sub-ana", "sess-1").await;
+        assert!(
+            !etat.contains("G_vanyline_"),
+            "la conversation suit le renommage au démarrage suivant : {etat}"
+        );
+    }
+
+    /// Scenario « renommage atomique et portable », volet portabilité : la requête SQL
+    /// écrite à la main (mise à jour de l'état d'une conversation) utilise les marqueurs du
+    /// moteur — `$1…` sous PostgreSQL, `?` sous SQLite (Scenario : « vérifié par un test sur
+    /// la requête construite pour PostgreSQL »).
+    #[test]
+    fn la_requete_de_session_porte_les_marqueurs_du_moteur() {
+        use sea_orm::DatabaseBackend;
+
+        for backend in [DatabaseBackend::Sqlite, DatabaseBackend::Postgres] {
+            let requete = requete_session_suivie(backend, "{\"etat\": 1}", "sub-ana", "sess-1");
+            match backend {
+                DatabaseBackend::Postgres => {
+                    assert!(
+                        !requete.sql.contains('?'),
+                        "la requête ne porte aucun placeholder `?` pour Postgres : {}",
+                        requete.sql
+                    );
+                    assert!(
+                        requete.sql.contains("$1")
+                            && requete.sql.contains("$2")
+                            && requete.sql.contains("$3"),
+                        "les placeholders Postgres sont présents : {}",
+                        requete.sql
+                    );
+                }
+                DatabaseBackend::Sqlite => {
+                    assert!(
+                        !requete.sql.contains('$'),
+                        "la requête ne porte aucun placeholder `$n` pour SQLite : {}",
+                        requete.sql
+                    );
+                    assert!(
+                        requete.sql.contains('?'),
+                        "les placeholders SQLite sont présents : {}",
+                        requete.sql
+                    );
+                }
+                // Backend hors périmètre du test (`DatabaseBackend` non exhaustif).
+                _ => {}
+            }
+        }
+    }
+
+    /// Sème le minimum d'une installation 0.1.0 pour le Scenario « renommage atomique et
+    /// portable » : un toolset, un agent et une conversation portant les vieux noms.
+    async fn semer_minimal_avant_rennommage(db: &DatabaseConnection) {
+        use chrono::Utc;
+        use miryad_core::lymaille::definitions::agent;
+        use sea_orm::{ActiveModelTrait as _, Value};
+
+        toolset::ActiveModel {
+            id: NotSet,
+            toolset_id: Set(ancien("resources")),
+            version: Set("1.0.0".to_string()),
+            active: Set(Some(serde_json::json!({
+                "name": ancien("resources"),
+                "source": "// source de G_vanyline_resources",
+            }))),
+            draft: Set(None),
+            created_at: Set(Utc::now()),
+        }
+        .insert(db)
+        .await
+        .expect("le toolset est posé");
+
+        agent::ActiveModel {
+            id: NotSet,
+            agent_id: Set(ancien("project")),
+            kind: Set("work".to_string()),
+            profile: Set(String::new()),
+            definition: Set(serde_json::json!({
+                "id": ancien("project"),
+                "prompt": "prompt de G_vanyline_project",
+            })),
+            created_at: Set(Utc::now()),
+            managed_by: Set(Some("vanyline".to_string())),
+            managed_version: Set(Some("0.1.0".to_string())),
+            managed_digest: Set(None),
+        }
+        .insert(db)
+        .await
+        .expect("l'agent est posé");
+
+        let etat = serde_json::json!({
+            "agent": {"name": ancien("project")},
+            "toolset_versions": {ancien("resources"): "1.0.0"},
+        });
+        let conversation = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "INSERT INTO miryad_lymaille_sessions \
+             (subject, session_id, kind, state, updated_at) VALUES (?, ?, ?, ?, ?)",
+            [
+                Value::from("sub-ana"),
+                Value::from("sess-1"),
+                Value::from("work"),
+                Value::from(serde_json::to_string(&etat).expect("l'état se sérialise")),
+                Value::from(Utc::now()),
+            ],
+        );
+        db.execute_raw(conversation)
+            .await
+            .expect("la conversation est posée");
+    }
+
+    /// Pose le déclencheur qui fait échouer toute mise à jour de l'état d'une conversation —
+    /// la « panne au milieu du renommage » du Scenario « renommage atomique et portable ».
+    async fn poser_le_trigger_de_panne(db: &DatabaseConnection) {
+        let stmt = Statement::from_string(
+            db.get_database_backend(),
+            "CREATE TRIGGER panne_renommage BEFORE UPDATE OF state ON miryad_lymaille_sessions \
+             BEGIN SELECT RAISE(ABORT, 'panne au milieu du renommage'); END",
+        );
+        db.execute_raw(stmt)
+            .await
+            .expect("le déclencheur de panne est posé");
+    }
+
+    /// Retire le déclencheur de panne.
+    async fn retirer_le_trigger_de_panne(db: &DatabaseConnection) {
+        let stmt = Statement::from_string(
+            db.get_database_backend(),
+            "DROP TRIGGER IF EXISTS panne_renommage",
+        );
+        db.execute_raw(stmt)
+            .await
+            .expect("le déclencheur de panne est retiré");
+    }
+
+    /// L'agent du catalogue `id` existe-t-il ?
+    async fn agent_existe(db: &DatabaseConnection, id: &str) -> bool {
+        use miryad_core::lymaille::definitions::agent;
+
+        agent::Entity::find()
+            .filter(agent::Column::AgentId.eq(id))
+            .one(db)
+            .await
+            .expect("la lecture réussit")
+            .is_some()
+    }
+
+    /// Scenario « toutes les références suivent, chacune selon sa nature » (`toolsets.sdd`) :
+    /// des `script_grants.toolsets` de types de contexte, des `toolsets` et `delegable`
+    /// d'agents du catalogue ET d'agents privés — les noms de toolsets suivent la carte des
+    /// toolsets et les noms d'agents celle des agents, jamais une carte fusionnée. Le
+    /// toolset `G_vanyline_sandbox` garde son nom long (le nom court `G_sandbox` est pris par
+    /// le toolset d'administrateur) tandis que l'agent `G_vanyline_sandbox` est renommé
+    /// `G_sandbox` : les références de toolsets gardent le nom long, les références d'agents
+    /// portent le nom court.
+    #[tokio::test]
+    async fn toutes_les_references_suivent_chacune_selon_sa_nature() {
+        use miryad_core::lymaille::definitions::{catalog_context, context_type};
+
+        let db = real_db().await;
+        semer_references_avant_rennommage(&db).await;
+
+        crate::sessions::toolsets::renommer_avant_publication(&db)
+            .await
+            .expect("le renommage réussit");
+
+        // Toolsets : `G_resources` et `G_domain` suivent ; `G_vanyline_sandbox` garde son
+        // nom long — le nom court est déjà pris par le toolset d'administrateur.
+        assert!(
+            outil_actif(&db, "G_resources").await.is_some(),
+            "le toolset des ressources suit"
+        );
+        assert!(
+            outil_actif(&db, "G_domain").await.is_some(),
+            "le toolset du domaine suit"
+        );
+        assert!(
+            outil_actif(&db, "G_vanyline_sandbox").await.is_some(),
+            "le toolset garde l'ancien nom : le nom court est déjà pris"
+        );
+
+        // Agents du catalogue : tous renommés (aucun conflit dans la table des agents).
+        let projet = agent_definition(&db, "G_project").await;
+        assert_eq!(
+            projet["delegable"],
+            serde_json::json!(["G_sandbox"]),
+            "`delegable` d'agent du catalogue suit la carte des agents"
+        );
+        let sub = agent_definition(&db, "G_sub").await;
+        assert_eq!(
+            sub["toolsets"],
+            serde_json::json!(["G_resources", "G_vanyline_sandbox"]),
+            "`toolsets` d'agent du catalogue suit la carte des toolsets — le nom long du \
+             toolset non renommé subsiste"
+        );
+        assert!(
+            agent_existe(&db, "G_sandbox").await,
+            "l'agent `G_vanyline_sandbox` est renommé `G_sandbox`"
+        );
+
+        // Agents privés : mêmes deux cartes, séparées.
+        let aide = agent_prive_definition(&db, "aide-perso").await;
+        assert_eq!(
+            aide["delegable"],
+            serde_json::json!(["G_project"]),
+            "`delegable` d'agent privé suit la carte des agents"
+        );
+        let restreint = agent_prive_definition(&db, "restreint").await;
+        assert_eq!(
+            restreint["toolsets"],
+            serde_json::json!(["G_vanyline_sandbox", "G_domain"]),
+            "`toolsets` d'agent privé suit la carte des toolsets"
+        );
+
+        // Type de contexte : `script_grants.toolsets` suit la carte des toolsets, les noms
+        // d'agents suivent la carte des agents.
+        let type_accueil = context_type::Entity::find()
+            .filter(context_type::Column::Name.eq("G_home"))
+            .one(&db)
+            .await
+            .expect("la lecture réussit")
+            .expect("le type est posé");
+        assert_eq!(
+            type_accueil.script_grants["toolsets"],
+            serde_json::json!(["G_vanyline_sandbox", "G_domain"]),
+            "`script_grants.toolsets` suit la carte des toolsets"
+        );
+        assert_eq!(
+            type_accueil.allowed_agents,
+            serde_json::json!(["G_project"]),
+            "`allowed_agents` suit la carte des agents"
+        );
+        assert_eq!(
+            type_accueil.active.expect("la version active est posée")["default_agent"],
+            serde_json::json!("G_project"),
+            "`default_agent` suit la carte des agents"
+        );
+
+        // Contexte stocké : sa liste de toolsets suit la carte des toolsets.
+        let contexte = catalog_context::Entity::find()
+            .filter(catalog_context::Column::Name.eq("G_home"))
+            .one(&db)
+            .await
+            .expect("la lecture réussit")
+            .expect("le contexte est posé");
+        let lu = serde_json::from_value::<ToolsetContext>(contexte.context)
+            .expect("la colonne context relit un ToolsetContext");
+        assert_eq!(
+            lu.toolset_names(),
+            ["G_vanyline_sandbox".to_string(), "G_resources".to_string()].as_slice(),
+            "le contexte stocké suit la carte des toolsets"
+        );
+    }
+
+    /// Sème les références du Scenario « toutes les références suivent, chacune selon sa
+    /// nature » : toolsets (dont un d'administrateur qui prend le nom court `G_sandbox`),
+    /// agents du catalogue et privés portant `toolsets` et `delegable`, type de contexte et
+    /// contexte stocké nommant des vieux noms.
+    async fn semer_references_avant_rennommage(db: &DatabaseConnection) {
+        use chrono::Utc;
+        use lymaille::{AgentDefinition, AgentKind};
+        use miryad_core::lymaille::definitions::{catalog_context, context_type};
+        use sea_orm::ActiveModelTrait as _;
+
+        for nom in [ancien("resources"), ancien("domain"), ancien("sandbox")] {
+            outil_avant(db, &nom).await;
+        }
+        outil_avant(db, "G_sandbox").await;
+
+        let projet = AgentDefinition::new(
+            ancien("project"),
+            AgentKind::Work,
+            "prompt de projet".to_string(),
+        )
+        .with_delegable(vec![ancien("sandbox")]);
+        agent_avant(db, &ancien("project"), "work", &projet).await;
+        let sub = AgentDefinition::new(
+            ancien("sub"),
+            AgentKind::Sub,
+            "prompt restreint".to_string(),
+        )
+        .with_toolset_restriction(vec![ancien("resources"), ancien("sandbox")]);
+        agent_avant(db, &ancien("sub"), "sub", &sub).await;
+        let sandbox = AgentDefinition::new(
+            ancien("sandbox"),
+            AgentKind::Work,
+            "prompt de G_vanyline_sandbox".to_string(),
+        );
+        agent_avant(db, &ancien("sandbox"), "work", &sandbox).await;
+
+        let aide = AgentDefinition::new(
+            "aide-perso".to_string(),
+            AgentKind::Work,
+            "prompt d'aide".to_string(),
+        )
+        .with_delegable(vec![ancien("project")]);
+        agent_prive_avant(db, "aide-perso", "work", &aide).await;
+        let restreint = AgentDefinition::new(
+            "restreint".to_string(),
+            AgentKind::Sub,
+            "prompt restreint".to_string(),
+        )
+        .with_toolset_restriction(vec![ancien("sandbox"), ancien("domain")]);
+        agent_prive_avant(db, "restreint", "sub", &restreint).await;
+
+        context_type::ActiveModel {
+            id: NotSet,
+            name: Set("G_home".to_string()),
+            version: Set("1.0.0".to_string()),
+            allowed_agents: Set(serde_json::json!([ancien("project")])),
+            script_grants: Set(serde_json::json!({
+                "toolsets": [ancien("sandbox"), ancien("domain")],
+                "modules": [],
+            })),
+            active: Set(Some(serde_json::json!({
+                "name": "G_home",
+                "version": "1.0.0",
+                "schema": {"type": "object"},
+                "roles": [],
+                "includes": [],
+                "default_agent": ancien("project"),
+                "session_kind": "work",
+            }))),
+            draft: Set(None),
+            created_at: Set(Utc::now()),
+            managed_by: Set(Some("vanyline".to_string())),
+            managed_version: Set(Some("0.1.0".to_string())),
+            managed_digest: Set(None),
+        }
+        .insert(db)
+        .await
+        .expect("le type de contexte est posé");
+
+        let contexte = ToolsetContext::new("G_home".to_string(), ContextLevel::Shared)
+            .and_then(|c| c.with_toolset(ancien("sandbox")))
+            .and_then(|c| c.with_toolset(ancien("resources")))
+            .expect("le contexte se construit");
+        catalog_context::ActiveModel {
+            id: NotSet,
+            name: Set("G_home".to_string()),
+            context: Set(serde_json::to_value(contexte).expect("le contexte se sérialise")),
+            context_type: Set(Some("G_home".to_string())),
+            created_at: Set(Utc::now()),
+            managed_by: Set(Some("vanyline".to_string())),
+            managed_version: Set(Some("0.1.0".to_string())),
+            managed_digest: Set(None),
+        }
+        .insert(db)
+        .await
+        .expect("le contexte est posé");
+    }
+
+    /// Pose la ligne du toolset `id` (forme brute, comme les toolsets de 0.1.0 des autres
+    /// seeds de ce fichier).
+    async fn outil_avant(db: &DatabaseConnection, id: &str) {
+        use chrono::Utc;
+        use sea_orm::ActiveModelTrait as _;
+
+        toolset::ActiveModel {
+            id: NotSet,
+            toolset_id: Set(id.to_string()),
+            version: Set("1.0.0".to_string()),
+            active: Set(Some(serde_json::json!({
+                "name": id,
+                "description": format!("toolset de l'installation 0.1.0 : {id}"),
+                "version": "1.0.0",
+                "source": format!("// source de {id}"),
+            }))),
+            draft: Set(None),
+            created_at: Set(Utc::now()),
+        }
+        .insert(db)
+        .await
+        .expect("le toolset est posé");
+    }
+
+    /// Pose la ligne de l'agent du catalogue `id` (forme brute, marque de gestion posée).
+    async fn agent_avant(
+        db: &DatabaseConnection,
+        id: &str,
+        nature: &str,
+        definition: &lymaille::AgentDefinition,
+    ) {
+        use chrono::Utc;
+        use miryad_core::lymaille::definitions::agent;
+        use sea_orm::ActiveModelTrait as _;
+
+        agent::ActiveModel {
+            id: NotSet,
+            agent_id: Set(id.to_string()),
+            kind: Set(nature.to_string()),
+            profile: Set(String::new()),
+            definition: Set(serde_json::to_value(definition).expect("la définition se sérialise")),
+            created_at: Set(Utc::now()),
+            managed_by: Set(Some("vanyline".to_string())),
+            managed_version: Set(Some("0.1.0".to_string())),
+            managed_digest: Set(None),
+        }
+        .insert(db)
+        .await
+        .expect("l'agent est posé");
+    }
+
+    /// Pose la ligne de l'agent privé `agent_id` (table `miryad_lymaille_agents`).
+    async fn agent_prive_avant(
+        db: &DatabaseConnection,
+        agent_id: &str,
+        nature: &str,
+        definition: &lymaille::AgentDefinition,
+    ) {
+        use chrono::Utc;
+        use miryad_core::lymaille::definitions::private_agent;
+        use sea_orm::ActiveModelTrait as _;
+
+        private_agent::ActiveModel {
+            id: NotSet,
+            owner_id: Set(1),
+            agent_id: Set(agent_id.to_string()),
+            kind: Set(nature.to_string()),
+            profile: Set(String::new()),
+            definition: Set(serde_json::to_value(definition).expect("la définition se sérialise")),
+            created_at: Set(Utc::now()),
+        }
+        .insert(db)
+        .await
+        .expect("l'agent privé est posé");
+    }
+
+    /// La définition stockée de l'agent du catalogue `id`.
+    async fn agent_definition(db: &DatabaseConnection, id: &str) -> serde_json::Value {
+        use miryad_core::lymaille::definitions::agent;
+
+        agent::Entity::find()
+            .filter(agent::Column::AgentId.eq(id))
+            .one(db)
+            .await
+            .expect("la lecture réussit")
+            .unwrap_or_else(|| panic!("l'agent {id} est posé"))
+            .definition
+    }
+
+    /// La définition stockée de l'agent privé `agent_id`.
+    async fn agent_prive_definition(db: &DatabaseConnection, agent_id: &str) -> serde_json::Value {
+        use miryad_core::lymaille::definitions::private_agent;
+
+        private_agent::Entity::find()
+            .filter(private_agent::Column::AgentId.eq(agent_id))
+            .one(db)
+            .await
+            .expect("la lecture réussit")
+            .unwrap_or_else(|| panic!("l'agent privé {agent_id} est posé"))
+            .definition
+    }
+
     /// Tâche « `publier_toolsets` sans exemption harnais » (`toolsets.sdd`,
     /// décision 2026-12-20) : la publication ne porte aucun `#[allow]` sur le lint
-    /// de longueur — la construction des huit toolsets tient dans des helpers sous
+    /// de longueur — la construction des neuf toolsets tient dans des helpers sous
     /// le seuil. Une exemption qui revient fait échouer ce test. La chaîne ciblée
     /// est assemblée par `concat!` pour que le source de ce test ne la porte pas.
     #[test]
@@ -2569,5 +5338,560 @@ mod tests {
              construction des toolsets en helpers plutôt que masquer sa taille \
              (tâche « sans #[allow] », décision 2026-12-20)"
         );
+    }
+
+    // ── 0.1.1 — Scenarios « chaque toolset livré a un skill » et « toolset
+    //    d'écriture pour la configuration » (`toolsets.sdd`) ─────────────────────
+
+    /// Scenario « chaque toolset livré a un skill » (`toolsets.sdd`), volet
+    /// contenu : `G_artifacts` explique la création et la mise à jour d'un
+    /// artefact — la forme des arguments (les « types acceptés » : `project`,
+    /// `group`, `title`, `html`), les limites de l'entité (200 octets pour les
+    /// noms, 1 Mio pour le HTML, 200 artefacts par projet), la nature AUTONOME de
+    /// la page (styles et scripts en ligne, images en `data:`, aucun accès
+    /// réseau) et un exemple complet de création.
+    #[test]
+    fn le_skill_vanyline_artifacts_explique_les_artefacts() {
+        let skill = lymaille::Skill::parse(include_str!("./skills/vanyline-artifacts.md"))
+            .expect("un SKILL.md valide se lit");
+        assert_eq!(skill.name(), "vanyline-artifacts", "le nom du frontmatter");
+        let corps = skill.body();
+        for attestation in [
+            // Les quatre fonctions du toolset, nommées.
+            "list",
+            "read",
+            "create",
+            "update",
+            // La forme des arguments — les « types acceptés » du contrat.
+            "project",
+            "group",
+            "title",
+            "html",
+            // Les limites de l'entité (`./../db/entities/artifacts.rs`).
+            "200 octets",
+            "1 Mio",
+            "200 artefacts",
+            // Une page HTML AUTONOME : jamais interprétée par l'application.
+            "AUTONOME",
+            "data:",
+            "réseau",
+        ] {
+            assert!(
+                corps.contains(attestation),
+                "le corps du skill doit mentionner `{attestation}`"
+            );
+        }
+        assert!(
+            corps.contains("G_artifacts::create("),
+            "le skill porte un exemple complet de création d'artefact"
+        );
+    }
+
+    /// Scenario « chaque toolset livré a un skill » (`toolsets.sdd`), volet
+    /// contenu : `G_ui` explique les écrans et les dashboards — les destinations
+    /// d'`open`, le format de définition d'un tableau éphémère (grille de 12
+    /// colonnes), les cinq types de widget acceptés (le sixième générique,
+    /// `scripted`, est refusé) et leur `config`, et un exemple complet.
+    #[test]
+    fn le_skill_vanyline_ui_explique_les_ecrans_et_tableaux() {
+        let skill = lymaille::Skill::parse(include_str!("./skills/vanyline-ui.md"))
+            .expect("un SKILL.md valide se lit");
+        assert_eq!(skill.name(), "vanyline-ui", "le nom du frontmatter");
+        let corps = skill.body();
+        for attestation in [
+            // Les deux fonctions, nommées.
+            "open",
+            "show_dashboard",
+            // Les destinations d'`open`.
+            "home",
+            "project",
+            "sandbox",
+            "overview",
+            "run",
+            "dashboard",
+            "settings",
+            // `open` change l'écran immédiatement : prudence.
+            "IMMÉDIATEMENT",
+            // Le format de définition : grille de 12 colonnes, widgets positionnés.
+            "12 colonnes",
+            "widgets",
+            "layout",
+            // Les cinq types acceptés et leur `config` ; `scripted` est refusé.
+            "bar",
+            "markdown",
+            "mermaid",
+            "pie",
+            "timeseries",
+            "config",
+            "scripted",
+        ] {
+            assert!(
+                corps.contains(attestation),
+                "le corps du skill doit mentionner `{attestation}`"
+            );
+        }
+        assert!(
+            corps.contains("G_ui::show_dashboard("),
+            "le skill porte un exemple complet de tableau éphémère"
+        );
+    }
+
+    /// Scenario « chaque toolset livré a un skill » (`toolsets.sdd`), volet
+    /// workflows : le skill explique DÉFINITION, PORTÉES, NŒUDS (ces quatre volets
+    /// sont déjà verrouillés par `le_skill_vanyline_workflows_explique_les_workflows`),
+    /// VARIABLES, PLANIFICATION et lecture d'un run, avec un exemple COMPLET PAR
+    /// PORTÉE — ce test ajoute les trois subjects 0.1.1 et les deux exemples.
+    #[test]
+    fn le_skill_vanyline_workflows_couvre_variables_planification_et_exemples() {
+        let skill = lymaille::Skill::parse(include_str!("./skills/vanyline-workflows.md"))
+            .expect("un SKILL.md valide se lit");
+        let corps = skill.body();
+        // Les variables d'un script rhai : `inputs`, `config`, `run`, la clé `_run`
+        // injectée et écrasée, et les fonctions MCP du kind rhai de l'app.
+        for attestation in [
+            "inputs",
+            "mcp_servers",
+            "mcp_list_tools",
+            "mcp_call_tool",
+            "_run",
+            "écrasée",
+        ] {
+            assert!(
+                corps.contains(attestation),
+                "la section des variables doit mentionner `{attestation}`"
+            );
+        }
+        // La planification : ressource `workflow_triggers` (miryad-core), intervalles
+        // de 10 s à 30 jours, tirages tracés `triggered_by = "schedule"`, gérés par
+        // l'utilisateur — pas par l'agent.
+        for attestation in [
+            "planification",
+            "workflow_triggers",
+            "interval_secs",
+            "10 s",
+            "30 jours",
+            "schedule",
+            "triggered_by",
+        ] {
+            assert!(
+                corps.contains(attestation),
+                "la section de planification doit mentionner `{attestation}`"
+            );
+        }
+        // Un exemple complet PAR PORTÉE : portée projet et portée sandbox.
+        assert!(
+            corps.contains("scope: \"project\""),
+            "un exemple complet en portée projet"
+        );
+        assert!(
+            corps.contains("scope: \"sandbox\""),
+            "un exemple complet en portée sandbox"
+        );
+    }
+
+    /// Journal des appels `G_*` des exemples : `(module, fonction, argument)` —
+    /// l'argument est la map Rhai reçue, convertie en JSON par les validations.
+    type Appels = Arc<Mutex<Vec<(String, String, rhai::Dynamic)>>>;
+
+    /// Extrait les blocs de code rhai d'un skill — la convention d'auteur :
+    /// les exemples vivent dans les fichiers .md, les tests les LISENT (plus
+    /// de copie dans le test).
+    fn blocs_rhai(markdown: &str) -> Vec<String> {
+        let mut blocs = Vec::new();
+        let mut dans = false;
+        let mut lignes: Vec<&str> = Vec::new();
+        for ligne in markdown.lines() {
+            if dans {
+                if ligne.trim_end() == "```" {
+                    blocs.push(lignes.join("\n"));
+                    lignes.clear();
+                    dans = false;
+                } else {
+                    lignes.push(ligne);
+                }
+            } else if ligne.starts_with("```rhai") {
+                dans = true;
+            }
+        }
+        blocs
+    }
+
+    /// Moteur évaluant les exemples des skills : chaque fonction `G_*` citée
+    /// dans un exemple est un CAPTEUR — elle enregistre son argument et rend
+    /// `()`, rien n'est exécuté. Les modules sont ceux que les skills
+    /// d'exemples nomment.
+    fn moteur_des_exemples(appels: &Appels) -> rhai::Engine {
+        let mut moteur = rhai::Engine::new();
+        for (nom_module, fonctions) in [
+            (
+                "G_workflows",
+                [
+                    "list_workflows",
+                    "get_workflow",
+                    "create_workflow",
+                    "launch_workflow",
+                    "update_workflow",
+                    "list_runs",
+                    "get_run",
+                    "cancel_run",
+                ]
+                .as_slice(),
+            ),
+            ("G_ui", ["show_dashboard"].as_slice()),
+            ("G_artifacts", ["create"].as_slice()),
+        ] {
+            let mut module = rhai::Module::new();
+            for fonction in fonctions {
+                let appels = Arc::clone(appels);
+                let _enregistrement = rhai::FuncRegistration::new(*fonction).set_into_module(
+                    &mut module,
+                    move |args: rhai::Dynamic| {
+                        appels.lock().expect("le journal se verrouille").push((
+                            nom_module.to_owned(),
+                            (*fonction).to_owned(),
+                            args,
+                        ));
+                        rhai::Dynamic::UNIT
+                    },
+                );
+            }
+            moteur.register_static_module(nom_module, rhai::Shared::new(module));
+        }
+        moteur
+    }
+
+    /// Scenario « chaque toolset livré a un skill » (`toolsets.sdd`), clause
+    /// « chaque exemple est accepté par la validation correspondante (test) » :
+    /// les exemples sont LUS dans les fichiers .md des skills (plus de copie
+    /// dans le test) — les blocs de code rhai sont extraits, évalués dans un moteur
+    /// rhai dont les fonctions `G_*` sont des capteurs (rien n'est exécuté),
+    /// puis la validation réelle de l'app porte sur ce que les exemples
+    /// contiennent :
+    /// - les steps des exemples de workflow se désérialisent en
+    ///   `StepDefinition` et leurs kinds sont autorisés pour la portée de
+    ///   l'exemple (`allowed_kinds`) ;
+    /// - l'exemple de tableau éphémère du skill `vanyline-ui` passe
+    ///   `validate_ephemeral` ;
+    /// - l'exemple d'artefact du skill `vanyline-artifacts` passe les bornes
+    ///   de l'entité.
+    #[test]
+    fn les_exemples_des_skills_sont_acceptes_par_leur_validation() {
+        let (plans, appels) = exemples_evalues();
+        verifier_plan_brut(&plans);
+        verifier_creations(&appels);
+        verifier_tableaux(&appels);
+        verifier_artefacts(&appels);
+    }
+
+    /// Évalue les exemples des trois skills qui portent une validation : les
+    /// blocs de code sont extraits des .md et évalués dans le moteur des
+    /// capteurs (aucun serveur, aucune exécution — les `G_*` capturent). Rend
+    /// les plans bruts (blocs rendant autre chose que `()`) et le journal des
+    /// appels `G_*`.
+    fn exemples_evalues() -> (Vec<rhai::Dynamic>, Appels) {
+        let appels: Appels = Arc::new(Mutex::new(Vec::new()));
+        let moteur = moteur_des_exemples(&appels);
+        let mut plans: Vec<rhai::Dynamic> = Vec::new();
+        for skill in [
+            include_str!("./skills/vanyline-workflows.md"),
+            include_str!("./skills/vanyline-ui.md"),
+            include_str!("./skills/vanyline-artifacts.md"),
+        ] {
+            for bloc in blocs_rhai(skill) {
+                // Un bloc d'exemple peut empiler des appels (séparés par des
+                // lignes de commentaire « => résultat attendu ») ou être UNE
+                // expression sur plusieurs lignes : Rhai exige un `;` entre
+                // deux instructions, on reconstitue donc les instructions
+                // candidate ligne à ligne — le parseur rhai tranche : un
+                // candidat qui s'évalue seul est une instruction complète.
+                let mut courant = String::new();
+                let mut dernier = rhai::Dynamic::UNIT;
+                for ligne in bloc.lines() {
+                    let t = ligne.trim();
+                    if t.is_empty() || t.starts_with("//") {
+                        continue;
+                    }
+                    let candidate = if courant.is_empty() {
+                        ligne.to_string()
+                    } else {
+                        format!("{courant}\n{ligne}")
+                    };
+                    match moteur.eval::<rhai::Dynamic>(&candidate) {
+                        Ok(valeur) => {
+                            dernier = valeur;
+                            courant.clear();
+                        }
+                        Err(_) => courant = candidate,
+                    }
+                }
+                assert!(
+                    courant.is_empty(),
+                    "l'exemple se termine incomplet : {courant}"
+                );
+                // Un bloc qui rend autre chose que `()` est un plan de steps
+                // brut (l'exemple du format des steps du skill workflows).
+                if !dernier.is_unit() {
+                    plans.push(dernier);
+                }
+            }
+        }
+        (plans, appels)
+    }
+
+    /// Le plan brut de l'exemple du format des steps (skill workflows) : les
+    /// steps se désérialisent en `StepDefinition`, kinds `subagent` et `rhai`
+    /// autorisés en portée projet.
+    fn verifier_plan_brut(plans: &[rhai::Dynamic]) {
+        assert_eq!(
+            plans.len(),
+            1,
+            "un plan brut : l'exemple du format des steps du skill workflows"
+        );
+        let etapes: Vec<miryad_core::workflow::StepDefinition> =
+            serde_json::from_value(crate::workflow::steps::rhai::dynamic_to_json(&plans[0]))
+                .expect("les steps de l'exemple se désérialisent en StepDefinition");
+        for etape in &etapes {
+            assert!(
+                crate::workflow::run_context::allowed_kinds(
+                    crate::workflow::run_context::RunScope::Project
+                )
+                .contains(&etape.kind.as_str()),
+                "kind {} autorisé en portée projet",
+                etape.kind
+            );
+        }
+    }
+
+    /// Les exemples `create_workflow` : chaque portée (projet, sandbox) autorise
+    /// les kinds de ses steps.
+    fn verifier_creations(appels: &Appels) {
+        let journal = appels.lock().expect("le journal se verrouille");
+        let creations: Vec<_> = journal
+            .iter()
+            .filter(|(module, fonction, _)| {
+                module == "G_workflows" && fonction == "create_workflow"
+            })
+            .collect();
+        let nombre = creations.len();
+        for (_module, _fonction, argument) in creations {
+            let corps = crate::workflow::steps::rhai::dynamic_to_json(argument);
+            let portee = corps
+                .get("scope")
+                .and_then(serde_json::Value::as_str)
+                .expect("l'exemple porte sa portée");
+            let scope = match portee {
+                "project" => crate::workflow::run_context::RunScope::Project,
+                "sandbox" => crate::workflow::run_context::RunScope::Sandbox,
+                autre => panic!("portée inconnue dans l'exemple : {autre}"),
+            };
+            let etapes: Vec<miryad_core::workflow::StepDefinition> = serde_json::from_value(
+                corps.get("steps").cloned().expect("les steps de l'exemple"),
+            )
+            .expect("les steps de l'exemple se désérialisent en StepDefinition");
+            for etape in &etapes {
+                assert!(
+                    crate::workflow::run_context::allowed_kinds(scope)
+                        .contains(&etape.kind.as_str()),
+                    "kind {} autorisé en portée {portee}",
+                    etape.kind
+                );
+            }
+        }
+        assert_eq!(
+            nombre, 2,
+            "les deux exemples create_workflow (projet, sandbox)"
+        );
+    }
+
+    /// L'exemple de tableau éphémère (skill `vanyline-ui`) passe
+    /// `validate_ephemeral`. `layout` absent vaut la grille par défaut
+    /// (contrat du skill, appliqué par `ui_module::tableau`) — le test applique
+    /// la même règle.
+    fn verifier_tableaux(appels: &Appels) {
+        crate::dashboards::configuration_garantie();
+        let journal = appels.lock().expect("le journal se verrouille");
+        let tableaux: Vec<_> = journal
+            .iter()
+            .filter(|(module, fonction, _)| module == "G_ui" && fonction == "show_dashboard")
+            .collect();
+        let nombre = tableaux.len();
+        for (_module, _fonction, argument) in tableaux {
+            let mut corps = crate::workflow::steps::rhai::dynamic_to_json(argument);
+            if corps.get("layout").is_none() {
+                corps
+                    .as_object_mut()
+                    .expect("l'exemple est une map")
+                    .insert(
+                        "layout".to_string(),
+                        serde_json::to_value(miryad_core::dashboards::Layout::default())
+                            .expect("la grille par défaut se sérialise"),
+                    );
+            }
+            let def: miryad_core::dashboards::DashboardDef = serde_json::from_value(corps)
+                .expect("l'exemple de tableau se désérialise en DashboardDef");
+            miryad_core::dashboards::validate_ephemeral(&def, "home").expect(
+                "l'exemple de tableau du skill `vanyline-ui` est accepté par la validation éphémère",
+            );
+        }
+        assert_eq!(nombre, 1, "l'exemple de tableau du skill `vanyline-ui`");
+    }
+
+    /// L'exemple d'artefact (skill `vanyline-artifacts`) passe les bornes de
+    /// l'entité : `valider_noms` (group, title) et `valider_html` (html).
+    fn verifier_artefacts(appels: &Appels) {
+        let journal = appels.lock().expect("le journal se verrouille");
+        let artefacts: Vec<_> = journal
+            .iter()
+            .filter(|(module, fonction, _)| module == "G_artifacts" && fonction == "create")
+            .collect();
+        let nombre = artefacts.len();
+        for (_module, _fonction, argument) in artefacts {
+            let corps = crate::workflow::steps::rhai::dynamic_to_json(argument);
+            let groupe = corps
+                .get("group")
+                .and_then(serde_json::Value::as_str)
+                .expect("l'exemple porte son group");
+            let titre = corps
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .expect("l'exemple porte son title");
+            let html = corps
+                .get("html")
+                .and_then(serde_json::Value::as_str)
+                .expect("l'exemple porte son html");
+            crate::db::entities::artifacts::valider_noms(groupe, titre)
+                .expect("les noms de l'exemple d'artefact passent les bornes");
+            crate::db::entities::artifacts::valider_html(html)
+                .expect("le HTML de l'exemple d'artefact passe la borne");
+        }
+        assert_eq!(
+            nombre, 1,
+            "l'exemple d'artefact du skill `vanyline-artifacts`"
+        );
+    }
+
+    /// Extrait les citations de fonction d'un texte de skill : les segments entre
+    /// accents graves se terminant par `()` — convention des skills d'auteur
+    /// (`rhai_prod_inspect()`, `G_resources::describe()`). Une citation avec
+    /// arguments (`mcp_call_tool(server, tool, args)`) n'est pas une citation de
+    /// fonction existant dans la session et n'est pas extraite.
+    fn fonctions_citees(texte: &str) -> Vec<String> {
+        texte
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter_map(|segment| {
+                let nom = segment.strip_suffix("()")?;
+                let suite = nom.rsplit("::").next().unwrap_or(nom);
+                Some(suite.to_string())
+            })
+            .collect()
+    }
+
+    /// Scenario « toolset d'écriture pour la configuration » (`toolsets.sdd`),
+    /// clause « chaque fonction citée existe dans la session de configuration
+    /// (test) » : les fonctions citées dans les skills d'auteur (`config-sessions`,
+    /// `toolset-authoring`) appartiennent à l'ensemble des outils natifs de la
+    /// session `Config` (`rhai_pad`, `skill`, `rhai_prod_inspect` — montés
+    /// automatiquement par miryad-core) et des fonctions des toolsets nommés par le
+    /// contexte `G_config` : `G_resources` (source `./resources_toolset.rhai`) et
+    /// `G_authoring` (source commentaire seul, aucune fonction).
+    #[test]
+    fn chaque_fonction_citee_existe_dans_la_session_de_configuration() {
+        // Les outils natifs de la session de configuration, tels que lymaille les
+        // définit pour `SessionKind::Config`.
+        let natifs: Vec<String> = lymaille::session_tool_definitions(lymaille::SessionKind::Config)
+            .iter()
+            .filter_map(|definition| {
+                definition
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .map(String::from)
+            })
+            .collect();
+        assert!(
+            natifs.contains(&"rhai_prod_inspect".to_string()),
+            "la session de configuration monte `rhai_prod_inspect` : {natifs:?}"
+        );
+        // Les fonctions déclarées par les sources des toolsets nommés par `G_config`.
+        let mut autorisees: std::collections::BTreeSet<String> = natifs.into_iter().collect();
+        for source in [
+            include_str!("./resources_toolset.rhai"),
+            include_str!("./authoring_toolset.rhai"),
+        ] {
+            for ligne in source.lines() {
+                if let Some(declaration) = ligne.trim().strip_prefix("fn ") {
+                    let nom = declaration
+                        .split('(')
+                        .next()
+                        .unwrap_or(declaration)
+                        .trim()
+                        .to_string();
+                    autorisees.insert(nom);
+                }
+            }
+        }
+        let citations = fonctions_citees(include_str!("./skills/config-sessions.md"))
+            .into_iter()
+            .chain(fonctions_citees(include_str!(
+                "./skills/toolset-authoring.md"
+            )))
+            .collect::<Vec<_>>();
+        assert!(
+            citations.iter().any(|nom| nom == "rhai_prod_inspect"),
+            "le skill `toolset-authoring` cite `rhai_prod_inspect()` : {citations:?}"
+        );
+        for citation in &citations {
+            assert!(
+                autorisees.contains(citation),
+                "la fonction citée `{citation}` doit exister dans la session de \
+                 configuration (autorisées : {autorisees:?})"
+            );
+        }
+    }
+
+    /// Scenario « toolset d'écriture pour la configuration » (`toolsets.sdd`),
+    /// volet contenu : `config-sessions` explique la relecture de l'historique des
+    /// sessions — ce que les modules de configuration permettent et ne permettent
+    /// pas ; `toolset-authoring` explique l'inspection des modules et serveurs MCP
+    /// avec `rhai_prod_inspect` sans rien exécuter, l'écriture d'un toolset et de
+    /// ses skills, l'articulation entre toolsets, contextes et types de contexte,
+    /// la publication et l'essai.
+    #[test]
+    fn les_skills_d_authoring_couvrent_leur_sujet() {
+        let sessions = lymaille::Skill::parse(include_str!("./skills/config-sessions.md"))
+            .expect("un SKILL.md valide se lit");
+        assert_eq!(sessions.name(), "config-sessions", "le nom du frontmatter");
+        for attestation in [
+            "historique",
+            "session",
+            "modules de configuration",
+            "permettent",
+            "ne permettent pas",
+        ] {
+            assert!(
+                sessions.body().contains(attestation),
+                "le corps du skill `config-sessions` doit mentionner `{attestation}`"
+            );
+        }
+        let auteur = lymaille::Skill::parse(include_str!("./skills/toolset-authoring.md"))
+            .expect("un SKILL.md valide se lit");
+        assert_eq!(auteur.name(), "toolset-authoring", "le nom du frontmatter");
+        for attestation in [
+            "rhai_prod_inspect",
+            "sans rien exécuter",
+            "serveurs MCP",
+            "toolset",
+            "skill",
+            "contextes",
+            "types de contexte",
+            "publication",
+            "essai",
+        ] {
+            assert!(
+                auteur.body().contains(attestation),
+                "le corps du skill `toolset-authoring` doit mentionner `{attestation}`"
+            );
+        }
     }
 }

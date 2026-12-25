@@ -1,11 +1,11 @@
 ---
 name: vanyline-feeds
-description: Lister, ajouter et retirer les sources de veille d'un projet de l'utilisateur et lire leurs entrées — avec les fonctions du toolset G_vanyline_feeds, les formes d'URL des flux (GitHub, Gitea), les filtres unread et limit, les erreurs VNL-APP-FDS-001 à 014 et leurs corrections.
+description: Lister, ajouter et retirer les sources de veille d'un projet de l'utilisateur et lire leurs entrées — avec les fonctions du toolset G_feeds, les formes d'URL des flux (GitHub, Gitea), les filtres unread et limit, les erreurs VNL-APP-FDS-001 à 014 et leurs corrections.
 ---
 
 # Les sources de veille de l'utilisateur
 
-Le toolset `G_vanyline_feeds` expose quatre fonctions — toutes prennent UNE map
+Le toolset `G_feeds` expose quatre fonctions — toutes prennent UNE map
 d'arguments, en rendent une map ou une liste de maps, et agissent sous l'identité
 de l'utilisateur (les mêmes fonctions de service que les routes REST). Un projet
 d'un autre utilisateur est introuvable, sans distinction.
@@ -26,7 +26,7 @@ Pour GitHub, les formes d'URL sont fixes — remplace `<owner>` et `<repo>` :
 - releases : `https://github.com/<owner>/<repo>/releases.atom`.
 
 ```rhai
-G_vanyline_feeds::add_source(#{
+G_feeds::add_source(#{
     project: "vynil",
     url: "https://github.com/sebt3/vynil/issues.atom",
     label: "issues vynil",
@@ -42,16 +42,16 @@ d'appeler `add_source` — ne la devine pas.
 ## Lister et retirer les sources
 
 ```rhai
-G_vanyline_feeds::list_sources(#{ project: "vynil" })
+G_feeds::list_sources(#{ project: "vynil" })
 // => [{ id, url, label, kind }]
-G_vanyline_feeds::remove_source(#{ project: "vynil", id: 1 })
+G_feeds::remove_source(#{ project: "vynil", id: 1 })
 // => #{ id }
 ```
 
 ## Lire les entrées
 
 ```rhai
-G_vanyline_feeds::list_entries(#{ project: "vynil", unread: true, limit: 20 })
+G_feeds::list_entries(#{ project: "vynil", unread: true, limit: 20 })
 // => [{ id, source_label, title, link, published_at, read }]
 ```
 

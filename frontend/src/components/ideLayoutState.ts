@@ -12,9 +12,19 @@
  *  actif, repli) et un panneau inférieur (hauteur, onglet actif, repli). */
 export interface IdeLayoutState {
   version: 2;
-  sidebar: { width: number; tab: 'files' | 'git'; collapsed: boolean };
-  bottom: { height: number; tab: 'terminal' | 'workflows'; collapsed: boolean };
+  sidebar: { width: number; tab: IdeSidebarTab; collapsed: boolean };
+  bottom: { height: number; tab: 'terminal'; collapsed: boolean };
 }
+
+/** Onglets de la barre latérale (ide.sdd 0.1.1) : « Fichiers », « Git » puis —
+ *  pour le projet de la sandbox, absents sans projet connu — « Workflows »,
+ *  « Artefacts », « Flux » et « Mémoire ». */
+export type IdeSidebarTab = 'files' | 'git' | 'workflows' | 'artifacts' | 'feed' | 'memory';
+
+/** Onglets du panneau inférieur : les terminaux seuls (ide.sdd 0.1.1 —
+ *  l'onglet « Workflows » a été retiré ; les workflows vivent dans la barre
+ *  d'activité). */
+export type IdeBottomTab = 'terminal';
 
 /** Barre latérale : 160–480 px, défaut 260. */
 export const SIDEBAR_MIN = 160;
@@ -72,6 +82,20 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
+/** Onglets de barre latérale valides à la lecture (persistance). */
+const SIDEBAR_TABS: readonly IdeSidebarTab[] = [
+  'files',
+  'git',
+  'workflows',
+  'artifacts',
+  'feed',
+  'memory',
+];
+
+function isSidebarTab(value: unknown): value is IdeSidebarTab {
+  return SIDEBAR_TABS.some((tab) => tab === value);
+}
+
 /** Copie profonde de la disposition par défaut — l'appelant peut la modifier
  *  sans abîmer la constante. */
 function defaultLayout(): IdeLayoutState {
@@ -84,7 +108,9 @@ function defaultLayout(): IdeLayoutState {
 
 /** Interprète le JSON stocké : `null` si absent, illisible, de version
  *  inconnue (dont l'ancien format, à clés `grid`/`panels`), à onglet
- *  inconnu ou à nombre non fini / hors bornes. N'émet AUCUN message en
+ *  inconnu ou à nombre non fini / hors bornes. Exception : une disposition
+ *  0.1.0 à `bottom.tab: 'workflows'` est convertie (Scenario
+ *  « disposition enregistrée par la 0.1.0 »). N'émet AUCUN message en
  *  console : un layout corrompu retombe en silence sur le défaut. */
 function parseState(raw: string): IdeLayoutState | null {
   let parsed: unknown;
@@ -103,7 +129,16 @@ function parseState(raw: string): IdeLayoutState | null {
   const side = sidebar as Record<string, unknown>;
   const below = bottom as Record<string, unknown>;
 
-  if (side.tab !== 'files' && side.tab !== 'git') return null;
+  // Onglets de la barre : seuls les onglets connus (ide.sdd 0.1.1) sont
+  // acceptés ; un état mémorisé avec un onglet inconnu est illisible.
+  if (!isSidebarTab(side.tab)) return null;
+  // Le panneau inférieur est terminé au terminal seul (ide.sdd 0.1.1) :
+  // l'onglet « Workflows » a été retiré. Une disposition mémorisée par la
+  // 0.1.0 avec `bottom.tab: 'workflows'` est CONVERTIE (Scenario
+  // « disposition enregistrée par la 0.1.0 ») : largeurs et replis
+  // conservés, seul l'onglet du bas retombe sur le terminal. Tout autre
+  // onglet du bas inconnu invalide l'état — il retombe sur le défaut, comme
+  // tout état illisible.
   if (below.tab !== 'terminal' && below.tab !== 'workflows') return null;
   if (!isFiniteNumber(side.width) || side.width < SIDEBAR_MIN || side.width > SIDEBAR_MAX) {
     return null;
@@ -114,7 +149,9 @@ function parseState(raw: string): IdeLayoutState | null {
   return {
     version: 2,
     sidebar: { width: side.width, tab: side.tab, collapsed: side.collapsed },
-    bottom: { height: below.height, tab: below.tab, collapsed: below.collapsed },
+    // `below.tab` vaut `'terminal'` (conservé) ou `'workflows'` (disposition
+    // 0.1.0, convertie) : le panneau inférieur ne porte que le terminal.
+    bottom: { height: below.height, tab: 'terminal', collapsed: below.collapsed },
   };
 }
 

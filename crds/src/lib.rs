@@ -380,6 +380,13 @@ pub struct ApplicationSpec {
     /// `controller/src/application.sdd`). None => aucune variable injectée
     /// (décision 2026-12-18) ; sérialisé en `null`, comme les autres `Option`.
     pub secrets_from: Option<String>,
+    /// Nom d'un Secret du namespace de l'Application (clé `token`) portant le
+    /// jeton de provisionnement lu par `app` au démarrage (`VNL_PROVISIONING_TOKEN`,
+    /// contrat : `app/src/provisioning.sdd`). None => aucune variable
+    /// `VNL_PROVISIONING_TOKEN` injectée ; sérialisé en `null`, comme les autres
+    /// `Option` — une CR existante sans le champ reste valide (facultatif au
+    /// schéma).
+    pub provisioning_token_secret_ref: Option<String>,
     /// Nom de domaine public de l'Ingress. Sert aussi à dériver
     /// `OIDC_REDIRECT_URL` (`https://{host}/auth/callback`).
     pub host: String,
@@ -868,6 +875,7 @@ mod tests {
             database_secret_ref: "my-db".to_string(),
             cookie_secret_ref: Some("my-cookie".to_string()),
             secrets_from: None,
+            provisioning_token_secret_ref: None,
             host: "app.example.com".to_string(),
             ingress_class_name: "nginx".to_string(),
             tls_issuer_name: "letsencrypt".to_string(),
@@ -1297,6 +1305,64 @@ mod tests {
         );
     }
 
+    // Scenario: application_spec_provisioning_token_secret_ref
+    #[test]
+    fn application_spec_provisioning_token_secret_ref() {
+        const MINIMAL: &str = r#"{"host":"app.example.com","ingressClassName":"nginx","oidcSecretRef":"oidc","databaseSecretRef":"db","tlsIssuerName":"self-sign"}"#;
+        // CR sans `provisioningTokenSecretRef` : `None` — les CR existantes
+        // restent acceptées (champ facultatif).
+        let without: ApplicationSpec =
+            serde_json::from_str(MINIMAL).expect("une CR minimale doit se deserialiser");
+        assert!(
+            without.provisioning_token_secret_ref.is_none(),
+            "provisioningTokenSecretRef absent => None (Scenario application_spec_provisioning_token_secret_ref)"
+        );
+        // CR avec `"provisioningTokenSecretRef":"vanyline-provisioning"` : la
+        // cle camelCase survit au roundtrip, aucune forme snake_case.
+        let with: ApplicationSpec = serde_json::from_str(
+            r#"{"host":"app.example.com","ingressClassName":"nginx","oidcSecretRef":"oidc","databaseSecretRef":"db","tlsIssuerName":"self-sign","provisioningTokenSecretRef":"vanyline-provisioning"}"#,
+        )
+        .expect("une CR avec provisioningTokenSecretRef doit se deserialiser");
+        assert_eq!(
+            with.provisioning_token_secret_ref.as_deref(),
+            Some("vanyline-provisioning"),
+            "provisioningTokenSecretRef present => Some (Scenario application_spec_provisioning_token_secret_ref)"
+        );
+        let json = serde_json::to_string(&with).unwrap();
+        assert!(
+            json.contains(r#""provisioningTokenSecretRef":"vanyline-provisioning""#),
+            "la cle camelCase doit survivre au roundtrip, got: {json}"
+        );
+        assert!(
+            !json.contains("provisioning_token_secret_ref"),
+            "aucune forme snake_case ne doit apparaitre, got: {json}"
+        );
+        // Facultatif dans le schéma du CRD généré : la propriete existe et ne
+        // figure PAS dans les requis — une CR existante sans le champ valide.
+        let crd = Application::crd();
+        let oas = &crd.spec.versions[0]
+            .schema
+            .as_ref()
+            .unwrap()
+            .open_api_v3_schema
+            .as_ref()
+            .unwrap();
+        let spec_schema = &oas.properties.as_ref().unwrap()["spec"];
+        let spec_props = spec_schema.properties.as_ref().unwrap();
+        assert!(
+            spec_props.contains_key("provisioningTokenSecretRef"),
+            "le schema CRD doit exposer provisioningTokenSecretRef, got: {spec_props:?}"
+        );
+        assert!(
+            spec_schema
+                .required
+                .as_ref()
+                .is_none_or(|req| !req.contains(&"provisioningTokenSecretRef".to_string())),
+            "le champ doit etre facultatif dans le schema CRD (requis: {:?})",
+            spec_schema.required
+        );
+    }
+
     // Scenario: project_status_autres_champs_optionnels_en_null
     #[test]
     fn project_status_autres_champs_optionnels_en_null() {
@@ -1511,6 +1577,7 @@ mod tests {
             database_secret_ref: "db".to_string(),
             cookie_secret_ref: None,
             secrets_from: None,
+            provisioning_token_secret_ref: None,
             host: "app.example.com".to_string(),
             ingress_class_name: "nginx".to_string(),
             tls_issuer_name: "self-sign".to_string(),

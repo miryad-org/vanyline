@@ -1,4 +1,4 @@
-// Toolset `G_vanyline_ui` (`./toolsets.sdd`) : les deux actions d'interface du module
+// Toolset `G_ui` (`./toolsets.sdd`) : les deux actions d'interface du module
 // d'hôte `ui` (`./ui_module.sdd`), mêmes noms et mêmes arités, arguments transmis sans
 // transformation. `open` change IMMÉDIATEMENT l'écran de l'utilisateur : ne l'appeler
 // que s'il l'a demandé.

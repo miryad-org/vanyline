@@ -1,4 +1,4 @@
-// Toolset `G_vanyline_artifacts` (`./toolsets.sdd`) : une fonction par fonction du
+// Toolset `G_artifacts` (`./toolsets.sdd`) : une fonction par fonction du
 // module d'hôte `artifacts` (`./artifacts_module.sdd`), mêmes noms et mêmes arités,
 // argument transmis sans transformation. Un artefact est une page HTML AUTONOME :
 // styles et scripts en ligne, images en `data:`, aucun accès réseau — l'application

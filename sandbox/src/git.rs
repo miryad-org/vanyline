@@ -199,6 +199,11 @@ pub struct GitStatus {
     pub files: Vec<FileEntry>,
     /// `files` vide.
     pub clean: bool,
+    /// `true` quand [`run_status`] a forcé `--untracked-files=all` : tous les
+    /// fichiers non suivis figurent dans `files` quoi que dise `status.showUntrackedFiles`.
+    /// [`parse_status`] (parseur pur, sans connaissance de l'argv) ne peut pas le
+    /// garantir et rend `false` ; c'est [`run_status`] qui pose `true` (git.sdd 0.1.1).
+    pub untracked_all: bool,
 }
 
 // ── Types pour /git/diff ───────────────────────────────────────────────────
@@ -513,6 +518,9 @@ pub fn parse_status(output: &str) -> Result<GitStatus, GitError> {
         branch,
         files,
         clean,
+        // Le parseur pur ignore l'argv : c'est `run_status` qui force
+        // `--untracked-files=all` et pose `untracked_all: true` (git.sdd 0.1.1).
+        untracked_all: false,
     })
 }
 
@@ -594,8 +602,12 @@ fn entry_from_xy(
     })
 }
 
-/// Exécute `git -C <sandbox_root> status --porcelain=v2 --branch` et parse
-/// le résultat. Le `Command` bloquant tourne hors de l'executor tokio.
+/// Exécute `git -C <sandbox_root> status --porcelain=v2 --branch
+/// --untracked-files=all` et parse le résultat. L'option `--untracked-files=all`
+/// est forcée : tous les fichiers non suivis figurent dans la réponse quoi que
+/// dise `status.showUntrackedFiles`, et le champ `untracked_all` le garantit au
+/// consommateur (git.sdd 0.1.1). Le `Command` bloquant tourne hors de l'executor
+/// tokio.
 ///
 /// # Errors
 ///
@@ -618,6 +630,9 @@ pub async fn run_status(sandbox_root: &StdPath) -> Result<GitStatus, GitError> {
             "status".to_string(),
             "--porcelain=v2".to_string(),
             "--branch".to_string(),
+            // Forcé (git.sdd 0.1.1) : tous les non suivis dans la réponse, quoi
+            // que dise `status.showUntrackedFiles` du dépôt.
+            "--untracked-files=all".to_string(),
         ]
         .into_iter()
         .collect();
@@ -640,7 +655,12 @@ pub async fn run_status(sandbox_root: &StdPath) -> Result<GitStatus, GitError> {
             });
         }
 
-        parse_status(&String::from_utf8_lossy(&output.stdout))
+        let mut statut = parse_status(&String::from_utf8_lossy(&output.stdout))?;
+        // `--untracked-files=all` étant forcé, tous les non suivis figurent dans
+        // `files` : on garantit le champ au consommateur (la décision de
+        // `delete_sandbox` refuse une image d'avant 0.1.1 qui ne le porte pas).
+        statut.untracked_all = true;
+        Ok(statut)
     })
     .await
     .expect("run_status blocking task panicked")
@@ -2212,6 +2232,63 @@ mod tests {
     fn is_dirty_errors_on_non_git_directory() {
         let dir = tempfile::tempdir().unwrap();
         assert!(is_dirty(dir.path(), false).is_err());
+    }
+
+    /// Scenario « statut avec les fichiers non suivis quoi que dise la configuration »
+    /// (git.sdd 0.1.1) : `run_status` force `--untracked-files=all`. Un fichier non
+    /// suivi figure dans la réponse même avec `status.showUntrackedFiles=no` au dépôt,
+    /// et la réponse porte `untracked_all: true`.
+    #[tokio::test]
+    async fn run_status_force_untracked_files_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .output()
+                .unwrap()
+        };
+        assert!(git(&["init", "-q"]).status.success(), "git init");
+        assert!(
+            git(&[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "--allow-empty",
+                "-q",
+                "-m",
+                "init",
+            ])
+            .status
+            .success(),
+            "commit initial"
+        );
+        // Configuration locale masquant les non suivis : sans l'option forcée,
+        // `cache.txt` serait invisible dans le statut.
+        assert!(
+            git(&["config", "status.showUntrackedFiles", "no"])
+                .status
+                .success(),
+            "git config status.showUntrackedFiles=no"
+        );
+        fs::write(root.join("cache.txt"), "bruit").unwrap();
+
+        let statut = run_status(root).await.unwrap();
+        assert!(
+            statut.untracked_all,
+            "la réponse porte untracked_all: true (option forcée)"
+        );
+        assert!(
+            statut
+                .files
+                .iter()
+                .any(|f| f.path == "cache.txt" && f.state == FileState::Untracked),
+            "le fichier non suivi figure malgré status.showUntrackedFiles=no : {:?}",
+            statut.files
+        );
     }
 
     #[test]

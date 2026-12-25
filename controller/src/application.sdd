@@ -356,7 +356,19 @@ Handles:
   Erreur d'API sur n'importe quel appel : la boucle redémarre le cycle complet 30 s plus
     tard, les SSA étant idempotents et le cookie « create-if-absent ».
 
+Scenario: jeton de provisionnement
+  Given une Application sans `provisioningTokenSecretRef`, puis avec
+  When le Deployment est construit
+  Then sans le champ rien ne change ; avec, le container `app` reçoit `VNL_PROVISIONING_TOKEN` par `secretKeyRef` (nom donné, clé `token`, non `optional`) et le
+    gabarit de pod porte l'annotation `vanyline.solidite.fr/provisioning-secret-version` = `resourceVersion` du Secret (jamais sa valeur ni une empreinte)
+
+Scenario: rotation du Secret de provisionnement
+  Given un Secret dont le contenu change
+  When la réconciliation suivante a lieu (au plus tard au requeue de 300 s)
+  Then l'annotation change et le Deployment relance ses pods ; un Secret introuvable laisse l'annotation absente, journalisé, sans échouer la réconciliation
+
 Tasks:
+  [x] 0.1.1 variable et annotation de provisionnement (#72) ; test d'abord (constructeur pur avec la version en argument).
   [?] `ApplicationSpec.replicas` (`/crds/src/lib.sdd`) : devenu sans effet au rendu depuis la
     limite « une réplique pour les sessions interactives » (`dsd/app/sessions.md#DEC-1`,
     2026-11-12). Le retirer de la CRD (table propre, pas de production), le garder champ

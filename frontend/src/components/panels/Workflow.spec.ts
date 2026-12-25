@@ -179,4 +179,48 @@ describe('Workflow (panneau)', () => {
     await flushPromises();
     expect(wrapper.findComponent(WorkflowList).props('project')).toBe('autre');
   });
+
+  // Lot IDE-C (ide.sdd 0.1.1, Scenario `ouvrir une ressource dans un onglet`) :
+  // dans l'IDE, le choix d'un run l'ouvre dans un onglet via l'ouvreur injecté
+  // `ide-open` — le détail ne s'affiche plus dans le panneau. Hors de l'IDE
+  // (pas d'ouvreur injecté), le détail s'affiche dans le panneau : le second
+  // test le verrouille.
+  function mountPanelWithIdeOpen(ideOpen: (kind: string, key: string, title?: string) => void) {
+    return mount(Workflow, {
+      global: {
+        provide: { 'sandbox-name': 'demo-s1', 'project-name': 'demo', 'ide-open': ideOpen },
+      },
+    });
+  }
+
+  it('dans l\'IDE : le détail d\'un run appelle l\'ouvreur injecté ide-open, sans affichage inline', async () => {
+    const ideOpen = vi.fn();
+    const wrapper = mountPanelWithIdeOpen(ideOpen);
+    await flushPromises();
+
+    const detail = wrapper.findAll('button').find((b) => b.text() === 'Détail');
+    expect(detail).toBeDefined();
+    await detail!.trigger('click');
+    await flushPromises();
+
+    expect(ideOpen).toHaveBeenCalledTimes(1);
+    expect(ideOpen).toHaveBeenCalledWith('run', 'run-current');
+    // Pas de détail inline : le bouton « Retour aux runs » n'existe pas.
+    expect(wrapper.text()).not.toContain('Retour aux runs');
+  });
+
+  it('hors de l\'IDE : le détail d\'un run s\'affiche dans le panneau (comportement existant inchangé)', async () => {
+    // Non-régression : ce test fige le comportement EXISTANT du panneau sans
+    // ouvreur injecté (« hors de l'IDE leur comportement est inchangé »,
+    // ide.sdd 0.1.1) — il passe d'emblée, c'est son rôle.
+    const wrapper = mountPanel();
+    await flushPromises();
+
+    const detail = wrapper.findAll('button').find((b) => b.text() === 'Détail');
+    expect(detail).toBeDefined();
+    await detail!.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Retour aux runs');
+  });
 });

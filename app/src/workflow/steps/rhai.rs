@@ -101,19 +101,25 @@ impl LymailleAccess {
             Err(e) => return Err(e.to_string()),
         };
         let resolver = std::sync::Arc::new(crate::secrets::AppSecretResolver);
-        let headers = match build_auth(&model, resolver.clone(), None) {
+        // miryad-core 0.9.0 : `build_auth` prend le `subject` du propriétaire du run —
+        // passé au résolveur à chaque résolution statique.
+        let headers = match build_auth(&model, resolver.clone(), &caller.subject, None) {
             Ok(None) => Vec::new(),
             // `Some` sans jeton interactif : le mode `forward` a été refusé par `build_auth`
-            // ci-dessous, reste `static` — la valeur est résolue par le même
-            // `SecretResolver` à cet instant (`McpHeaders` de `lymaille` n'exposant pas ses
-            // valeurs, le pont compose l'en-tête lui-même ; écart consigné au rapport).
+            // ci-dessous, reste `static` — la valeur est résolue à cet instant par le même
+            // résolveur, POUR LE SUJET DU RUN (`resolve_for` : jeton personnel de
+            // l'utilisateur d'abord, variable d'environnement en repli —
+            // `../user_secrets.sdd` Scenario « étape rhai d'un workflow »). `McpHeaders`
+            // de `lymaille` n'exposant pas ses valeurs, le pont compose l'en-tête
+            // lui-même ; écart consigné au rapport.
             Ok(Some(_auth)) => {
                 let reference = model
                     .auth_ref
                     .ok_or("mcp auth reference unresolved")
                     .map_err(|e: &str| e.to_string())?;
                 let secret = resolver
-                    .resolve(&reference)
+                    .resolve_for(&reference, &caller.subject)
+                    .await
                     .map_err(|_| "mcp auth reference unresolved".to_string())?;
                 vec![("Authorization".to_string(), format!("Bearer {}", *secret))]
             }
@@ -533,6 +539,7 @@ mod tests {
     use miryad_core::workflow::RunInfo as EngineRunInfo;
     use serde_json::json;
     use std::collections::HashMap;
+    use std::process::Command;
     use std::sync::Mutex;
 
     use axum::http::StatusCode;
@@ -664,6 +671,34 @@ mod tests {
         .exec(db)
         .await
         .expect("serveur lymaille semé");
+    }
+
+    /// Seed : un serveur lymaille à authentification STATIQUE — `auth_ref`
+    /// pointe une référence `VNL_SECRET_…` résolue à l'appel (`build_auth`,
+    /// mode `static`).
+    async fn seed_mcp_server_statique(
+        db: &impl sea_orm::ConnectionTrait,
+        name: &str,
+        url: &str,
+        auth_ref: &str,
+    ) {
+        use sea_orm::EntityTrait;
+        miryad_core::lymaille::definitions::mcp_server::Entity::insert(
+            miryad_core::lymaille::definitions::mcp_server::ActiveModel {
+                id: sea_orm::ActiveValue::NotSet,
+                name: sea_orm::Set(name.to_string()),
+                url: sea_orm::Set(url.to_string()),
+                request_timeout_secs: sea_orm::Set(30),
+                connect_timeout_secs: sea_orm::Set(10),
+                auth_mode: sea_orm::Set("static".to_string()),
+                auth_ref: sea_orm::Set(Some(auth_ref.to_string())),
+                allowed_groups: sea_orm::Set(json!(["all"])),
+                created_at: sea_orm::Set(chrono::Utc::now()),
+            },
+        )
+        .exec(db)
+        .await
+        .expect("serveur lymaille statique semé");
     }
 
     /// Seed : l'utilisatrice `alice` (chemin miryad-core) — retourne sa clé primaire.
@@ -1008,6 +1043,89 @@ mod tests {
             "le Bearer bien transmis au serveur : {:?}",
             auth.lock().unwrap()
         );
+    }
+
+    // ── Scenario: étape rhai d'un workflow (`../user_secrets.sdd`) ─────────
+    // Serveur MCP à authentification statique + utilisateur qui a posé son
+    // jeton : quand l'étape rhai s'exécute pour lui, l'en-tête porte SON
+    // jeton — `resolve_for` avec le sujet du run, pas la variable
+    // d'environnement de l'administration. Le test se relance dans un
+    // processus fils porteur de la variable d'environnement (une AUTRE
+    // valeur) : le registre des jetons personnels (`../user_secrets.rs`)
+    // est process-wide et `std::env::set_var` est interdit par le harnais.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn etape_rhai_porte_son_jeton() {
+        const MARQUEUR_FILS: &str = "VNL_RHAI_JETON_TEST_MODE";
+        const REF: &str = "VNL_SECRET_JETON_RHAI";
+        const VALEUR_ENV: &str = "sk-de-l-admin-partage";
+        const VALEUR_PERSONNELLE: &str = "sk-d-alice-personnelle";
+        match std::env::var(MARQUEUR_FILS).ok().as_deref() {
+            Some("fils") => {
+                let auth = Arc::new(Mutex::new(Vec::new()));
+                let url = spawn_mcp_fake(auth.clone()).await;
+                let db = crate::db::test_support::real_db().await;
+                let alice = seed_user(&db, "alice-rhai-jeton").await;
+                seed_mcp_server_statique(&db, "jeton-rhai", &url, REF).await;
+                // Le jeton personnel d'Alise dans le registre processus ; la
+                // variable d'environnement porte une AUTRE valeur (le repli
+                // de l'administration).
+                crate::user_secrets::configurer(db.clone(), "secret-de-test-des-jetons-rhai")
+                    .expect("le magasin des jetons personnels se configure");
+                crate::user_secrets::magasin()
+                    .expect("le magasin se lit")
+                    .poser("alice-rhai-jeton", REF, VALEUR_PERSONNELLE)
+                    .await
+                    .expect("le jeton personnel se pose");
+                let servers = enumerate_lymaille_servers(&db, alice)
+                    .await
+                    .expect("énumération lymaille");
+                let bridge = bridge_with(
+                    servers,
+                    Some(LymailleAccess {
+                        db: db.clone(),
+                        user_id: alice,
+                    }),
+                );
+                let out = run_script(
+                    bridge,
+                    "#{ out: mcp_call_tool(\"jeton-rhai\", \"echo\", #{ text: \"hi\" }) }",
+                )
+                .await
+                .expect("l'étape rhai s'exécute pour Alise");
+                assert!(
+                    out["out"].as_str().is_some_and(|t| t.contains("hi")),
+                    "le serveur répond : {out}"
+                );
+                let vus = auth.lock().expect("le journal se verrouille");
+                assert!(
+                    vus.iter()
+                        .any(|h| h == &format!("Bearer {VALEUR_PERSONNELLE}")),
+                    "l'en-tête porte SON jeton : {vus:?}"
+                );
+                assert!(
+                    !vus.iter().any(|h| h == &format!("Bearer {VALEUR_ENV}")),
+                    "la variable d'environnement ne prend pas le pas : {vus:?}"
+                );
+            }
+            None => {
+                let mut commande =
+                    Command::new(std::env::current_exe().expect("binaire de test introuvable"));
+                commande
+                    .arg("--exact")
+                    .arg("workflow::steps::rhai::tests::etape_rhai_porte_son_jeton")
+                    .env(MARQUEUR_FILS, "fils")
+                    .env(REF, VALEUR_ENV);
+                let sortie = commande.output().expect("le processus fils se lance");
+                let stdout = String::from_utf8_lossy(&sortie.stdout);
+                let stderr = String::from_utf8_lossy(&sortie.stderr);
+                assert!(
+                    sortie.status.success() && stdout.contains("test result: ok. 1 passed"),
+                    "étape rhai : fils en échec, statut {:?}, stdout :\n{stdout}\nstderr :\n{stderr}",
+                    sortie.status.code(),
+                );
+            }
+            Some(autre) => panic!("mode fils inattendu : {autre}"),
+        }
     }
 
     // Appoint `kind` : c'est bien le `RhaiStep` de miryad-core (kind « rhai ») et la `config`

@@ -5,7 +5,7 @@ Platform: Rust/vanyline-app — miryad-core 0.6 (feature `lymaille`), rhai
 Purpose:
   La façon dont un agent crée et pilote les projets et les sandboxes de l'utilisateur (`dsd/app/sessions.md#DEC-15`).
   Projets et sandboxes sont des CR Kubernetes : ils ne sont pas des entités du registre de ressources. Module d'hôte
-  accessible par le seul toolset `G_vanyline_domain` (./toolsets.sdd), expliqué par le skill `vanyline-domain`. Il agit par
+  accessible par le seul toolset `G_domain` (./toolsets.sdd), expliqué par le skill `vanyline-domain`. Il agit par
   les MÊMES fonctions que les routes REST (`../api/projects.sdd`, `../api/sandboxes.sdd`) : aucune seconde logique
   d'autorisation ni de nommage.
 
@@ -25,12 +25,14 @@ Exposes:
     `list_sandboxes(#{ project? })` -> `[#{ name, project, branch, phase, vscode }]` ;
     `create_sandbox(#{ name, project, branch, vscode? })` -> `#{ name, project, branch, vscode }` (`vscode` : booléen, défaut `false`) ;
     `set_suspended(#{ name, suspended })` -> `#{ name, suspended }` ;
+    `delete_sandbox(#{ name })` -> `#{ name, deleted: true }` (0.1.1 : refusée si du travail serait perdu, ci-dessous) ;
     `set_vscode(#{ name, enabled })` -> `#{ name, vscode, restart_required }` (alpha.21 : le modèle pilote l'option VS Code, `/dsd/sandbox/vscode.md`).
 
 Raises:
   Erreur rendue au script : `VNL-APP-DOM-001` argument manquant, inconnu ou mal typé ; `VNL-APP-DOM-002` projet ou sandbox
     introuvable ou interdit, sans distinction ; `VNL-APP-DOM-003` nom invalide ou déjà pris, avec la cause de l'erreur
-    d'origine ; `VNL-APP-DOM-004` cluster indisponible.
+    d'origine ; `VNL-APP-DOM-004` cluster indisponible ;
+    `VNL-APP-DOM-005` suppression refusée : travail qui serait perdu (la liste) ou état invérifiable (la cause et quoi faire).
 
 Must:
   Agir sous l'identité de l'appelant : l'Owner est celui de l'utilisateur, créé au premier besoin comme par la route
@@ -47,8 +49,16 @@ Must:
     à `true` puis à `false` recrée le Pod avec l'option (le bouton « VS Code » de l'écran n'apparaît qu'ensuite). Une sandbox d'un autre Owner : `VNL-APP-DOM-002`.
 
 Must not:
-  Supprimer un projet ou une sandbox (geste de l'utilisateur, comme `artifacts`) ; accepter un champ d'un autre Owner ;
+  Supprimer un projet (geste de l'utilisateur, comme `artifacts`) ; supprimer une sandbox sans avoir vérifié qu'il n'y a rien à perdre, ou offrir un
+    moyen de forcer ; accepter un champ d'un autre Owner ;
     écrire dans le journal une URL de dépôt portant des identifiants.
+
+  `delete_sandbox` (décision du 2026-12-24) : avant toute suppression, lire par le relais de l'app (jeton de l'Owner) `GET /git/status` et
+    `GET /git/unpushed` de la sandbox. Supprimer seulement si le statut ne porte AUCUNE entrée (modifiée, indexée, non suivie, en conflit), aucune
+    fusion en cours, et aucun commit non poussé. Sinon `VNL-APP-DOM-005` qui dit combien de fichiers et de commits, avec les premiers chemins, et
+    rien n'est supprimé. État invérifiable (sandbox suspendue ou pas prête, HEAD détaché, relais en erreur, réponse illisible) : refus aussi, jamais
+    de suppression par défaut. La suppression passe par la même fonction que la route REST. La route REST et `/mcp/domain` sont inchangés.
+    Limite : une écriture entre la vérification et la suppression n'est pas vue ; les fichiers ignorés par git sont supprimés avec le worktree.
 
 Depends on:
   miryad-core (`lymaille::host_module`), `vanyline-lib` (client Kubernetes), ../api/projects.rs, ../api/sandboxes.rs,
@@ -96,12 +106,42 @@ Scenario: argument de set_vscode
   When les arguments sont lus
   Then `VNL-APP-DOM-001` nomme `enabled` manquant, puis le champ inconnu ou mal typé
 
-Scenario: aucune suppression
+Scenario: aucune suppression de projet
   Given la liste des fonctions du module
   When elle est lue
-  Then elle ne contient aucune fonction de suppression
+  Then la seule fonction de suppression est `delete_sandbox`
+
+Scenario: supprimer une sandbox sans rien à perdre
+  Given une sandbox prête, worktree propre, rien à pousser
+  When `delete_sandbox(#{name})`
+  Then elle est supprimée et la réponse porte `deleted: true`
+
+Scenario: travail qui serait perdu
+  Given un fichier non suivi, puis une modification indexée, puis un commit non poussé
+  When la décision est prise sur chacun de ces états (fonction pure, testée sans cluster)
+  Then `VNL-APP-DOM-005` dit ce qui serait perdu et rien n'est supprimé
+
+Scenario: état invérifiable
+  Given une sandbox suspendue, puis un relais en erreur, puis un HEAD détaché
+  When `delete_sandbox` est appelée
+  Then `VNL-APP-DOM-005` avec la cause (et « reprendre la sandbox » quand elle est suspendue), rien n'est supprimé
+
+Scenario: fusion en cours
+  Given un statut sans aucune entrée mais `merging` vrai (`GET /git/branches`)
+  Then `VNL-APP-DOM-005`, rien n'est supprimé
+
+Scenario: fichiers non suivis masqués par la configuration git
+  Given un dépôt avec `status.showUntrackedFiles=no` et un fichier non suivi
+  Then le statut de la sandbox le porte quand même ; une sandbox dont le statut ne porte PAS `untracked_all: true` (image d'avant 0.1.1) est refusée : état
+    invérifiable, « redémarrer la sandbox »
+
+Scenario: sandbox absente de la liste
+  Then `VNL-APP-DOM-002` : aucune suppression n'est tentée sans vérification
 
 Tasks:
+  [x] 0.1.1 corrections de validation : ces trois Scenario, tests d'abord ; `../../../sandbox/src/git.sdd` porte le champ.
+  [x] 0.1.1 `delete_sandbox` sans perte (2026-12-24) : tests d'abord (la décision en fonction pure), puis module, `domain_toolset.rhai` (documenté), et le skill
+    `vanyline-domain` : demander l'accord de l'utilisateur avant de supprimer, ne jamais commiter ou pousser de soi-même pour débloquer un refus.
   [x] Refactor préalable : extraire des handlers de `../api/projects.rs` et `../api/sandboxes.rs` des fonctions de service
     prenant l'identité et l'accès Kubernetes (sans extracteur axum), que les routes ET le module appellent ; les tests
     des routes restent verts, inchangés.

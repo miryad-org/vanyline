@@ -648,6 +648,10 @@ Scenario: suppression_de_sandbox_retire_la_ligne
   When `DELETE /api/sandboxes/s3`
   Then la CR puis la ligne sont supprimées
 
+Scenario: services réutilisés par le module d'agent (0.1.1)
+  Given `delete_sandbox_for` et `read_sandbox_git_for`, extraits des handlers et utilisés par `../sessions/domain_module.sdd`
+  Then ils appliquent le même contrôle d'Owner et le même relais que les routes, inchangées
+
 Tasks:
   [x] Écriture immédiate de l'identité des sandboxes (même patron que `./projects.sdd`).
   [x] VS Code : test du Scenario `creation_avec_vscode` (aucun changement de code attendu : le

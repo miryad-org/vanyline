@@ -18,7 +18,7 @@ Exposes:
 
 Handles:
   Toolsets proposés : ceux de `lymaille_toolsets` (les siens) et de `lymaille_catalog_toolsets` qui ont une version
-    active, moins ceux que l'application fournit déjà (`G_vanyline_*`). Un toolset sans version active est montré
+    active, moins ceux que l'application fournit déjà (`G_*`). Un toolset sans version active est montré
     grisé, « à activer d'abord ».
   Enregistrer crée la ligne `screen-toolsets` de l'écran ou la met à jour. Un nom enregistré qui n'existe plus est
     montré « introuvable » avec une action pour le retirer.
@@ -38,7 +38,7 @@ Scenario: ajouter un outil à l'écran sandbox
   Then `create("screen-toolsets", { screen: "sandbox", toolsets: [son nom] })`
 
 Scenario: les outils de l'application ne sont pas proposés
-  Given le catalogue avec `G_vanyline_sandbox` et `G_ops`
+  Given le catalogue avec `G_sandbox` et `G_ops`
   When l'écran s'affiche
   Then seul `G_ops` est proposé
 

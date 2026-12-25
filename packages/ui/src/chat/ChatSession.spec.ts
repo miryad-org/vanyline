@@ -300,14 +300,20 @@ describe('ChatSession — mise en page', () => {
   // la liste (seul élément qui défile, `flex: 1; min-height: 0`) puis la
   // bande d'erreur éventuelle puis la saisie, ancrée en bas (`flex: none`).
   // jsdom ne calcule pas la mise en page : on verrouille la structure — la
-  // liste est le premier enfant, la saisie le dernier.
+  // liste précède la saisie et la saisie est le dernier élément. (Depuis le
+  // Scenario `indicateur de l'en-tête de l'assistant`, l'en-tête de la session
+  // précède la liste : ce n'est plus le premier enfant.)
   it('la liste précède la saisie, ancrée en bas de la colonne', async () => {
     const { wrapper } = mountSession();
     await flush();
 
     const root = wrapper.get('.chat-session');
     const children = Array.from(root.element.children);
-    expect(children[0]?.classList.contains('chat-message-list')).toBe(true);
+    const listIndex = children.findIndex((node) => node.classList.contains('chat-message-list'));
+    const formIndex = children.findIndex((node) => node.querySelector('textarea') !== null);
+    expect(listIndex).toBeGreaterThanOrEqual(0);
+    expect(formIndex).toBeGreaterThanOrEqual(0);
+    expect(listIndex).toBeLessThan(formIndex);
     expect(children.at(-1)?.querySelector('textarea')).not.toBeNull();
   });
 });

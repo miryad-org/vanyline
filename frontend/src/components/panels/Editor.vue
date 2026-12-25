@@ -20,8 +20,10 @@ import ContextMenu, { type ContextMenuEntry } from '../ContextMenu.vue';
 // le composant n'est jamais réutilisé pour un autre chemin. `active` indique
 // que l'onglet est visible : seul l'éditeur actif réclame les actions de menu
 // (saveActiveFile, recherche) — cf. ide.sdd « Contrat des panneaux de
-// document ». Plus aucune API de docking (refonte du 2026-12-19).
-const props = defineProps<{ path: string; active: boolean }>();
+// document ». `line` (optionnelle, « Ouvrir à une position » d'ide.sdd) est
+// une commande à usage unique : IdeShell la retire après transmission. Plus
+// aucune API de docking (refonte du 2026-12-19).
+const props = defineProps<{ path: string; active: boolean; line?: number }>();
 const filePath = props.path;
 
 // `dirty` : une écriture autosave est en attente (marque de modification de
@@ -57,6 +59,41 @@ const denseTheme = EditorView.theme({
 
 const hostRef = useTemplateRef<HTMLDivElement>('host');
 let view: EditorView | undefined;
+
+// --- Ouvrir à une position (ide.sdd, paragraphe « Ouvrir à une position ») ------
+// La prop `line` (paramètre `line` de la route de l'IDE, validée par IdeShell :
+// entier ≥ 1) place le curseur au début de la ligne et le fait défiler au
+// centre — une fois le contenu chargé (il arrive après le montage : `fsClient`
+// se résout sur le WebSocket). Commande à usage unique : latchée à réception,
+// consommée au chargement ; une valeur invalide (garde défensive — la route
+// valide déjà) ne déplace pas le curseur.
+let pendingLine: number | undefined;
+
+/** Latche la position demandée et l'applique dès que la vue porte le contenu. */
+function latchRevealLine(line: number | undefined): void {
+  if (line === undefined) return;
+  if (!Number.isInteger(line) || line < 1) return;
+  pendingLine = line;
+  revealPendingLine();
+}
+
+/** Place le curseur au début de la ligne `n` — bornée à la dernière si elle
+ *  dépasse la fin — et la fait défiler au centre. Consomme la position
+ *  latchée. */
+function revealPendingLine(): void {
+  if (pendingLine === undefined || !view) return;
+  const target = Math.min(pendingLine, view.state.doc.lines);
+  const pos = view.state.doc.line(target).from;
+  pendingLine = undefined;
+  view.dispatch({
+    selection: { anchor: pos },
+    effects: EditorView.scrollIntoView(pos, { y: 'center', x: 'nearest' }),
+  });
+}
+
+// Créé au setup (l'immédiat couvre la prop présente à la création) : arrêté
+// automatiquement au démontage.
+watch(() => props.line, latchRevealLine, { immediate: true });
 
 // Autosave par onglet (tâche 07a) : la valeur retournée est une extension
 // valide, utilisable telle quelle dans la config, portant le `flush` de CETTE
@@ -255,6 +292,10 @@ async function loadFile(path: string): Promise<void> {
         ]) });
       }
     }
+    // 3. Position venue de la route (ide.sdd « Ouvrir à une position ») : le
+    //    contenu est (re)configuré — appliquer le curseur s'il en un a été
+    //    latché. Après la reconfigure : la position survit dans les deux cas.
+    revealPendingLine();
   } catch (e) {
     showStatus(
       `Impossible d'ouvrir le fichier : ${e instanceof Error ? e.message : String(e)}`,

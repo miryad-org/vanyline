@@ -117,6 +117,26 @@ describe('MenuBar', () => {
     expect(newTerminal).toHaveBeenCalledTimes(1);
   });
 
+  // Lot IDE-C (ide.sdd 0.1.1, Scenario `santé du code en onglet`) : le menu
+  // « Affichage » porte « Santé du code », qui ouvre le widget de santé de la
+  // sandbox dans un onglet (l'ouverture elle-même est testée dans IdeShell).
+  it('Santé du code (Affichage) appelle ideActions.showCodeHealth', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/start', component: { template: '<div>Start</div>' } }],
+    });
+    const wrapper = mount(MenuBar, { global: { plugins: [router] } });
+    await router.push('/start');
+    await router.isReady();
+
+    const showCodeHealth = vi.fn();
+    registerIdeActions({ showCodeHealth });
+
+    await openMenuAndClick(wrapper, 'Affichage', 'Santé du code');
+
+    expect(showCodeHealth).toHaveBeenCalledTimes(1);
+  });
+
   // Scenario: nouvelle session depuis le menu (panels/Chat.sdd)
   it('nouvelle_session_depuis_le_menu', async () => {
     let createdBody: Record<string, unknown> | undefined;
@@ -155,7 +175,7 @@ describe('MenuBar', () => {
     // La création attend la réponse à `GET /api/me` : laisser les promesses s'écouler.
     for (let i = 0; i < 10; i += 1) await new Promise((r) => setTimeout(r, 0));
 
-    expect(createdBody).toEqual({ context: 'H_sandbox_ana_web-dev', agent: 'G_vanyline_sandbox' });
+    expect(createdBody).toEqual({ context: 'H_sandbox_ana_web-dev', agent: 'G_sandbox' });
     expect(useIdeSession().activeConversationId.value).toBe('sess-9');
     expect(useIdeSession().startingSession.value).toBe(false);
     expect(useIdeSession().sessionError.value).toBeNull();

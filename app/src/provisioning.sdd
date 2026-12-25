@@ -1,0 +1,50 @@
+Spec: provisioning — compte de service administrateur à partir d'un jeton fourni
+
+Platform: Rust/vanyline-app/bin
+
+Purpose:
+  Qu'un installateur (paquet, opérateur, job) configure une instance neuve sans connexion humaine, typiquement déclarer le fournisseur d'inférence, le profil et le
+  modèle par défaut (miryad-org/vanyline#72).
+
+Owns:
+  ./provisioning.rs
+
+Can modify:
+  ./main.rs — appel après les migrations, avant de servir
+
+Exposes:
+  Variable `VNL_PROVISIONING_TOKEN` ; compte `system:provisioning` (groupe `admin`), jeton nommé `provisioning`, sans expiration.
+
+Must:
+  Variable posée : `miryad_core::users::ensure_service_account` avec ce sujet, ce jeton, le poivre des jetons de l'app et le groupe `admin` ; puis retirer tout AUTRE
+    jeton de ce sujet (rotation : l'ancien ne vaut plus rien). Rejouable à chaque démarrage, sûr à plusieurs répliques.
+  Variable absente ou vide : ne créer aucun compte ; retirer les jetons que ce sujet aurait encore (retirer le Secret coupe l'accès).
+  Jeton de moins de 32 caractères : ni compte ni jeton, les anciens retirés, erreur journalisée `VNL-APP-PROV-001`, l'app démarre.
+  Échec de base : `VNL-APP-PROV-002`, l'app ne démarre pas (comme une migration).
+  Ne jamais journaliser le jeton ni son empreinte.
+
+Must not:
+  Toucher les jetons d'un autre sujet.
+
+Scenario: instance neuve
+  Given la variable posée sur une base vide
+  When l'app démarre puis `POST /api/v1/lymaille_providers` est appelé avec `Authorization: Bearer <jeton>`
+  Then le fournisseur est créé
+
+Scenario: rotation et retrait
+  Given un démarrage avec un jeton A, puis un avec un jeton B, puis un sans variable
+  When chaque jeton est présenté
+  Then après le deuxième seul B vaut, après le troisième aucun ; les jetons des autres comptes sont intacts
+
+Scenario: sans variable
+  Given une base neuve sans la variable
+  When l'app démarre
+  Then aucun compte `system:provisioning` n'existe
+
+Scenario: jeton trop court
+  Given `VNL_PROVISIONING_TOKEN=secret`
+  When l'app démarre
+  Then elle sert, aucun jeton ne vaut, et `VNL-APP-PROV-001` est journalisé sans la valeur
+
+Tasks:
+  [x] 0.1.1 (#72, 2026-12-24) : tests des Scenario d'abord, puis `provisioning.rs` et son appel ; documenter dans `docs/architecture.md` (rotation : le contrôleur relance le pod).

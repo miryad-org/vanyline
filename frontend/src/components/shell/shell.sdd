@@ -248,7 +248,13 @@ Scenario: commandes de fenêtre de l'assistant
   Then le bouton d'agrandissement est une ICÔNE collée à la croix de fermeture (groupe à droite), nommée « Plein largeur » ou « Largeur
     réduite » selon l'état (`aria-label` et `title`), avec une icône « restaurer » quand le panneau est en pleine largeur
 
+Scenario: emplacement d'en-tête de l'assistant (0.1.1)
+  Given un `AssistantPanel` ouvert dont le slot contient un chat
+  Then il fournit sous la clé `chatHeaderTarget` de `@vanyline/ui` un élément situé juste après son titre ; l'indicateur du chat y apparaît, sur tous les écrans qui
+    montent le panneau (IDE, dashboards, paramètres)
+
 Tasks:
+  [x] 0.1.1 emplacement d'en-tête dans `AssistantPanel` ; test d'abord.
   [x] Retours UI 2026-12-24, lot D-E : tests des Scenario ci-dessus d'abord, puis le code.
   [x] Rail (2026-12-18) : `favorites.ts` (tests d'abord), puis `AppNav` (menus Projets/Sandboxes, favoris) alimenté par `App.vue`.
   [x] Panneau d'assistant redimensionnable et plein largeur (tests d'abord), persistance `localStorage`.

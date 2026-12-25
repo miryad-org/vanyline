@@ -12,10 +12,12 @@ pub(crate) const SECRET_PREFIX: &str = "VNL_SECRET_";
 /// références au préfixe [`SECRET_PREFIX`] portant au moins un caractère après, déléguées à
 /// `EnvSecretResolver` de miryad-core (comparaison exacte : sensible à la casse, aucun
 /// rognage) ; toute autre référence est refusée SANS lire l'environnement. Aucune valeur
-/// n'est journalisée.
+/// n'est journalisée. `resolve_for` (`./user_secrets.sdd` `Must`) donne d'abord la parole
+/// au jeton personnel du `subject`, la variable d'environnement restant le repli.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct AppSecretResolver;
 
+#[async_trait::async_trait]
 impl SecretResolver for AppSecretResolver {
     fn resolve(&self, reference: &str) -> Result<Zeroizing<String>, LymailleError> {
         match reference.strip_prefix(SECRET_PREFIX) {
@@ -24,6 +26,38 @@ impl SecretResolver for AppSecretResolver {
             }
             _ => Err(LymailleError::SecretUnresolved(reference.to_string())),
         }
+    }
+
+    /// Valeur du jeton personnel de `subject` d'abord, sinon `resolve`
+    /// (`./user_secrets.sdd` `Must` : « valeur de l'utilisateur, sinon `resolve(reference)` »).
+    /// Seules les références au préfixe [`SECRET_PREFIX`] peuvent être personnelles — même
+    /// règle que `resolve`, sans lire la base ni l'environnement pour les autres. Une valeur
+    /// indéchiffrable (secret de cookie changé) compte comme absente dans [`UserSecrets::lire`]
+    /// (`VNL-APP-USEC-003` journalisé sans la valeur) ; une panne de base
+    /// (`VNL-APP-USEC-004` journalisée) retombe sur l'environnement — un tour interactif ne
+    /// échoue pas pour une lecture. Aucune valeur ne transite par ces journaux.
+    async fn resolve_for(
+        &self,
+        reference: &str,
+        subject: &str,
+    ) -> Result<Zeroizing<String>, LymailleError> {
+        let personnelle = reference
+            .strip_prefix(SECRET_PREFIX)
+            .filter(|reste| !reste.is_empty())
+            .and_then(|_| crate::user_secrets::magasin());
+        if let Some(magasin) = personnelle {
+            match magasin.lire(subject, reference).await {
+                Ok(Some(valeur)) => return Ok(valeur),
+                // Absente (ou indéchiffrable — journalisée là sans la valeur) : la
+                // variable d'environnement reste le repli.
+                Ok(None) => {}
+                Err(e) => tracing::warn!(
+                    "VNL-APP-USEC-004: lecture du jeton personnel de {subject} pour \
+                     {reference} impossible ({e}) ; repli sur la variable d'environnement"
+                ),
+            }
+        }
+        self.resolve(reference)
     }
 }
 

@@ -64,6 +64,15 @@ const reasoningCap = ref<string | number>(
     ? String(reasoningEvents0.cap_chars)
     : '',
 );
+/** Effort de raisonnement (`sampling.extra.reasoning_effort`, que lymaille transmet déjà) :
+ *  vide par défaut, suggestions `minimal`/`low`/`medium`/`high` ou valeur libre. Vide ⇒ la clé
+ *  est retirée de `extra` (jamais `null` dans `extra`) ; les autres clés de `extra` survivent. */
+const extra0 = (sampling0.extra ?? null) as Record<string, unknown> | null;
+const reasoningEffort = ref(
+  extra0 !== null && extra0.reasoning_effort !== undefined && extra0.reasoning_effort !== null
+    ? String(extra0.reasoning_effort)
+    : '',
+);
 
 const error = ref<string | null>(null);
 const providers = ref<{ id: number; name: string }[]>([]);
@@ -125,6 +134,21 @@ async function listModels(): Promise<void> {
 function buildEditedProfile(): Record<string, unknown> {
   // Les clés non éditées de `sampling` survivent à la reconstruction.
   const { temperature: _temperature, top_p: _topP, top_k: _topK, ...restSampling } = sampling0;
+  // « Effort de raisonnement » : la clé éditée `reasoning_effort` de `extra` ; les autres clés
+  // de `extra` survivent, et revenu à vide la clé est retirée (jamais `null` dans `extra`).
+  const { reasoning_effort: _reasoningEffort, ...restExtra } = extra0 ?? {};
+  const reasoningEffortValue = String(reasoningEffort.value ?? '').trim();
+  const sampling: Record<string, unknown> = {
+    ...restSampling,
+    temperature: optionalNumber(temperature.value),
+    top_p: optionalNumber(topP.value),
+    top_k: optionalNumber(topK.value),
+  };
+  if (reasoningEffortValue !== '') {
+    sampling.extra = { ...restExtra, reasoning_effort: reasoningEffortValue };
+  } else if (extra0 !== null) {
+    sampling.extra = restExtra;
+  }
   const reasoningCapValue = optionalNumber(reasoningCap.value);
   const profile: Record<string, unknown> = {
     name: name.value,
@@ -133,12 +157,7 @@ function buildEditedProfile(): Record<string, unknown> {
     context_size: optionalNumber(contextSize.value),
     max_response: optionalNumber(maxResponse.value),
     tools: toolsChoice.value === '' ? null : toolsChoice.value === 'yes',
-    sampling: {
-      ...restSampling,
-      temperature: optionalNumber(temperature.value),
-      top_p: optionalNumber(topP.value),
-      top_k: optionalNumber(topK.value),
-    },
+    sampling,
     tokenization_hint: optionalNumber(tokenizationHint.value),
     concurrency: optionalNumber(concurrency.value),
     replay: replay.value === '' ? null : replay.value,
@@ -252,6 +271,24 @@ async function save(): Promise<void> {
       <input id="profile-reasoning-cap" v-model="reasoningCap" class="field-input" type="number" min="0" step="1" />
     </Field>
     <p class="hint">Vide : réglage par défaut de l'amont (actif). 0 supprime tout le texte de raisonnement.</p>
+
+    <Field label="Effort de raisonnement">
+      <input
+        id="profile-reasoning-effort"
+        v-model="reasoningEffort"
+        class="field-input"
+        type="text"
+        list="profile-reasoning-effort-options"
+        placeholder="minimal, low, medium, high — ou valeur libre"
+      />
+      <datalist id="profile-reasoning-effort-options">
+        <option value="minimal" />
+        <option value="low" />
+        <option value="medium" />
+        <option value="high" />
+      </datalist>
+    </Field>
+    <p class="hint">Vide : réglage par défaut de l'amont. Porté par sampling.extra.reasoning_effort.</p>
 
     <div class="actions">
       <button type="submit" class="btn btn-create">Enregistrer</button>

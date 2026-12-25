@@ -6,6 +6,7 @@ import './assets/css/main.css';
 import App from './App.vue';
 import { router } from './router';
 import { codeHighlighter } from './components/codeHighlighter';
+import { registerServiceWorker } from './registerServiceWorker';
 
 const app = createApp(App);
 // Le port de coloration est fourni à la RACINE (`ToolsetForm.sdd`, Must) : tous les
@@ -22,3 +23,8 @@ app.use(router).use(ui).mount('#app');
 // contraste. L'app n'a jamais eu de mode clair : on force le dark mode plutôt
 // que de suivre une préférence système sans rapport avec notre thème.
 useDark().value = true;
+
+// Service worker (frontend.sdd, scenario « service worker sans cache ») :
+// enregistrement au démarrage — build de production seulement et là où
+// `serviceWorker` existe, garde portée par `registerServiceWorker`.
+registerServiceWorker();

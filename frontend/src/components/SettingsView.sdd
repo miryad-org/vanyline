@@ -4,7 +4,7 @@ Platform: TypeScript/Vue 3/@vanyline/ui
 
 Purpose:
   La vue « paramètres » (`/settings`) : les écrans de configuration (`ConfigShell` de `@vanyline/ui` : un écran par ressource de miryad-core,
-  `dsd/app/configuration.md`) PLUS un chat avec l'AGENT DE CONFIGURATION (contexte `G_config`, agent `G_vanyline_config` du catalogue) qui gère la
+  `dsd/app/configuration.md`) PLUS un chat avec l'AGENT DE CONFIGURATION (contexte `G_config`, agent `G_config` du catalogue) qui gère la
   configuration sous les droits de l'utilisateur. L'agent découle du contexte : plus de choix d'agent ni de modèle dans l'en-tête du chat (le profil
   est celui du réglage `default_profile`, administrateur). La vue est responsive (./../frontend.sdd).
 

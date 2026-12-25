@@ -1,7 +1,7 @@
 //! Catalogue publié au démarrage — contrat : `catalog.sdd`.
 //!
 //! Deux contextes stockés `G_home` / `G_config` (types du même nom, nature et agent par
-//! défaut portés par le type) et les agents `G_vanyline_*`, publiés create-only idempotents
+//! défaut portés par le type) et les agents `G_*`, publiés create-only idempotents
 //! (`DEC-7`, `FR-6`), plus la table compilée écran → agent pour les contextes `H_` (`DEC-6`).
 
 use lymaille::{
@@ -49,12 +49,24 @@ pub(crate) async fn ensure_catalog_version(
         version: version.to_string(),
     };
     // Les toolsets avant les contextes (`catalog.sdd` `Must`) : les contextes publiés
-    // nomment `G_vanyline_resources` — publié d'abord, ils le référencent toujours.
+    // nomment `G_resources` — publié d'abord, ils le référencent toujours.
+    // Le renommage « noms courts » (`toolsets.sdd`, Scenario « les définitions et leurs
+    // références suivent le renommage ») précède TOUTE publication : publier avant
+    // reviendrait à créer les noms courts à côté des définitions `G_vanyline_*` d'une
+    // installation antérieure, qui garderaient alors leur vieux nom.
+    toolsets::renommer_avant_publication(db).await?;
     toolsets::publier_toolsets(db, &provenance).await?;
     publier_type(db, &provenance, G_HOME, G_VANYLINE_HOME, SessionKind::Work).await?;
-    // `G_home` nomme `G_vanyline_domain` en plus (`catalog.sdd` `Must`,
-    // `dsd/app/sessions.md#DEC-15`) ; `G_config` ne le nomme pas.
-    publier_contexte(db, &provenance, G_HOME, &[toolsets::G_VANYLINE_DOMAIN]).await?;
+    // `G_home` nomme `G_ui` et `G_domain` en plus (`catalog.sdd` `Must`,
+    // `dsd/app/sessions.md#DEC-15`) ; `G_config` nomme `G_ui` et `G_authoring` en plus
+    // (`catalog.sdd`, Scenario « aide de l'agent de configuration (0.1.1) »).
+    publier_contexte(
+        db,
+        &provenance,
+        G_HOME,
+        &[toolsets::G_VANYLINE_UI, toolsets::G_VANYLINE_DOMAIN],
+    )
+    .await?;
     publier_type(
         db,
         &provenance,
@@ -63,7 +75,13 @@ pub(crate) async fn ensure_catalog_version(
         SessionKind::Config,
     )
     .await?;
-    publier_contexte(db, &provenance, G_CONFIG, &[]).await?;
+    publier_contexte(
+        db,
+        &provenance,
+        G_CONFIG,
+        &[toolsets::G_VANYLINE_UI, toolsets::G_VANYLINE_AUTHORING],
+    )
+    .await?;
     // Types d'écran sans contexte stocké : ils portent les `script_grants` des contextes `H_…`
     // (`host.sdd`, ticket #70).
     publier_type(
@@ -82,6 +100,16 @@ pub(crate) async fn ensure_catalog_version(
         SessionKind::Work,
     )
     .await?;
+    publier_agents_par_defaut(db, &provenance).await?;
+    Ok(())
+}
+
+/// Publication des quatre agents par défaut (`catalog.sdd`) — boucle extraite de
+/// [`ensure_catalog_version`] (borne de lignes de `clippy::too_many_lines`).
+async fn publier_agents_par_defaut(
+    db: &DatabaseConnection,
+    provenance: &Provenance,
+) -> Result<(), AppError> {
     for (id, nature, prompt) in [
         (
             G_VANYLINE_HOME,
@@ -95,7 +123,12 @@ pub(crate) async fn ensure_catalog_version(
                 "Agent de configuration par défaut de vanyline. \
                  Conserve les préférences durables que l'utilisateur exprime : \
                  écris-les avec `memory_user::create` — ce contexte de configuration \
-                 autorise l'écriture dans la mémoire utilisateur.{REGLE_POINT_VIRGULE}"
+                 autorise l'écriture dans la mémoire utilisateur ; \
+                 avant d'écrire un toolset, lis le skill `toolset-authoring` ; \
+                 avant d'exploiter l'historique des sessions, lis le skill \
+                 `config-sessions`. Tu disposes de `rhai_prod_inspect` pour \
+                 découvrir les modules et les serveurs MCP sans rien exécuter \
+                 (skill `config-sessions`).{REGLE_POINT_VIRGULE}"
             ),
         ),
         (
@@ -131,7 +164,7 @@ pub(crate) async fn ensure_catalog_version(
             ),
         ),
     ] {
-        publier_agent(db, &provenance, id, nature, &prompt).await?;
+        publier_agent(db, provenance, id, nature, &prompt).await?;
     }
     Ok(())
 }
@@ -190,8 +223,9 @@ async fn publier_type(
 /// Publie le contexte `nom`, de niveau `Shared`, référencé par son propre nom comme type
 /// (`DEC-7`) : aucun paramètre, aucun rôle, le toolset des ressources nommé, et les
 /// toolsets `en_plus` (`catalog.sdd` `Must`, `FR-13`, `DEC-12`,
-/// `dsd/app/sessions.md#DEC-15` — `G_home` nomme `G_vanyline_domain` en plus) ; aucun
-/// des deux contextes d'écran ne nomme `G_vanyline_sandbox`.
+/// `dsd/app/sessions.md#DEC-15` — `G_home` nomme `G_ui` et `G_domain` en plus,
+/// `G_config` nomme `G_ui` et `G_authoring` en plus) ; aucun des deux contextes
+/// d'écran ne nomme `G_sandbox`.
 async fn publier_contexte(
     db: &DatabaseConnection,
     provenance: &Provenance,
@@ -246,13 +280,13 @@ pub(crate) const G_PROJECT: &str = "G_project";
 /// Type de contexte porteur des `script_grants` des écrans sandbox (`host.sdd`, #70).
 pub(crate) const G_SANDBOX: &str = "G_sandbox";
 /// Agent productif par défaut de l'accueil (`DEC-6`, `DEC-7`).
-pub(crate) const G_VANYLINE_HOME: &str = "G_vanyline_home";
+pub(crate) const G_VANYLINE_HOME: &str = "G_home";
 /// Agent de configuration par défaut (`DEC-7`).
-pub(crate) const G_VANYLINE_CONFIG: &str = "G_vanyline_config";
+pub(crate) const G_VANYLINE_CONFIG: &str = "G_config";
 /// Agent productif par défaut des projets — désigné par la table écran → agent (`DEC-6`).
-pub(crate) const G_VANYLINE_PROJECT: &str = "G_vanyline_project";
+pub(crate) const G_VANYLINE_PROJECT: &str = "G_project";
 /// Agent productif par défaut des sandboxes — désigné par la table écran → agent (`DEC-6`).
-pub(crate) const G_VANYLINE_SANDBOX: &str = "G_vanyline_sandbox";
+pub(crate) const G_VANYLINE_SANDBOX: &str = "G_sandbox";
 
 #[cfg(test)]
 mod tests {
@@ -385,29 +419,36 @@ mod tests {
                 G_VANYLINE_SPECDD,
                 G_VANYLINE_WORKFLOWS,
                 G_VANYLINE_FEEDS,
+                // Scenario « toolset d'écriture pour la configuration »
+                // (`toolsets.sdd`, 0.1.1) : le neuvième toolset.
+                "G_authoring",
             ]),
-            "exactement les huit toolsets du catalogue"
+            "exactement les neuf toolsets du catalogue"
         );
     }
 
     /// Scenario « les contextes d'écran nomment leur toolset » (`catalog.sdd`) — après
-    /// `ensure_catalog`, `G_home` nomme `G_vanyline_resources` et, en plus,
-    /// `G_vanyline_domain` (`dsd/app/sessions.md#DEC-15`) ; `G_config` inchangé. Aucun
-    /// des deux contextes ne nomme `G_vanyline_sandbox`.
-    ///
-    /// NOTE : la clause `G_vanyline_ui` du Scenario de `catalog.sdd` n'est pas câblée
-    /// dans le code à cette passe (écart spec↔code tracé au rapport) — les assertions
-    /// verrouillent l'état réel, sans l'affaiblir sur le domaine.
+    /// `ensure_catalog`, `G_config` nomme exactement `G_resources`, `G_ui` et
+    /// `G_authoring`, et `G_home` nomme exactement `G_resources`, `G_ui` et `G_domain`
+    /// (`dsd/app/sessions.md#DEC-15`). Aucun des deux contextes ne nomme `G_sandbox`.
     #[tokio::test]
     async fn les_contextes_d_ecran_nomment_leur_toolset() {
         let db = real_db().await;
         ensure_catalog(&db).await.expect("démarrage");
         for (nom, attendus) in [
-            (G_CONFIG, vec![G_VANYLINE_RESOURCES.to_string()]),
+            (
+                G_CONFIG,
+                vec![
+                    G_VANYLINE_RESOURCES.to_string(),
+                    G_VANYLINE_UI.to_string(),
+                    "G_authoring".to_string(),
+                ],
+            ),
             (
                 G_HOME,
                 vec![
                     G_VANYLINE_RESOURCES.to_string(),
+                    G_VANYLINE_UI.to_string(),
                     G_VANYLINE_DOMAIN.to_string(),
                 ],
             ),
@@ -428,10 +469,10 @@ mod tests {
         }
     }
 
-    /// Scenario « un catalogue d'avant la montée reçoit ses toolsets » (`catalog.sdd`, adapté à
-    /// cette passe : `G_vanyline_ui` est la passe suivante) — des contextes publiés par
-    /// `vanyline` en version inférieure, sans toolset et non modifiés, sont mis à jour par
-    /// `ensure_catalog` à la version courante et nomment alors `G_vanyline_resources`.
+    /// Scenario « un catalogue d'avant la montée reçoit ses toolsets » (`catalog.sdd`) — des
+    /// contextes publiés par `vanyline` en version inférieure, sans toolset et non modifiés,
+    /// sont mis à jour par `ensure_catalog` à la version courante et nomment alors
+    /// `G_resources`, `G_ui` et leur toolset en plus.
     #[tokio::test]
     async fn un_catalogue_d_avant_la_montee_recoit_ses_toolsets() {
         let db = real_db().await;
@@ -479,11 +520,19 @@ mod tests {
             .expect("démarrage à la version courante");
 
         for (nom, attendus) in [
-            (G_CONFIG, vec![G_VANYLINE_RESOURCES.to_string()]),
+            (
+                G_CONFIG,
+                vec![
+                    G_VANYLINE_RESOURCES.to_string(),
+                    G_VANYLINE_UI.to_string(),
+                    "G_authoring".to_string(),
+                ],
+            ),
             (
                 G_HOME,
                 vec![
                     G_VANYLINE_RESOURCES.to_string(),
+                    G_VANYLINE_UI.to_string(),
                     G_VANYLINE_DOMAIN.to_string(),
                 ],
             ),
@@ -506,7 +555,7 @@ mod tests {
         }
     }
 
-    /// Scenario « définition administrateur intacte » : une ligne `G_vanyline_config` posée
+    /// Scenario « définition administrateur intacte » : une ligne `G_config` posée
     /// avant le démarrage traverse `ensure_catalog` inchangée (`FR-6` : create-only, jamais de
     /// patch), le reste du catalogue étant publié.
     #[tokio::test]
@@ -578,12 +627,12 @@ mod tests {
         assert_eq!(
             agent_pour_contexte(&h_project_id("mon-projet")),
             Some(G_VANYLINE_PROJECT),
-            "l'écran projet ouvre sur son `H_project_` avec `G_vanyline_project`"
+            "l'écran projet ouvre sur son `H_project_` avec `G_project`"
         );
         assert_eq!(
             agent_pour_contexte(&h_sandbox_id("alice", "mon-pod")),
             Some(G_VANYLINE_SANDBOX),
-            "l'écran sandbox ouvre sur son `H_sandbox_` avec `G_vanyline_sandbox`"
+            "l'écran sandbox ouvre sur son `H_sandbox_` avec `G_sandbox`"
         );
         assert_eq!(
             agent_pour_contexte(G_HOME),
@@ -592,9 +641,9 @@ mod tests {
         );
         assert_eq!(agent_pour_contexte(G_CONFIG), None, "idem configuration");
 
-        // Accueil : `G_home` de type `G_home`, nature `Work`, agent `G_vanyline_home`.
+        // Accueil : `G_home` de type `G_home`, nature `Work`, agent `G_home`.
         verifier_contexte_typ(&db, G_HOME, G_VANYLINE_HOME, SessionKind::Work).await;
-        // Configuration : `G_config` de type `G_config`, nature `Config`, agent `G_vanyline_config`.
+        // Configuration : `G_config` de type `G_config`, nature `Config`, agent `G_config`.
         verifier_contexte_typ(&db, G_CONFIG, G_VANYLINE_CONFIG, SessionKind::Config).await;
 
         // Les agents désignés par la table existent au catalogue, productifs (`FR-6`).
@@ -791,6 +840,60 @@ mod tests {
                     ligne.agent_id
                 );
             }
+        }
+    }
+
+    /// Scenario « aide de l'agent de configuration (0.1.1) » (`catalog.sdd`) : le
+    /// contexte `G_config` nomme exactement `G_resources`, `G_ui` et `G_authoring`,
+    /// et le prompt de `G_config` dit de lire le skill `toolset-authoring` avant
+    /// d'écrire un toolset, `config-sessions` avant d'exploiter l'historique, et
+    /// qu'il dispose de `rhai_prod_inspect` pour découvrir sans exécuter.
+    #[tokio::test]
+    async fn aide_de_l_agent_de_configuration() {
+        let db = real_db().await;
+        ensure_catalog(&db).await.expect("démarrage");
+
+        // Le contexte de configuration nomme les trois toolsets.
+        let contexte = catalog_context::Entity::find()
+            .filter(catalog_context::Column::Name.eq(G_CONFIG))
+            .one(&db)
+            .await
+            .unwrap()
+            .expect("le contexte est publié");
+        let lu = serde_json::from_value::<ToolsetContext>(contexte.context)
+            .expect("la colonne context relit un `ToolsetContext`");
+        assert_eq!(
+            lu.toolset_names(),
+            vec![
+                G_VANYLINE_RESOURCES.to_string(),
+                G_VANYLINE_UI.to_string(),
+                "G_authoring".to_string(),
+            ],
+            "G_config nomme exactement G_resources, G_ui et G_authoring"
+        );
+
+        // Le prompt nomme les deux skills et l'outil d'inspection.
+        let ligne = agent::Entity::find()
+            .filter(agent::Column::AgentId.eq(G_VANYLINE_CONFIG))
+            .one(&db)
+            .await
+            .unwrap()
+            .expect("l'agent de configuration est publié");
+        let definition = serde_json::from_value::<AgentDefinition>(ligne.definition)
+            .expect("la colonne definition relit un `AgentDefinition`");
+        let prompt = definition.prompt();
+        for fragment in [
+            "toolset-authoring",
+            "avant d'écrire un toolset",
+            "config-sessions",
+            "avant d'exploiter l'historique",
+            "rhai_prod_inspect",
+            "sans rien exécuter",
+        ] {
+            assert!(
+                prompt.contains(fragment),
+                "le prompt de G_config doit dire « {fragment} » : {prompt}"
+            );
         }
     }
 

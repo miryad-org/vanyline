@@ -1,4 +1,4 @@
-// Toolset `G_vanyline_workflows` (`./toolsets.sdd`) : une fonction par fonction du
+// Toolset `G_workflows` (`./toolsets.sdd`) : une fonction par fonction du
 // module d'hôte `workflows` (`./workflows_module.sdd`), mêmes noms et mêmes arités,
 // argument transmis sans transformation. Les workflows sont ceux des projets de
 // l'utilisateur : les fonctions agissent sous son identité. Aucune suppression

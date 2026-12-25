@@ -5,7 +5,7 @@ Platform: Rust/vanyline-app — miryad-core 0.6 (features `lymaille`, `dashboard
 Purpose:
   Les deux actions d'interface qu'un agent peut déclencher (`dsd/app/ui-actions.md#FR-1`, `FR-2`) : ouvrir un écran
   et montrer un tableau de bord jetable. Module d'hôte de miryad-core, accessible aux agents par le seul toolset
-  `G_vanyline_ui` (./toolsets.sdd). Il valide sous l'identité de l'appelant puis publie un événement dans la session
+  `G_ui` (./toolsets.sdd). Il valide sous l'identité de l'appelant puis publie un événement dans la session
   appelante ; il n'écrit rien.
 
 Owns:

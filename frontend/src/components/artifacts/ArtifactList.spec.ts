@@ -104,6 +104,36 @@ describe('ArtifactList', () => {
     expect(router.currentRoute.value.params).toMatchObject({ projectName: 'foo', artifactId: '5' });
   });
 
+  // Lot IDE-C (ide.sdd 0.1.1, Scenario `ouvrir une ressource dans un onglet`) :
+  // dans l'IDE, le choix d'un artefact l'ouvre dans un onglet via l'ouvreur
+  // injecté `ide-open` — la navigation vers la route `artifact` n'a pas lieu.
+  // Hors de l'IDE (pas d'ouvreur injecté), le comportement est inchangé : le
+  // test « parcourir et ouvrir » ci-dessus le verrouille.
+  it('dans l\'IDE : le choix d\'un artefact appelle l\'ouvreur injecté ide-open, sans naviguer', async () => {
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/projects/foo/artifacts') {
+        return json([row({ id: 5, title: 'Maquette profil' })]);
+      }
+      return undefined;
+    });
+
+    const ideOpen = vi.fn();
+    const router = createTestRouter();
+    const wrapper = mount(ArtifactList, {
+      props: { projectName: 'foo' },
+      global: { plugins: [router], provide: { 'ide-open': ideOpen } },
+    });
+    await settle();
+
+    await wrapper.get('[data-test="artifact-item"]').trigger('click');
+    await settle();
+
+    expect(ideOpen).toHaveBeenCalledTimes(1);
+    expect(ideOpen).toHaveBeenCalledWith('artifact', '5', 'Maquette profil');
+    // Aucune navigation : la route courante n'est pas la page de l'artefact.
+    expect(router.currentRoute.value.name).not.toBe('artifact');
+  });
+
   it('la liste est demandée sur la route du projet, jamais celle d\'un autre projet', async () => {
     // Seule la route du projet monté reçoit une réponse ; toute autre URL tombait
     // dans le fallback SPA HTML et échouerait la lecture.

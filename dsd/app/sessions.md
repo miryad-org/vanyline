@@ -337,6 +337,7 @@ Hors périmètre :
     - **Consequences:** amende `DEC-12` (le registre n'est plus vide) ; `G_config` devient utilisable ; les écrans projet et
       sandbox pourront nommer `G_vanyline_domain` plus tard (hors périmètre ici).
     - **Source:** user instruction, 2026-12-18
+    - **Amendment (2026-12-24, user instruction):** an agent may delete a SANDBOX when nothing would be lost (clean worktree, nothing unpushed, state verifiable); projects stay a user-only action. Contract: `app/src/sessions/domain_module.sdd`.
 
 ## Réalisation SpecDD
 

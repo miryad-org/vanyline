@@ -1,8 +1,10 @@
 <script setup lang="ts">
 // Contrat : ./ide.sdd, section « Coquille (IdeLayout) », « Fidélité à VS Code »,
-// « Raccourcis », « Must not » et Scenarios `trois_zones_au_chargement`,
-// `repli_de_la_barre_laterale`, `panneau_inferieur_replie`,
-// `raccourcis_apres_repli`, `panneau_defaillant_isole`, `ancien_format_ignore`.
+// « Raccourcis », « Must not », le lot 0.1.1 « Barre d'activité » (Scenario
+// `nouveaux outils de la barre d'activité`) et Scenarios
+// `trois_zones_au_chargement`, `repli_de_la_barre_laterale`,
+// `panneau_inferieur_replie`, `raccourcis_apres_repli`, `panneau_defaillant_isole`,
+// `ancien_format_ignore`.
 //
 // Composant de MISE EN PAGE : il ne connaît ni Editor ni Terminal — chaque
 // panneau est un slot. TOUS les panneaux sont rendus en permanence, les
@@ -35,7 +37,9 @@ import {
   loadLayout,
   saveLayout,
   sidebarMax,
+  type IdeBottomTab,
   type IdeLayoutState,
+  type IdeSidebarTab,
 } from './ideLayoutState';
 
 const props = withDefaults(
@@ -45,8 +49,12 @@ const props = withDefaults(
      *  de la barre latérale laisse au centre ses 320 px en la déduisant
      *  (0 quand l'assistant est masqué ou plein largeur). */
     reservedRight?: number;
+    /** La sandbox est rattachée à un projet connu (ide.sdd 0.1.1) : les
+     *  quatre entrées « Workflows », « Artefacts », « Flux » et « Mémoire »
+     *  de la barre d'activité n'existent QUE avec un projet. */
+    hasProject?: boolean;
   }>(),
-  { reservedRight: 0 },
+  { reservedRight: 0, hasProject: false },
 );
 
 const emit = defineEmits<{ 'toggle-assistant': [] }>();
@@ -77,15 +85,44 @@ const DEFAULT_BOTTOM_HEIGHT = LAYOUT_DEFAULT.bottom.height;
 
 // --- Entrées des deux barres d'onglets --------------------------------------
 
-const SIDEBAR_ENTRIES = [
-  { tab: 'files', label: 'Fichiers', title: 'EXPLORATEUR' },
-  { tab: 'git', label: 'Git', title: 'CONTRÔLE DE CODE SOURCE' },
-] as const;
+/** Entrées de la barre d'activité (ide.sdd 0.1.1) : « Fichiers » et « Git »
+ *  toujours présents ; « Workflows », « Artefacts », « Flux » et « Mémoire »
+ *  réutilisent les vues du projet de la sandbox — absentes sans projet
+ *  connu (`hasProject`). */
+const SIDEBAR_ENTRIES: ReadonlyArray<{
+  tab: IdeSidebarTab;
+  label: string;
+  title: string;
+  /** Entrée réservée au projet : masquée sans projet connu. */
+  project: boolean;
+}> = [
+  { tab: 'files', label: 'Fichiers', title: 'EXPLORATEUR', project: false },
+  { tab: 'git', label: 'Git', title: 'CONTRÔLE DE CODE SOURCE', project: false },
+  { tab: 'workflows', label: 'Workflows', title: 'WORKFLOWS', project: true },
+  { tab: 'artifacts', label: 'Artefacts', title: 'ARTEFACTS', project: true },
+  { tab: 'feed', label: 'Flux', title: 'FLUX', project: true },
+  { tab: 'memory', label: 'Mémoire', title: 'MÉMOIRE', project: true },
+];
 
-const BOTTOM_TABS = [
-  { id: 'terminal', label: 'TERMINAL' },
-  { id: 'workflows', label: 'WORKFLOWS' },
-] as const;
+/** Entrées réellement affichées : les quatre entrées projet disparaissent
+ *  quand la sandbox n'est rattachée à aucun projet. */
+const visibleEntries = computed(() =>
+  SIDEBAR_ENTRIES.filter((entry) => !entry.project || props.hasProject),
+);
+
+/** Onglet affiché de la barre latérale : l'onglet mémorisé s'il est visible,
+ *  sinon « Fichiers » — un onglet mémorisé non visible (projet apparu/disparu)
+ *  retombe sur Fichiers À L'AFFICHAGE, la largeur mémorisée étant conservée
+ *  (contrairement à un état illisible, qui repart tout du défaut). */
+const activeTab = computed<IdeSidebarTab>(() => {
+  const tab = state.value.sidebar.tab;
+  return visibleEntries.value.some((entry) => entry.tab === tab) ? tab : 'files';
+});
+
+/** Panneau inférieur : les terminaux seuls (ide.sdd 0.1.1 — l'onglet
+ *  « Workflows » a été retiré, les workflows vivent dans la barre
+ *  d'activité). */
+const BOTTOM_TABS = [{ id: 'terminal', label: 'TERMINAL' }] as const;
 
 // --- Mesure du centre (bornes du panneau inférieur) --------------------------
 
@@ -168,10 +205,10 @@ function onBottomResize(value: number): void {
 
 /** Clic sur une entrée de la barre d'activité : cliquer l'entrée ACTIVE replie
  *  la barre latérale ; cliquer une autre entrée (ou l'entrée active d'une
- *  barre repliée) commute l'onglet et déplie. Le contenu des deux panneaux
+ *  barre repliée) commute l'onglet et déplie. Le contenu des panneaux
  *  reste monté (v-show), jamais recréé. */
-function selectSidebarTab(tab: 'files' | 'git'): void {
-  if (state.value.sidebar.tab === tab && !state.value.sidebar.collapsed) {
+function selectSidebarTab(tab: IdeSidebarTab): void {
+  if (activeTab.value === tab && !state.value.sidebar.collapsed) {
     state.value.sidebar.collapsed = true;
   } else {
     state.value.sidebar.tab = tab;
@@ -181,7 +218,7 @@ function selectSidebarTab(tab: 'files' | 'git'): void {
 
 /** Ouvre la barre latérale sur l'entrée donnée et la déplie (exposée pour
  *  IdeShell : action « Ouvrir l'explorateur » du menu). */
-function showSidebar(tab: 'files' | 'git'): void {
+function showSidebar(tab: IdeSidebarTab): void {
   state.value.sidebar.tab = tab;
   state.value.sidebar.collapsed = false;
 }
@@ -205,8 +242,9 @@ function toggleBottom(): void {
   }
 }
 
-/** Ouvre le panneau inférieur sur l'onglet donné (exposé pour IdeShell). */
-function showBottom(tab: 'terminal' | 'workflows'): void {
+/** Ouvre le panneau inférieur sur l'onglet donné (exposé pour IdeShell).
+ *  Les terminaux seuls (ide.sdd 0.1.1). */
+function showBottom(tab: IdeBottomTab): void {
   state.value.bottom.tab = tab;
   state.value.bottom.collapsed = false;
 }
@@ -274,7 +312,9 @@ defineExpose({ toggleSidebar, toggleBottom, showBottom, showSidebar });
 
 <template>
   <div class="ide-layout">
-    <!-- (1) Barre d'activité : 48 px, entrées Fichiers / Git. -->
+    <!-- (1) Barre d'activité : 48 px. « Fichiers » et « Git » toujours ;
+         « Workflows », « Artefacts », « Flux » et « Mémoire » seulement avec
+         un projet connu (ide.sdd 0.1.1). -->
     <div
       class="ide-layout__activity"
       role="tablist"
@@ -282,13 +322,13 @@ defineExpose({ toggleSidebar, toggleBottom, showBottom, showSidebar });
       aria-label="Barre d'activité"
     >
       <button
-        v-for="entry in SIDEBAR_ENTRIES"
+        v-for="entry in visibleEntries"
         :key="entry.tab"
         type="button"
         class="ide-layout__activity-btn"
         role="tab"
         :id="`ide-activity-${entry.tab}`"
-        :aria-selected="state.sidebar.tab === entry.tab"
+        :aria-selected="activeTab === entry.tab"
         :aria-controls="`ide-side-${entry.tab}`"
         :aria-label="entry.label"
         :title="entry.label"
@@ -309,7 +349,7 @@ defineExpose({ toggleSidebar, toggleBottom, showBottom, showSidebar });
           <path d="M14 2.5v4h4" />
         </svg>
         <svg
-          v-else
+          v-else-if="entry.tab === 'git'"
           class="ide-layout__icon"
           viewBox="0 0 24 24"
           width="24"
@@ -325,10 +365,70 @@ defineExpose({ toggleSidebar, toggleBottom, showBottom, showSidebar });
           <path d="M7 8.5v7" />
           <path d="M7 14.5c5.5 0 7.6-1.6 8-3.2" />
         </svg>
+        <svg
+          v-else-if="entry.tab === 'workflows'"
+          class="ide-layout__icon"
+          viewBox="0 0 24 24"
+          width="24"
+          height="24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          aria-hidden="true"
+        >
+          <circle cx="6" cy="6" r="2.5" />
+          <circle cx="18" cy="6" r="2.5" />
+          <circle cx="12" cy="18" r="2.5" />
+          <path d="M6 8.5v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-2" />
+          <path d="M12 12.5v3" />
+        </svg>
+        <svg
+          v-else-if="entry.tab === 'artifacts'"
+          class="ide-layout__icon"
+          viewBox="0 0 24 24"
+          width="24"
+          height="24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          aria-hidden="true"
+        >
+          <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" />
+          <path d="M4 7.5l8 4.5 8-4.5" />
+          <path d="M12 12v9" />
+        </svg>
+        <svg
+          v-else-if="entry.tab === 'feed'"
+          class="ide-layout__icon"
+          viewBox="0 0 24 24"
+          width="24"
+          height="24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          aria-hidden="true"
+        >
+          <path d="M3 12h4l2-6 4 12 2-6h6" />
+        </svg>
+        <svg
+          v-else
+          class="ide-layout__icon"
+          viewBox="0 0 24 24"
+          width="24"
+          height="24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          aria-hidden="true"
+        >
+          <ellipse cx="12" cy="5.5" rx="7" ry="2.5" />
+          <path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13" />
+          <path d="M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5" />
+        </svg>
       </button>
     </div>
 
-    <!-- Barre latérale : panneau de l'entrée active, les deux montés en
+    <!-- Barre latérale : panneau de l'entrée active, tous montés en
          permanence (v-show), en-tête en capitales 11 px. La largeur affichée
          est réduite au maximum dynamique (centre ≥ 320 px, assistant). -->
     <aside
@@ -337,9 +437,9 @@ defineExpose({ toggleSidebar, toggleBottom, showBottom, showSidebar });
       :style="{ width: `${effectiveSidebarWidth}px` }"
     >
       <div
-        v-for="entry in SIDEBAR_ENTRIES"
+        v-for="entry in visibleEntries"
         :key="entry.tab"
-        v-show="state.sidebar.tab === entry.tab"
+        v-show="activeTab === entry.tab"
         class="ide-layout__side-panel"
         role="tabpanel"
         :id="`ide-side-${entry.tab}`"
@@ -348,7 +448,7 @@ defineExpose({ toggleSidebar, toggleBottom, showBottom, showSidebar });
         <div class="ide-layout__panel-title">{{ entry.title }}</div>
         <div class="ide-layout__panel-body">
           <SlotBoundary>
-            <slot :name="entry.tab === 'files' ? 'sidebar-files' : 'sidebar-git'" />
+            <slot :name="`sidebar-${entry.tab}`" />
           </SlotBoundary>
         </div>
       </div>
@@ -433,17 +533,6 @@ defineExpose({ toggleSidebar, toggleBottom, showBottom, showSidebar });
           >
             <SlotBoundary>
               <slot name="bottom-terminal" />
-            </SlotBoundary>
-          </div>
-          <div
-            v-show="state.bottom.tab === 'workflows'"
-            class="ide-layout__bottom-panel"
-            role="tabpanel"
-            :id="`ide-bottom-panel-workflows`"
-            aria-labelledby="ide-bottom-tab-workflows"
-          >
-            <SlotBoundary>
-              <slot name="bottom-workflows" />
             </SlotBoundary>
           </div>
         </div>

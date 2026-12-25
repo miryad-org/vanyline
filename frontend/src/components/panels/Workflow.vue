@@ -5,6 +5,7 @@ import { createApiClient } from '../../api/client';
 import { createWorkflowsClient } from '../../api/workflowsClient';
 import type { WorkflowsClient } from '../../api/workflowsClient';
 import { useSandboxState } from '../../composables/useSandboxState';
+import type { IdeOpenFn } from '../ideDocuments';
 import LaunchDialog from '../workflows/LaunchDialog.vue';
 import RunDetail from '../workflows/RunDetail.vue';
 import RunList from '../workflows/RunList.vue';
@@ -16,6 +17,11 @@ import WorkflowList from '../workflows/WorkflowList.vue';
 const injectedProject = inject<Ref<string> | string>('project-name', '');
 const projectName = computed(() => unref(injectedProject));
 const sandboxName = inject<string>('sandbox-name', '');
+// Ouvreur injecté par `IdeShell` (ide.sdd 0.1.1) : dans l'IDE, le choix d'un
+// run l'ouvre dans un onglet du centre (le détail ne s'affiche plus dans le
+// panneau). Hors de l'IDE (non injecté), le détail s'affiche dans le panneau
+// (comportement existant inchangé).
+const ideOpen = inject<IdeOpenFn | undefined>('ide-open', undefined);
 
 const { phases } = useSandboxState();
 const phase = computed(() => phases.value.get(sandboxName) ?? null);
@@ -45,6 +51,17 @@ function askLaunch(wf: WorkflowSummary) {
 function onLaunched(_run: RunLaunch) {
   runsKey.value += 1;
 }
+
+/** Choix d'un run : dans l'IDE, l'ouvreur injecté `ide-open` l'ouvre dans un
+ *  onglet du centre (ide.sdd 0.1.1) ; hors de l'IDE, le détail s'affiche dans
+ *  le panneau (comportement existant). */
+function selectRun(runId: string): void {
+  if (ideOpen !== undefined) {
+    ideOpen('run', runId);
+    return;
+  }
+  openedRunId.value = runId;
+}
 </script>
 
 <template>
@@ -69,7 +86,7 @@ function onLaunched(_run: RunLaunch) {
         :key="runsKey"
         :project="projectName"
         :sandbox="sandboxName"
-        @select="(id: string) => (openedRunId = id)"
+        @select="selectRun"
       />
     </section>
 

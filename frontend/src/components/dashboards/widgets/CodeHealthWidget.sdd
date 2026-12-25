@@ -8,6 +8,7 @@ Purpose:
 
 Owns:
   ./CodeHealthWidget.vue
+  ./CodeHealthDiagnosticDetail.vue
   ./CodeHealthCheckDetail.vue — le détail déplié d'une vérification (faits, issues, sortie) ; le widget gère l'ouverture
 
 Can read:
@@ -19,16 +20,24 @@ Exposes:
   CodeHealthWidget — `config` `{}` ; exige une sandbox.
 
 Handles:
-  Fraîcheur visible : un rapport `stale` ou `computing` n'est jamais présenté comme à jour. Langages non vérifiés et vérifications `errored` en avertissements (jamais un vert qui
-  masque une mesure manquante). Phrase de synthèse (« N vérification(s) à corriger » ou « Tout est vert »), vignettes par vérification, issues repliables, chemins tronqués
-  au milieu. Couverture par fichier (`summary.files` : liste, pourcentage par fichier, « non couvert : lignes ») et section « Code neuf (base …) » (`report.new_code`), comme l'ancienne carte Santé du code
-  (`git show HEAD:frontend/src/components/sandbox/SandboxOverview.vue`). Clés de liste des issues uniques même si deux issues partagent chemin et ligne. « Recalculer » : `POST …/code-health/refresh`.
-
-  Couverture en UN bloc dépliable (retour du développeur principal, 2026-12-20 : la liste des fichiers noyait le widget) : la couverture est une ligne de même forme que les lignes de
-    vérification (bouton pleine largeur, `aria-expanded`, chevron, clavier Entrée/Espace), repliée par défaut, qui montre « Couverture » et le pourcentage global (`coverage_percent`) ;
-    dépliée, elle montre sous la ligne la liste par fichier (`summary.files` : chemin tronqué au milieu, pourcentage, « non couvert : lignes »). Aucune liste de fichiers n'est dans le DOM tant que le
-    bloc est replié. Mesure absente (`coverage_percent` nul) : la ligne dit « non mesurée » en avertissement, sans chevron ni dépliage (rien à montrer) ; jamais « 0 % ». Le bloc ne remplace aucune
-    vérification : la vérification de couverture éventuelle de `report.checks` garde sa propre ligne. L'état d'ouverture survit à un recalcul.
+  Triage en trois onglets (maquette retenue le 2026-12-24). En tête, toujours visibles : statut, synthèse (« N vérification(s) à corriger » ou « Tout est vert »),
+    fraîcheur (un rapport `stale` ou `computing` n'est jamais présenté comme à jour), « Recalculer » (`POST …/code-health/refresh`), pastilles (erreurs, avertissements,
+    couverture, nombre de vérifications), puis les avertissements de mesure manquante (langages non vérifiés, vérifications `errored`) : jamais un vert qui les masque.
+  Onglets `role="tab"` : « Diagnostics (N) » (ouvert par défaut), « Vérifications (N) », « Couverture ».
+  Diagnostics : une recherche (chemin, message, code ; insensible à la casse) et deux filtres (sévérité, vérification) réduisent la liste ; les erreurs viennent avant les
+    avertissements. Une entrée par issue de `report.issues` : sévérité en mot (jamais la couleur seule), `chemin:ligne:colonne` tronqué au milieu, message, code,
+    vérification. Une vérification `failed` ou `errored` SANS aucune issue a sa propre entrée (identifiant, statut) : la liste n'est jamais vide quand le statut est en
+    échec. Au plus 200 entrées rendues, puis « … N autres » ; liste vide après filtrage : « Aucun diagnostic ne correspond. ».
+  Détail de l'entrée choisie (la première par défaut) : chemin, ligne, colonne, message, code, les faits de sa vérification (statut, `exit_code` ou « — », durée), sa sortie
+    (`output_tail`, texte brut jamais interprété, bloc monospace défilant, « Copier la sortie » ; vide : « Aucune sortie. »), « Copier chemin:ligne » et « Ouvrir dans
+    l'IDE ». La sélection survit à un recalcul tant que la même issue (vérification, chemin, ligne, colonne, code) existe.
+  « Ouvrir dans l'IDE » navigue vers l'IDE de la sandbox avec `file` et `line` (`../../ide.sdd`). Sous 1024 px il est désactivé avec la raison (l'IDE n'y est pas
+    disponible). Absent pour une entrée sans fichier.
+  Disposition : la liste et le détail sont côte à côte à partir de 800 px de largeur DU WIDGET (requête de conteneur, pas de fenêtre) ; en dessous, le détail se déplie sous
+    l'entrée choisie.
+  Vérifications : une ligne par vérification, dépliable (détail ci-dessous). Couverture : pourcentage global, liste par fichier (`summary.files` : chemin tronqué au
+    milieu, pourcentage, « non couvert : lignes »), puis « Code neuf (base …) » (`report.new_code`). Mesure absente : « non mesurée » en avertissement, jamais « 0 % ».
+  L'onglet, la recherche et les filtres survivent à un recalcul.
 
   Détail d'une vérification (retour du développeur principal, 2026-12-19 : « aucun moyen de creuser les échecs ») : chaque ligne de vérification est un bouton (`aria-expanded`, clavier : Entrée/Espace)
     qui déplie, sous la ligne, le détail de CETTE vérification : (1) une ligne de faits — statut, code de sortie (`exit_code`, « — » s'il est absent), durée (`duration_ms` : « 134,9 s », « 747 ms ») ;
@@ -60,6 +69,26 @@ Scenario: vérification en erreur
   Given une vérification `errored` et un langage non vérifié
   When le widget s'affiche
   Then deux avertissements, aucun vert trompeur
+
+Scenario: recherche et filtres
+  Given un rapport à quatre issues (deux erreurs, deux avertissements) sur trois vérifications
+  When l'utilisateur tape un fragment de chemin, puis choisit la sévérité « erreur »
+  Then seules les entrées qui satisfont les deux critères restent, le compteur de l'onglet garde le total ; un critère sans résultat affiche « Aucun diagnostic ne correspond. »
+
+Scenario: échec sans diagnostic
+  Given un rapport `failed` dont la vérification de couverture a échoué sans aucune issue
+  When le widget s'affiche
+  Then la liste porte une entrée pour elle, et son détail montre le code de sortie, la durée et la sortie ; « Ouvrir dans l'IDE » est absent
+
+Scenario: choisir un diagnostic
+  Given deux issues de vérifications différentes
+  When l'utilisateur choisit la seconde
+  Then le détail montre son chemin, son message et la sortie de SA vérification ; « Copier chemin:ligne » copie `chemin:ligne`
+
+Scenario: ouvrir dans l'IDE
+  Given une issue `sandbox/src/a.rs`, ligne 92, et une fenêtre de 1280 px
+  When l'utilisateur choisit « Ouvrir dans l'IDE »
+  Then la route devient l'IDE de la sandbox avec `file=sandbox/src/a.rs` et `line=92` ; à 800 px le bouton est désactivé avec sa raison
 
 Scenario: detail_d_une_verification
   Given un rapport où `ts-check:frontend` a échoué (code 127, 747 ms, sortie « vue-tsc: not found ») avec deux issues
@@ -98,9 +127,8 @@ Scenario: mesure manquante
 
 Scenario: couverture par fichier
   Given un rapport dont deux fichiers ont une couverture et des lignes non couvertes
-  When le widget s'affiche puis que l'utilisateur déplie le bloc « Couverture »
-  Then replié : une seule ligne « Couverture » et le pourcentage global, aucun fichier dans le DOM ;
-    déplié : la liste des fichiers avec leur pourcentage et « non couvert : lignes » ; un nouveau clic la replie
+  When l'utilisateur ouvre l'onglet « Couverture »
+  Then le pourcentage global et la liste des fichiers avec leur pourcentage et « non couvert : lignes » ; aucun fichier dans le DOM tant que l'onglet n'est pas ouvert
 
 Scenario: code neuf
   Given un rapport avec `new_code` (base `main`)
@@ -113,10 +141,11 @@ Scenario: issues de même chemin et ligne
   Then les deux sont rendues, sans clé dupliquée
 
 Scenario: chemins longs à 360 px
-  Given une issue au chemin très long
+  Given une issue au chemin très long (onglet « Diagnostics »)
   When le widget s'affiche
   Then le chemin est tronqué au milieu, sans défilement horizontal
 
 Tasks:
   [x] `CodeHealthWidget.vue` et ses tests (un test par Scenario) — G6.
   [x] alpha.21 : couverture en un bloc dépliable (Handles « Couverture en UN bloc dépliable », Scenarios `mesure manquante` et `couverture par fichier` amendés) ; tests d'abord.
+  [x] Refonte en triage à trois onglets et « Ouvrir dans l'IDE » (2026-12-24) : tests des Scenario d'abord, puis le code.
