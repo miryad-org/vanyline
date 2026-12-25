@@ -506,3 +506,9 @@ Scenario: ecoute_des_metriques
   When @from_env
   Then @Config::metrics_listen vaut `0.0.0.0:9090`, puis `127.0.0.1:9999` ; la variable s'ajoute aux
     optionnelles, et le compte des champs de @Config augmente d'un
+
+Scenario: configuration_prometheus
+  Given aucune variable `VNL_PROMETHEUS_*`, puis les cinq
+  When @from_env
+  Then `VNL_PROMETHEUS_URL`, `_TENANT`, `_TOKEN`, `_USERNAME`, `_PASSWORD` sont des optionnelles
+    (vide = absente) ; aucune n'est requise et le `Debug` de @Config ne montre ni jeton ni mot de passe

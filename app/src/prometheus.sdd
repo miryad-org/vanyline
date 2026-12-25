@@ -1,0 +1,61 @@
+Spec: Prometheus
+
+Platform: Rust/vanyline-app/reqwest
+
+Purpose:
+  Client de l'API de requête Prometheus (Mimir compris) : requêtes instantanées et sur une plage
+  (`dsd/workspaces/observability.md#FR-13`, `FR-18`).
+
+Owns:
+  ./prometheus.rs
+
+Can read:
+  ./config.sdd
+  ./error.sdd
+
+Exposes:
+  @PrometheusClient::from_config(config) -> Option<Self> — `None` sans URL.
+  @Selector::new(metric).eq(label, value) -> Selector — seul moyen de composer un sélecteur.
+  @instant(expr) -> Result<Vec<Sample>, PromError> (async)
+  @range(expr, start, end, step) -> Result<Vec<Series>, PromError> (async)
+
+Accepts:
+  URL de base de l'API (`…/prometheus` pour Mimir) ; les chemins `/api/v1/query` et
+  `/api/v1/query_range` sont ajoutés. Requêtes en `POST` de formulaire.
+
+Returns:
+  Séries avec leurs labels et points `(t, v)` ; une valeur `NaN` ou infinie est un trou (`None`).
+
+Handles:
+  Tenant posé : en-tête `X-Scope-OrgID`. Authentification : bearer si un jeton est configuré, sinon
+  basic si utilisateur et mot de passe, sinon aucune.
+  Délai de 5 s par requête ; réponse bornée à 4 Mio.
+
+Raises:
+  `VNL-APP-PRM-001` injoignable ou délai dépassé ; `VNL-APP-PRM-002` statut non 2xx ou
+  `status: error` ; `VNL-APP-PRM-003` réponse illisible ou trop grosse. Aucun message ne porte
+  l'URL, le tenant, un secret ni le corps de la réponse.
+
+Must:
+  Échapper toute valeur de label (`\`, `"`, retour ligne) dans @Selector.
+
+Must not:
+  Journaliser un en-tête d'authentification ; suivre une redirection.
+
+Tasks:
+  [ ] Tests des Scenario contre un serveur HTTP de test, puis `prometheus.rs`.
+
+Scenario: tenant_et_bearer
+  Given un tenant et un jeton
+  When @instant
+  Then la requête porte `X-Scope-OrgID` et `Authorization: Bearer`
+
+Scenario: valeur_hostile_echappee
+  Given @Selector avec la valeur `a"} or up{x="`
+  When le sélecteur est rendu
+  Then la valeur reste à l'intérieur de ses guillemets
+
+Scenario: erreur_sans_fuite
+  Given un serveur qui répond 500 avec un corps
+  When @range
+  Then `VNL-APP-PRM-002`, sans URL ni corps dans le message

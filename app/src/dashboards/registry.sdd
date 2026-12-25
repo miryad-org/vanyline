@@ -81,3 +81,9 @@ Tasks:
   [x] Montée 0.5.0 (2026-12-10) : tests des Scenario, puis réécrire `registry.rs`. `Needs`, `DataSource` et la table
     statique disparaissent : les besoins deviennent le contrôle de contexte, la source de données est l'affaire du
     frontend.
+
+Scenario: type_usage
+  Given @registre
+  When un widget `usage` est posé sur `project/1`, `sandbox/1` puis `home`
+  Then il est admis sur les deux premiers et refusé sur `home` (schéma `{"type":"object"}`, non
+    scriptable) ; le compte des types augmente d'un

@@ -1,0 +1,77 @@
+Spec: Usage API
+
+Platform: Rust/vanyline-app/axum
+
+Purpose:
+  La consommation d'une sandbox et l'espace d'un projet, construits par `app` depuis Prometheus
+  (`dsd/workspaces/observability.md#FR-14` à `FR-17`).
+
+Owns:
+  ./usage.rs
+
+Can read:
+  ./sandboxes.sdd
+  ./projects.sdd
+  ../prometheus.sdd
+  /sandbox/src/usage.sdd
+  /controller/src/sandbox.sdd
+  /controller/src/project.sdd
+
+Exposes:
+  @sandbox_usage — `GET /api/sandboxes/{name}/usage?range=1h|24h|7d` (défaut `1h`).
+  @project_usage — `GET /api/projects/{name}/usage`.
+
+Returns:
+  Sandbox : `{ enabled, cpu: [[t, cores]], memory: [[t, bytes]] }`.
+  Projet : `{ enabled, project: Volume, home: Volume }`, `Volume = { used_bytes: number|null,
+  capacity_bytes: number|null, source: "kubelet"|"sandbox"|null, measured_at: rfc3339|null,
+  partial: bool }`.
+  Sans Prometheus configuré : `200 {"enabled": false}`.
+
+Handles:
+  Contrôle d'accès avant toute requête : la même chaîne utilisateur → Owner → entité que
+  ./sandboxes.sdd et ./projects.sdd ; hors de portée, même réponse qu'inexistant.
+  CPU : somme de `rate(container_cpu_usage_seconds_total[5m])` des conteneurs du pod `sandbox-<n>`
+  du namespace de l'Owner ; mémoire : somme de `container_memory_working_set_bytes`. Pas : 30 s,
+  5 min, 1 h selon la plage.
+  Volume : `kubelet_volume_stats_used_bytes` et `_capacity_bytes` du PVC (noms lus dans le statut
+  des CR) si présents : `source: "kubelet"`. Sinon
+  `vanyline_sandbox_volume_used_bytes` : home = maximum de `area="home"` ; projet = somme des
+  `worktree` des sandboxes du projet plus maximum de `repository` et de `cache` ;
+  `source: "sandbox"`, capacité = demande du PVC, `partial` vrai si une sandbox du projet n'a pas de
+  série. Aucune sandbox active : dernière valeur sur 7 jours avec `measured_at` tiré de
+  `vanyline_sandbox_volume_measured_timestamp_seconds` ; aucune : `used_bytes: null`, jamais 0.
+
+Must:
+  Composer chaque sélecteur par @Selector, avec des namespaces et noms tirés des CR, jamais de la
+  requête HTTP.
+
+Must not:
+  Accepter une expression, un label ou un pas venant du client.
+
+Raises:
+  `range` inconnu : 400 `VNL-APP-USG-001`. Panne Prometheus : 502 `VNL-APP-USG-002`.
+
+Tasks:
+  [ ] Tests des Scenario avec un Prometheus de test, puis les deux handlers et leurs routes
+    (./mod.sdd, table de 21 à 23 enregistrements).
+
+Scenario: sandbox_d_un_autre
+  Given une sandbox d'un Owner non lié à l'utilisateur
+  When `GET …/usage`
+  Then même réponse qu'une sandbox inexistante, aucune requête à Prometheus
+
+Scenario: kubelet_prioritaire
+  Given les deux sources présentes pour un projet
+  When `GET /api/projects/{name}/usage`
+  Then les valeurs du kubelet, `source: "kubelet"`
+
+Scenario: repli_sur_la_sandbox
+  Given pas de série kubelet, deux sandboxes du projet dont une sans série
+  When `GET …/usage`
+  Then la somme attendue, `source: "sandbox"`, `partial: true`, capacité égale à la demande du PVC
+
+Scenario: desactive
+  Given aucune URL Prometheus
+  When l'une des deux routes est appelée
+  Then `200 {"enabled": false}`

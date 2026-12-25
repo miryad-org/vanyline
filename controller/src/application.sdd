@@ -902,3 +902,11 @@ Scenario: pod_monitor_de_l_app
   When elle est réconciliée
   Then le container porte le port `metrics` dans les deux cas ; le PodMonitor n'existe que dans le
     second, et aucun Service ne publie 9090
+
+Scenario: env_prometheus_de_l_app
+  Given une Application sans `spec.prometheus`, puis avec `url`, `tenant` et `authSecretRef`
+  When @build_application_deployment
+  Then l'env est inchangée ; puis, après les variables existantes, `VNL_PROMETHEUS_URL`,
+    `VNL_PROMETHEUS_TENANT` littérales et `VNL_PROMETHEUS_TOKEN`, `VNL_PROMETHEUS_USERNAME`,
+    `VNL_PROMETHEUS_PASSWORD` par `secretKeyRef` `optional` sur les clés `token`, `username`,
+    `password` ; le controller ne lit pas le Secret

@@ -112,3 +112,9 @@ Tasks:
 Done when:
   Les deux Scenarios ont leurs tests ; la table est reprise telle quelle par
     `defaults.rs` (tout écart est amendé ici d'abord).
+
+Scenario: usage_dans_les_defauts
+  Given les défauts `project/1` et `sandbox/1`
+  When `default_for` est appelé
+  Then chacun porte `w-usage`, en pleine largeur, juste avant `chat`, sans chevauchement
+    (`dsd/workspaces/observability.md#FR-15`)

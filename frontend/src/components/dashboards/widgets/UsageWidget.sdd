@@ -1,0 +1,52 @@
+Spec: UsageWidget — widget `usage`
+
+Platform: TypeScript/Vue 3/@nuxt/ui
+
+Purpose:
+  Montre la consommation d'une sandbox (CPU, mémoire) ou l'espace d'un projet et du home
+  (`dsd/workspaces/observability.md#FR-15` à `FR-17`).
+
+Owns:
+  ./UsageWidget.vue
+  ./UsageWidget.spec.ts
+  ../../../api/usageClient.ts
+
+Can modify:
+  ../widgetRegistry.ts
+
+Can read:
+  ./TimeSeriesWidget.sdd
+  ../widgetRegistry.sdd
+  /app/src/api/usage.sdd
+
+Exposes:
+  UsageWidget — sur un écran de sandbox : deux courbes (CPU en cœurs, mémoire) et le choix
+    1 h / 24 h / 7 j ; sur un écran de projet : une jauge pour le projet et une pour le home.
+
+Handles:
+  `enabled: false` : « Métriques non configurées », sans erreur ni nouvelle requête.
+  Volume `used_bytes: null` : « indisponible », jamais 0. `measured_at` ancien de plus d'une heure :
+  la date est affichée. `partial` : la mention « mesure partielle ». Capacité absente : la valeur
+  seule, sans jauge.
+  Erreur 502 : message dans le widget ; le reste de l'écran est intact.
+  Rafraîchissement toutes les 60 s tant que le widget est affiché et l'onglet visible.
+
+Must:
+  Rester utilisable à 360 px.
+
+Must not:
+  Composer une requête PromQL.
+
+Tasks:
+  [ ] Tests des Scenario, puis le composant, le client et l'entrée `usage` du registre
+    (../widgetRegistry.sdd : un type de plus).
+
+Scenario: non_configure
+  Given `enabled: false`
+  When le widget s'affiche
+  Then le message, et aucun second appel
+
+Scenario: volume_indisponible
+  Given un projet à `used_bytes: null`
+  When le widget s'affiche
+  Then « indisponible », pas de jauge à zéro

@@ -703,3 +703,10 @@ Scenario: git_secret_transport_conservé
   Then le champ se désérialise (`Some("cle-git")`) et se resérialise sous `gitSecret` ; un
     @ProjectSpec par défaut rend `"gitSecret": null` (pas de `skip_serializing_if`) — le champ
     est DÉPRÉCIÉ (cf. `[?]` de la section `Tasks`) mais son transport reste contractuel
+
+Scenario: application_avec_prometheus
+  Given un @ApplicationSpec sans `prometheus`, puis avec `prometheus: {url, tenant, authSecretRef}`
+  When il est désérialisé puis resérialisé
+  Then le champ absent reste absent ; présent, `url` est requis, `tenant` et `authSecretRef`
+    facultatifs (`dsd/workspaces/observability.md#FR-13`) ; `authSecretRef` nomme un Secret du
+    namespace portant `token`, ou `username` et `password`
