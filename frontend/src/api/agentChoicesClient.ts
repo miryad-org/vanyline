@@ -30,6 +30,24 @@ export async function getAgentChoices(client: ApiClient = createApiClient()): Pr
   return client.get<AgentChoices>('/api/agent-choices');
 }
 
+/** Agent effectif d'un contexte (`GET /api/agent-choices/effective?context=<id>`,
+ *  `app/src/api/agent_choices.sdd` `Exposes`) : l'agent à ouvrir sur ce contexte et
+ *  les choix écartés parce que l'agent n'existe plus ou n'a pas la bonne nature. */
+export interface EffectiveAgent {
+  agent: string;
+  fallback: string[];
+}
+
+/** L'agent effectif d'un contexte (`GET /api/agent-choices/effective`). Une route
+ *  en échec (404, corps illisible) se propage — l'appelant décide du repli
+ *  (`contextChatBackend.sdd` 0.2.0). */
+export async function getEffectiveAgent(
+  context: string,
+  client: ApiClient = createApiClient(),
+): Promise<EffectiveAgent> {
+  return client.get<EffectiveAgent>(`/api/agent-choices/effective?context=${encodeURIComponent(context)}`);
+}
+
 /** Inscrit ou retire un choix (`PUT /api/agent-choices`, 204). Un refus (400/404/422) se propage
  *  tel quel (`ApiError`). */
 export async function putAgentChoice(

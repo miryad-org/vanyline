@@ -1,6 +1,7 @@
 import { historyToAssistantParts, type ChatBackend, type ChatConversation, type ChatMessageRecord } from '@vanyline/ui';
 import type { lymaille } from '@vanyline/protocol';
 import { createApiClient } from './client';
+import { getEffectiveAgent } from './agentChoicesClient';
 import { LymailleError, createLymailleClient, type LymailleClient } from './lymailleClient';
 import type { PagedResult } from '../composables/useCrudResource';
 
@@ -130,6 +131,24 @@ async function openSession(
   return session.id;
 }
 
+/** L'agent à l'ouverture d'une session (`contextChatBackend.sdd`, 0.2.0) :
+ *  l'agent effectif de `GET /api/agent-choices/effective?context=…`, qui remplace
+ *  la table figée pour les contextes `H_` ; pour `G_home` et `G_config`, il n'est
+ *  passé que s'il diffère de celui du catalogue (sinon l'agent vient du type du
+ *  contexte). Route en échec : le comportement antérieur, la table figée. */
+async function openingAgent(kind: ContextKind, context: string): Promise<string | undefined> {
+  let agent: string;
+  try {
+    agent = (await getEffectiveAgent(context)).agent;
+  } catch {
+    return contextAgent(kind);
+  }
+  if ((kind === 'home' && agent === 'G_home') || (kind === 'settings' && agent === 'G_config')) {
+    return undefined;
+  }
+  return agent;
+}
+
 const api = createApiClient();
 const lymailleClient = createLymailleClient(api);
 
@@ -165,7 +184,7 @@ export async function findOrOpenSession(
     if (kept.length > 0) return kept[0].id;
   }
   await ensureModelProfile();
-  return openSession(context, contextAgent(kind), client);
+  return openSession(context, await openingAgent(kind, context), client);
 }
 
 /** Envoie un message sur une session. Si le serveur répond `404` (session
@@ -276,7 +295,7 @@ export function contextChatBackend(
     async createConversation(): Promise<string> {
       const context = contextId(kind, data);
       await ensureModelProfile();
-      return openSession(context, contextAgent(kind), client);
+      return openSession(context, await openingAgent(kind, context), client);
     },
   };
 }

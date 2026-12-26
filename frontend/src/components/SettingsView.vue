@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { ConfigShell, provideResourceRepo } from '@vanyline/ui';
 import AccountScreen from './settings/AccountScreen.vue';
+import AgentChoicesScreen from './settings/AgentChoicesScreen.vue';
 import GlobalSettingsScreen from './settings/GlobalSettingsScreen.vue';
 import MemorySettingsScreen from './settings/MemorySettingsScreen.vue';
 import { activeNav } from './settings/navState';
@@ -14,8 +15,10 @@ import { MD_MIN_WIDTH, useViewportWidth } from './dashboards/viewport';
 // Contrat : ./SettingsView.sdd. La coque de configuration est `ConfigShell`
 // (`@vanyline/ui`) monté sur la table `resources.ts` : le frontend ne fournit que le
 // dépôt (`resourceClient`), le compte, l'écran « Mémoire » (slot `memory`, visible de
-// tous, SettingsView.sdd `Exposes`) et l'écran « Global ». L'assistant est un
-// `ContextChat` de contexte `settings` — aucun choix d'agent ni de modèle n'est proposé.
+// tous, SettingsView.sdd `Exposes`), l'écran « Mes agents » (slot `agent-choices`,
+// visible de tous, `./settings/AgentChoicesScreen.sdd`) et l'écran « Global ».
+// L'assistant est un `ContextChat` de contexte `settings` — aucun choix d'agent ni
+// de modèle n'est proposé.
 
 provideResourceRepo(createResourceClient());
 
@@ -148,6 +151,9 @@ const mobileTab = ref<'config' | 'assistant'>('config');
           </template>
           <template #memory>
             <MemorySettingsScreen />
+          </template>
+          <template #agent-choices>
+            <AgentChoicesScreen />
           </template>
           <template #global>
             <GlobalSettingsScreen />

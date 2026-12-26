@@ -132,6 +132,101 @@ describe('contextChatBackend (lymaille)', () => {
     expect(client.createConversation).toHaveBeenNthCalledWith(2, 'H_sandbox_ana_dev', 'G_sandbox');
   });
 
+  // Scenario: l'agent choisi est ouvert (contextChatBackend.sdd, 0.2.0) — avant
+  // d'ouvrir une session, l'agent effectif de
+  // `GET /api/agent-choices/effective?context=…` remplace la table figée
+  // `G_project`/`G_sandbox` ; route en échec (ici : la page HTML de l'app, JSON
+  // illisible) : comportement antérieur, la table figée reprend la main.
+  it("l'agent choisi est ouvert : agent effectif puis route en échec", async () => {
+    localStorage.clear();
+    const urls: string[] = [];
+    let effectiveCalls = 0;
+    fetchSpy.mockImplementation(async (input: unknown) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.startsWith(PROFILES_ROUTE)) return jsonResponse(modelProfiles);
+      if (url.startsWith('/api/agent-choices/effective')) {
+        effectiveCalls += 1;
+        // Première ouverture : l'agent effectif est `a`. Seconde : route en
+        // échec (aucune réponse JSON : la page HTML par défaut).
+        if (effectiveCalls === 1) return jsonResponse({ agent: 'a', fallback: [] });
+      }
+      return htmlPage();
+    });
+
+    const client = fakeClient();
+    await findOrOpenSession('project', { project_name: 'p' }, client);
+
+    // La route porte le contexte de l'écran.
+    expect(
+      urls.some((url) => url.startsWith('/api/agent-choices/effective?context=H_project_p')),
+    ).toBe(true);
+    // La session est créée avec l'agent effectif.
+    expect(client.createConversation).toHaveBeenNthCalledWith(1, 'H_project_p', 'a');
+
+    await findOrOpenSession('project', { project_name: 'p' }, client);
+    // Route en échec : comportement antérieur (table figée).
+    expect(client.createConversation).toHaveBeenNthCalledWith(2, 'H_project_p', 'G_project');
+  });
+
+  // Complément du Scenario « l'agent choisi est ouvert » (0.2.0, Must) : pour
+  // `G_home` et `G_config`, l'agent effectif n'est passé que s'il diffère de
+  // celui du catalogue — sinon l'agent vient du type du contexte (`undefined`).
+  it("agent effectif sur G_home et G_config : passé seulement s'il diffère du catalogue", async () => {
+    localStorage.clear();
+    let agent = 'G_home';
+    fetchSpy.mockImplementation(async (input: unknown) => {
+      const url = String(input);
+      if (url.startsWith(PROFILES_ROUTE)) return jsonResponse(modelProfiles);
+      if (url.startsWith('/api/agent-choices/effective')) {
+        return jsonResponse({ agent, fallback: [] });
+      }
+      return htmlPage();
+    });
+
+    // Agent du catalogue : non passé.
+    const catalogue = fakeClient();
+    await findOrOpenSession('home', {}, catalogue);
+    expect(catalogue.createConversation).toHaveBeenCalledWith('G_home', undefined);
+
+    // Agent choisi par l'utilisateur : passé.
+    agent = 'mon-agent';
+    const choisi = fakeClient();
+    await findOrOpenSession('home', {}, choisi);
+    expect(choisi.createConversation).toHaveBeenCalledWith('G_home', 'mon-agent');
+
+    // `settings` : même règle avec `G_config`.
+    agent = 'G_config';
+    const settingsCatalogue = fakeClient();
+    await findOrOpenSession('settings', {}, settingsCatalogue);
+    expect(settingsCatalogue.createConversation).toHaveBeenCalledWith('G_config', undefined);
+
+    agent = 'autre';
+    const settingsChoisi = fakeClient();
+    await findOrOpenSession('settings', {}, settingsChoisi);
+    expect(settingsChoisi.createConversation).toHaveBeenCalledWith('G_config', 'autre');
+  });
+
+  // La création d'une session (bouton « nouvelle conversation ») résout
+  // également l'agent effectif avant d'ouvrir (0.2.0 : « avant d'ouvrir une
+  // session »).
+  it("création d'une session : l'agent effectif est résolu avant l'ouverture", async () => {
+    localStorage.clear();
+    fetchSpy.mockImplementation(async (input: unknown) => {
+      const url = String(input);
+      if (url.startsWith(PROFILES_ROUTE)) return jsonResponse(modelProfiles);
+      if (url.startsWith('/api/agent-choices/effective')) {
+        return jsonResponse({ agent: 'a', fallback: [] });
+      }
+      return htmlPage();
+    });
+
+    const client = fakeClient();
+    const backend = contextChatBackend('project', { project_name: 'p' }, client);
+    await backend.createConversation();
+    expect(client.createConversation).toHaveBeenCalledWith('H_project_p', 'a');
+  });
+
   // Scenario: deux projets ne partagent pas de session
   it('deux projets ne partagent pas de session', async () => {
     seedMemory('H_project_web', ['w1']);
