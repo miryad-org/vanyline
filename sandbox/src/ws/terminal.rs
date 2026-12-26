@@ -9,16 +9,30 @@
 //! - octets lus du PTY (master reader) → frame WS **binaire** sortante ;
 //! - frame WS **texte** entrante = JSON de contrôle ;
 //!   `{"type":"resize","cols":N,"rows":M}` → resize du PTY ; tout autre JSON ignoré ;
+//! - shell terminé (EOF/EIO du master, ou mort constatée par `try_wait` toutes
+//!   les 500 ms — un job détaché peut retenir le PTY ouvert) → sortie restante
+//!   puis trame Close `1000` raison `exit` ; toute autre fin ferme sans message
+//!   applicatif ;
 //! - Close/erreur/fin de stream → fermer la session et tuer le groupe de processus.
 
 use crate::AppState;
-use axum::extract::ws::{Message, Utf8Bytes, WebSocket};
+use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
 use axum::extract::{State, WebSocketUpgrade};
 use axum::response::IntoResponse;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use std::io::{Read, Write};
 
 const PTY_BUF_SIZE: usize = 16 * 1024;
+
+/// Un item du canal lecteur → boucle de relais : sortie du PTY, ou signal
+/// d'arrêt de la lectrice (EOF/EIO — le shell, leader de session, est mort et
+/// la fermeture annoncée `exit` est due au client ; terminal.sdd 0.2.0).
+enum PtyEvent {
+    /// Octets lus du PTY, à relayer tels quels au client.
+    Data(Vec<u8>),
+    /// Lectrice arrêtée sur EOF ou erreur de lecture : le master est mort.
+    Eof,
+}
 
 /// Handler de `GET /ws/terminal`. Le middleware
 /// [`crate::ws::ticket::ws_auth_middleware`] a déjà validé et consommé le ticket.
@@ -48,7 +62,7 @@ async fn terminal_session(mut ws: WebSocket, state: AppState) {
     };
 
     // Reader: read from PTY master in spawn_blocking, send chunks to async channel.
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(PTY_BUF_SIZE);
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<PtyEvent>(PTY_BUF_SIZE);
     let mut reader = match master.try_clone_reader() {
         Ok(r) => r,
         Err(e) => {
@@ -61,7 +75,7 @@ async fn terminal_session(mut ws: WebSocket, state: AppState) {
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break, // EOF
-                Ok(n) if tx.blocking_send(buf[..n].to_vec()).is_err() => break,
+                Ok(n) if tx.blocking_send(PtyEvent::Data(buf[..n].to_vec())).is_err() => break,
                 Ok(_) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::yield_now();
@@ -69,6 +83,11 @@ async fn terminal_session(mut ws: WebSocket, state: AppState) {
                 Err(_) => break,
             }
         }
+        // EOF ou erreur de lecture : le master est mort, donc le shell (leader
+        // de session) aussi — la fermeture annoncée `exit` est due. Un job
+        // détaché peut retenir le slave ouvert (pas d'EOF) : ce cas est couvert
+        // par la sonde `try_wait` de la boucle de relais, pas ici.
+        let _ = tx.blocking_send(PtyEvent::Eof);
     });
 
     let mut writer = match master.take_writer() {
@@ -89,6 +108,12 @@ async fn terminal_session(mut ws: WebSocket, state: AppState) {
     // Let's just move the writer borrow to the select loop and keep master
     // available for resize too—we'll need to restructure slightly.
 
+    // Sonde de fin du shell toutes les 500 ms (terminal.sdd 0.2.0) : un job
+    // d'arrière-plan (`cmd &`) peut retenir le PTY ouvert — pas d'EOF à
+    // attendre, il faut constater la mort du shell elle-même.
+    let mut exit_probe = tokio::time::interval(std::time::Duration::from_millis(500));
+    let mut shell_exited = false;
+
     loop {
         // Re-cloning reader is not possible (already consumed). The reader handle
         // was moved into the spawn_blocking task. The writer handle is borrowed
@@ -107,11 +132,18 @@ async fn terminal_session(mut ws: WebSocket, state: AppState) {
             // pas. Le tirage pseudo-aléatoire par défaut évite ce cas.
             received = rx.recv() => {
                 match received {
-                    Some(data) => {
+                    Some(PtyEvent::Data(data)) => {
                         if ws.send(Message::Binary(data.into())).await.is_err() {
                             break;
                         }
                     }
+                    // Lectrice arrêtée : EOF/EIO du master, le shell est mort.
+                    Some(PtyEvent::Eof) => {
+                        shell_exited = true;
+                        break;
+                    }
+                    // Filet : le canal ne se ferme qu'avec la tâche lectrice,
+                    // qui dépose toujours `PtyEvent::Eof` avant de rendre la main.
                     None => break,
                 }
             }
@@ -144,11 +176,46 @@ async fn terminal_session(mut ws: WebSocket, state: AppState) {
                 }
             }
 
+            // Mort du shell constatée directement (cas « job détaché retenant
+            // le PTY ouvert ») : sortie restante puis fermeture annoncée.
+            _ = exit_probe.tick() => {
+                if let Ok(Some(_)) = child.try_wait() {
+                    shell_exited = true;
+                    break;
+                }
+            }
+
             else => break,
         }
     }
 
+    if shell_exited {
+        announce_shell_exit(&mut ws, &mut rx).await;
+    }
+
     kill_process_group(&mut child);
+}
+
+/// Envoie la sortie restante puis la trame Close `1000` raison `exit`
+/// (terminal.sdd 0.2.0) — seule fin qui porte cette raison : toute autre fin
+/// (Close client, erreur WS, fin de stream, écriture PTY en erreur) ferme sans
+/// message applicatif.
+async fn announce_shell_exit(ws: &mut WebSocket, rx: &mut tokio::sync::mpsc::Receiver<PtyEvent>) {
+    // Sortie restante : chemin EOF, tout est déjà parti (canal FIFO, `Eof` en
+    // dernier) ; chemin sonde `try_wait`, des chunks peuvent encore être en file.
+    while let Ok(PtyEvent::Data(data)) = rx.try_recv() {
+        if ws.send(Message::Binary(data.into())).await.is_err() {
+            break;
+        }
+    }
+    // Best-effort comme `kill_process_group` : le client peut avoir disparu,
+    // et la session se termine de toute façon.
+    let _ = ws
+        .send(Message::Close(Some(CloseFrame {
+            code: 1000,
+            reason: Utf8Bytes::from_static("exit"),
+        })))
+        .await;
 }
 
 /// Parses a text frame as JSON. Returns `Some(PtySize)` for resize frames,
@@ -269,11 +336,15 @@ mod tests {
 
     use super::*;
     use crate::auth::test_support;
+    use crate::ws::ticket::TicketClaims;
     use crate::{AppState, build_app};
     use axum::body::Body;
     use axum::http::{Method, Request, StatusCode};
     use std::io::Write;
     use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
     use tower::ServiceExt;
 
     fn make_state(test_name: &str) -> AppState {
@@ -693,6 +764,309 @@ mod tests {
             output.contains("[]"),
             "empty VIRTUAL_ENV not found in output: {}",
             output.lines().take(40).collect::<Vec<_>>().join("\n")
+        );
+    }
+
+    // ── Harnais de session WebSocket (terminal.sdd 0.2.0) ─────────────────────
+    //
+    // Le `Tasks` de la spec nomme `tokio-tungstenite` sur `TcpListener`, mais
+    // aucune dépendance client WebSocket n'existe dans le crate et la tâche
+    // 0.2.0 ne touche pas `Cargo.toml` : un client RFC 6455 minimal sur
+    // `TcpStream` (handshake HTTP + codec de frames — entrantes masquées,
+    // sortantes non masquées) est monté à la place, branché sur l'app réelle
+    // (`build_app` + `axum::serve`, comme `main.rs`) sur un port éphémère,
+    // avec un ticket émis directement par le `TicketStore`. Migration possible
+    // vers `tokio-tungstenite` quand le harnais de la spec sera posé,
+    // assertions inchangées.
+
+    /// `Sec-WebSocket-Key` de l'exemple RFC 6455 §1.3 : 16 octets en base64,
+    /// acceptés par le handshake du serveur tungstenite. Valeur figée — la clé
+    /// ne sert qu'au handshake, sa réutilisation entre sessions n'est pas un
+    /// problème.
+    const WS_KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
+
+    /// Frame reçue du serveur (non masquées, RFC 6455 §5.1).
+    enum Frame {
+        /// Opcode `0x1`.
+        Text(String),
+        /// Opcode `0x2`.
+        Binary(Vec<u8>),
+        /// Opcode `0x8` : `(code, raison)` quand la payload les porte.
+        Close(Option<(u16, String)>),
+        /// Tout autre opcode (Ping/Pong/continuation…) : ignoré par le harnais.
+        Other,
+    }
+
+    /// Monte l'app réelle (`build_app` + `axum::serve`, comme `main.rs`) sur un
+    /// port éphémère et rend son adresse.
+    async fn spawn_server(state: AppState) -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, build_app(state)).await.unwrap();
+        });
+        addr
+    }
+
+    /// Ouvre une session WS réelle sur `GET /ws/terminal?ticket=…` : handshake
+    /// HTTP puis socket brute, prête pour les frames.
+    async fn ws_connect(addr: std::net::SocketAddr, ticket: &str) -> TcpStream {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "GET /ws/terminal?ticket={ticket} HTTP/1.1\r\n\
+             Host: {addr}\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: {WS_KEY}\r\n\
+             Sec-WebSocket-Version: 13\r\n\
+             \r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+
+        // Lecture des en-têtes jusqu'à la ligne vide de fin.
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !head.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).await.unwrap();
+                head.push(byte[0]);
+            }
+        })
+        .await
+        .expect("handshake timed out");
+        let head = String::from_utf8_lossy(&head).into_owned();
+        assert!(
+            head.starts_with("HTTP/1.1 101"),
+            "expected a 101 upgrade, got: {head}"
+        );
+        stream
+    }
+
+    /// Lit une frame du serveur. `None` sur EOF net.
+    async fn read_frame(stream: &mut TcpStream) -> Option<Frame> {
+        let mut hdr = [0u8; 2];
+        match stream.read_exact(&mut hdr).await {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return None,
+            Err(e) => panic!("WS read error: {e}"),
+        }
+        let opcode = hdr[0] & 0x0f;
+        let mut len = u64::from(hdr[1] & 0x7f);
+        match hdr[1] & 0x7f {
+            126 => {
+                let mut ext = [0u8; 2];
+                stream.read_exact(&mut ext).await.unwrap();
+                len = u64::from(u16::from_be_bytes(ext));
+            }
+            127 => {
+                let mut ext = [0u8; 8];
+                stream.read_exact(&mut ext).await.unwrap();
+                len = u64::from_be_bytes(ext);
+            }
+            _ => {}
+        }
+        // Frames serveur non masquées (RFC 6455 §5.1) ; si un masque apparaissait
+        // quand même, le retirer plutôt qu'échouer opaquement.
+        let mask = if hdr[1] & 0x80 != 0 {
+            let mut m = [0u8; 4];
+            stream.read_exact(&mut m).await.unwrap();
+            Some(m)
+        } else {
+            None
+        };
+        let mut payload = vec![0u8; usize::try_from(len).expect("frame length fits in usize")];
+        stream.read_exact(&mut payload).await.unwrap();
+        if let Some(m) = mask {
+            for (i, b) in payload.iter_mut().enumerate() {
+                *b ^= m[i & 3];
+            }
+        }
+        Some(match opcode {
+            0x1 => Frame::Text(String::from_utf8_lossy(&payload).into_owned()),
+            0x2 => Frame::Binary(payload),
+            0x8 => {
+                if payload.len() >= 2 {
+                    let code = u16::from_be_bytes([payload[0], payload[1]]);
+                    let reason = String::from_utf8_lossy(&payload[2..]).into_owned();
+                    Frame::Close(Some((code, reason)))
+                } else {
+                    Frame::Close(None)
+                }
+            }
+            _ => Frame::Other,
+        })
+    }
+
+    /// Lit la frame suivante avec un délai — une session qui accroche fait
+    /// échouer le test au lieu de bloquer `cargo test` indéfiniment.
+    async fn next_frame(stream: &mut TcpStream, after: Duration) -> Option<Frame> {
+        tokio::time::timeout(after, read_frame(stream))
+            .await
+            .expect("timed out waiting for a WS frame")
+    }
+
+    /// Envoie une frame client masquée (obligatoire, RFC 6455 §5.1). Payloads
+    /// du harnais toujours sous 126 octets (pas de longueur étendue).
+    async fn send_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) {
+        assert!(
+            payload.len() < 126,
+            "harness: payloads under 126 bytes (got {})",
+            payload.len()
+        );
+        let mask = [0x37u8, 0xfa, 0x21, 0x3d];
+        let mut frame = Vec::with_capacity(payload.len().saturating_add(6));
+        frame.push(0x80 | opcode);
+        frame.push(0x80 | u8::try_from(payload.len()).expect("length < 126"));
+        frame.extend_from_slice(&mask);
+        for (i, b) in payload.iter().enumerate() {
+            frame.push(b ^ mask[i & 3]);
+        }
+        stream.write_all(&frame).await.unwrap();
+        stream.flush().await.unwrap();
+    }
+
+    /// Tape une ligne dans le terminal : frame **binaire** entrante = octets du
+    /// stdin du PTY (le texte serait un JSON de contrôle, jamais du clavier).
+    async fn type_line(stream: &mut TcpStream, line: &str) {
+        send_frame(stream, 0x2, line.as_bytes()).await;
+    }
+
+    /// Attend la première frame de sortie (prompt initial de bash) —
+    /// synchronisation réelle, même principe que `wait_for_shell_ready` : jamais
+    /// de sommeil figé.
+    async fn wait_for_prompt(stream: &mut TcpStream) {
+        loop {
+            match next_frame(stream, Duration::from_secs(10)).await {
+                Some(Frame::Binary(b)) if !b.is_empty() => return,
+                Some(Frame::Text(t)) if !t.is_empty() => return,
+                Some(_) => {}
+                None => panic!("EOF before the shell prompt"),
+            }
+        }
+    }
+
+    /// Ouvre une session WS réelle sur un `sandbox_root` temporaire frais et
+    /// synchronise sur le prompt initial du shell.
+    async fn open_session(test_name: &str) -> TcpStream {
+        let state = make_state(test_name);
+        let ticket = state.tickets.issue(TicketClaims {
+            subject: test_support::TEST_OWNER.to_string(),
+        });
+        let addr = spawn_server(state).await;
+        let mut ws = ws_connect(addr, &ticket).await;
+        // `wait_for_prompt` a consommé la frame du prompt ; la socket rendue
+        // est prête pour la frappe du test.
+        wait_for_prompt(&mut ws).await;
+        ws
+    }
+
+    // Scenario: exit ferme la session en le disant — volet 1 : `exit` simple.
+    // Sur Linux la lecture du master rend EIO (EOF sur d'autres plateformes) :
+    // la lectrice s'arrête, la boucle break, et la fin doit être annoncée.
+    #[tokio::test]
+    async fn exit_simple_ferme_la_session_en_le_disant() {
+        let mut ws = open_session("exit_simple").await;
+        type_line(&mut ws, "exit\r").await;
+
+        // Tout ce qui arrive après `exit` : la sortie d'abord (l'écho canonique
+        // du tty inclus), puis la fermeture annoncée.
+        let mut output = String::new();
+        let mut close: Option<(u16, String)> = None;
+        loop {
+            match next_frame(&mut ws, Duration::from_secs(10)).await {
+                Some(Frame::Binary(b)) => output.push_str(&String::from_utf8_lossy(&b)),
+                Some(Frame::Text(t)) => output.push_str(&t),
+                Some(Frame::Close(c)) => {
+                    close = c;
+                    break;
+                }
+                Some(Frame::Other) => {}
+                None => break,
+            }
+        }
+
+        assert!(
+            !output.is_empty(),
+            "the client must receive output before the Close"
+        );
+        let (code, reason) = close.expect("the server must send a Close frame announcing the exit");
+        assert_eq!(code, 1000, "Close code must be 1000 (normal), got {code}");
+        assert_eq!(
+            reason, "exit",
+            "Close reason must be `exit`, got `{reason}`"
+        );
+    }
+
+    // Scenario: exit ferme la session en le disant — volet 2 : `sleep 30 & exit`.
+    // Le job d'arrière-plan retient le slave du PTY ouvert : pas d'EOF possible,
+    // seule la sonde `try_wait` (toutes les 500 ms) peut constater la fin du
+    // shell.
+    #[tokio::test]
+    async fn exit_avec_job_arriere_plan_ferme_la_session_en_le_disant() {
+        let mut ws = open_session("exit_bg_job").await;
+        type_line(&mut ws, "sleep 30 & exit\r").await;
+
+        let mut output = String::new();
+        let mut close: Option<(u16, String)> = None;
+        loop {
+            match next_frame(&mut ws, Duration::from_secs(10)).await {
+                Some(Frame::Binary(b)) => output.push_str(&String::from_utf8_lossy(&b)),
+                Some(Frame::Text(t)) => output.push_str(&t),
+                Some(Frame::Close(c)) => {
+                    close = c;
+                    break;
+                }
+                Some(Frame::Other) => {}
+                None => break,
+            }
+        }
+
+        assert!(
+            !output.is_empty(),
+            "the client must receive output before the Close"
+        );
+        let (code, reason) = close.expect(
+            "the server must send a Close frame announcing the exit even with a \
+             background job holding the PTY open (try_wait probe)",
+        );
+        assert_eq!(code, 1000, "Close code must be 1000 (normal), got {code}");
+        assert_eq!(
+            reason, "exit",
+            "Close reason must be `exit`, got `{reason}`"
+        );
+    }
+
+    // Non-régression : « toute autre fin (erreur, coupure) n'envoie pas cette
+    // raison » — un Close du client termine la session par le même teardown que
+    // toute fin de boucle (`kill_process_group`), mais ne doit PAS produire de
+    // Close raison `exit` : cette raison est réservée à la fin du shell
+    // lui-même. Test de non-régression qui fige un comportement déjà vrai (la
+    // raison `exit` n'existait nulle part) — il passe d'emblée, c'est son rôle.
+    #[tokio::test]
+    async fn close_du_client_ne_recoit_pas_la_raison_exit() {
+        let mut ws = open_session("client_close").await;
+
+        // Frame Close du client (masquée, code 1000, raison `bye`).
+        let mut payload = 1000u16.to_be_bytes().to_vec();
+        payload.extend_from_slice(b"bye");
+        send_frame(&mut ws, 0x8, &payload).await;
+
+        // Lit tout ce que le serveur envoie encore, jusqu'à EOF ou silence :
+        // aucune Close raison `exit` ne doit apparaître.
+        let mut saw_exit_close = false;
+        loop {
+            match tokio::time::timeout(Duration::from_secs(2), read_frame(&mut ws)).await {
+                Ok(Some(Frame::Close(Some((_, reason))))) if reason == "exit" => {
+                    saw_exit_close = true;
+                    break;
+                }
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => break,
+            }
+        }
+        assert!(
+            !saw_exit_close,
+            "a client Close must not produce a Close 1000 with reason `exit`"
         );
     }
 }
