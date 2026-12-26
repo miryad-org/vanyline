@@ -24,7 +24,7 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::{
     Condition, LabelSelector, LabelSelectorRequirement, ObjectMeta, OwnerReference,
 };
 use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
-use kube::api::{Api, Patch, PatchParams, PostParams};
+use kube::api::{Api, ApiResource, DynamicObject, Patch, PatchParams, PostParams, TypeMeta};
 use kube::runtime::controller::{Action, Controller};
 use kube::{Client, Resource, ResourceExt};
 
@@ -408,12 +408,21 @@ pub fn build_application_deployment(
         }]
     });
 
-    // Port `http` en tête (inchangé) ; port `workflow` seulement avec `spec.restate`.
-    let mut container_ports = vec![ContainerPort {
-        container_port: APP_PORT,
-        name: Some("http".to_string()),
-        ..Default::default()
-    }];
+    // Port `http` en tête (inchangé) ; port `metrics` inconditionnel
+    // (`application.sdd`, « Exposer les métriques d'`app` » — sans Service ni
+    // Ingress) ; port `workflow` seulement avec `spec.restate`.
+    let mut container_ports = vec![
+        ContainerPort {
+            container_port: APP_PORT,
+            name: Some("http".to_string()),
+            ..Default::default()
+        },
+        ContainerPort {
+            container_port: METRICS_PORT,
+            name: Some("metrics".to_string()),
+            ..Default::default()
+        },
+    ];
     if app.spec.restate.is_some() {
         container_ports.push(ContainerPort {
             container_port: WORKFLOW_PORT,
@@ -896,6 +905,161 @@ pub fn build_restate_netpol(app: &Application) -> NetworkPolicy {
     }
 }
 
+/// Port de métriques du container `app` — `metrics`/9090, sans Service ni
+/// Ingress (`application.sdd`, « Exposer les métriques d'`app` »).
+pub const METRICS_PORT: i32 = 9090;
+
+/// Groupe d'API des CRD de collecte Prometheus Operator (`PodMonitor`) —
+/// présent seulement sous supervision installée (même patron que
+/// `namespace.rs`).
+const MONITORING_API_GROUP: &str = "monitoring.coreos.com";
+/// Version de la ressource `PodMonitor`.
+const MONITORING_API_VERSION: &str = "v1";
+/// Kind de l'objet de collecte appliqué dans le namespace de l'Application.
+const POD_MONITOR_KIND: &str = "PodMonitor";
+/// Pluriel de la ressource `PodMonitor` (adresse de l'apiserver).
+const POD_MONITOR_PLURAL: &str = "podmonitors";
+
+/// Avertissement émis quand la supervision est activée mais que la CRD de
+/// collecte est absente (`VNL-CTL-022`, marqueur sans données — la
+/// réconciliation continue, `application.sdd`).
+const POD_MONITOR_CRD_ABSENT_WARNING: &str = "VNL-CTL-022: PodMonitor CRD (monitoring.coreos.com) absente du cluster — objets de collecte ignorés";
+
+/// Étape rendue par [`pod_monitor_step`] pour le `PodMonitor` d'une
+/// Application.
+#[derive(Debug, PartialEq, Eq)]
+enum PodMonitorStep {
+    /// Drapeau désactivé : aucun objet, rien d'appliqué.
+    Disabled,
+    /// L'objet a été appliqué.
+    Applied,
+    /// CRD `monitoring.coreos.com` absente : avertissement `VNL-CTL-022`, la
+    /// réconciliation continue.
+    CrdAbsent,
+}
+
+/// Construit le `PodMonitor` (`monitoring.coreos.com/v1`) de l'Application :
+/// nommé `application-<name>`, dans le namespace de la CR, avec son
+/// ownerReference, sélecteur `APP_LABEL`, `podMetricsEndpoints` : port nommé `metrics`,
+/// chemin `/metrics` (`application.sdd`, « Exposer les métriques d'`app` »).
+#[must_use]
+fn build_pod_monitor(app: &Application) -> DynamicObject {
+    DynamicObject {
+        types: Some(TypeMeta {
+            api_version: format!("{MONITORING_API_GROUP}/{MONITORING_API_VERSION}"),
+            kind: POD_MONITOR_KIND.to_string(),
+        }),
+        metadata: ObjectMeta {
+            name: Some(application_name(&app.name_any())),
+            namespace: app.namespace(),
+            owner_references: Some(vec![app_owner_ref(app)]),
+            ..Default::default()
+        },
+        data: serde_json::json!({
+            "spec": {
+                "selector": {
+                    "matchLabels": {
+                        APP_LABEL: app.name_any(),
+                    },
+                },
+                "podMetricsEndpoints": [{ "port": "metrics", "path": "/metrics" }],
+            },
+        }),
+    }
+}
+
+/// Décision pure sur le `PodMonitor` de l'Application : le drapeau commande-t-il
+/// un objet, et l'application a-t-elle réussi ou signalé une CRD absente (404 de
+/// l'apiserver) ? Les autres erreurs d'apiserver sont propagées, jamais avalées
+/// (même patron que `namespace::service_monitor_step`).
+fn pod_monitor_step(
+    monitoring: bool,
+    applied: Result<(), ControllerError>,
+) -> Result<PodMonitorStep, ControllerError> {
+    if !monitoring {
+        // Drapeau désactivé : aucun objet, rien d'appliqué — l'objet existant
+        // éventuel est laissé en place.
+        return Ok(PodMonitorStep::Disabled);
+    }
+    match applied {
+        Ok(()) => Ok(PodMonitorStep::Applied),
+        Err(err) if crd_absent(&err) => Ok(PodMonitorStep::CrdAbsent),
+        Err(err) => Err(err),
+    }
+}
+
+/// L'apiserver a rendu 404 pour la ressource de collecte : la CRD
+/// `monitoring.coreos.com` est absente du cluster. Le code HTTP seul fait foi
+/// (même motif que `namespace::api_not_found` : `Status::is_not_found` ne
+/// regarde que le champ `reason`, vide pour un type non enregistré).
+fn crd_absent(err: &ControllerError) -> bool {
+    matches!(
+        err,
+        ControllerError::Kube(kube_err)
+            if matches!(kube_err, kube::Error::Api(status) if status.code == 404)
+    )
+}
+
+/// Applique le `PodMonitor` de l'Application par server-side apply.
+///
+/// # Errors
+///
+/// [`ControllerError::Kube`] (`VNL-CTL-001`) sur erreur d'apiserver — dont le
+/// 404 (CRD absente), que [`pod_monitor_step`] convertit en avertissement
+/// `VNL-CTL-022` sans bloquer la réconciliation.
+async fn apply_pod_monitor(
+    client: &Client,
+    app: &Application,
+    ns: &str,
+    pp: &PatchParams,
+) -> Result<(), ControllerError> {
+    let api_resource = ApiResource {
+        group: MONITORING_API_GROUP.to_string(),
+        version: MONITORING_API_VERSION.to_string(),
+        api_version: format!("{MONITORING_API_GROUP}/{MONITORING_API_VERSION}"),
+        kind: POD_MONITOR_KIND.to_string(),
+        plural: POD_MONITOR_PLURAL.to_string(),
+    };
+    let monitors: Api<DynamicObject> = Api::namespaced_with(client.clone(), ns, &api_resource);
+    monitors
+        .patch(
+            &application_name(&app.name_any()),
+            pp,
+            &Patch::Apply(&build_pod_monitor(app)),
+        )
+        .await?;
+    Ok(())
+}
+
+/// Applique les objets de collecte de l'Application sous supervision
+/// (`application.sdd`, « Exposer les métriques d'`app` », Scenario
+/// `pod_monitor_de_l_app`) : drapeau désactivé ⇒ aucun objet ; CRD absente
+/// (404) ⇒ avertissement `VNL-CTL-022`, la réconciliation continue ; drapeau
+/// retiré après coup ⇒ l'objet existant est laissé en place (aucune
+/// suppression d'ici).
+///
+/// # Errors
+///
+/// [`ControllerError::Kube`] (`VNL-CTL-001`) sur erreur d'apiserver autre
+/// qu'un 404 — propagée, jamais avalée.
+async fn apply_monitoring(
+    app: &Application,
+    ctx: &Context,
+    ns: &str,
+    pp: &PatchParams,
+) -> Result<(), ControllerError> {
+    let applied = if ctx.monitoring {
+        apply_pod_monitor(&ctx.client, app, ns, pp).await
+    } else {
+        Ok(())
+    };
+    match pod_monitor_step(ctx.monitoring, applied)? {
+        PodMonitorStep::CrdAbsent => tracing::warn!("{POD_MONITOR_CRD_ABSENT_WARNING}"),
+        PodMonitorStep::Applied | PodMonitorStep::Disabled => {}
+    }
+    Ok(())
+}
+
 pub struct Context {
     pub client: Client,
     /// Image `app` par défaut (`--app-image-tag`/`APP_IMAGE_TAG` du
@@ -910,9 +1074,6 @@ pub struct Context {
     /// crée les objets de collecte (`PodMonitor`, `application.sdd`) —
     /// tâche distincte de `metrics.sdd`, qui ne fait que transmettre le
     /// drapeau.
-    // main.sdd amendement 0.2.0 : transmission du drapeau ; consommation
-    // ultérieure (tâche application.sdd).
-    #[allow(dead_code)]
     pub monitoring: bool,
 }
 
@@ -1039,6 +1200,11 @@ async fn provisioning_secret_version(
 /// server-side apply idempotent du Deployment, du Service et de l'Ingress,
 /// puis status. Pas de finalizer — la GC K8s (ownerReferences) nettoie les
 /// objets créés à la suppression de l'Application.
+// application.sdd : chaque bloc est un Scenario contracté (cookie, SA/Role/
+// RoleBinding, Deployment, Service, Ingress, PodMonitor, Restate, status) ;
+// la scinder diluerait l'ordre (status figé en dernier) — même motif que
+// sandbox.rs::apply.
+#[allow(clippy::too_many_lines)]
 pub async fn reconcile(
     app: Arc<Application>,
     ctx: Arc<Context>,
@@ -1108,6 +1274,8 @@ pub async fn reconcile(
     let ingresses: Api<Ingress> = Api::namespaced(ctx.client.clone(), &ns);
     let ingress = build_application_ingress(&app);
     ingresses.patch(&name, &pp, &Patch::Apply(&ingress)).await?;
+
+    apply_monitoring(&app, &ctx, &ns, &pp).await?;
 
     // Moteur de workflow (« Moteur de workflow », application.sdd) : quand
     // `spec.restate` est présent, le StatefulSet, le Service et la
@@ -1280,9 +1448,11 @@ mod tests {
         assert_eq!(container.name, "app");
 
         let ports = container.ports.as_ref().expect("should have ports");
-        assert_eq!(ports.len(), 1);
+        assert_eq!(ports.len(), 2);
         assert_eq!(ports[0].container_port, APP_PORT);
         assert_eq!(ports[0].name, Some("http".to_string()));
+        assert_eq!(ports[1].container_port, METRICS_PORT);
+        assert_eq!(ports[1].name, Some("metrics".to_string()));
 
         let rp = container
             .readiness_probe
@@ -1307,6 +1477,137 @@ mod tests {
         assert_eq!(
             lg.http_get.as_ref().unwrap().port,
             IntOrString::Int(APP_PORT)
+        );
+    }
+
+    // Scenario: pod_monitor_de_l_app
+    // tooling.sdd D4 — application.sdd Scenario « pod_monitor_de_l_app » : le
+    // test verrouille port container (deux cas), absence 9090 côté Service,
+    // décision monitoring/CRD-absente et manifeste PodMonitor ; la taille suit
+    // les quatre contrats du Scenario.
+    #[allow(clippy::too_many_lines)]
+    #[test]
+    fn pod_monitor_de_l_app() {
+        let container_ports = |app: &Application| {
+            build_application_deployment(app, TEST_APP_IMAGE, None)
+                .spec
+                .as_ref()
+                .unwrap()
+                .template
+                .spec
+                .as_ref()
+                .unwrap()
+                .containers
+                .first()
+                .expect("should have 1 container")
+                .ports
+                .clone()
+                .unwrap()
+        };
+
+        // Le container porte le port `metrics`/9090 SANS `spec.restate`.
+        let app = make_application("demo");
+        let ports = container_ports(&app);
+        assert!(
+            ports
+                .iter()
+                .any(|p| p.container_port == METRICS_PORT && p.name.as_deref() == Some("metrics")),
+            "containerPort metrics/9090 attendu sans restate"
+        );
+
+        // … et AVEC `spec.restate` (le port est inconditionnel).
+        let mut with_restate = make_application("demo");
+        with_restate.spec.restate = Some(vanyline_crds::RestateSpec {
+            image: None,
+            storage_size: None,
+            storage_class: None,
+        });
+        let ports = container_ports(&with_restate);
+        assert!(
+            ports
+                .iter()
+                .any(|p| p.container_port == METRICS_PORT && p.name.as_deref() == Some("metrics")),
+            "containerPort metrics/9090 attendu avec restate"
+        );
+
+        // Aucun Service ne publie 9090.
+        for candidate in [&app, &with_restate] {
+            let svc_ports = build_application_service(candidate)
+                .spec
+                .as_ref()
+                .unwrap()
+                .ports
+                .clone()
+                .unwrap();
+            assert!(
+                !svc_ports.iter().any(|p| p.port == METRICS_PORT),
+                "aucun Service ne publie 9090"
+            );
+        }
+
+        // Décision : supervision désactivée ⇒ aucun objet ; activée ⇒ appliqué.
+        assert_eq!(
+            pod_monitor_step(false, Ok(())).unwrap(),
+            PodMonitorStep::Disabled
+        );
+        assert_eq!(
+            pod_monitor_step(true, Ok(())).unwrap(),
+            PodMonitorStep::Applied
+        );
+
+        // CRD absente (404) ⇒ avertissement VNL-CTL-022, décision pas erreur ;
+        // autre erreur d'apiserver (403) ⇒ propagée.
+        let crd_absent = ControllerError::Kube(kube::Error::Api(
+            kube::core::Status {
+                code: 404,
+                message: "the server could not find the requested resource".to_string(),
+                ..Default::default()
+            }
+            .boxed(),
+        ));
+        assert_eq!(
+            pod_monitor_step(true, Err(crd_absent)).unwrap(),
+            PodMonitorStep::CrdAbsent
+        );
+        let forbidden = ControllerError::Kube(kube::Error::Api(
+            kube::core::Status {
+                code: 403,
+                ..Default::default()
+            }
+            .boxed(),
+        ));
+        assert!(matches!(
+            pod_monitor_step(true, Err(forbidden)),
+            Err(ControllerError::Kube(_))
+        ));
+
+        // Manifeste : nommé @application_name, dans le namespace de la CR, avec
+        // son ownerReference, sélecteur APP_LABEL, endpoint port `metrics`,
+        // chemin `/metrics`.
+        let monitor = build_pod_monitor(&app);
+        let types = monitor.types.as_ref().expect("champs de type");
+        assert_eq!(types.api_version, "monitoring.coreos.com/v1");
+        assert_eq!(types.kind, "PodMonitor");
+        assert_eq!(monitor.metadata.name.as_deref(), Some("application-demo"));
+        assert_eq!(monitor.metadata.namespace.as_deref(), Some("ns"));
+        let refs = monitor
+            .metadata
+            .owner_references
+            .as_ref()
+            .expect("ownerReference Application");
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].kind, "Application");
+        assert_eq!(refs[0].name, "demo");
+        let spec = monitor.data.get("spec").expect("spec du PodMonitor");
+        assert_eq!(
+            spec.pointer("/selector/matchLabels/vanyline.solidite.fr~1application"),
+            Some(&serde_json::json!("demo")),
+            "sélecteur APP_LABEL"
+        );
+        assert_eq!(
+            spec.pointer("/podMetricsEndpoints"),
+            Some(&serde_json::json!([{ "port": "metrics", "path": "/metrics" }])),
+            "endpoint metrics : forme du schéma de la CRD PodMonitor"
         );
     }
 

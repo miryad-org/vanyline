@@ -133,8 +133,8 @@ Must:
   Exposer les métriques d'`app` (`dsd/workspaces/observability.md#FR-9`) : un second @ContainerPort
     `metrics`/9090 sur le container `app`, sans Service ni Ingress. Quand la supervision est activée
     (./main.sdd), appliquer un `PodMonitor` (`monitoring.coreos.com/v1`) nommé @application_name,
-    dans le namespace de la CR, avec son ownerReference, sélecteur APP_LABEL, port `metrics`, chemin
-    `/metrics`. CRD absente : avertissement `VNL-CTL-022`, la réconciliation continue.
+    dans le namespace de la CR, avec son ownerReference, sélecteur APP_LABEL,
+    `podMetricsEndpoints: [{port: metrics, path: /metrics}]` (seuls champs du schéma de la CRD). CRD absente : avertissement `VNL-CTL-022`, la réconciliation continue.
   Poser l'env du container EXACTEMENT ainsi, dans cet ordre de construction : trois
     variables à valeur littérale `OIDC_REDIRECT_URL` = `https://{spec.host}/auth/callback`
     (calculé depuis `host`, jamais lu d'un secret — source unique de vérité), `VNL_K8S_NAMESPACE`

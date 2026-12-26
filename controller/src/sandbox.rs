@@ -970,6 +970,62 @@ pub fn ingress_name(sandbox_name: &str) -> String {
     format!("sandbox-{sandbox_name}")
 }
 
+/// Label porté par les Services de métriques de sandbox (`sandbox.sdd`) —
+/// sélecteur du `ServiceMonitor` de `namespace.rs`.
+const METRICS_SERVICE_LABEL: &str = "vanyline.solidite.fr/metrics";
+/// Valeur du label de métriques identifiant les Services de métriques de
+/// sandbox (et eux seuls).
+const METRICS_SERVICE_LABEL_VALUE: &str = "sandbox";
+/// Nom du port du Service de métriques de sandbox (port d'exploitation).
+const OPS_PORT_NAME: &str = "ops";
+
+/// Nom du Service de métriques d'une Sandbox — `sbm-<name>` (plus court que
+/// `sandbox-<name>`, il tient dès que celui-ci tient).
+fn metrics_service_name(sandbox_name: &str) -> String {
+    format!("sbm-{sandbox_name}")
+}
+
+/// Service de métriques d'une Sandbox (`sandbox.sdd`, `sbm-<name>`) : label
+/// `vanyline.solidite.fr/metrics: sandbox`, même sélecteur que le Service
+/// principal (celui du `ServiceMonitor` de `namespace.rs`), un seul port nommé
+/// `ops` = `OPS_PORT`, ownerReference Sandbox. Aucun Ingress ne le référence.
+#[allow(clippy::expect_used)] // garanti par #[derive(CustomResource)] : apiVersion/kind toujours renseignes
+fn build_sandbox_metrics_service(sandbox: &Sandbox) -> Service {
+    let mut selector = BTreeMap::new();
+    selector.insert(
+        "vanyline.solidite.fr/sandbox".to_string(),
+        sandbox.name_any(),
+    );
+
+    Service {
+        metadata: ObjectMeta {
+            name: Some(metrics_service_name(&sandbox.name_any())),
+            namespace: sandbox.namespace(),
+            labels: Some(BTreeMap::from([(
+                METRICS_SERVICE_LABEL.to_string(),
+                METRICS_SERVICE_LABEL_VALUE.to_string(),
+            )])),
+            owner_references: Some(vec![
+                sandbox
+                    .controller_owner_ref(&())
+                    .expect("Sandbox a apiVersion/kind"),
+            ]),
+            ..Default::default()
+        },
+        spec: Some(k8s_openapi::api::core::v1::ServiceSpec {
+            selector: Some(selector),
+            ports: Some(vec![k8s_openapi::api::core::v1::ServicePort {
+                name: Some(OPS_PORT_NAME.to_string()),
+                port: OPS_PORT,
+                target_port: Some(IntOrString::Int(OPS_PORT)),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        }),
+        status: None,
+    }
+}
+
 /// Nom de la `NetworkPolicy` egress — objet distinct de la netpol ingress
 /// (`netpol_name`), car elle est conditionnelle (absente si aucun niveau ne
 /// déclare d'egress) alors que l'ingress est toujours produite.
@@ -1759,6 +1815,18 @@ async fn apply(sandbox: &Sandbox, ctx: &Context, ns: &str) -> Result<Action, Con
             &service_name(&sandbox.name_any()),
             &pp,
             &Patch::Apply(&service),
+        )
+        .await?;
+
+    // Service de métriques (sandbox.sdd `service_de_metriques`) : appliqué
+    // pour toute sandbox, que la supervision soit activée ou non — c'est le
+    // `ServiceMonitor` de `namespace.rs` qui décide de la collecte.
+    let metrics_service = build_sandbox_metrics_service(sandbox);
+    services
+        .patch(
+            &metrics_service_name(&sandbox.name_any()),
+            &pp,
+            &Patch::Apply(&metrics_service),
         )
         .await?;
 
@@ -3247,6 +3315,86 @@ mod tests {
         assert_eq!(refs[0].name, "demo-branch");
     }
 
+    // Scenario: service_de_metriques
+    #[test]
+    fn service_de_metriques() {
+        // Une Sandbox exposée par un Ingress (Owner référençant une Application).
+        let sandbox = make_sandbox("demo-branch", vec![], None);
+        let app = make_application("main");
+        let metrics = build_sandbox_metrics_service(&sandbox);
+        let main_service = build_sandbox_service(&sandbox);
+        let ingress = build_sandbox_ingress(&sandbox, &app);
+
+        // `sbm-<n>` : nom, namespace et label de métriques.
+        assert_eq!(
+            metrics.metadata.name,
+            Some("sbm-demo-branch".to_string()),
+            "nom sbm-<n>"
+        );
+        assert_eq!(metrics.metadata.namespace, Some("ns".to_string()));
+        let labels = metrics
+            .metadata
+            .labels
+            .as_ref()
+            .expect("le Service de métriques porte le label de métriques");
+        assert_eq!(
+            labels
+                .get("vanyline.solidite.fr/metrics")
+                .map(String::as_str),
+            Some("sandbox"),
+            "label vanyline.solidite.fr/metrics: sandbox"
+        );
+
+        // Même sélecteur que le Service principal.
+        let metrics_selector = metrics.spec.as_ref().unwrap().selector.clone().unwrap();
+        let main_selector = main_service
+            .spec
+            .as_ref()
+            .unwrap()
+            .selector
+            .clone()
+            .unwrap();
+        assert_eq!(metrics_selector, main_selector);
+
+        // Un seul port nommé `ops` = OPS_PORT.
+        let ports = metrics.spec.as_ref().unwrap().ports.clone().unwrap();
+        assert_eq!(ports.len(), 1, "un seul port");
+        assert_eq!(ports[0].name, Some("ops".to_string()));
+        assert_eq!(ports[0].port, OPS_PORT);
+
+        // ownerReference Sandbox.
+        let refs = metrics
+            .metadata
+            .owner_references
+            .as_ref()
+            .expect("ownerReference Sandbox");
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].kind, "Sandbox");
+        assert_eq!(refs[0].name, "demo-branch");
+
+        // Le Service principal reste sans `ops`.
+        let main_ports = main_service.spec.as_ref().unwrap().ports.clone().unwrap();
+        assert!(
+            !main_ports
+                .iter()
+                .any(|p| p.port == OPS_PORT || p.name.as_deref() == Some("ops")),
+            "le Service principal ne porte pas ops"
+        );
+
+        // L'Ingress ne référence que le Service principal.
+        let backend = ingress.spec.as_ref().unwrap().rules.as_ref().unwrap()[0]
+            .http
+            .as_ref()
+            .unwrap()
+            .paths[0]
+            .backend
+            .service
+            .as_ref()
+            .unwrap();
+        assert_eq!(backend.name, "sandbox-demo-branch");
+        assert_ne!(backend.name, "sbm-demo-branch");
+    }
+
     // ===== build_sandbox_netpol =====
 
     // Scenario: netpol_ingress_cible_owner_app_et_port_mcp
@@ -3923,7 +4071,9 @@ mod tests {
         let ingress = build_sandbox_ingress(&sandbox, &app);
         let netpol = build_sandbox_netpol(&sandbox, "alice", Some(&app), "vanyline-app", &[]);
 
-        // Service : chaque port (numéro et cible) est MCP_PORT, jamais OPS_PORT.
+        // Service principal : chaque port (numéro et cible) est MCP_PORT,
+        // jamais OPS_PORT. Seul le Service de métriques `sbm-<n>` porte ops
+        // (`service_de_metriques`) ; il n'est référencé par aucun Ingress.
         let svc_ports = service.spec.as_ref().unwrap().ports.clone().unwrap();
         assert!(!svc_ports.is_empty(), "le Service publie au moins mcp");
         for p in &svc_ports {
@@ -3934,6 +4084,19 @@ mod tests {
                 "Service.targetPort doit être MCP_PORT, jamais OPS_PORT"
             );
         }
+
+        // Le Service de métriques porte bien ops, isolé du Service principal.
+        let metrics_service = build_sandbox_metrics_service(&sandbox);
+        let metrics_ports = metrics_service
+            .spec
+            .as_ref()
+            .unwrap()
+            .ports
+            .clone()
+            .unwrap();
+        assert_eq!(metrics_ports.len(), 1);
+        assert_eq!(metrics_ports[0].port, OPS_PORT);
+        assert_eq!(metrics_ports[0].name, Some("ops".to_string()));
 
         // Ingress : le backend pointe sur MCP_PORT, aucune référence à OPS_PORT.
         let ing_json = serde_json::to_value(&ingress).unwrap();

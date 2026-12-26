@@ -63,11 +63,12 @@ rules:
     resources: ["networkpolicies", "ingresses"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # Objets de collecte Prometheus Operator (supervision sous le drapeau
-  # --monitoring / VNL_MONITORING, controller/src/namespace.sdd) : le
-  # ServiceMonitor des namespaces d'Owner. Sans la CRD monitoring.coreos.com,
+  # --monitoring / VNL_MONITORING, controller/src/namespace.sdd et
+  # controller/src/application.sdd) : le ServiceMonitor des namespaces d'Owner
+  # et le PodMonitor de l'Application. Sans la CRD monitoring.coreos.com,
   # l'apiserver rend 404 : avertissement VNL-CTL-022, la réconciliation continue.
   - apiGroups: ["monitoring.coreos.com"]
-    resources: ["servicemonitors"]
+    resources: ["servicemonitors", "podmonitors"]
     verbs: ["get", "list", "watch", "create", "patch"]
   # Role/RoleBinding namespacés : Role de l'app dans le namespace d'application (owners,
   # applications) et RoleBinding `vanyline-app` dans chaque namespace d'Owner. Pas d'escalade de
