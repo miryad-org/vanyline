@@ -482,6 +482,7 @@ Scenario: un onglet modifié de l'IDE se déclare
   Then le déclarant `vanyline.unsavedInput` répond vrai tant qu'un document l'est, et il est retiré au démontage
 
 Tasks:
+  [ ] 0.2.0 terminal : glyphes « powerline » dessinés (addon WebGL de xterm, repli silencieux sur le rendu par défaut).
   [ ] 0.2.0 `exit` ferme le terminal (Scenario « exit ferme le terminal »).
   [x] 0.1.1 déclaration de la saisie non enregistrée (Scenario ci-dessus), test d'abord.
   [x] 0.1.1 conversion de la disposition 0.1.0 dans `ideLayoutState.ts` ; test d'abord.
@@ -525,3 +526,8 @@ Scenario: exit ferme le terminal
   When le shell de l'un se termine (Close `1000` `exit` sur `/ws/terminal`)
   Then son onglet se ferme, où qu'il soit (panneau ou éditeur) ; si c'était le dernier, un terminal neuf le remplace et le panneau inférieur se replie.
     Une coupure de connexion sans cette raison ne ferme rien : l'onglet et son historique restent
+
+Scenario: glyphes powerline au terminal
+  Given un terminal dans un navigateur avec puis sans WebGL
+  When il s'ouvre
+  Then avec WebGL, l'addon est chargé (les séparateurs du prompt sont dessinés sans police particulière) ; sans, le terminal s'ouvre comme avant
