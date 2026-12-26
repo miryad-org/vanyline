@@ -208,6 +208,30 @@ Hors périmètre :
     - **Source:** user instruction, 2026-12-25 ; ASSUMPTION : sessions actives épargnées
     - **Verified by:** `AC-15`
 
+- **FR-21 - MUST:** L'agent d'un projet liste, crée, suspend, reprend et supprime les sandboxes de CE projet, et celles-là
+  seules : celle d'un autre projet ou d'un autre Owner est introuvable. La suppression garde les refus de `delete_sandbox`
+  (travail qui serait perdu) ; il ne supprime jamais un projet.
+    - **Source:** user instruction, 2026-12-26
+    - **Verified by:** `AC-16`
+
+- **FR-22 - MUST:** L'agent d'un projet s'attache à la sandbox de son choix parmi celles du projet et s'en détache ; attaché,
+  il agit dedans avec les mêmes outils que l'agent de sandbox (lire, éditer, exécuter, git). L'attachement vaut pour la
+  session, est visible de l'utilisateur et cesse si la sandbox disparaît.
+    - **Source:** user instruction, 2026-12-26 ; ASSUMPTION : portée de session et visibilité
+    - **Verified by:** `AC-17`
+
+- **FR-23 - MUST:** L'agent d'un projet délègue une tâche à un sous-agent en désignant une sandbox du projet : le sous-agent
+  travaille dans celle-là, et plusieurs tournent en parallèle sur des sandboxes distinctes. Le sous-agent ne délègue pas et
+  ne change pas de sandbox. Sans désignation, la délégation reste celle d'aujourd'hui.
+    - **Source:** user instruction, 2026-12-26
+    - **Verified by:** `AC-18`
+
+- **FR-24 - SHOULD:** L'agent sait, par son skill, que seul ce qui est COMMITÉ sur une branche est visible d'une autre
+  sandbox : il rédige la tâche dans sa sandbox, la commite, crée les sandboxes de travail à partir de cette branche, puis
+  rassemble leurs branches. Il ne pousse jamais de lui-même.
+    - **Source:** ASSUMPTION : worktrees d'un même dépôt, proposition de Claude, 2026-12-26
+    - **Verified by:** `AC-18`
+
 ## Sécurité
 
 - **Autorité.** L'hôte tranche « cet utilisateur peut-il agir sur cet Owner ? » à chaque appel d'outil, sous le principal
@@ -385,6 +409,16 @@ Hors périmètre :
     - **Decision:** ils sont demandés en amont (`docs/chantier-0.2.0-miryad-core.md`) ; aucun contournement dans `app`.
     - **Source:** ASSUMPTION : proposition de Claude, 2026-12-25
 
+- **DEC-19 - La délégation vers une sandbox est portée par la bibliothèque** (2026-12-26)
+    - **Context:** en lymaille 0.7.6, `delegate::start` ne reçoit qu'un nom et une tâche et le sous-agent partage le contexte
+      de la session (`agent-sessions/delegation#FR-3`) ; le contexte de projet n'a aucun accès à une sandbox.
+    - **Decision:** lymaille et miryad-core permettent de désigner le contexte d'un sous-agent, sous l'autorisation de
+      l'hôte (refus par défaut). `app` n'accorde qu'une sandbox du projet et de l'Owner de la session. Aucun mécanisme de
+      délégation parallèle dans `app`.
+    - **Alternatives:** session de fond lancée par un module de `app` (écartée : double suivi, à retirer ensuite) ; outils de
+      gestion seuls (écartée : pas de travail en parallèle).
+    - **Source:** user instruction, 2026-12-26
+
 ## Réalisation SpecDD
 
 Montée 0.5.0 (2026-12-10) : `app/src/sessions/toolsets.sdd` (neuve), `lib/src/sandbox_toolset.sdd` (neuve),
@@ -428,6 +462,13 @@ Specs du chantier initial :
   d'un autre utilisateur n'apparaît.
 - **AC-15:** Une session supprimée disparaît de la liste et son historique n'est plus lisible ; celle d'un autre répond
   comme absente.
+
+- **AC-16:** L'agent du projet `p` crée deux sandboxes de `p` et les liste ; une sandbox d'un autre projet n'apparaît pas et
+  toute action sur elle répond comme absente.
+- **AC-17:** Attaché à la sandbox `a`, l'agent y écrit un fichier ; détaché, il n'a plus les outils de fichiers ; s'attacher à
+  la sandbox d'un autre projet est refusé.
+- **AC-18:** Deux sous-agents lancés sur `a` et `b` tournent en même temps et chacun n'écrit que dans la sienne ; désigner la
+  sandbox d'un autre projet échoue sans qu'aucun run n'existe.
 
 ## Open Issues
 
