@@ -158,4 +158,4 @@ Tasks:
 Scenario: pastilles vertes à zéro
   Given un rapport sans erreur ni avertissement, puis avec
   When le widget est rendu
-  Then les pastilles « 0 erreur » et « 0 avertissement » sont vertes (jeton `--ok`) ; non nulles, elles gardent leurs couleurs d'erreur et d'avertissement, indépendamment l'une de l'autre
+  Then les pastilles « 0 erreur » et « 0 avertissement » sont vertes (jeton `--ok`) ; non nulles, elles gardent leurs couleurs d'erreur et d'avertissement, indépendamment l'une de l'autre. Exception (« aucun vert trompeur ») : avec une vérification `errored` ou un langage non vérifié, une pastille à zéro reste neutre

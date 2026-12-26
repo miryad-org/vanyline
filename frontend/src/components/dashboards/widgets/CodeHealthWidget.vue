@@ -160,6 +160,17 @@ const warningCount = computed(() => {
   const issues = report.value?.issues ?? [];
   return issues.length - errorCount.value;
 });
+/** Une vérification `errored` ou un langage non vérifié : un compte nul ne prouve rien. */
+const incomplete = computed(
+  () =>
+    (report.value?.checks ?? []).some((c) => c.status === 'errored') ||
+    (report.value?.unchecked_languages ?? []).length > 0,
+);
+/** Couleur d'un compte : la sienne s'il y en a, le vert seulement si tout a été mesuré. */
+function countClass(count: number, bad: string): string {
+  if (count > 0) return bad;
+  return incomplete.value ? '' : 'hw-pill--ok';
+}
 const checksCount = computed(() => (report.value?.checks ?? []).length);
 
 function plural(n: number, word: string): string {
@@ -572,8 +583,8 @@ async function refresh(): Promise<void> {
         </div>
 
         <div class="hw-pills">
-          <span data-test="pill-errors" class="hw-pill" :class="errorCount === 0 ? 'hw-pill--ok' : 'hw-pill--err'">{{ plural(errorCount, 'erreur') }}</span>
-          <span data-test="pill-warnings" class="hw-pill" :class="warningCount === 0 ? 'hw-pill--ok' : 'hw-pill--warn'">{{ plural(warningCount, 'avertissement') }}</span>
+          <span data-test="pill-errors" class="hw-pill" :class="countClass(errorCount, 'hw-pill--err')">{{ plural(errorCount, 'erreur') }}</span>
+          <span data-test="pill-warnings" class="hw-pill" :class="countClass(warningCount, 'hw-pill--warn')">{{ plural(warningCount, 'avertissement') }}</span>
           <span data-test="pill-coverage" class="hw-pill" :class="summary?.coverage_percent == null ? 'hw-pill--warn' : ''">
             {{ summary?.coverage_percent == null ? 'Couverture : non mesurée' : `Couverture : ${formatPercent(summary.coverage_percent)} %` }}
           </span>

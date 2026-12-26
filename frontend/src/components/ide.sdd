@@ -43,7 +43,6 @@ Can modify:
   ../style.css — retrait de l'import `dockview.css`
   ../../package.json — retrait de `dockview-vue`
   ./panels/Editor.vue — publication du texte vivant pour l'aperçu Markdown
-  ../composables/useIdeSession.ts — action `openPreview`
 
 Can read:
   ../frontend.sdd
