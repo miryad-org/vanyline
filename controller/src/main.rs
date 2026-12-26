@@ -339,6 +339,7 @@ async fn main() {
     let owner_ctx = Arc::new(owner::Context {
         client: client.clone(),
         monitoring: cli.monitoring,
+        sandbox_image: sandbox_image.clone(),
     });
     let project_ctx = Arc::new(project::Context {
         client: client.clone(),

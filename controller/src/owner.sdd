@@ -48,8 +48,8 @@ Can read:
 
 Structure:
   ./owner.rs — constantes publiques @FIELD_MANAGER et @HOME_MOUNT_PATH, deux constantes
-    privées de défaut (@DEFAULT_HOME_SIZE, @DEFAULT_HOME_ACCESS_MODE), @Context (un seul
-    champ `client`, plus dépouillé que @project::Context), trois helpers de nommage
+    privées de défaut (@DEFAULT_HOME_SIZE, @DEFAULT_HOME_ACCESS_MODE), @Context (`client`,
+    `monitoring`, `sandbox_image`), trois helpers de nommage
     (@home_pvc_name, @service_account_name, @effective_pvc_name — ce dernier réduit à la
     valeur générée depuis le retrait de `existing_pvc`), deux constructeurs purs de
     manifests (@build_home_pvc, @build_service_account — retours nus, SANS ownerReference,
@@ -112,8 +112,9 @@ Must:
     sous-ressource status.
   Ordonner @reconcile exactement : (0) finalizer et namespace (./namespace.sdd), (1) apply du
     PVC home si @build_home_pvc rend @Some, (2) apply du @ServiceAccount, (3) patch du status,
-    (4) bump egress, (5) @Ok(@Action::requeue)
-    à `Duration::from_mins(5)` (300 s). Toute erreur aux étapes 1–3 abandonne les suivantes
+    (4) bump egress, (5) initialisation du home (au mieux, n'échoue jamais le reconcile),
+    (6) @Ok(@Action::requeue) selon son état : 10 s tant qu'il faut encore interroger le Job,
+    300 s une fois la clé au statut, le Job en échec ou réussi sans clé. Toute erreur aux étapes 1–3 abandonne les suivantes
     (aucune transaction ni rollback).
   Patcher à CHAQUE reconcile réussi (détection de changement délibérément absente — choix
     WS-13 documenté /docs/architecture.md, « le controller ne diff jamais rien nulle part »)
@@ -169,7 +170,7 @@ Must not:
   Interpoler un champ de CRD dans une commande shell (règle /vanyline.sdd) : trivial
     ici — le fichier ne construit aucune commande ; les champs d'@OwnerSpec ne sortent
     qu'en valeurs structurées de manifests et d'annotations.
-  Changer l'intervalle de requeue (`300 s` nominal / `30 s` en erreur) ou trier les erreurs
+  Changer les intervalles de requeue (ci-dessus, et `30 s` en erreur) ou trier les erreurs
     (@ControllerError — seule la variante Kube est produite ici) autrement que par la
     propagation `?`.
 
@@ -204,7 +205,7 @@ Exposes:
   @FIELD_MANAGER — `pub const &str` = `"vanyline-controller"`, field manager crate-wide.
   @HOME_MOUNT_PATH — `pub const &str` = `"/home/vanyline"`, point de montage `$HOME` du PVC
     home dans tous les pods qui le montent.
-  @Context — `pub struct { pub client: Client, pub monitoring: bool }`, contexte unique du reconciler Owner
+  @Context — `pub struct { pub client: Client, pub monitoring: bool, pub sandbox_image: String }`, contexte unique du reconciler Owner
   (`monitoring` : drapeau `--monitoring`, ./main.sdd).
   @home_pvc_name, @service_account_name — `pub fn(&str) -> String` : conventions
     `owner-<name>-home` et `owner-<name>`.
@@ -240,7 +241,7 @@ Accepts:
     reconciler (aucun tri).
 
 Returns:
-  @reconcile (succès) — @Ok(@Action::requeue(300 s)), APRÈS les quatre effets côté
+  @reconcile (succès) — @Ok(@Action::requeue) (10 s ou 300 s, cf. `Must`), APRÈS les quatre effets côté
     apiserver : PVC (apply/adopté), SA (apply/adopté),
     status fusionné (`pvcName` + `serviceAccount` + `conditions` intégralement REMPLACÉ —
     un merge patch remplace les tableaux entiers), annotation de bump sur chaque Sandbox

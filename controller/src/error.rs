@@ -415,6 +415,7 @@ mod tests {
         let owner_ctx = Arc::new(owner::Context {
             client: offline_client(),
             monitoring: false,
+            sandbox_image: "img:tag".to_string(),
         });
         let app_ctx = Arc::new(application::Context {
             client: offline_client(),
@@ -438,6 +439,7 @@ mod tests {
         let owner_ctx = Arc::new(owner::Context {
             client: offline_client(),
             monitoring: false,
+            sandbox_image: "img:tag".to_string(),
         });
         let project_ctx = Arc::new(project::Context {
             client: offline_client(),

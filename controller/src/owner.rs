@@ -2,12 +2,15 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use k8s_openapi::api::batch::v1::{Job, JobSpec};
 use k8s_openapi::api::core::v1::{
-    PersistentVolumeClaim, PersistentVolumeClaimSpec, ServiceAccount, VolumeResourceRequirements,
+    Container, EnvVar, PersistentVolumeClaim, PersistentVolumeClaimSpec,
+    PersistentVolumeClaimVolumeSource, Pod, PodSpec, PodTemplateSpec, ServiceAccount, Volume,
+    VolumeMount, VolumeResourceRequirements,
 };
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
-use kube::api::{Api, ListParams, ObjectMeta, Patch, PatchParams};
+use kube::api::{Api, ListParams, ObjectMeta, Patch, PatchParams, PostParams};
 use kube::runtime::controller::{Action, Controller};
 use kube::{Client, Resource, ResourceExt};
 
@@ -31,6 +34,8 @@ pub struct Context {
     /// amendement 0.2.0 de `main.sdd`) : true ⇒ le reconcileur Owner crée
     /// les objets de collecte (`ServiceMonitor`, `namespace.sdd`).
     pub monitoring: bool,
+    /// Image sandbox utilisée pour le Job d'initialisation du home.
+    pub sandbox_image: String,
 }
 
 /// Nom du PVC home créé par le controller (`owner-<name>-home`).
@@ -137,11 +142,206 @@ pub fn compute_status(owner: &Owner) -> OwnerStatus {
     }
 }
 
+fn home_init_job_name(owner_name: &str) -> String {
+    format!("owner-{owner_name}-home-init")
+}
+
+fn build_home_init_job(owner: &Owner, sandbox_image: &str) -> Job {
+    let owner_name = owner.name_any();
+    let command = vec![
+        "vanyline-maint".to_string(),
+        "home-init".to_string(),
+        "--home".to_string(),
+        HOME_MOUNT_PATH.to_string(),
+        "--comment".to_string(),
+        format!("{owner_name}@vanyline"),
+    ];
+    let env = vec![EnvVar {
+        name: "HOME".to_string(),
+        value: Some(HOME_MOUNT_PATH.to_string()),
+        ..Default::default()
+    }];
+    let volumes = vec![Volume {
+        name: "home".to_string(),
+        persistent_volume_claim: Some(PersistentVolumeClaimVolumeSource {
+            claim_name: effective_pvc_name(owner),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }];
+    let mounts = vec![VolumeMount {
+        name: "home".to_string(),
+        mount_path: HOME_MOUNT_PATH.to_string(),
+        ..Default::default()
+    }];
+    let mut labels = BTreeMap::new();
+    labels.insert("vanyline.solidite.fr/owner".to_string(), owner_name.clone());
+
+    Job {
+        metadata: ObjectMeta {
+            name: Some(home_init_job_name(&owner_name)),
+            namespace: owner_namespace_of_cr(owner),
+            // Le Job vit dans le namespace de l'Owner, pas dans celui de la CR :
+            // aucune ownerReference inter-namespaces.
+            ..Default::default()
+        },
+        spec: Some(JobSpec {
+            backoff_limit: Some(3),
+            ttl_seconds_after_finished: Some(3600),
+            template: PodTemplateSpec {
+                metadata: Some(ObjectMeta {
+                    labels: Some(labels),
+                    ..Default::default()
+                }),
+                spec: Some(PodSpec {
+                    containers: vec![Container {
+                        name: "home-init".to_string(),
+                        image: Some(sandbox_image.to_string()),
+                        command: Some(command),
+                        env: Some(env),
+                        volume_mounts: Some(mounts),
+                        ..Default::default()
+                    }],
+                    restart_policy: Some("Never".to_string()),
+                    volumes: Some(volumes),
+                    security_context: Some(crate::project::sandbox_security_context()),
+                    ..Default::default()
+                }),
+            },
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn ssh_public_key_from_pods(pods: &[Pod], job_name: &str) -> Option<String> {
+    pods.iter()
+        .filter(|pod| {
+            pod.metadata
+                .labels
+                .as_ref()
+                .and_then(|labels| labels.get("job-name"))
+                .is_some_and(|label| label == job_name)
+        })
+        .filter_map(|pod| pod.status.as_ref())
+        .flat_map(|status| status.container_statuses.iter().flatten())
+        .find_map(|container| {
+            let terminated = container.state.as_ref()?.terminated.as_ref()?;
+            if terminated.exit_code != 0 {
+                return None;
+            }
+            let message = terminated.message.as_deref()?.trim();
+            (!message.is_empty()).then_some(message.to_string())
+        })
+}
+
+fn has_ssh_public_key(owner: &Owner) -> bool {
+    owner
+        .status
+        .as_ref()
+        .and_then(|status| status.ssh_public_key.as_deref())
+        .is_some_and(|key| !key.trim().is_empty())
+}
+
+fn home_init_requeue(job: Option<&Job>) -> Duration {
+    let failed = job
+        .and_then(|job| job.status.as_ref())
+        .is_some_and(|status| {
+            let terminal_failure = status.conditions.as_ref().is_some_and(|conditions| {
+                conditions
+                    .iter()
+                    .any(|condition| condition.type_ == "Failed" && condition.status == "True")
+            });
+            let failed_pods_without_active = status.failed.unwrap_or(0) > 0
+                && status.active.unwrap_or(0) == 0
+                && status.succeeded.unwrap_or(0) == 0;
+            terminal_failure || failed_pods_without_active
+        });
+    Duration::from_secs(if failed { 300 } else { 10 })
+}
+
+/// Initialise le home sans jamais bloquer le reste du reconcile Owner.
+///
+/// Le retour est le délai du prochain passage : `300 s` quand la clé est en
+/// place (ou que le Job a échoué), `10 s` tant qu'il faut encore interroger le
+/// Job ou ses Pods. Les erreurs Kubernetes sont journalisées et transformées en
+/// nouveau passage, afin de laisser `Ready` et le bump egress intacts.
+async fn reconcile_home_init(
+    ctx: &Context,
+    owners: &Api<Owner>,
+    owner: &Owner,
+    owner_ns: &str,
+) -> Duration {
+    if has_ssh_public_key(owner) {
+        return Duration::from_mins(5);
+    }
+
+    let owner_name = owner.name_any();
+    let job_name = home_init_job_name(&owner_name);
+    let jobs: Api<Job> = Api::namespaced(ctx.client.clone(), owner_ns);
+    let job = match jobs.get_opt(&job_name).await {
+        Ok(job) => job,
+        Err(error) => {
+            tracing::warn!(%error, job = %job_name, "owner home-init get error");
+            return Duration::from_secs(10);
+        }
+    };
+
+    let Some(job) = job else {
+        let job = build_home_init_job(owner, &ctx.sandbox_image);
+        if let Err(error) = jobs.create(&PostParams::default(), &job).await {
+            tracing::warn!(%error, job = %job_name, "owner home-init create error");
+        }
+        return Duration::from_secs(10);
+    };
+
+    let succeeded = job
+        .status
+        .as_ref()
+        .and_then(|status| status.succeeded)
+        .unwrap_or(0)
+        > 0;
+    if !succeeded {
+        return home_init_requeue(Some(&job));
+    }
+
+    let pods: Api<Pod> = Api::namespaced(ctx.client.clone(), owner_ns);
+    let pod_list = match pods
+        .list(&ListParams::default().labels(&format!("job-name={job_name}")))
+        .await
+    {
+        Ok(pods) => pods,
+        Err(error) => {
+            tracing::warn!(%error, job = %job_name, "owner home-init pod list error");
+            return Duration::from_secs(10);
+        }
+    };
+    let Some(public_key) = ssh_public_key_from_pods(&pod_list.items, &job_name) else {
+        // Job réussi sans clé (clé protégée) : rien à espérer avant sa disparition.
+        return Duration::from_mins(5);
+    };
+
+    // Merge patch dédié : les autres champs du status, dont Ready, ne sont pas
+    // réécrits par cette initialisation.
+    let patch = serde_json::json!({ "status": { "sshPublicKey": public_key } });
+    match owners
+        .patch_status(&owner_name, &PatchParams::default(), &Patch::Merge(&patch))
+        .await
+    {
+        Ok(_) => Duration::from_mins(5),
+        Err(error) => {
+            tracing::warn!(%error, job = %job_name, "owner home-init status patch error");
+            Duration::from_secs(10)
+        }
+    }
+}
+
 /// Reconciler kube-rs — ordre exact (`namespace.sdd`, `owner.sdd`) :
 /// (0) finalizer posé AVANT toute création, puis `ensure_namespace` ;
 /// (1) PVC home ; (2) `ServiceAccount` — les deux DANS le namespace de
 /// l'Owner, sans `ownerReference` ; (3) status (`namespace`, `pvcName`,
-/// `serviceAccount`) ; (4) bump egress ; (5) requeue 300 s.
+/// `serviceAccount`) ; (4) bump egress ; (5) initialisation best-effort du home ;
+/// (6) requeue selon l'état de l'initialisation.
 /// Suppression : `cleanup_namespace` jusqu'à `Done`, le finalizer n'est
 /// retiré qu'alors. Un Owner sans namespace créé n'est jamais `Ready`
 /// (toute erreur aux étapes (1)–(3) abandonne les suivantes, sans status).
@@ -248,8 +448,14 @@ pub async fn reconcile(owner: Arc<Owner>, ctx: Arc<Context>) -> Result<Action, C
         }
     }
 
-    // (5) Requeue nominal.
-    Ok(Action::requeue(Duration::from_mins(5)))
+    // (5) Initialisation best-effort : une erreur ou un Job en échec ne change
+    // ni le status Ready déjà écrit ni le bump egress.
+    let home_init_delay =
+        reconcile_home_init(ctx.as_ref(), &owners, owner.as_ref(), &owner_ns).await;
+
+    // (6) Requeue : 10 s tant que la clé manque, 300 s après échec du Job ou
+    // une fois la clé en place.
+    Ok(Action::requeue(home_init_delay))
 }
 
 /// Politique d'erreur : requeue à 30s, quelle que soit l'erreur (pas de
@@ -501,5 +707,146 @@ mod tests {
             !envelope.to_string().contains("null"),
             "null d'effacement présent"
         );
+    }
+
+    fn pod_with_termination(job_name: &str, message: &str, exit_code: i32) -> Pod {
+        let mut labels = BTreeMap::new();
+        labels.insert("job-name".to_string(), job_name.to_string());
+        Pod {
+            metadata: ObjectMeta {
+                labels: Some(labels),
+                ..Default::default()
+            },
+            status: Some(k8s_openapi::api::core::v1::PodStatus {
+                container_statuses: Some(vec![k8s_openapi::api::core::v1::ContainerStatus {
+                    name: "home-init".to_string(),
+                    state: Some(k8s_openapi::api::core::v1::ContainerState {
+                        terminated: Some(k8s_openapi::api::core::v1::ContainerStateTerminated {
+                            exit_code,
+                            message: Some(message.to_string()),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    // Scenario owner.sdd: initialisation du home une seule fois — manifeste du Job.
+    #[test]
+    fn home_init_job_manifest() {
+        let owner = make_owner(None, None);
+        let job = build_home_init_job(&owner, "registry.example/sandbox:test");
+        assert_eq!(job.metadata.name.as_deref(), Some("owner-alice-home-init"));
+        assert_eq!(job.metadata.namespace.as_deref(), Some("ns-alice"));
+        assert!(job.metadata.owner_references.is_none());
+        let spec = job.spec.as_ref().unwrap();
+        assert_eq!(spec.ttl_seconds_after_finished, Some(3600));
+        let pod_spec = spec.template.spec.as_ref().unwrap();
+        assert_eq!(pod_spec.restart_policy.as_deref(), Some("Never"));
+        assert_eq!(
+            pod_spec.security_context,
+            Some(crate::project::sandbox_security_context())
+        );
+        let container = pod_spec.containers.first().unwrap();
+        assert_eq!(
+            container.image.as_deref(),
+            Some("registry.example/sandbox:test")
+        );
+        assert_eq!(
+            container.command.as_ref().unwrap(),
+            &vec![
+                "vanyline-maint".to_string(),
+                "home-init".to_string(),
+                "--home".to_string(),
+                "/home/vanyline".to_string(),
+                "--comment".to_string(),
+                "alice@vanyline".to_string(),
+            ]
+        );
+        assert!(
+            !container
+                .command
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|arg| arg == "sh" || arg == "-c")
+        );
+        let volumes = pod_spec.volumes.as_ref().unwrap();
+        assert_eq!(volumes.len(), 1);
+        assert_eq!(volumes[0].name, "home");
+        assert_eq!(
+            volumes[0]
+                .persistent_volume_claim
+                .as_ref()
+                .unwrap()
+                .claim_name,
+            "owner-alice-home"
+        );
+        assert_eq!(
+            container.volume_mounts.as_ref().unwrap()[0].mount_path,
+            HOME_MOUNT_PATH
+        );
+    }
+
+    // Scenario owner.sdd: initialisation du home une seule fois — lecture du message.
+    #[test]
+    fn initialisation_du_home_une_seule_fois() {
+        let key = "ssh-ed25519 AAAAC3 alice@vanyline";
+        let pods = vec![
+            pod_with_termination("another-job", "ssh-ed25519 BAD other@vanyline", 0),
+            pod_with_termination("owner-alice-home-init", key, 0),
+        ];
+        assert_eq!(
+            ssh_public_key_from_pods(&pods, "owner-alice-home-init").as_deref(),
+            Some(key)
+        );
+        assert_eq!(ssh_public_key_from_pods(&pods, "missing-job"), None);
+        let empty = vec![pod_with_termination("owner-alice-home-init", " \n", 0)];
+        assert_eq!(
+            ssh_public_key_from_pods(&empty, "owner-alice-home-init"),
+            None
+        );
+        let failed = vec![pod_with_termination("owner-alice-home-init", key, 1)];
+        assert_eq!(
+            ssh_public_key_from_pods(&failed, "owner-alice-home-init"),
+            None
+        );
+
+        let mut owner = make_owner(None, None);
+        assert!(!has_ssh_public_key(&owner));
+        owner.status = Some(OwnerStatus {
+            ssh_public_key: Some(key.to_string()),
+            ..Default::default()
+        });
+        assert!(has_ssh_public_key(&owner));
+        owner.status.as_mut().unwrap().ssh_public_key = Some(String::new());
+        assert!(!has_ssh_public_key(&owner));
+    }
+
+    // Scenario owner.sdd: initialisation du home une seule fois — requeue d'un Job échoué.
+    #[test]
+    fn home_init_requeue_apres_echec() {
+        assert_eq!(home_init_requeue(None), Duration::from_secs(10));
+        assert_eq!(
+            home_init_requeue(Some(&Job::default())),
+            Duration::from_secs(10)
+        );
+        let job = Job {
+            status: Some(k8s_openapi::api::batch::v1::JobStatus {
+                conditions: Some(vec![k8s_openapi::api::batch::v1::JobCondition {
+                    type_: "Failed".to_string(),
+                    status: "True".to_string(),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(home_init_requeue(Some(&job)), Duration::from_secs(300));
     }
 }
