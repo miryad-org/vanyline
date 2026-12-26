@@ -16,16 +16,34 @@ const KINDS: [&str; 4] = ["owner", "project", "sandbox", "application"];
 /// `outcome`).
 const OUTCOMES: [&str; 2] = ["success", "error"];
 
+/// Seaux de l'histogramme de durée (`metrics.sdd`, Scenario
+/// `la_duree_est_un_histogramme`) — fixés à l'installation du recorder :
+/// sans eux, l'exporter rend un résumé à labels `quantile` au lieu d'un
+/// histogramme à `le`.
+const DURATION_BUCKETS: [f64; 9] = [0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0];
+
+/// Durée maximale d'attente d'une requête complète (`metrics.sdd`, Scenario
+/// `lecture_de_requete_bornee`) : au-delà, la connexion est fermée.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Nombre maximal d'octets lus pour une ligne de requête (`metrics.sdd`,
+/// Scenario `lecture_de_requete_bornee`) : 8 Kio lus sans ligne complète ⇒
+/// la connexion est fermée.
+const MAX_REQUEST_LINE_BYTES: usize = 8192;
+
 /// Installe le recorder global de métriques et crée les huit séries du
 /// compteur à zéro (`metrics.sdd` Must) : un type jamais réconcilié se lit
-/// `0`. L'échec d'installation remonte `VNL-CTL-020` — le controller
+/// `0`. Les seaux de l'histogramme de durée sont fixés ici
+/// ([`DURATION_BUCKETS`], Scenario `la_duree_est_un_histogramme`).
+/// L'échec d'installation remonte `VNL-CTL-020` — le controller
 /// s'arrête au démarrage (`Raises`).
 pub fn init_metrics() -> Result<PrometheusHandle, ControllerError> {
-    let handle = PrometheusBuilder::new().install_recorder().map_err(|e| {
-        ControllerError::MetricsRecorder {
+    let handle = PrometheusBuilder::new()
+        .set_buckets(&DURATION_BUCKETS)
+        .and_then(PrometheusBuilder::install_recorder)
+        .map_err(|e| ControllerError::MetricsRecorder {
             reason: e.to_string(),
-        }
-    })?;
+        })?;
     for kind in KINDS {
         for outcome in OUTCOMES {
             // L'appel du macro enregistre la série auprès du recorder — la
@@ -103,29 +121,79 @@ pub async fn serve_metrics(
     }
 }
 
+/// Prochaine ligne complète depuis `pending` (repleiné depuis `reader` au
+/// besoin). `None` : EOF ou 8 Kio lus sans ligne complète (`metrics.sdd`,
+/// Scenario `lecture_de_requete_bornee`).
+async fn next_line(
+    pending: &mut Vec<u8>,
+    reader: &mut tokio::io::BufReader<&mut tokio::net::TcpStream>,
+) -> Result<Option<String>, std::io::Error> {
+    use tokio::io::AsyncReadExt;
+    let mut chunk = [0u8; 512];
+    loop {
+        if let Some(pos) = pending.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = pending.drain(..=pos).collect();
+            return Ok(Some(String::from_utf8_lossy(&line).into_owned()));
+        }
+        if pending.len() >= MAX_REQUEST_LINE_BYTES {
+            return Ok(None);
+        }
+        let read = reader.read(&mut chunk).await?;
+        if read == 0 {
+            return Ok(None);
+        }
+        pending.extend_from_slice(&chunk[..read]);
+    }
+}
+
+/// Phase de lecture d'une requête : ligne de requête puis en-têtes jetés
+/// jusqu'à la ligne vide (ou fin de requête). `None` : EOF ou 8 Kio lus sans
+/// ligne complète (`metrics.sdd`, Scenario `lecture_de_requete_bornee`).
+async fn read_request(
+    reader: &mut tokio::io::BufReader<&mut tokio::net::TcpStream>,
+) -> Result<Option<String>, std::io::Error> {
+    let mut pending: Vec<u8> = Vec::new();
+    let Some(request_line) = next_line(&mut pending, reader).await? else {
+        return Ok(None);
+    };
+    let mut header = String::new();
+    for _ in 0..64 {
+        header.clear();
+        match next_line(&mut pending, reader).await? {
+            Some(line) => {
+                header = line;
+                if header.trim().is_empty() {
+                    break;
+                }
+            }
+            None => break,
+        }
+    }
+    Ok(Some(request_line))
+}
+
 /// Lit une requête HTTP et répond : `GET /metrics` → `200` avec le
 /// snapshot rendu au format d'exposition 0.0.4, toute autre route → `404`
 /// (`metrics.sdd` — la seule route servie). La connexion est fermée après
-/// réponse (`Connection: close`).
+/// réponse (`Connection: close`). La lecture est bornée (Scenario
+/// `lecture_de_requete_bornee`) : 5 s ou 8 Kio sans ligne complète ⇒ la
+/// connexion est fermée sans réponse.
 async fn handle_connection(
     mut stream: tokio::net::TcpStream,
     handle: PrometheusHandle,
 ) -> Result<(), std::io::Error> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    use tokio::io::AsyncWriteExt;
     let mut reader = tokio::io::BufReader::new(&mut stream);
-    let mut request_line = String::new();
-    reader.read_line(&mut request_line).await?;
-    // En-têtes jetés jusqu'à la ligne vide (ou fin de requête), bornés.
-    let mut header = String::new();
-    for _ in 0..64 {
-        header.clear();
-        if reader.read_line(&mut header).await? == 0 {
-            break;
+    let request_line = match tokio::time::timeout(REQUEST_TIMEOUT, read_request(&mut reader)).await
+    {
+        Ok(Ok(Some(line))) => line,
+        // EOF, 8 Kio lus sans ligne complète, ou 5 s écoulées : on ferme.
+        Ok(Ok(None)) | Err(_) => {
+            stream.shutdown().await?;
+            return Ok(());
         }
-        if header.trim().is_empty() {
-            break;
-        }
-    }
+        Ok(Err(e)) => return Err(e),
+    };
     let mut parts = request_line.split(' ');
     let method = parts.next().unwrap_or("");
     let path = parts.next().unwrap_or("");
@@ -242,5 +310,102 @@ mod tests {
             .nth(1)
             .and_then(|token| token.parse::<u16>().ok())
             .expect("ligne de statut HTTP parsable")
+    }
+
+    /// Connexion à `addr` — reconnexion toutes les 20 ms (50 tentatives)
+    /// tant que le serveur n'écoute pas encore.
+    async fn connect(addr: SocketAddr) -> tokio::net::TcpStream {
+        for _ in 0..50 {
+            if let Ok(stream) = tokio::net::TcpStream::connect(addr).await {
+                return stream;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("le serveur metrics écoute sur {addr}");
+    }
+
+    // Scenario: la_duree_est_un_histogramme
+    #[test]
+    fn la_duree_est_un_histogramme() {
+        let handle = handle();
+        observe_reconcile("project", Outcome::Success, Duration::from_millis(250));
+        let rendered = handle.render();
+        // Aucun label `quantile` : la durée est un histogramme, pas un résumé.
+        assert!(
+            !rendered.contains("quantile"),
+            "aucun label quantile attendu (histogramme, pas résumé) : {rendered}"
+        );
+        // Séries `_bucket` avec leurs `le` — seaux fixés à l'installation du
+        // recorder : 0.01, 0.05, 0.1, 0.5, 1, 5, 10, 30, 60 (+ `+Inf`).
+        let mut les: Vec<f64> = rendered
+            .lines()
+            .filter(|line| {
+                line.starts_with("vanyline_controller_reconcile_duration_seconds_bucket")
+            })
+            .filter_map(|line| {
+                line.split("le=\"")
+                    .nth(1)?
+                    .split('"')
+                    .next()?
+                    .parse::<f64>()
+                    .ok()
+            })
+            .collect();
+        les.sort_by(f64::total_cmp);
+        les.dedup();
+        let expected: Vec<f64> = vec![
+            0.01,
+            0.05,
+            0.1,
+            0.5,
+            1.0,
+            5.0,
+            10.0,
+            30.0,
+            60.0,
+            f64::INFINITY,
+        ];
+        assert_eq!(les, expected, "seaux de l'histogramme : {rendered}");
+    }
+
+    // Scenario: lecture_de_requete_bornee
+    #[tokio::test]
+    async fn lecture_de_requete_bornee() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let handle = handle();
+        // Port libre : bind d'une sonde, relève de l'adresse, puis relâchement.
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("port libre");
+        let listen = probe.local_addr().expect("adresse du port libre");
+        drop(probe);
+
+        let server = tokio::spawn(serve_metrics(listen, handle));
+
+        // 8 Kio lus sans ligne complète ⇒ la connexion est fermée, sans
+        // réponse émise.
+        let mut stream = connect(listen).await;
+        stream
+            .write_all(&vec![b'x'; 9216])
+            .await
+            .expect("écriture de 8 Kio de bruit");
+        let mut sink = Vec::new();
+        let closed =
+            tokio::time::timeout(Duration::from_secs(3), stream.read_to_end(&mut sink)).await;
+        assert!(
+            closed.is_ok(),
+            "connexion fermée après 8 Kio lus sans ligne complète"
+        );
+        assert!(sink.is_empty(), "aucune réponse émise : {sink:?}");
+
+        // 5 s passent sans ligne complète ⇒ la connexion est fermée.
+        let mut stream = connect(listen).await;
+        let mut sink = Vec::new();
+        let closed =
+            tokio::time::timeout(Duration::from_secs(8), stream.read_to_end(&mut sink)).await;
+        assert!(
+            closed.is_ok(),
+            "connexion fermée après 5 s sans ligne complète"
+        );
+        server.abort();
     }
 }

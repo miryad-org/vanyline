@@ -530,6 +530,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
+    use std::sync::Arc;
 
     fn make_owner(name: &str, application_ref: Option<&str>) -> Owner {
         let mut owner = Owner::new(
@@ -872,5 +873,162 @@ mod tests {
             service_monitor_step(true, Err(forbidden)),
             Err(ControllerError::Kube(_))
         ));
+    }
+
+    // Scenario: ensure_namespace_applique_tenant_et_service_monitor —
+    // apiserver simulé (`kube::Client::new` sur `tower::service_fn`) : les
+    // requêtes émises montrent la lecture du namespace d'application, le
+    // label de tenant dans le namespace appliqué, et le patch du
+    // ServiceMonitor dans le premier cas seulement ; un échec de lecture du
+    // namespace d'application rend une erreur sans aucun patch.
+    #[tokio::test]
+    async fn ensure_namespace_applique_tenant_et_service_monitor() {
+        let requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let client = fake_apiserver(requests.clone(), true);
+        let owner = make_owner("seb", None);
+
+        // Supervision activée : lecture du namespace d'application, label de
+        // tenant recopié dans le namespace appliqué, ServiceMonitor patché.
+        ensure_namespace(&client, &owner, "media-test", true)
+            .await
+            .expect("supervision activée : Ok");
+        let recorded = requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert!(
+            recorded
+                .iter()
+                .any(|r| r.starts_with("GET /api/v1/namespaces/media-test ")),
+            "lecture du namespace d'application attendue : {recorded:?}"
+        );
+        let namespace_patch = recorded
+            .iter()
+            .find(|r| r.starts_with("PATCH /api/v1/namespaces/media-test-seb"))
+            .expect("patch SSA du namespace d'Owner");
+        let tenant_needle = format!(r#""{TENANT_LABEL}":"home""#);
+        assert!(
+            namespace_patch.contains(&tenant_needle),
+            "label de tenant dans le namespace appliqué : {namespace_patch}"
+        );
+        assert!(
+            recorded.iter().any(|r| r.starts_with(
+                "PATCH /apis/monitoring.coreos.com/v1/namespaces/media-test-seb/servicemonitors/vanyline-sandboxes"
+            )),
+            "ServiceMonitor patché sous supervision : {recorded:?}"
+        );
+
+        // Supervision désactivée : la lecture du namespace d'application a
+        // toujours lieu, mais aucun ServiceMonitor n'est patché.
+        requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        ensure_namespace(&client, &owner, "media-test", false)
+            .await
+            .expect("supervision désactivée : Ok");
+        let recorded = requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert!(
+            !recorded.iter().any(|r| r.contains("/servicemonitors")),
+            "aucun ServiceMonitor patché hors supervision : {recorded:?}"
+        );
+
+        // Échec de lecture du namespace d'application : erreur rendue, aucun
+        // patch émis (jamais un retrait du label de tenant).
+        let failed_requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let failed_client = fake_apiserver(failed_requests.clone(), false);
+        let err = ensure_namespace(&failed_client, &owner, "media-test", true)
+            .await
+            .expect_err("échec de lecture du namespace d'application ⇒ erreur");
+        assert!(
+            matches!(err, ControllerError::Kube(_)),
+            "erreur kube attendue, obtenu {err:?}"
+        );
+        let recorded = failed_requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert!(
+            !recorded.iter().any(|r| r.starts_with("PATCH")),
+            "aucun patch émis après l'échec de lecture : {recorded:?}"
+        );
+    }
+
+    /// Apiserver simulé : enregistre chaque requête (`METHODE chemin corps`)
+    /// et répond des objets JSON minimaux. `app_ns_ok: false` ⇒ la lecture
+    /// du namespace d'application (`media-test`) rend une erreur 500.
+    fn fake_apiserver(requests: Arc<Mutex<Vec<String>>>, app_ns_ok: bool) -> Client {
+        let service = tower::service_fn(move |req: http::Request<kube::client::Body>| {
+            let requests = requests.clone();
+            async move {
+                let (parts, body) = req.into_parts();
+                let bytes = body.collect_bytes().await.unwrap_or_default();
+                let path = parts.uri.path().to_string();
+                requests
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(format!(
+                        "{} {path} {}",
+                        parts.method,
+                        String::from_utf8_lossy(&bytes)
+                    ));
+                let response = if path == "/api/v1/namespaces/media-test" {
+                    if app_ns_ok {
+                        ok_response(&serde_json::json!({
+                            "apiVersion": "v1",
+                            "kind": "Namespace",
+                            "metadata": {
+                                "name": "media-test",
+                                "labels": { TENANT_LABEL: "home" },
+                            },
+                        }))
+                    } else {
+                        error_response(500, "InternalError", "panne de l'apiserver simulé")
+                    }
+                } else if parts.method == http::Method::GET
+                    && path == "/api/v1/namespaces/media-test-seb"
+                {
+                    error_response(404, "NotFound", "namespaces \"media-test-seb\" not found")
+                } else {
+                    ok_response(&serde_json::json!({
+                        "apiVersion": "v1",
+                        "kind": "Namespace",
+                        "metadata": { "name": "media-test-seb" },
+                    }))
+                };
+                Ok::<_, std::convert::Infallible>(response)
+            }
+        });
+        Client::new(service, "media-test")
+    }
+
+    /// Réponse 200 au corps JSON donné.
+    fn ok_response(body: &serde_json::Value) -> http::Response<kube::client::Body> {
+        let bytes = serde_json::to_vec(body).expect("JSON sérialisable");
+        http::Response::new(kube::client::Body::from(bytes))
+    }
+
+    /// Réponse d'erreur (corps `Status` kube) au code et à la reason donnés.
+    fn error_response(
+        code: u16,
+        reason: &str,
+        message: &str,
+    ) -> http::Response<kube::client::Body> {
+        let body = serde_json::json!({
+            "kind": "Status",
+            "apiVersion": "v1",
+            "status": "Failure",
+            "message": message,
+            "reason": reason,
+            "code": code,
+        });
+        let bytes = serde_json::to_vec(&body).expect("JSON sérialisable");
+        http::Response::builder()
+            .status(code)
+            .body(kube::client::Body::from(bytes))
+            .expect("réponse valide")
     }
 }

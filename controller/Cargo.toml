@@ -35,6 +35,10 @@ metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.18", default-features = false, features = ["http-listener"] }
 
 [dev-dependencies]
+# tower : apiserver simulé (`kube::Client::new` sur `tower::service_fn`) pour
+# les tests de câblage des Scenarios `ensure_namespace_applique_tenant_et_service_monitor`
+# (namespace.sdd) et `la_reconciliation_applique_le_pod_monitor` (application.sdd).
+tower = "0.5"
 # rustls en dev-dependency : les tests du controller construisent des Client
 # TLS hors connexion ; l'auto-détection du CryptoProvider échoue car rustls
 # voit à la fois les features aws_lc_rs et ring selon les dépendances

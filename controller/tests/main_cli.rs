@@ -14,9 +14,12 @@
 
 use std::process::Command;
 
-// Scenario: cli_aide_liste_les_dix_sept_drapeaux
+// Scenario: cli_aide_liste_les_dix_sept_drapeaux (main.sdd — le titre du
+// Scenario garde son historique « dix-sept » ; l'amendement 0.2.0 porte le
+// total à dix-neuf drapeaux, le test est renommé en conséquence ; la spec
+// .sdd est amendée par le développeur principal, hors périmètre ici).
 #[test]
-fn cli_aide_liste_les_dix_sept_drapeaux() {
+fn cli_aide_liste_les_dix_neuf_drapeaux() {
     let out = Command::new(env!("CARGO_BIN_EXE_vanyline-controller"))
         .arg("--help")
         .output()

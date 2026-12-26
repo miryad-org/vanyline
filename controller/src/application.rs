@@ -1353,6 +1353,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+    use std::sync::{Mutex, PoisonError};
     use vanyline_crds::ApplicationSpec;
 
     const TEST_APP_IMAGE: &str = "ghcr.io/miryad-org/vanyline-app:test";
@@ -3150,5 +3151,173 @@ mod tests {
                 "{label}: block_owner_deletion non posé"
             );
         }
+    }
+
+    // Scenario: la_reconciliation_applique_le_pod_monitor — apiserver simulé
+    // (`kube::Client::new` sur `tower::service_fn`) : le PodMonitor est
+    // patché dans le cas supervision activée seulement.
+    #[tokio::test]
+    async fn la_reconciliation_applique_le_pod_monitor() {
+        let requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let client = fake_apiserver(requests.clone());
+        let app = Arc::new(make_application("demo"));
+
+        // Supervision activée : le PodMonitor est patché.
+        let ctx = Arc::new(Context {
+            client: client.clone(),
+            default_image: TEST_APP_IMAGE.to_string(),
+            restate_image: String::new(),
+            monitoring: true,
+        });
+        reconcile(app.clone(), ctx)
+            .await
+            .expect("cycle avec supervision activée");
+        let recorded = requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert!(
+            recorded.iter().any(|r| r.starts_with(
+                "PATCH /apis/monitoring.coreos.com/v1/namespaces/ns/podmonitors/application-demo"
+            )),
+            "PodMonitor patché sous supervision : {recorded:?}"
+        );
+
+        // Supervision désactivée : aucun PodMonitor patché.
+        requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        let ctx = Arc::new(Context {
+            client,
+            default_image: TEST_APP_IMAGE.to_string(),
+            restate_image: String::new(),
+            monitoring: false,
+        });
+        reconcile(app, ctx)
+            .await
+            .expect("cycle avec supervision désactivée");
+        let recorded = requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert!(
+            !recorded.iter().any(|r| r.contains("/podmonitors")),
+            "aucun PodMonitor patché hors supervision : {recorded:?}"
+        );
+    }
+
+    /// Apiserver simulé pour `reconcile` : enregistre chaque requête
+    /// (`METHODE chemin corps`) ; répond 404 à tout GET (rien n'existe —
+    /// secret cookie, Deployment, ressources Restate) et 200 avec un objet
+    /// JSON minimal à tout POST/PATCH.
+    fn fake_apiserver(requests: Arc<Mutex<Vec<String>>>) -> Client {
+        let service = tower::service_fn(move |req: http::Request<kube::client::Body>| {
+            let requests = requests.clone();
+            async move {
+                let (parts, body) = req.into_parts();
+                let bytes = body.collect_bytes().await.unwrap_or_default();
+                let path = parts.uri.path().to_string();
+                requests
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(format!(
+                        "{} {path} {}",
+                        parts.method,
+                        String::from_utf8_lossy(&bytes)
+                    ));
+                let response = if parts.method == http::Method::GET {
+                    not_found_response()
+                } else {
+                    ok_response(&minimal_object(&path))
+                };
+                Ok::<_, std::convert::Infallible>(response)
+            }
+        });
+        Client::new(service, "ns")
+    }
+
+    /// Objet JSON minimal rendu pour un POST/PATCH : `kind`/`apiVersion`
+    /// exacts (kube valide le type désérialisé) et champs requis selon le
+    /// type (`roleRef` du `RoleBinding`, spec du Deployment et de l'Application) ;
+    /// les autres types n'exigent que metadata.
+    fn minimal_object(path: &str) -> serde_json::Value {
+        let (api_version, kind) = if path.contains("/applications/") {
+            ("vanyline.solidite.fr/v1alpha1", "Application")
+        } else if path.contains("/deployments/") {
+            ("apps/v1", "Deployment")
+        } else if path.contains("/statefulsets/") {
+            ("apps/v1", "StatefulSet")
+        } else if path.contains("/rolebindings/") {
+            ("rbac.authorization.k8s.io/v1", "RoleBinding")
+        } else if path.contains("/roles/") {
+            ("rbac.authorization.k8s.io/v1", "Role")
+        } else if path.contains("/serviceaccounts/") {
+            ("v1", "ServiceAccount")
+        } else if path.contains("/secrets") {
+            ("v1", "Secret")
+        } else if path.contains("/ingresses/") {
+            ("networking.k8s.io/v1", "Ingress")
+        } else if path.contains("/networkpolicies/") {
+            ("networking.k8s.io/v1", "NetworkPolicy")
+        } else if path.contains("/services/") {
+            ("v1", "Service")
+        } else if path.contains("/podmonitors/") {
+            ("monitoring.coreos.com/v1", "PodMonitor")
+        } else {
+            ("v1", "Object")
+        };
+        let mut object = serde_json::json!({
+            "apiVersion": api_version,
+            "kind": kind,
+            "metadata": { "name": "x", "namespace": "ns" },
+        });
+        if kind == "RoleBinding" {
+            object["roleRef"] = serde_json::json!({
+                "apiGroup": "rbac.authorization.k8s.io",
+                "kind": "Role",
+                "name": "application-demo",
+            });
+        }
+        if kind == "Deployment" {
+            object["spec"] = serde_json::json!({
+                "selector": {},
+                "template": { "spec": { "containers": [] } },
+            });
+        }
+        if kind == "Application" {
+            object["spec"] = serde_json::json!({
+                "oidcSecretRef": "oidc-secret",
+                "databaseSecretRef": "db-secret",
+                "host": "app.example.com",
+                "ingressClassName": "nginx",
+                "tlsIssuerName": "self-sign",
+            });
+        }
+        object
+    }
+
+    /// Réponse 200 au corps JSON donné.
+    fn ok_response(body: &serde_json::Value) -> http::Response<kube::client::Body> {
+        let bytes = serde_json::to_vec(body).expect("JSON sérialisable");
+        http::Response::new(kube::client::Body::from(bytes))
+    }
+
+    /// Réponse 404 (corps `Status` kube, reason `NotFound`) — tout GET de
+    /// `reconcile` est une sonde d'absence.
+    fn not_found_response() -> http::Response<kube::client::Body> {
+        let body = serde_json::json!({
+            "kind": "Status",
+            "apiVersion": "v1",
+            "status": "Failure",
+            "message": "not found",
+            "reason": "NotFound",
+            "code": 404,
+        });
+        let bytes = serde_json::to_vec(&body).expect("JSON sérialisable");
+        http::Response::builder()
+            .status(404)
+            .body(kube::client::Body::from(bytes))
+            .expect("réponse valide")
     }
 }
