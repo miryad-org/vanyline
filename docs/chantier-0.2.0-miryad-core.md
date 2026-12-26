@@ -13,7 +13,7 @@ les dépôts concernés.
 | 6 | Ranger dans le même index la transcription d'un agent externe | à étudier | `app/acp#FR-8` |
 | 7 | Désigner le contexte d'un sous-agent à la délégation, sous autorisation de l'hôte (lymaille : `delegate::start` et `LaunchRequest` ; miryad-core : autorisation dans `LymailleHost`, assemblage du sous-agent avec ce contexte) | `start(nom, tâche)` seulement ; le sous-agent partage le contexte de la session (`delegation#FR-3`) | `app/sessions#FR-23` |
 | 8 | L'hôte sait quelle SESSION demande un rôle MCP, et le rôle pourvu en cours de session devient utilisable sans la rouvrir | `McpRequest` ne porte que `context` et `role` ; `HostCall` porte la session | `app/sessions#FR-22` |
-| 9 | (lymaille) Un script qui finit par un `let` le dit : la description de `rhai_pad` l'annonce, et un résultat vide porte un rappel (« aucune valeur rendue : termine par une expression ») | un petit modèle lit `()` comme une liste vide (constaté le 2026-12-26) | usage |
+| 9 | (lymaille) Un script qui finit par un `let` le dit : la description de `rhai_pad` l'annonce, et un résultat vide porte un rappel (« aucune valeur rendue : termine par une expression ») ; les erreurs de syntaxe courantes portent leur remède (`;` manquant : citer la ligne à terminer ; `{ clé:` : écrire `#{ }`) | un petit modèle lit `()` comme une liste vide (constaté le 2026-12-26) | usage |
 
 Les besoins 1 à 4 conditionnent le lot 2 et sont à ouvrir en premier ; les besoins 7 et 8 (ajoutés le 2026-12-26) conditionnent la
 délégation entre sandboxes. Les besoins 5 et 6 se précisent après le spike ACP.

@@ -22,7 +22,7 @@ const SOURCE_CATALOGUE: &str = "vanyline";
 /// Règle du point-virgule Rhai, consignée dans les quatre prompts d'agent
 /// (`catalog.sdd`, Scenario « les agents connaissent la règle du point-virgule »,
 /// 2026-12-24).
-const REGLE_POINT_VIRGULE: &str = " En Rhai, le point-virgule `;` est OBLIGATOIRE entre deux instructions : il ne s'omet que sur la dernière expression, pour retourner sa valeur. Un `let` seul n'est pas une valeur : `let x = f()` ne retourne rien (`()`), écris `f()` ou `let x = f(); x`.";
+const REGLE_POINT_VIRGULE: &str = " En Rhai, le point-virgule `;` est OBLIGATOIRE entre deux instructions : il ne s'omet que sur la dernière expression, pour retourner sa valeur. Un `let` seul n'est pas une valeur : `let x = f()` ne retourne rien (`()`), écris `f()` ou `let x = f(); x`. Un saut de ligne ne remplace jamais `;`. Un objet s'écrit `#{ clé: valeur }` (avec `#` ; `{ }` seul est un bloc, et l'erreur parle alors à tort de `;`). Exemple :\nlet p = G_domain::list_projects(#{});\nlet r = #{ total: p.len(), projets: p };\nr";
 
 /// Version du schéma du type de contexte (champ `version` du `ContextType` lymaille), sans
 /// rapport avec la version de provenance de la publication.
@@ -835,6 +835,8 @@ mod tests {
                 "retourner sa valeur",
                 "`let x = f()` ne retourne rien",
                 "`let x = f(); x`",
+                "#{ clé: valeur }",
+                "let p = G_domain::list_projects(#{});\nlet r = #{ total: p.len(), projets: p };\nr",
             ] {
                 assert!(
                     prompt.contains(fragment),

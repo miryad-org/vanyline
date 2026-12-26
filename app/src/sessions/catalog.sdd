@@ -144,7 +144,8 @@ Scenario: les agents connaissent la règle du point-virgule
   Given le catalogue publié
   When on lit les prompts des quatre agents
   Then chacun dit qu'en Rhai le `;` est OBLIGATOIRE entre deux instructions, et qu'il ne s'omet que sur la dernière expression, pour
-    retourner sa valeur ; qu'un `let` ne retourne rien, et qu'il faut finir par le nom de la variable pour voir sa valeur
+    retourner sa valeur ; qu'un `let` ne retourne rien, et qu'il faut finir par le nom de la variable pour voir sa valeur ; qu'un objet s'écrit `#{ clé: valeur }` ; et donne un exemple de plusieurs
+    lignes, chacune finie par `;` sauf la dernière
 
 Scenario: aide de l'agent de configuration (0.1.1)
   Given le catalogue publié
