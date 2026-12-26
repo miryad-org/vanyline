@@ -43,6 +43,10 @@ const getLspClient = inject<(toolchain: string, path: string) => Promise<LSPClie
 );
 
 const notifyFsChange = inject<() => void>('notify-fs-change', () => {});
+// Enregistrement automatique : seul le statut git de l'explorateur est relu
+// (git-version), jamais l'arbre (fs-version) — Explorer.sdd, Scenario « un
+// enregistrement ne referme pas l'arbre ».
+const notifyGitChange = inject<() => void>('notify-git-change', () => {});
 
 const denseTheme = EditorView.theme({
   '&': { height: '100%', fontSize: '12.5px' },
@@ -101,7 +105,7 @@ watch(() => props.line, latchRevealLine, { immediate: true });
 const autosave = autosaveExtension({
   path: filePath,
   getClient: () => fsClient.value,
-  onWriteSuccess: () => notifyFsChange(),
+  onWriteSuccess: () => notifyGitChange(),
   onWriteError: (m) => showStatus(`Échec de l'enregistrement automatique : ${m}`),
   onPendingChange: (pending) => emit('dirty', pending),
 });

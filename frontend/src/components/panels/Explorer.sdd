@@ -18,18 +18,20 @@ Can read:
   ../../api/sandboxWs.ts
 
 Exposes:
-  Entrées (provide/inject d'`IdeShell`) : `sandbox-fs` (client `/ws/fs`), `sandbox-name`, `open-file`, `close-file`, `fs-version` et `notify-fs-change` (rechargement après une opération de fichier).
+  Entrées (provide/inject d'`IdeShell`) : `sandbox-fs` (client `/ws/fs`), `sandbox-name`, `open-file`, `close-file`, `fs-version` et `notify-fs-change` (rechargement après une opération de fichier), `git-version` (états git à relire, sans rechargement).
   Arbre : les entrées du DÉPÔT apparaissent directement au premier niveau — AUCUN nœud racine portant le nom de la sandbox. Un dossier se charge à son premier dépliage (op `list`, une requête par dossier) ;
     un clic sur un fichier l'ouvre (`open-file`), un clic sur un dossier le déplie ou le replie.
   Rendu d'un nœud : un dossier porte SA FLÈCHE de dépliage (replié ▸, déplié ▾) à la place d'une icône de dossier — il n'a aucune icône de dossier ; un fichier porte l'icône de son type
-    (`iconForPath`) dans la colonne qui suit celle des flèches. Le nom suit, tronqué par « … » sans retour à la ligne ; le badge d'état git (`modifié`, `conflit`…) est à droite d'un fichier.
+    (`iconForPath`) dans la colonne qui suit celle des flèches. Le nom suit, tronqué par « … » sans retour à la ligne ; l'état git colore le nom (Scenario « couleurs d'état git »).
   Indentation : 9 px par niveau (la moitié de l'ancienne valeur d'Element Plus, 18 px). La flèche occupe 16 px ; un fichier réserve la même largeur (flèche invisible) pour que les noms d'un même niveau
     restent alignés.
   Animations : le dépliage et le repliage durent 80 ms au plus (transition de hauteur des enfants et rotation de la flèche), et sont supprimés quand l'utilisateur demande moins de mouvement
     (`prefers-reduced-motion: reduce`).
   Menu contextuel (`ContextMenu`) : sur un dossier : Nouveau fichier, Nouveau dossier, Copier le chemin relatif/absolu, Renommer, Supprimer ; sur un fichier : Copier les chemins, Renommer, Supprimer ; sur la zone
     vide de l'arbre (fond du panneau, sous les entrées) : Nouveau fichier, Nouveau dossier — à la racine du dépôt (chemin `.`), seul accès à cette création depuis que la racine n'est plus un nœud.
-  État git : `GET /git/status` (par l'app) alimente un badge par fichier ; un échec (pas un dépôt, réseau) laisse l'arbre sans badge, sans erreur.
+  État git : `GET /git/status` (par l'app) alimente la couleur et la lettre de chaque fichier ; un échec (pas un dépôt, réseau) laisse l'arbre neutre, sans erreur.
+    Relu au montage, à chaque changement de `fs-version` et de `git-version` (enregistrement depuis un éditeur), et toutes les 5 s tant que le document est
+    visible (une commande de terminal change l'état sans prévenir) ; l'intervalle est retiré au démontage.
   Erreurs d'opération : message `role="alert"` dans le panneau (création, renommage, suppression, copie) ; jamais d'exception non rattrapée.
 
 Handles:
@@ -80,6 +82,18 @@ Scenario: flèches et icônes dans la même colonne
   When l'arbre est affiché
   Then la flèche du dossier occupe la colonne de l'icône du fichier, et les deux noms commencent à la même abscisse : un fichier ne réserve
     pas de place vide de flèche devant son icône
+
+Scenario: couleurs d'état git
+  Given un statut avec `a.rs` modifié, `n.rs` non suivi, `c.rs` en conflit, `b.rs` ajouté à l'index et `d/e.rs` modifié
+  When l'arbre est affiché
+  Then le nom de `a.rs` est en `--warn` avec la lettre `M`, `n.rs` en `--ok` avec `U`, `c.rs` en `--err` avec `C`, `b.rs` en `--ok` avec `A` (renommé : `R`),
+    chaque lettre portant en `title` et `aria-label` l'état en français ; un dossier qui contient un changement, à toute profondeur, a son nom coloré sans
+    lettre (conflit, sinon modifié, sinon nouveau) ; un fichier propre garde la couleur du texte
+
+Scenario: un enregistrement ne referme pas l'arbre
+  Given un dossier déplié et un fichier ouvert dans l'éditeur
+  When l'éditeur enregistre
+  Then les états git sont relus mais l'arbre n'est pas rechargé : le dossier reste déplié (`git-version`, jamais `fs-version`)
 
 Scenario: tri de l'explorateur
   Given une liste mêlant fichiers et dossiers, dont `.git` (fichier d'un worktree)

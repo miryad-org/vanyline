@@ -26,7 +26,14 @@ export function docPanelId(id: string): string {
  * bouton de fermeture frère du `role="tab"`, `aria-controls` via
  * `docPanelId`) et marque de modification : cf. la spec.
  */
-import { ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuRoot,
+  DropdownMenuTrigger,
+} from 'reka-ui';
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu.vue';
 import type {
   IdeCenterGroup,
@@ -126,6 +133,48 @@ const focused = ref<string | null>(null);
 
 /** Racine de la tablist : sert à focaliser un onglet au clavier. */
 const tablistRef = ref<HTMLElement | null>(null);
+
+// --- Trop d'onglets (ide.sdd) : pas de barre de défilement, la molette fait
+//     défiler, l'onglet actif est ramené en vue, et une liste apparaît.
+
+const overflowing = ref(false);
+let barObserver: ResizeObserver | undefined;
+
+function measure(): void {
+  const bar = tablistRef.value;
+  overflowing.value = bar !== null && bar.scrollWidth > bar.clientWidth;
+}
+
+function onWheel(event: WheelEvent): void {
+  const bar = tablistRef.value;
+  // Un geste déjà horizontal (pavé tactile) reste au navigateur.
+  if (bar === null || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+  if (bar.scrollWidth <= bar.clientWidth) return;
+  // deltaMode 1 : le delta est en lignes.
+  bar.scrollLeft += event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+  event.preventDefault();
+}
+
+/** Mesure le débordement puis ramène l'onglet actif en vue. */
+async function revealActive(): Promise<void> {
+  await nextTick();
+  measure();
+  // Le bouton de liste, s'il vient d'apparaître, a rétréci la barre.
+  await nextTick();
+  const active = tablistRef.value?.querySelector<HTMLElement>('.ide-tabs__item > .tab-active');
+  active?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+}
+
+watch(() => [props.activeId, props.documents.map((doc) => doc.id).join('\n')], revealActive);
+
+onMounted(() => {
+  if (typeof ResizeObserver !== 'undefined' && tablistRef.value !== null) {
+    barObserver = new ResizeObserver(measure);
+    barObserver.observe(tablistRef.value);
+  }
+  void revealActive();
+});
+onBeforeUnmount(() => barObserver?.disconnect());
 
 /** Le bouton de fermeture est visible sur l'onglet actif, au survol ou au
  *  focus de l'onglet. */
@@ -305,6 +354,7 @@ function onTabClick(doc: IdeDocument, event: MouseEvent): void {
 </script>
 
 <template>
+  <div class="ide-tabs-bar">
   <div
     ref="tablistRef"
     class="ide-tabs"
@@ -313,6 +363,7 @@ function onTabClick(doc: IdeDocument, event: MouseEvent): void {
     @keydown="onTablistKeydown"
     @dragover.prevent
     @drop="onBarDrop"
+    @wheel="onWheel"
   >
     <ContextMenu v-for="(doc, index) in documents" :key="doc.id" :entries="entriesFor(doc)">
       <!-- Un conteneur par onglet : le `role="tab"` (titre + point de
@@ -368,10 +419,58 @@ function onTabClick(doc: IdeDocument, event: MouseEvent): void {
       </div>
     </ContextMenu>
   </div>
+    <DropdownMenuRoot v-if="overflowing">
+      <DropdownMenuTrigger class="ide-tabs__more" aria-label="Onglets ouverts" title="Onglets ouverts">
+        ⌄
+      </DropdownMenuTrigger>
+      <DropdownMenuPortal>
+        <DropdownMenuContent class="ide-tabs-menu" data-ide-tabs-menu align="end" :side-offset="2">
+          <DropdownMenuItem
+            v-for="doc in documents"
+            :key="doc.id"
+            class="ide-tabs-menu__item"
+            :data-active="doc.id === activeId ? '' : undefined"
+            @select="emit('activate', doc.id)"
+          >
+            <span class="ide-tabs-menu__title">{{ doc.title }}</span>
+            <span v-if="dirty[doc.id]" class="dirty-dot" aria-label="modifié">●</span>
+            <span class="ide-tabs-menu__path">{{ doc.path }}</span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenuPortal>
+    </DropdownMenuRoot>
+  </div>
 </template>
 
 <style scoped>
+.ide-tabs-bar {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.ide-tabs__more {
+  flex: none;
+  width: 28px;
+  border: none;
+  border-left: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+}
+.ide-tabs__more:hover,
+.ide-tabs__more[data-state='open'] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.ide-tabs__more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .ide-tabs {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: row;
   align-items: stretch;
@@ -380,7 +479,10 @@ function onTabClick(doc: IdeDocument, event: MouseEvent): void {
   overflow-y: hidden;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+.ide-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .ide-tabs__item {
@@ -404,7 +506,6 @@ function onTabClick(doc: IdeDocument, event: MouseEvent): void {
   height: 35px;
   max-width: 220px;
   padding: 0 6px 0 10px;
-  background: var(--surface);
   color: var(--muted);
   font-size: 13px;
   white-space: nowrap;
@@ -418,9 +519,15 @@ function onTabClick(doc: IdeDocument, event: MouseEvent): void {
 }
 
 .tab-active {
-  background: var(--surface-2);
   color: var(--text);
-  border-top-color: var(--accent);
+}
+
+/* Le relief de l'onglet actif est porté par le conteneur : la croix, sœur du
+   `role="tab"`, en fait partie (ide.sdd). Liseré en ombre interne : aucune
+   hauteur ajoutée. */
+.ide-tabs__item:has(> .tab-active) {
+  background: var(--surface-2);
+  box-shadow: inset 0 2px 0 var(--accent);
 }
 
 .tab-title {
@@ -461,5 +568,43 @@ function onTabClick(doc: IdeDocument, event: MouseEvent): void {
   color: var(--accent);
   font-size: 10px;
   line-height: 1;
+}
+</style>
+
+<!-- Le menu est téléporté hors du composant : styles globaux, ciblés par attribut. -->
+<style>
+[data-ide-tabs-menu] {
+  min-width: 240px;
+  max-width: 480px;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12.5px;
+  z-index: 9999;
+}
+[data-ide-tabs-menu] [role='menuitem'] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  color: var(--text);
+  white-space: nowrap;
+  cursor: default;
+  outline: none;
+}
+[data-ide-tabs-menu] [role='menuitem'][data-highlighted],
+[data-ide-tabs-menu] [role='menuitem'][data-active] {
+  background: var(--accent-bg);
+}
+[data-ide-tabs-menu] .ide-tabs-menu__path {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 11px;
 }
 </style>

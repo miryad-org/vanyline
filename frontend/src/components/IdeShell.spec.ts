@@ -28,8 +28,10 @@ import DiffView from './panels/DiffView.vue';
 import Terminal from './panels/Terminal.vue';
 import AssistantPanel from './shell/AssistantPanel.vue';
 // Lot IDE-C : composants d'onglets de ressource (stubbés ci-dessus — les
-// assertions lisent leurs props via findComponent).
-import MemoryFormDialog from './common/MemoryFormDialog.vue';
+// assertions lisent leurs props via findComponent). Depuis la refonte
+// « mémoire éditée dans un onglet » (ide.sdd), c'est `panels/MemoryEditor.vue`
+// qui porte l'édition d'une mémoire — plus `common/MemoryFormDialog.vue`.
+import MemoryEditor from './panels/MemoryEditor.vue';
 import ArtifactView from './artifacts/ArtifactView.vue';
 import RunDetail from './workflows/RunDetail.vue';
 import WorkflowEditor from './workflows/WorkflowEditor.vue';
@@ -290,22 +292,20 @@ vi.mock('./dashboards/widgets/CodeHealthWidget.vue', async () => {
   };
 });
 
-vi.mock('./common/MemoryFormDialog.vue', async () => {
+vi.mock('./panels/MemoryEditor.vue', async () => {
   const { defineComponent: dc, h: hj } = await import('vue');
   return {
     default: dc({
-      name: 'MemoryFormDialogStub',
+      name: 'MemoryEditorStub',
       props: {
-        open: { type: Boolean, default: false },
-        mode: { type: String, default: 'create' },
-        scope: { type: Object, default: undefined },
-        id: { type: String, default: undefined },
-        title: { type: String, default: undefined },
-        body: { type: String, default: undefined },
+        id: { type: String, required: true },
+        project: { type: String, default: '' },
+        title: { type: String, default: '' },
+        body: { type: String, default: '' },
       },
-      emits: ['saved', 'update:open'],
+      emits: ['dirty'],
       setup() {
-        return () => hj('div', { class: 'memory-form-stub' });
+        return () => hj('div', { class: 'memory-editor-stub' });
       },
     }),
   };
@@ -1719,7 +1719,7 @@ describe('IdeShell — ressources en onglets (lot IDE-C, ide.sdd 0.1.1)', () => 
     ).toEqual(['Fichiers', 'Git']);
   });
 
-  it('ouvrir une ressource dans un onglet : la mémoire choisie s\'ouvre en édition (un seul onglet), l\'artefact et le run de même', async () => {
+  it('ouvrir une ressource dans un onglet : la mémoire choisie s\'ouvre dans un éditeur d\'onglet (sans fenêtre modale, un seul onglet), l\'artefact et le run de même', async () => {
     getMemory.mockResolvedValue({
       id: 'm-1',
       title: 'Convention du dépôt',
@@ -1740,12 +1740,17 @@ describe('IdeShell — ressources en onglets (lot IDE-C, ide.sdd 0.1.1)', () => 
     const tabs = wrapper.findComponent(IdeTabs);
     expect(tabs.findAll('.tab-title').map((t) => t.text())).toEqual(['Convention du dépôt']);
 
-    const form = wrapper.findComponent(MemoryFormDialog);
-    expect(form.exists()).toBe(true);
-    expect(form.props('mode')).toBe('edit');
-    expect(form.props('id')).toBe('m-1');
-    expect(form.props('title')).toBe('Convention du dépôt');
-    expect(form.props('body')).toBe('corps de la mémoire');
+    // Scenario « mémoire éditée dans un onglet, sans fenêtre modale » : l'onglet
+    // porte l'éditeur de la mémoire (props id/portée/titre/corps) et AUCUNE
+    // boîte de dialogue n'est montée.
+    const editor = wrapper.findComponent(MemoryEditor);
+    expect(editor.exists()).toBe(true);
+    expect(editor.props('id')).toBe('m-1');
+    expect(editor.props('project')).toBe('demo');
+    expect(editor.props('title')).toBe('Convention du dépôt');
+    expect(editor.props('body')).toBe('corps de la mémoire');
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(wrapper.find('.memory-form-stub').exists()).toBe(false);
 
     // Une seconde fois : un seul onglet d'édition, actif (jamais de doublon).
     captured.ideOpen!('memory', 'm-1', 'Convention du dépôt');
@@ -1753,25 +1758,35 @@ describe('IdeShell — ressources en onglets (lot IDE-C, ide.sdd 0.1.1)', () => 
     expect(tabs.findAll('.tab')).toHaveLength(1);
     expect(tabs.findAll('.tab-title').map((t) => t.text())).toEqual(['Convention du dépôt']);
 
-    // L'enregistrement (`saved`) ferme l'onglet.
-    form.vm.$emit('saved', { id: 'm-1', title: 'Convention du dépôt', body: 'corps' });
+    // Scenario « enregistrement d'une mémoire » : l'éditeur signale une saisie
+    // → le point ● apparaît sur l'onglet (même mécanisme que les éditeurs de
+    // fichiers) ; fermer ce document modifié demande confirmation.
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    editor.vm.$emit('dirty', true);
     await flush();
-    expect(tabs.findAll('.tab')).toHaveLength(0);
+    expect(tabs.find('.dirty-dot').exists()).toBe(true);
+    await tabs.get('[data-doc-id="memory:m-1"] .tab-close').trigger('click');
+    await flush();
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(tabs.findAll('.tab')).toHaveLength(1);
 
-    // La fermeture du formulaire (Annuler) ferme aussi l'onglet.
-    captured.ideOpen!('memory', 'm-2', 'Autre mémoire');
+    // L'enregistrement réussi (dirty false) : le point disparaît et l'onglet
+    // RESTE ouvert — aucune fermeture ne vient de l'édition.
+    confirmSpy.mockReturnValue(true);
+    editor.vm.$emit('dirty', false);
     await flush();
-    await flush();
-    const form2 = wrapper.findComponent(MemoryFormDialog);
-    expect(form2.props('id')).toBe('m-2');
-    form2.vm.$emit('update:open', false);
-    await flush();
-    expect(tabs.findAll('.tab')).toHaveLength(0);
+    expect(tabs.find('.dirty-dot').exists()).toBe(false);
+    expect(tabs.findAll('.tab')).toHaveLength(1);
+    expect(wrapper.findComponent(MemoryEditor).exists()).toBe(true);
+    confirmSpy.mockRestore();
 
     // Un artefact choisi s'ouvre dans un onglet de consultation.
     captured.ideOpen!('artifact', '7', 'Maquette accueil');
     await flush();
-    expect(tabs.findAll('.tab-title').map((t) => t.text())).toEqual(['Maquette accueil']);
+    expect(tabs.findAll('.tab-title').map((t) => t.text())).toEqual([
+      'Convention du dépôt',
+      'Maquette accueil',
+    ]);
     const artifactView = wrapper.findComponent(ArtifactView);
     expect(artifactView.props('projectName')).toBe('demo');
     expect(artifactView.props('artifactId')).toBe(7);
@@ -1780,6 +1795,7 @@ describe('IdeShell — ressources en onglets (lot IDE-C, ide.sdd 0.1.1)', () => 
     captured.ideOpen!('run', 'run-current');
     await flush();
     expect(tabs.findAll('.tab-title').map((t) => t.text())).toEqual([
+      'Convention du dépôt',
       'Maquette accueil',
       'run-current',
     ]);

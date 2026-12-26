@@ -512,3 +512,71 @@ describe('IdeTabs — glisser-déposer des onglets', () => {
     expect(last.some((el) => el.textContent?.includes('Déplacer après'))).toBe(false);
   });
 });
+
+describe('IdeTabs — la croix fait partie de l’onglet actif', () => {
+  it('le fond et le liseré sont portés par le conteneur, croix comprise', () => {
+    expect(SOURCE).toMatch(
+      /\.ide-tabs__item:has\(> \.tab-active\)\s*\{[^}]*background: var\(--surface-2\);[^}]*box-shadow: inset 0 2px 0 var\(--accent\);/,
+    );
+    expect(SOURCE).not.toMatch(/\n\.tab-active\s*\{[^}]*(background|border-top-color)/);
+  });
+});
+
+describe('IdeTabs — trop d’onglets', () => {
+  function size(el: Element, scroll: number, client: number): void {
+    Object.defineProperty(el, 'scrollWidth', { configurable: true, get: () => scroll });
+    Object.defineProperty(el, 'clientWidth', { configurable: true, get: () => client });
+  }
+
+  async function settle(wrapper: ReturnType<typeof mount>): Promise<void> {
+    await wrapper.vm.$nextTick();
+    await new Promise((r) => setTimeout(r, 0));
+  }
+
+  it('aucune barre de défilement', () => {
+    expect(SOURCE).toContain('scrollbar-width: none');
+  });
+
+  it('le bouton « Onglets ouverts » n’existe qu’au débordement, et active le document choisi', async () => {
+    const wrapper = mountTabs();
+    await settle(wrapper);
+    const button = () => wrapper.find('[aria-label="Onglets ouverts"]');
+    expect(button().exists()).toBe(false);
+
+    size(wrapper.get('[role="tablist"]').element, 900, 300);
+    await wrapper.setProps({ documents: [...DOCS, editorDoc('README.md')] });
+    await settle(wrapper);
+    expect(button().exists()).toBe(true);
+
+    await button().trigger('keydown', { key: 'Enter' });
+    await settle(wrapper);
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(items).toHaveLength(4);
+    items[2].click();
+    await settle(wrapper);
+    expect(wrapper.emitted('activate')?.at(-1)).toEqual(['editor:Cargo.toml']);
+    wrapper.unmount();
+  });
+
+  it('la molette verticale défile horizontalement', () => {
+    const wrapper = mountTabs();
+    const bar = wrapper.get('[role="tablist"]').element;
+    size(bar, 900, 300);
+    bar.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true }));
+    expect(bar.scrollLeft).toBe(120);
+    wrapper.unmount();
+  });
+
+  it('activer un document le fait défiler en vue', async () => {
+    const seen: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      seen.push((this as HTMLElement).dataset.docId ?? '');
+    };
+    const wrapper = mountTabs();
+    await wrapper.setProps({ activeId: 'editor:Cargo.toml' });
+    await settle(wrapper);
+    expect(seen.at(-1)).toBe('editor:Cargo.toml');
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+    wrapper.unmount();
+  });
+});

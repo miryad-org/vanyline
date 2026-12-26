@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, ref, watch, onMounted } from 'vue';
+import { inject, ref, watch, onMounted, onUnmounted } from 'vue';
 import { ElTree } from 'element-plus';
 import type { SandboxFsClient } from '../../api/sandboxWs';
 import type { Ref } from 'vue';
@@ -28,6 +28,11 @@ const closeFile = inject<(path: string) => void>('close-file', () => {});
 
 const fsVersion = inject<Ref<number> | null>('fs-version', null);
 const notifyFsChange = inject<() => void>('notify-fs-change', () => {});
+// Fourni par IdeShell : compteur des états git, incrémenté après un
+// enregistrement depuis un éditeur. Son changement relit le statut git SANS
+// recharger l'arbre (Scenario « un enregistrement ne referme pas l'arbre »)
+// — jamais confondu avec fs-version.
+const gitVersion = inject<Ref<number> | null>('git-version', null);
 
 const refreshKey = ref(0);
 const errorMessage = ref<string | null>(null);
@@ -160,6 +165,11 @@ function refresh(): void {
 if (fsVersion) {
   watch(fsVersion, () => refresh());
 }
+// Enregistrement depuis un éditeur : les états git sont relus, l'arbre
+// JAMAIS rechargé (Scenario « un enregistrement ne referme pas l'arbre »).
+if (gitVersion) {
+  watch(gitVersion, () => { void refreshStatus(); });
+}
 
 function setError(message: string): void { errorMessage.value = message; }
 
@@ -168,20 +178,85 @@ function stateOf(path: string): string | undefined {
   return fileStates.value.get(path);
 }
 
-/** Classe du badge : 'conflicted' (distinct, rouge) vs 'changed' (les autres
- *  états — modified/added/deleted/renamed/untracked). */
-function stateClass(path: string): string {
-  return stateOf(path) === 'conflicted' ? 'conflicted' : 'changed';
+/** Couleur de jeton d'un état git : les changements suivis (modifié,
+ *  supprimé, renommé) en `--warn`, les nouveautés (non suivi, ajouté) en
+ *  `--ok`, le conflit en `--err` — Scenario « couleurs d'état git », Must
+ *  « Couleurs EXCLUSIVEMENT par les jetons de theme.css ». */
+type GitColor = 'warn' | 'ok' | 'err';
+
+/** Lettre, titre français et couleur de chaque état du serveur
+ *  (`gitClient.FileState`). */
+const FILE_STATE_GIT: Record<string, { letter: string; title: string; color: GitColor }> = {
+  modified: { letter: 'M', title: 'Modifié', color: 'warn' },
+  untracked: { letter: 'U', title: 'Non suivi', color: 'ok' },
+  conflicted: { letter: 'C', title: 'Conflit', color: 'err' },
+  added: { letter: 'A', title: 'Ajouté', color: 'ok' },
+  renamed: { letter: 'R', title: 'Renommé', color: 'ok' },
+  deleted: { letter: 'D', title: 'Supprimé', color: 'warn' },
+};
+
+/** Visuel git d'une entrée : classe de couleur (jeton), lettre du fichier et
+ *  titre français — tout absent pour une entrée propre ou inconnue. Un
+ *  dossier agrège ses fichiers à toute profondeur, SANS lettre : conflit,
+ *  sinon changement suivi (modifié, supprimé, renommé), sinon nouveauté
+ *  (non suivi, ajouté) — Scenario « couleurs d'état git ». */
+function visualOf(
+  path: string,
+  leaf: boolean,
+): { colorClass: string; letter: string | null; title: string | null } {
+  if (leaf) {
+    const v = FILE_STATE_GIT[stateOf(path) ?? ''];
+    if (v === undefined) return { colorClass: '', letter: null, title: null };
+    return { colorClass: `git-${v.color}`, letter: v.letter, title: v.title };
+  }
+  const prefix = `${path}/`;
+  // 0 = nouveauté, 1 = changement suivi, 2 = conflit : le plus grave l'emporte.
+  let rank = -1;
+  for (const [p, s] of fileStates.value) {
+    if (!p.startsWith(prefix)) continue;
+    if (s === 'conflicted') rank = 2;
+    else if (s === 'modified' || s === 'deleted' || s === 'renamed') { if (rank < 1) rank = 1; }
+    else if (s === 'untracked' || s === 'added') { if (rank < 0) rank = 0; }
+  }
+  if (rank < 0) return { colorClass: '', letter: null, title: null };
+  const color: GitColor = rank === 2 ? 'err' : rank === 1 ? 'warn' : 'ok';
+  return { colorClass: `git-${color}`, letter: null, title: null };
 }
 
-/** Libellé court du badge. */
-function stateLabel(path: string): string {
-  const s = stateOf(path);
-  if (s === 'conflicted') return 'conflit';
-  return s ?? '';
+/** Classe de couleur git du nom d'une entrée (Scenario « couleurs d'état
+ *  git »), ou '' pour une entrée propre. */
+function stateColorClass(node: FsNode): string {
+  return visualOf(node.path, !!node.leaf).colorClass;
 }
 
-onMounted(() => { void refreshStatus(); });
+/** Lettre de l'état git d'un fichier (M/U/C/A/R/D), ou null — les dossiers
+ *  n'en portent pas. */
+function stateLetter(node: FsNode): string | null {
+  return visualOf(node.path, !!node.leaf).letter;
+}
+
+/** L'état git en français (title/aria-label de la lettre), ou null. */
+function stateTitle(node: FsNode): string | null {
+  return visualOf(node.path, !!node.leaf).title;
+}
+
+// Relevances du statut git : au montage, puis toutes les 5 s tant que le
+// document est visible (une commande de terminal change l'état sans
+// prévenir) — paragraphe « État git ». L'intervalle est retiré au démontage.
+const STATUS_POLL_MS = 5000;
+let statusPoll: ReturnType<typeof setInterval> | undefined;
+
+onMounted(() => {
+  void refreshStatus();
+  statusPoll = setInterval(() => {
+    if (document.visibilityState === 'visible') void refreshStatus();
+  }, STATUS_POLL_MS);
+});
+
+onUnmounted(() => {
+  if (statusPoll !== undefined) clearInterval(statusPoll);
+  statusPoll = undefined;
+});
 
 function createFile(dirPath: string): void {
   const name = window.prompt('Nom du fichier');
@@ -279,7 +354,7 @@ function copyAbsolutePath(node: FsNode): void {
 defineExpose({
   parseEntries, loadNode, onNodeClick, entriesForNode, createFile, createDir,
   renameNode, deleteNode, refresh, parentPath, copyRelativePath, copyAbsolutePath,
-  refreshStatus, stateOf, stateClass, stateLabel, fileStates,
+  refreshStatus, stateOf, fileStates, visualOf,
 });
 </script>
 
@@ -310,14 +385,20 @@ defineExpose({
             <span class="label">
               <!-- Un dossier porte SA FLÈCHE de dépliage à la place d'une
                    icône (rendue par element-plus) ; seul un fichier a une
-                   icône de type. -->
+                   icône de type. L'état git colore le nom (classe de jeton
+                   --warn/--ok/--err) ; un fichier porte en plus la lettre de
+                   son état, avec l'état en français en title/aria-label. Un
+                   dossier contenant un changement, à toute profondeur, est
+                   coloré, sans lettre. -->
               <component v-if="node.leaf" :is="iconForPath(node.path)" class="file-icon" />
-              <span class="label-text">{{ node.label }}</span>
+              <span class="label-text" :class="stateColorClass(node)">{{ node.label }}</span>
               <span
-                v-if="node.leaf && stateOf(node.path)"
-                class="git-state"
-                :class="stateClass(node.path)"
-              >{{ stateLabel(node.path) }}</span>
+                v-if="stateLetter(node)"
+                class="git-letter"
+                :class="stateColorClass(node)"
+                :title="stateTitle(node) ?? ''"
+                :aria-label="stateTitle(node) ?? ''"
+              >{{ stateLetter(node) }}</span>
             </span>
           </ContextMenu>
         </template>
@@ -379,22 +460,24 @@ defineExpose({
   padding-right: 3px;
   color: var(--muted);
 }
-.git-state {
+/* Couleurs d'état git — UNIQUEMENT les jetons de theme.css (Must). La
+   classe est posée sur le nom ET sur la lettre du fichier ; un dossier
+   coloré n'a pas de lettre. */
+.git-warn {
+  color: var(--warn);
+}
+.git-ok {
+  color: var(--ok);
+}
+.git-err {
+  color: var(--err);
+}
+.git-letter {
   flex-shrink: 0;
   margin-left: 6px;
-  padding: 0 4px;
   font-size: 9px;
-  text-transform: uppercase;
+  font-weight: 600;
   letter-spacing: 0.3px;
-  border-radius: 3px;
-}
-.git-state.changed {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
-}
-.git-state.conflicted {
-  color: var(--err);
-  background: color-mix(in srgb, var(--err) 20%, transparent);
 }
 
 .explorer :deep(.el-tree) {

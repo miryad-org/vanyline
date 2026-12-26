@@ -25,12 +25,16 @@ Owns:
   ./IdeTabs.vue
   ./StatusBar.vue
   ./panels/Workflow.vue
+  ./panels/editorTheme.ts
+  ./panels/MemoryEditor.vue
 
 Can modify:
   ./MenuBar.vue — actions de menu (affichage des zones), et ses tests
   ./panels/Editor.vue — retrait de l'API dockview (titre d'onglet), remontage dans la zone centrale
   ./panels/DiffView.vue — idem
   ./panels/GitPanel.vue — couleurs : jetons de `theme.css` seulement (retrait des `--dv-*` et des hexadécimaux), et ses tests ; `./panels/Explorer.vue` a sa propre spec (`./panels/Explorer.sdd`)
+  ./panels/Terminal.vue — couleurs : jetons de `theme.css` seulement, et ses tests
+  ../App.vue, ../style.css — couleurs : jetons de `theme.css` seulement
   ./panels/editorAutosave.ts — hook `onPendingChange` (état « modifié » de l'onglet), sans changer son comportement
   ../composables/useIdeSession.ts — action `toggleAssistant`
   ../api/lspWorkspace.ts — si elle dépend de dockview
@@ -241,10 +245,36 @@ Scenario: barre d'état sans valeur factice
     dur, ni le nom de la sandbox répété après le fil d'Ariane. Branche inconnue (lecture en échec) : élément absent
 
 Scenario: barre d'état lisible
-  Given la barre sur fond `--accent`
-  When le fil d'Ariane et l'indicateur de santé sont rendus
-  Then tous les textes (liens du fil d'Ariane, séparateurs, santé, « à jour ») utilisent la couleur de texte de la barre ; l'état de santé
-    se distingue par le texte et un symbole, jamais par du vert ou de l'orange posé sur le bleu
+  Given la barre d'état de l'IDE
+  When elle est rendue avec le fil d'Ariane et l'indicateur de santé
+  Then elle est sur le fond `--surface`, séparée du contenu par une bordure `--border` (jamais un aplat `--accent`) ; ses textes (liens du fil d'Ariane,
+    séparateurs, santé, « à jour ») sont en `--muted`, le survol en `--text` ; l'état de santé se distingue par le texte et un symbole
+
+Scenario: barre de menu au thème
+  Given le bandeau du haut de l'IDE et la barre de menu (déclencheurs et menus déroulants)
+  When ils sont rendus
+  Then le bandeau est sur `--surface` avec une bordure `--border` ; les libellés sont en `--muted`, survolés ou ouverts en `--text` sur `--surface-2` ;
+    le menu déroulant est sur `--surface-2` bordé de `--border`, l'entrée surlignée sur `--accent-bg`
+
+Scenario: éditeur fondu dans le thème
+  Given un fichier ouvert dans l'éditeur, ou une diff
+  When la vue est créée
+  Then son fond et celui de la gouttière sont `--bg` (le même que le centre de l'IDE), les numéros de ligne `--muted`, la ligne active à peine
+    marquée (la sélection reste visible dessus), la sélection `--accent-bg`, le curseur `--accent`, les infobulles et la recherche sur `--surface-2` ;
+    seule la coloration syntaxique vient de `oneDark` (`oneDarkHighlightStyle`), jamais son fond ; ce thème est unique (`panels/editorTheme.ts`),
+    partagé par `Editor`, `DiffView` et l'éditeur de workflow (`workflows/WorkflowEditor.vue`)
+
+Scenario: terminal au thème
+  Given les jetons de `theme.css` posés sur la racine du document
+  When un terminal est créé
+  Then xterm reçoit `--bg` en fond, `--text` en texte et curseur, `--accent-bg` en sélection, lus sur la racine du document (un jeton absent est omis,
+    jamais remplacé par une couleur en dur), et le conteneur du terminal est sur `--bg`
+
+Scenario: aucune couleur en dur autour de l'IDE
+  Given `App.vue`, `MenuBar.vue`, `StatusBar.vue`, `panels/Terminal.vue`, `panels/Editor.vue`, `panels/DiffView.vue`, `panels/editorTheme.ts` et `style.css`
+  When le test de garde les lit
+  Then aucune ligne de code ne porte de littéral `#rgb`/`#rrggbb[aa]`, de `rgb()`/`rgba()`, ni les couleurs nommées `white`/`black` : les nuances
+    viennent des jetons de `theme.css`, au besoin par `color-mix`
 
 Scenario: ouvrir un fichier à une ligne
   Given la route `/p/demo/s/base?file=sandbox/src/a.rs&line=92`
@@ -265,6 +295,37 @@ Scenario: ouvrir une ressource dans un onglet
   Given le panneau « Mémoire » ouvert
   When une mémoire est choisie, puis une seconde fois
   Then un seul onglet d'édition de cette mémoire est actif ; un artefact, un workflow et un run s'ouvrent de même dans des onglets
+
+Scenario: mémoire éditée dans un onglet, sans fenêtre modale
+  Given l'IDE et une mémoire du projet
+  When elle est choisie dans le panneau « Mémoire »
+  Then l'onglet porte un éditeur (`panels/MemoryEditor.vue`) et AUCUNE boîte de dialogue : un champ « Titre » puis le corps dans un CodeMirror markdown
+    qui occupe le reste de l'onglet, au thème de l'éditeur (`panels/editorTheme.ts`)
+
+Scenario: enregistrement d'une mémoire
+  Given l'onglet d'une mémoire dont le titre ou le corps a changé (point ● sur l'onglet)
+  When `Ctrl+S` ou « Enregistrer »
+  Then `updateMemory` part avec le titre et le corps, le point disparaît et l'onglet RESTE ouvert ; une erreur s'affiche en `role="alert"`, la saisie est
+    conservée et le point aussi ; titre vide : rien n'est envoyé ; fermer l'onglet modifié demande confirmation ; il n'y a pas d'enregistrement
+    automatique (un agent peut écrire la même mémoire)
+
+Scenario: espaces de fin de ligne visibles
+  Given un fichier dont des lignes finissent par des espaces ou des tabulations
+  When il est ouvert dans l'éditeur
+  Then ces caractères ont un fond rouge (`highlightTrailingWhitespace`, `color-mix` sur `--err`), y compris dans les deux côtés d'une diff
+
+Scenario: la croix fait partie de l'onglet actif
+  Given un onglet actif, de document ou de terminal
+  When il est affiché
+  Then le fond et le liseré d'accent sont portés par le conteneur (titre ET bouton de fermeture) : la croix est sur le même relief que l'onglet,
+    jamais à côté sur le fond de la barre
+
+Scenario: trop d'onglets
+  Given plus d'onglets que la largeur du groupe n'en montre
+  When la barre est affichée
+  Then aucune barre de défilement n'apparaît (documents comme terminaux) ; la molette verticale fait défiler la barre horizontalement ; activer un document
+    le fait défiler en vue ; un bouton « Onglets ouverts » apparaît à droite de la barre des documents et liste tous les documents du groupe (titre,
+    chemin, point de modification, actif marqué) ; en choisir un l'active. Sans débordement, pas de bouton
 
 Scenario: santé du code en onglet
   Given l'IDE

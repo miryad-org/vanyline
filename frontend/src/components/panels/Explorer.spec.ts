@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ref } from 'vue';
-import { mount } from '@vue/test-utils';
+import { mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils';
 import { ElTree } from 'element-plus';
 import Explorer from './Explorer.vue';
 import explorerSource from './Explorer.vue?raw';
@@ -58,6 +58,13 @@ function makeClient() {
 async function flushMicrotasks() {
   await Promise.resolve();
   await Promise.resolve();
+}
+
+/** Le nœud de l'arbre rendu portant ce nom de fichier/dossier (premier
+ *  niveau ou enfants chargés), ou `undefined`. */
+function nodeNamed(wrapper: VueWrapper, name: string): DOMWrapper<Element> | undefined {
+  const nodes = wrapper.findAll('.el-tree-node[role="treeitem"]');
+  return nodes.find((n) => n.find('.label-text').text() === name);
 }
 
 describe('Explorer.vue — arbre réel', () => {
@@ -737,9 +744,178 @@ describe('Explorer.vue — CRUD arbre', () => {
   });
 });
 
-// ---------- Tests git states ----------
+// ---------- Scenario « couleurs d'état git » ----------
 
-describe('Explorer.vue — badges d\'état git', () => {
+describe('Explorer.vue — Scenario « couleurs d\'état git »', () => {
+  let client: ReturnType<typeof gitStatusClient>;
+
+  /** Le statut du Scenario : `a.rs` modifié, `n.rs` non suivi, `c.rs` en
+   *  conflit, `b.rs` ajouté à l'index, `r.rs` renommé ; `clean.rs` (listé,
+   *  absent du statut) est propre. Des dossiers portent des changements à
+   *  toute profondeur : `d/e.rs` modifié ; `x/conflict.rs` en conflit et
+   *  `x/deep/more.rs` non suivi ; `y/new.rs` non suivi ; `z` mêle modifié et
+   *  non suivi. */
+  const STATUS = {
+    branch: 'main',
+    clean: false,
+    files: [
+      { path: 'a.rs', state: 'modified', staged: false },
+      { path: 'n.rs', state: 'untracked', staged: false },
+      { path: 'c.rs', state: 'conflicted', staged: true },
+      { path: 'b.rs', state: 'added', staged: true },
+      { path: 'r.rs', state: 'renamed', staged: true },
+      { path: 'd/e.rs', state: 'modified', staged: false },
+      { path: 'x/conflict.rs', state: 'conflicted', staged: true },
+      { path: 'x/deep/more.rs', state: 'untracked', staged: false },
+      { path: 'y/new.rs', state: 'untracked', staged: false },
+      { path: 'z/m.rs', state: 'modified', staged: false },
+      { path: 'z/u.rs', state: 'untracked', staged: false },
+    ],
+  };
+
+  /** Client listant le dépôt du Scenario. */
+  function gitStatusClient() {
+    const entries: Record<string, string> = {
+      '.': 'a.rs\nb.rs\nc.rs\nn.rs\nr.rs\nclean.rs\nd/\nx/\ny/\nz/\n',
+      'd': 'e.rs\n',
+      'x': 'conflict.rs\ndeep/\n',
+      'x/deep': 'more.rs\n',
+      'y': 'new.rs\n',
+      'z': 'm.rs\nu.rs\n',
+    };
+    return {
+      request: vi.fn().mockImplementation(
+        async (op: string, params: Record<string, unknown>) => {
+          if (op === 'list') {
+            const listed = entries[params.path as string];
+            if (listed !== undefined) return { ok: true, entries: listed };
+          }
+          return { ok: false, error: 'unknown' };
+        },
+      ),
+    };
+  }
+
+  beforeEach(() => {
+    client = gitStatusClient();
+    mockGitStatus.mockResolvedValue(STATUS);
+  });
+
+  afterEach(() => {
+    mockGitStatus.mockReset();
+    mockGitStatus.mockResolvedValue({ branch: 'main', files: [], clean: true });
+    document.body.innerHTML = '';
+  });
+
+  function mountExplorer() {
+    return mount(Explorer, {
+      global: {
+        provide: {
+          'sandbox-fs': ref(client),
+          'sandbox-name': 'foo',
+          'open-file': vi.fn(),
+          'close-file': vi.fn(),
+        } as Record<string, unknown>,
+        components: { ElTree },
+      },
+      attachTo: document.body,
+    });
+  }
+
+  it('chaque état de fichier colore le nom d\'un jeton et porte sa lettre avec l\'état en français ; un fichier propre garde la couleur du texte', async () => {
+    // Scenario « couleurs d'état git » : a.rs modifié → --warn + M ; n.rs non
+    // suivi → --ok + U ; c.rs en conflit → --err + C ; b.rs ajouté à l'index
+    // → --ok + A ; renommé → R. Chaque lettre porte l'état en français en
+    // title et aria-label.
+    const wrapper = mountExplorer();
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    const expected = [
+      { name: 'a.rs', color: 'git-warn', letter: 'M', title: 'Modifié' },
+      { name: 'n.rs', color: 'git-ok', letter: 'U', title: 'Non suivi' },
+      { name: 'c.rs', color: 'git-err', letter: 'C', title: 'Conflit' },
+      { name: 'b.rs', color: 'git-ok', letter: 'A', title: 'Ajouté' },
+      { name: 'r.rs', color: 'git-ok', letter: 'R', title: 'Renommé' },
+    ];
+
+    for (const e of expected) {
+      const node = nodeNamed(wrapper, e.name);
+      expect(node, `nœud ${e.name} absent`).toBeDefined();
+      expect(node!.find('.label-text').classes(), `couleur de ${e.name}`).toContain(e.color);
+      const letter = node!.find('.git-letter');
+      expect(letter.exists(), `lettre de ${e.name}`).toBe(true);
+      expect(letter.text()).toBe(e.letter);
+      expect(letter.attributes('title')).toBe(e.title);
+      expect(letter.attributes('aria-label')).toBe(e.title);
+    }
+
+    // Fichier propre : aucune couleur git (il garde la couleur du texte),
+    // aucune lettre.
+    const clean = nodeNamed(wrapper, 'clean.rs');
+    expect(clean, 'nœud clean.rs absent').toBeDefined();
+    for (const c of ['git-warn', 'git-ok', 'git-err']) {
+      expect(clean!.find('.label-text').classes(), `classe ${c} sur clean.rs`).not.toContain(c);
+    }
+    expect(clean!.find('.git-letter').exists()).toBe(false);
+  });
+
+  it('un dossier qui contient un changement, à toute profondeur, a son nom coloré sans lettre (conflit, sinon modifié, sinon nouveau)', async () => {
+    // Scenario « couleurs d'état git » : d contient d/e.rs modifié → --warn ;
+    // x contient un conflit (x/conflict.rs) et un non suivi à la profondeur 2
+    // (x/deep/more.rs) → --err, le conflit l'emporte ; y ne contient qu'un
+    // non suivi → --ok ; z mêle modifié et non suivi → --warn. Aucun dossier
+    // ne porte de lettre.
+    const wrapper = mountExplorer();
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    const folders = [
+      { name: 'd', color: 'git-warn' },
+      { name: 'x', color: 'git-err' },
+      { name: 'y', color: 'git-ok' },
+      { name: 'z', color: 'git-warn' },
+    ];
+
+    for (const f of folders) {
+      const node = nodeNamed(wrapper, f.name);
+      expect(node, `dossier ${f.name} absent`).toBeDefined();
+      expect(node!.find('.label-text').classes(), `couleur du dossier ${f.name}`).toContain(f.color);
+      expect(node!.find('.git-letter').exists(), `lettre du dossier ${f.name}`).toBe(false);
+    }
+  });
+
+  it('les couleurs d\'état viennent des jetons --warn, --ok, --err (source ?raw)', () => {
+    // Must « Couleurs EXCLUSIVEMENT par les jetons de theme.css » : la classe
+    // posée sur le nom et sur la lettre du fichier prend sa couleur d'un
+    // jeton ; l'état git n'apporte aucune autre couleur.
+    expect(explorerSource).toMatch(/\.git-warn[^{}]*\{[^}]*color:\s*var\(--warn\)/);
+    expect(explorerSource).toMatch(/\.git-ok[^{}]*\{[^}]*color:\s*var\(--ok\)/);
+    expect(explorerSource).toMatch(/\.git-err[^{}]*\{[^}]*color:\s*var\(--err\)/);
+  });
+
+  it('échec du statut git laisse l\'arbre neutre, sans erreur', async () => {
+    // Paragraphe « État git » : un échec (pas un dépôt, réseau) laisse
+    // l'arbre neutre, sans erreur.
+    mockGitStatus.mockRejectedValueOnce(new Error('network error'));
+
+    const wrapper = mountExplorer();
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    const { fileStates } = wrapper.vm as { fileStates: Map<string, string> };
+    expect(fileStates.size).toBe(0);
+    expect(wrapper.findAll('.git-letter').length).toBe(0);
+    for (const c of ['git-warn', 'git-ok', 'git-err']) {
+      expect(wrapper.findAll(`.${c}`).length, `classe ${c}`).toBe(0);
+    }
+    expect(wrapper.find('.explorer-error').exists()).toBe(false);
+  });
+});
+
+// ---------- Scenario « un enregistrement ne referme pas l'arbre » ----------
+
+describe('Explorer.vue — Scenario « un enregistrement ne referme pas l\'arbre »', () => {
   let client: ReturnType<typeof makeClient>;
 
   beforeEach(() => {
@@ -750,19 +926,105 @@ describe('Explorer.vue — badges d\'état git', () => {
   afterEach(() => {
     mockGitStatus.mockReset();
     mockGitStatus.mockResolvedValue({ branch: 'main', files: [], clean: true });
-    client.resetMocks();
+    document.body.innerHTML = '';
   });
 
-  it('affiche un badge conflit pour un fichier conflicted', async () => {
-    mockGitStatus.mockResolvedValueOnce({
-      branch: 'main',
-      files: [
-        { path: 'README.md', state: 'conflicted', staged: true },
-      ],
-      clean: false,
-    });
-
+  function mountWithVersions() {
+    const fsVersion = ref(0);
+    const gitVersion = ref(0);
     const wrapper = mount(Explorer, {
+      global: {
+        provide: {
+          'sandbox-fs': ref(client),
+          'sandbox-name': 'foo',
+          'open-file': vi.fn(),
+          'close-file': vi.fn(),
+          'fs-version': fsVersion,
+          'git-version': gitVersion,
+        } as Record<string, unknown>,
+        components: { ElTree },
+      },
+      attachTo: document.body,
+    });
+    return { wrapper, fsVersion, gitVersion };
+  }
+
+  it('un changement de git-version relit les états sans recharger l\'arbre : le dossier déplié reste déplié', async () => {
+    const { wrapper, gitVersion } = mountWithVersions();
+
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    // Déplie « src » : ses enfants sont chargés (op list sur « src »).
+    const srcNode = nodeNamed(wrapper, 'src');
+    expect(srcNode, 'nœud src absent').toBeDefined();
+    srcNode!.find('.el-tree-node__expand-icon').trigger('click');
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(wrapper.text()).toContain('main.py');
+
+    const statusCalls = mockGitStatus.mock.calls.length;
+    const listCalls = client.request.mock.calls.filter((c) => c[0] === 'list').length;
+    const treeEl = wrapper.find('.el-tree').element;
+
+    // Enregistrement depuis l'éditeur : IdeShell incrémente git-version —
+    // jamais fs-version (celui-ci rechargerait l'arbre).
+    gitVersion.value += 1;
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    // Les états git sont relus…
+    expect(mockGitStatus.mock.calls.length).toBe(statusCalls + 1);
+    // …mais l'arbre n'est pas rechargé : aucune requête list de plus, l'arbre
+    // n'est pas remonté (même élément) et le dossier reste déplié.
+    expect(client.request.mock.calls.filter((c) => c[0] === 'list').length).toBe(listCalls);
+    expect(wrapper.find('.el-tree').element).toBe(treeEl);
+    expect(wrapper.text()).toContain('main.py');
+
+    wrapper.unmount();
+  });
+
+  it('non-régression : un changement de fs-version recharge toujours l\'arbre (opérations de fichier)', async () => {
+    // Comportement existant figé : fs-version (création, renommage,
+    // suppression depuis l'explorateur) recharge l'arbre — seul
+    // l'enregistrement de l'éditeur passe par git-version.
+    const { wrapper, fsVersion } = mountWithVersions();
+
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    const listCalls = client.request.mock.calls.filter((c) => c[0] === 'list').length;
+    fsVersion.value += 1;
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(
+      client.request.mock.calls.filter((c) => c[0] === 'list').length,
+    ).toBeGreaterThan(listCalls);
+
+    wrapper.unmount();
+  });
+});
+
+// ---------- Paragraphe « État git » : relevances du statut ----------
+
+describe('Explorer.vue — relevances du statut git (paragraphe « État git »)', () => {
+  let client: ReturnType<typeof makeClient>;
+
+  beforeEach(() => {
+    client = makeClient();
+    mockGitStatus.mockResolvedValue({ branch: 'main', files: [], clean: true });
+  });
+
+  afterEach(() => {
+    mockGitStatus.mockReset();
+    mockGitStatus.mockResolvedValue({ branch: 'main', files: [], clean: true });
+    vi.useRealTimers();
+    document.body.innerHTML = '';
+  });
+
+  function mountExplorer() {
+    return mount(Explorer, {
       global: {
         provide: {
           'sandbox-fs': ref(client),
@@ -774,81 +1036,61 @@ describe('Explorer.vue — badges d\'état git', () => {
       },
       attachTo: document.body,
     });
+  }
 
-    await flushMicrotasks();
+  it('relit le statut toutes les 5 s tant que le document est visible ; l\'intervalle est retiré au démontage', async () => {
+    // Paragraphe « État git » : « Relu au montage, à chaque changement de
+    // fs-version et de git-version […], et toutes les 5 s tant que le
+    // document est visible ; l'intervalle est retiré au démontage. »
+    vi.useFakeTimers();
+
+    const wrapper = mountExplorer();
     await flushMicrotasks();
 
-    expect(wrapper.text()).toContain('conflit');
-    const badge = wrapper.find('.git-state.conflicted');
-    expect(badge.exists()).toBe(true);
-    expect(badge.text()).toBe('conflit');
-    // Vérifier aussi que stateOf retourne bien 'conflicted'
-    const { stateOf } = wrapper.vm as { stateOf: (p: string) => string | undefined };
-    expect(stateOf('README.md')).toBe('conflicted');
+    // relu au montage
+    const afterMount = mockGitStatus.mock.calls.length;
+    expect(afterMount).toBeGreaterThan(0);
+
+    vi.advanceTimersByTime(5000);
+    await flushMicrotasks();
+    expect(mockGitStatus.mock.calls.length).toBe(afterMount + 1);
+
+    // pas encore 5 s après le dernier relèvement
+    vi.advanceTimersByTime(4999);
+    await flushMicrotasks();
+    expect(mockGitStatus.mock.calls.length).toBe(afterMount + 1);
+
+    // démonté : plus aucun relèvement
+    wrapper.unmount();
+    vi.advanceTimersByTime(30000);
+    await flushMicrotasks();
+    expect(mockGitStatus.mock.calls.length).toBe(afterMount + 1);
   });
 
-  it('affiche un badge pour un fichier modifié', async () => {
-    mockGitStatus.mockResolvedValueOnce({
-      branch: 'main',
-      files: [
-        { path: 'README.md', state: 'modified', staged: false },
-      ],
-      clean: false,
+  it('ne relit pas le statut par intervalle quand le document est masqué', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden',
     });
 
-    const wrapper = mount(Explorer, {
-      global: {
-        provide: {
-          'sandbox-fs': ref(client),
-          'sandbox-name': 'foo',
-          'open-file': vi.fn(),
-          'close-file': vi.fn(),
-        } as Record<string, unknown>,
-        components: { ElTree },
-      },
-      attachTo: document.body,
-    });
+    try {
+      const wrapper = mountExplorer();
+      await flushMicrotasks();
 
-    await flushMicrotasks();
-    await flushMicrotasks();
+      // le montage lit quand même — seule la relevance par intervalle est
+      // conditionnée à la visibilité du document
+      const afterMount = mockGitStatus.mock.calls.length;
+      expect(afterMount).toBeGreaterThan(0);
 
-    const { stateOf, stateClass, stateLabel: stateLabelFn } = wrapper.vm as {
-      stateOf: (p: string) => string | undefined;
-      stateClass: (p: string) => string;
-      stateLabel: (p: string) => string;
-    };
-    expect(stateOf('README.md')).toBe('modified');
-    expect(stateClass('README.md')).toBe('changed');
-    expect(stateLabelFn('README.md')).toBe('modified');
+      vi.advanceTimersByTime(30000);
+      await flushMicrotasks();
+      expect(mockGitStatus.mock.calls.length).toBe(afterMount);
 
-    // Le badge est présent (le label-text ne contient pas de texte git,
-    // mais le badge .git-state.changed oui)
-    const badge = wrapper.find('.git-state.changed');
-    expect(badge.exists()).toBe(true);
-  });
-
-  it('échec du statut git laisse aucun badge sans planter', async () => {
-    mockGitStatus.mockRejectedValueOnce(new Error('network error'));
-
-    const wrapper = mount(Explorer, {
-      global: {
-        provide: {
-          'sandbox-fs': ref(client),
-          'sandbox-name': 'foo',
-          'open-file': vi.fn(),
-          'close-file': vi.fn(),
-        } as Record<string, unknown>,
-        components: { ElTree },
-      },
-      attachTo: document.body,
-    });
-
-    await flushMicrotasks();
-    await flushMicrotasks();
-
-    const { fileStates } = wrapper.vm as { fileStates: Map<string, string> };
-    expect(fileStates.size).toBe(0);
-    expect(wrapper.findAll('.git-state').length).toBe(0);
+      wrapper.unmount();
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState');
+    }
   });
 });
 

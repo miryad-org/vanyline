@@ -66,7 +66,7 @@ import CodeHealthWidget from './dashboards/widgets/CodeHealthWidget.vue';
 import ArtifactView from './artifacts/ArtifactView.vue';
 import RunDetail from './workflows/RunDetail.vue';
 import WorkflowEditor from './workflows/WorkflowEditor.vue';
-import MemoryFormDialog from './common/MemoryFormDialog.vue';
+import MemoryEditor from './panels/MemoryEditor.vue';
 import ErrorCard from './common/ErrorCard.vue';
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu.vue';
 import { openSandboxWs, SandboxFsClient } from '../api/sandboxWs';
@@ -107,6 +107,15 @@ const fsVersion = ref(0);
 function notifyFsChange() { fsVersion.value++; }
 provide('fs-version', fsVersion);
 provide('notify-fs-change', notifyFsChange);
+
+// Compteur des états git (Explorer.sdd, paragraphe « État git » et Scenario
+// « un enregistrement ne referme pas l'arbre ») : incrémenté après un
+// enregistrement depuis un éditeur — l'explorateur relit le statut git sans
+// jamais recharger l'arbre.
+const gitVersion = ref(0);
+function notifyGitChange() { gitVersion.value++; }
+provide('git-version', gitVersion);
+provide('notify-git-change', notifyGitChange);
 
 // --- Documents ouverts du centre (ideDocuments.ts) ------------------------------
 
@@ -313,13 +322,6 @@ watch(
   { immediate: true },
 );
 
-/** Fermeture du formulaire d'édition d'une mémoire (Annuler) : l'onglet se
- *  ferme aussi — l'édition vit dans l'onglet (ide.sdd 0.1.1). L'enregistrement
- *  (`saved`) ferme l'onglet directement (le formulaire se ferme seul). */
-function onMemoryFormOpen(id: string, open: boolean): void {
-  if (!open) close(id);
-}
-
 /** Enregistre un onglet workflow : `updateWorkflow`, puis fermeture de
  *  l'onglet ; une erreur d'enregistrement reste sur l'onglet (prop `error` de
  *  l'éditeur — l'onglet n'est pas fermé). */
@@ -339,6 +341,15 @@ async function saveWorkflowTab(
     if (current === undefined) return; // Onglet fermé pendant l'enregistrement.
     workflowTabs[id] = { ...current, status: 'ready', saveError: err };
   }
+}
+
+/** Trop d'onglets de terminal (ide.sdd) : la molette verticale fait défiler la
+ *  barre, qui n'a pas de barre de défilement. */
+function onTerminalTabsWheel(event: WheelEvent): void {
+  const bar = event.currentTarget as HTMLElement;
+  if (Math.abs(event.deltaX) >= Math.abs(event.deltaY) || bar.scrollWidth <= bar.clientWidth) return;
+  bar.scrollLeft += event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+  event.preventDefault();
 }
 
 // --- Ouvrir à une position (ide.sdd, paragraphe « Ouvrir à une position ») ------
@@ -1005,30 +1016,32 @@ defineExpose({ closeFile: closeByPath, openDiff });
                   :staged="doc.staged"
                 />
 
-                <!-- Lot IDE-C (ide.sdd 0.1.1) : les ressources ouvertes dans
-                     un onglet. La mémoire s'ouvre en ÉDITION (formulaire
-                     partagé, contenu frais relu à l'ouverture — portée projet,
-                     comme le widget) ; l'enregistrement ou la fermeture du
-                     formulaire ferme l'onglet. Une lecture en échec affiche
-                     une erreur lisible. -->
+                <!-- Mémoire éditée dans l'onglet (ide.sdd, Scenarios
+                     « mémoire éditée dans un onglet, sans fenêtre modale » et
+                     « enregistrement d'une mémoire ») : `panels/MemoryEditor.vue`
+                     — champ Titre + CodeMirror markdown au thème de l'éditeur,
+                     enregistrement par `updateMemory` (portée partagée du
+                     projet), erreur en `role="alert"`. L'émission `dirty`
+                     alimente le point ● et la confirmation de fermeture par le
+                     MÊME mécanisme que les éditeurs de fichiers ; l'onglet
+                     RESTE ouvert après enregistrement (aucune fermeture
+                     automatique). Une lecture en échec affiche une erreur
+                     lisible. -->
                 <template v-else-if="doc.kind === 'memory'">
                   <ErrorCard
                     v-if="memoryTabs[doc.id]?.status === 'error'"
                     :message="memoryTabs[doc.id]?.message ?? ''"
                   />
-                  <MemoryFormDialog
+                  <MemoryEditor
                     v-else-if="
                       memoryTabs[doc.id]?.status === 'ready' &&
                       memoryTabs[doc.id]?.entry !== null
                     "
-                    :open="true"
-                    mode="edit"
-                    :scope="{ level: 'shared', reference: projectName ?? '' }"
                     :id="resourceKey(doc)"
-                    :title="memoryTabs[doc.id]?.entry?.title"
-                    :body="memoryTabs[doc.id]?.entry?.body"
-                    @saved="close(doc.id)"
-                    @update:open="onMemoryFormOpen(doc.id, $event)"
+                    :project="projectName ?? ''"
+                    :title="memoryTabs[doc.id]?.entry?.title ?? ''"
+                    :body="memoryTabs[doc.id]?.entry?.body ?? ''"
+                    @dirty="markDirty(doc.id, $event)"
                   />
                 </template>
 
@@ -1112,6 +1125,7 @@ defineExpose({ closeFile: closeByPath, openDiff });
             role="tablist"
             aria-label="Terminaux"
             @keydown="onTerminalTablistKeydown"
+            @wheel="onTerminalTabsWheel"
             @dragover.prevent
             @drop="onBottomBarDrop"
           >
@@ -1341,6 +1355,10 @@ defineExpose({ closeFile: closeByPath, openDiff });
   display: flex;
   align-items: stretch;
   overflow-x: auto;
+  scrollbar-width: none;
+}
+.ide-shell__terminal-tabs::-webkit-scrollbar {
+  display: none;
 }
 .ide-shell__terminal-item {
   display: inline-flex;
@@ -1361,7 +1379,10 @@ defineExpose({ closeFile: closeByPath, openDiff });
 }
 .ide-shell__terminal-tab[aria-selected='true'] {
   color: var(--text);
-  border-bottom-color: var(--accent);
+}
+/* Liseré de l'onglet actif sur le conteneur, croix comprise (ide.sdd). */
+.ide-shell__terminal-item:has(> [aria-selected='true']) {
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 .ide-shell__terminal-close {
   align-self: center;
