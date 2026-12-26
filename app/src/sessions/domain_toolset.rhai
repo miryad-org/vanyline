@@ -8,8 +8,11 @@
 
 import "domain" as d;
 
-/// Liste les projets de l'utilisateur : rend `[{ name, repo_url, phase }]` — la
-/// `phase` vaut `Unknown` (le status d'un Project ne porte pas de phase).
+/// Liste les projets de l'utilisateur : rend
+/// `[{ name, repo_url, phase, last_fetch }]` — `phase` vaut `Cloned`
+/// (`status.cloned`), `Cloning` (status présent, pas cloné) ou `Unknown`
+/// (sans status) ; `last_fetch` est la date RFC 3339 du dernier fetch, ou
+/// `()`.
 fn list_projects(args) {
     d::list_projects(args)
 }

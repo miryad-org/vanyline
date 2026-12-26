@@ -14,7 +14,9 @@ l'identité de l'utilisateur (son Owner est créé au premier besoin).
 
 ```rhai
 let projets = G_domain::list_projects(#{})
-// => [{ name, repo_url, phase }] — la phase vaut "Unknown" pour un projet
+// => [{ name, repo_url, phase, last_fetch }] — `phase` vaut "Cloned" (le
+// projet est cloné), "Cloning" (clone en cours) ou "Unknown" (sans status) ;
+// `last_fetch` est la date RFC 3339 du dernier fetch, ou () si aucun.
 ```
 
 ## Créer un projet, PUIS une sandbox

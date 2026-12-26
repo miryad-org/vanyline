@@ -158,9 +158,17 @@ fn cluster_indisponible() -> HostCallError {
     HostCallError::new("VNL-APP-DOM-004: cluster unavailable")
 }
 
-/// La phase rendue quand le status ne la porte pas (ou que le type n'en a pas : le status
-/// d'un Project n'a pas de `phase`).
+/// La phase rendue quand le status ne la porte pas (Sandbox sans phase, Project
+/// sans status — 0.2.0).
 const PHASE_INCONNUE: &str = "Unknown";
+
+/// La phase d'un Project dont le clone bare initial est en place
+/// (`status.cloned`) — la dérivée que montre l'interface (`ws/sandbox_state.rs`).
+const PHASE_CLONEE: &str = "Cloned";
+
+/// La phase d'un Project dont le status est présent mais le clone bare initial
+/// pas encore en place (`status.cloned` faux).
+const PHASE_CLONAGE: &str = "Cloning";
 
 /// La phase de la sandbox suspendue (nommage du controller, `crds/src/lib.rs` :
 /// `Provisioning | Running | Failed | Suspended`) — pas de Pod ; `restart_required`
@@ -337,9 +345,10 @@ fn traduire(erreur: &AppError) -> HostCallError {
     }
 }
 
-/// Projection d'un Project vers sa map de sortie : `#{ name, repo_url, phase }` et RIEN
-/// d'autre (`Must` : aucun jeton, aucun secret). Le status d'un Project ne porte pas de
-/// `phase` (cf. `ProjectStatus`) : elle vaut toujours `Unknown`.
+/// Projection d'un Project vers sa map de sortie : `#{ name, repo_url, phase, last_fetch }`
+/// et RIEN d'autre (`Must` : aucun jeton, aucun secret). `phase` vaut `Cloned`
+/// (`status.cloned`), `Cloning` (status présent, pas cloné) ou `Unknown` (sans status) ;
+/// `last_fetch` est la date RFC 3339 de `status.lastFetch`, ou `()`.
 fn projet_vers_map(projet: &Project) -> Map {
     let mut map = Map::new();
     map.insert(
@@ -350,8 +359,33 @@ fn projet_vers_map(projet: &Project) -> Map {
         "repo_url".into(),
         Dynamic::from(projet.spec.repo_url.clone()),
     );
-    map.insert("phase".into(), Dynamic::from(PHASE_INCONNUE));
+    map.insert("phase".into(), Dynamic::from(phase_projet(projet)));
+    map.insert("last_fetch".into(), dernier_fetch(projet));
     map
+}
+
+/// La phase d'un Project (0.2.0, `Must`) : `Cloned` si `status.cloned`, `Cloning` si le
+/// status est présent sans être cloné, `Unknown` sans status — la dérivée que montre
+/// l'interface (`ws/sandbox_state.rs`).
+fn phase_projet(projet: &Project) -> &'static str {
+    match projet.status.as_ref() {
+        Some(status) if status.cloned => PHASE_CLONEE,
+        Some(_) => PHASE_CLONAGE,
+        None => PHASE_INCONNUE,
+    }
+}
+
+/// Le dernier fetch réussi d'un Project en date RFC 3339 (`status.lastFetch`), ou `()`
+/// quand le status ne le porte pas.
+fn dernier_fetch(projet: &Project) -> Dynamic {
+    match projet
+        .status
+        .as_ref()
+        .and_then(|status| status.last_fetch.as_ref())
+    {
+        Some(time) => Dynamic::from(time.0.to_string()),
+        None => Dynamic::from(()),
+    }
 }
 
 /// La phase du status d'une Sandbox, ou `Unknown` quand le status ne la porte pas.
@@ -410,7 +444,7 @@ fn pont_host<T>(
 }
 
 /// Scenario `créer un projet puis une sandbox` — `list_projects(#{})` : les projets de
-/// l'appelant, `#{ name, repo_url, phase }` par projet.
+/// l'appelant, `#{ name, repo_url, phase, last_fetch }` par projet.
 async fn lister_projets(state: AppState, sujet: String) -> Result<Dynamic, AppError> {
     let projets = list_projects_for(&state, &sujet, None).await?;
     let lignes: Vec<Dynamic> = projets
@@ -788,7 +822,7 @@ fn decision_suppression(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vanyline_crds::{ProjectSpec, SandboxStatus};
+    use vanyline_crds::{ProjectSpec, ProjectStatus, SandboxStatus};
 
     /// Scenario « argument inconnu » — `create_project(#{name, repo_url, couleur})` :
     /// `VNL-APP-DOM-001` NOMME le champ fautif (`couleur`).
@@ -1393,12 +1427,74 @@ mod tests {
         }
     }
 
-    /// Projections — un Project se projette en `#{ name, repo_url, phase }` et RIEN d'autre
-    /// (le status d'un Project ne porte pas de phase : `Unknown`).
+    /// Projections — un Project se projette en `#{ name, repo_url, phase, last_fetch }` et RIEN
+    /// d'autre ; sans status, `phase` vaut `Unknown` et `last_fetch` vaut `()` (0.2.0).
     #[test]
     fn projection_projet_seule_les_champs_listes() {
-        let projet = Project::new(
-            "vynil",
+        let projet = projet_sans_status("vynil");
+        let map = projet_vers_map(&projet);
+        assert_eq!(map.len(), 4, "exactement quatre champs : {map:?}");
+        assert_eq!(champ(&map, "name"), Some("vynil".to_string()));
+        assert_eq!(
+            champ(&map, "repo_url"),
+            Some("git@github.com:vynil-org/vynil.git".to_string())
+        );
+        assert_eq!(
+            champ(&map, "phase"),
+            Some("Unknown".to_string()),
+            "sans status, la phase est Unknown"
+        );
+        assert!(unite(&map, "last_fetch"), "sans status : `()`");
+    }
+
+    /// Scenario « l'état d'un projet est celui que montre l'interface » (0.2.0) — la
+    /// projection d'un Project rend `phase` et `last_fetch` comme l'interface :
+    /// `Cloned` avec la date RFC 3339 du dernier fetch, `Cloning` (status présent,
+    /// pas cloné) avec `()`, `Unknown` (sans status) avec `()`.
+    #[test]
+    fn etat_d_un_projet_est_celui_que_montre_interface() {
+        // Projet cloné avec une date de fetch → `Cloned` + la date RFC 3339.
+        let clone = serde_json::from_str::<ProjectStatus>(
+            r#"{"cloned":true,"lastFetch":"2026-12-25T10:00:00Z"}"#,
+        )
+        .expect("status conforme");
+        let mut projet = projet_sans_status("vynil");
+        projet.status = Some(clone);
+        let map = projet_vers_map(&projet);
+        assert_eq!(map.len(), 4, "quatre champs : {map:?}");
+        assert_eq!(champ(&map, "phase"), Some("Cloned".to_string()));
+        assert_eq!(
+            champ(&map, "last_fetch"),
+            Some("2026-12-25T10:00:00Z".to_string()),
+            "la date RFC 3339 du dernier fetch"
+        );
+
+        // Projet en cours de clonage (status présent, pas cloné) → `Cloning` + `()`.
+        let mut projet = projet_sans_status("vynil");
+        projet.status = Some(ProjectStatus::default());
+        let map = projet_vers_map(&projet);
+        assert_eq!(
+            champ(&map, "phase"),
+            Some("Cloning".to_string()),
+            "status présent, pas cloné"
+        );
+        assert!(unite(&map, "last_fetch"), "pas de fetch : `()`");
+
+        // Projet sans status → `Unknown` + `()`.
+        let projet = projet_sans_status("vynil");
+        let map = projet_vers_map(&projet);
+        assert_eq!(
+            champ(&map, "phase"),
+            Some("Unknown".to_string()),
+            "sans status"
+        );
+        assert!(unite(&map, "last_fetch"), "sans status : `()`");
+    }
+
+    /// Un Project sans status (le status d'un Project est un `Option`).
+    fn projet_sans_status(nom: &str) -> Project {
+        Project::new(
+            nom,
             ProjectSpec {
                 owner: "ana".to_string(),
                 repo_url: "git@github.com:vynil-org/vynil.git".to_string(),
@@ -1411,19 +1507,12 @@ mod tests {
                 fetch_interval: None,
                 egress: Vec::new(),
             },
-        );
-        let map = projet_vers_map(&projet);
-        assert_eq!(map.len(), 3, "exactement trois champs : {map:?}");
-        assert_eq!(champ(&map, "name"), Some("vynil".to_string()));
-        assert_eq!(
-            champ(&map, "repo_url"),
-            Some("git@github.com:vynil-org/vynil.git".to_string())
-        );
-        assert_eq!(
-            champ(&map, "phase"),
-            Some("Unknown".to_string()),
-            "le status d'un Project ne porte pas de phase"
-        );
+        )
+    }
+
+    /// `true` quand le champ porte l'unité rhai (`()`).
+    fn unite(map: &Map, cle: &str) -> bool {
+        map.get(cle).is_some_and(Dynamic::is::<()>)
     }
 
     /// Projections — une Sandbox se projette en `#{ name, project, branch, phase, vscode }` ; la
