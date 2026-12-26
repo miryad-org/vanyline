@@ -43,8 +43,17 @@ Handles:
   `source: "sandbox"`, capacité = taille demandée dans la CR (`Project.spec.storageSize`,
   `Owner.spec.homeSize` ; défauts du controller `10Gi` et `1Gi`), car `app` n'a pas le droit de lire
   les PVC ; quantité illisible : `null`. `partial` vrai si une sandbox du projet n'a pas de
-  série. Aucune sandbox active : dernière valeur sur 7 jours avec `measured_at` tiré de
-  `vanyline_sandbox_volume_measured_timestamp_seconds` ; aucune : `used_bytes: null`, jamais 0.
+  série.
+  Repli sur 7 jours, quand un volume n'a aucune série courante : requêtes INSTANTANÉES
+  `last_over_time(…[7d])` des deux métriques de la sandbox (jamais de requête de plage). Une série
+  utilisée est appariée à son horodatage de mesure par ses labels (`pod`, `area`, `instance`) ; un
+  redémarrage donne plusieurs séries : pour chaque (pod, zone), celle dont la VALEUR d'horodatage
+  est la plus grande. Projet : les pods des sandboxes du projet seulement, avec les mêmes somme et
+  maxima qu'au courant ; home : la mesure la plus récente des pods du namespace. `measured_at` =
+  la plus récente VALEUR de `…_measured_timestamp_seconds` parmi les séries retenues par ce volume.
+  Aucune : `used_bytes: null`, jamais 0.
+  Capacité demandée d'un projet : `Project.spec.storageSize`, sinon
+  `Owner.spec.projectDefaults.storageSize`, sinon `10Gi` (même résolution que le controller).
 
 Must:
   Composer chaque sélecteur par @Selector, avec des namespaces et noms tirés des CR, jamais de la
@@ -79,3 +88,25 @@ Scenario: desactive
   Given aucune URL Prometheus
   When l'une des deux routes est appelée
   Then `200 {"enabled": false}`
+
+Scenario: repli_sans_melange_de_projets
+  Given un namespace dont seuls les pods d'un AUTRE projet ont des séries sur 7 jours
+  When l'usage d'un projet sans sandbox active est demandé
+  Then `used_bytes: null` pour le projet
+
+Scenario: repli_derniere_mesure
+  Given deux séries (deux `instance`) d'un même pod : 999 mesuré à T1, 200 mesuré à T2 > T1, les
+    points portant un horodatage de requête différent des valeurs de mesure
+  When le repli s'applique
+  Then 200, et `measured_at` = T2 en rfc3339
+
+Scenario: capacite_depuis_les_defauts_de_l_owner
+  Given un projet sans `storageSize` et un Owner avec `projectDefaults.storageSize` = `20Gi`
+  Then la capacité du projet vaut 20 Gio
+
+Scenario: routes_de_bout_en_bout
+  Given un apiserver simulé (Owner, Project, deux Sandbox dont une d'un autre projet, statuts
+    portant namespace et PVC distincts) et un Prometheus de test
+  When les deux routes sont appelées par l'utilisateur lié
+  Then les requêtes émises portent le namespace, le pod et les PVC attendus, chacun à sa place ; le
+    JSON a la forme de Returns ; la sandbox d'un autre Owner reçoit la même réponse qu'une inexistante

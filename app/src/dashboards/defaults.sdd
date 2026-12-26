@@ -114,7 +114,13 @@ Done when:
     `defaults.rs` (tout écart est amendé ici d'abord).
 
 Scenario: usage_dans_les_defauts
-  Given les défauts `project/1` et `sandbox/1`
+  Given les défauts `project/1` et `sandbox/1` avec Prometheus configuré
   When `default_for` est appelé
   Then chacun porte `w-usage`, en pleine largeur, juste avant `chat`, sans chevauchement
     (`dsd/workspaces/observability.md#FR-15`)
+
+Scenario: usage_seulement_avec_prometheus
+  Given une application sans URL Prometheus, puis avec
+  When `default_for` est appelé sur `project/1` et `sandbox/1`
+  Then sans URL aucun `w-usage` et la grille reste sans trou ; avec, `w-usage` juste avant `chat`
+    (`dsd/workspaces/observability.md#AC-7`) ; @DefaultDashboards reçoit ce fait à sa construction

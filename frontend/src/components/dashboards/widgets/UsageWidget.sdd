@@ -51,3 +51,25 @@ Scenario: volume_indisponible
   Given un projet à `used_bytes: null`
   When le widget s'affiche
   Then « indisponible », pas de jauge à zéro
+
+Scenario: demontage_pendant_une_requete
+  Given une requête en cours quand le widget est démonté
+  When elle aboutit puis que 180 s passent
+  Then aucune autre requête
+
+Scenario: non_configure_et_visibilite
+  Given `enabled: false`
+  When l'onglet est masqué puis redevient visible
+  Then toujours un seul appel
+
+Scenario: reponse_perimee_ignoree
+  Given une requête 1 h encore en cours quand l'utilisateur choisit 7 j
+  When la réponse 7 j arrive avant la réponse 1 h
+  Then les courbes montrent les 7 j
+
+Scenario: series_vides_et_trous
+  Given des séries vides, puis des points séparés de plus de 1,5 pas (30 s, 300 s, 3600 s selon la
+    plage)
+  When le widget s'affiche
+  Then « aucune donnée » à la place de la courbe, puis une courbe interrompue (un point `null` dans
+    le trou)

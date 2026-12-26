@@ -64,3 +64,8 @@ Scenario: horodatages_decimaux
   Given une réponse de plage dont les horodatages valent `1435781451.781`
   When @range
   Then les points portent les secondes entières (partie fractionnaire tronquée), sans erreur
+
+Scenario: entete_invalide_journalise
+  Given un tenant ou un jeton qui ne peut pas être un en-tête HTTP
+  When @from_config
+  Then `None`, avec un avertissement qui ne montre ni la valeur ni l'URL

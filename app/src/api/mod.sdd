@@ -37,7 +37,8 @@ Exposes:
     dont AUCUN handler n'est branché sur une route de CE fichier — c'est une boîte à
     outils interne, pas un endpoint.
   - @fn api_router() -> @Router<@AppState> — Router d'état NON fixé construit par
-    21 enregistrements `.route` (table en Structure — inchangée par C3 : les retraits C2
+    23 enregistrements `.route` (les 22ᵉ et 23ᵉ : `GET /sandboxes/{name}/usage` et
+    `GET /projects/{name}/usage` de ./usage.sdd, module `pub mod usage`) (table en Structure — inchangée par C3 : les retraits C2
     et C3 ne touchent que @api_v1_router et le CRUD, hors CE fichier ; la 18ᵉ,
     `/dashboards/resolve`, est ajoutée par la vague G — `dsd/app/dashboards.md` `DEC-5` —
     et la 19ᵉ, `/widgets/run`, par `dsd/app/widgets.md` `FR-2` ; les 20ᵉ et 21ᵉ, les essais de connexion de `./probes.sdd`).

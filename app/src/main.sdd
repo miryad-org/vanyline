@@ -728,3 +728,8 @@ Scenario: activite_par_jeton
   Given une requête `/api` authentifiée par jeton API (`Authorization: Bearer`), sans cookie
   When elle est servie
   Then la ligne `vanyline_user_activity` du sujet est posée
+
+Scenario: module_prometheus_declare
+  Given le binaire
+  Then les modules `metrics` et `prometheus` sont déclarés ; `prometheus` n'est utilisé que par
+    ./api/usage.sdd

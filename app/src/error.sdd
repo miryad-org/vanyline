@@ -542,3 +542,7 @@ Scenario: ws_ne_render_jamais_apperror_en_http
   Then aucun statut HTTP n'est produit (@IntoResponse n'est pas appelée — la socket est
     simplement terminée) et un log @tracing::error au format `ws sandbox-state error:
     VNL-INT-001: Internal error: harnais` est émis
+
+Scenario: erreurs_d_usage
+  Given les variantes des routes d'usage (./api/usage.sdd)
+  Then `VNL-APP-USG-001` rend 400 et `VNL-APP-USG-002` rend 502, sans URL, tenant ni corps de réponse
