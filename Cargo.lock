@@ -9540,6 +9540,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vanyline-specdd"
+version = "0.2.0-alpha.3"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "vanyline-tools"
 version = "0.2.0-alpha.3"
 dependencies = [

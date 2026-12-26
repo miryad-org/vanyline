@@ -8,6 +8,7 @@ members = [
     "controller",
     "crds",
     "health",
+    "specdd",
 ]
 resolver = "2"
 [workspace.package]
