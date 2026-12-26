@@ -111,3 +111,8 @@ Tasks:
   [ ] Tests d'abord, dérivés des Scenario (compléter `Explorer.spec.ts` : suppression du nœud racine, flèche sans icône de dossier, indentation et animation lues dans la source `?raw`, création à la racine).
   [ ] `Explorer.vue` : retirer le nœud racine (chargement du niveau 0 par `list` sur `.`), `:indent="9"`, supprimer l'icône de dossier, transitions ≤ 80 ms, menu contextuel de la zone vide.
   [ ] Vérification navigateur sur le cluster de test.
+
+Scenario: entrée d'aperçu des fichiers Markdown
+  Given un fichier `.md`/`.markdown`, un autre fichier, un dossier
+  When leur menu contextuel s'ouvre
+  Then seul le premier a « Ouvrir l'aperçu à côté » (action injectée `open-preview`, /frontend/src/components/ide.sdd)

@@ -154,3 +154,8 @@ Tasks:
   [x] `CodeHealthWidget.vue` et ses tests (un test par Scenario) — G6.
   [x] alpha.21 : couverture en un bloc dépliable (Handles « Couverture en UN bloc dépliable », Scenarios `mesure manquante` et `couverture par fichier` amendés) ; tests d'abord.
   [x] Refonte en triage à trois onglets et « Ouvrir dans l'IDE » (2026-12-24) : tests des Scenario d'abord, puis le code.
+
+Scenario: pastilles vertes à zéro
+  Given un rapport sans erreur ni avertissement, puis avec
+  When le widget est rendu
+  Then les pastilles « 0 erreur » et « 0 avertissement » sont vertes (jeton `--ok`) ; non nulles, elles gardent leurs couleurs d'erreur et d'avertissement, indépendamment l'une de l'autre

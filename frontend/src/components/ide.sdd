@@ -364,10 +364,9 @@ Scenario: l'assistant au menu
 
 Scenario: ouvrir l'aperçu à côté
   Given un fichier `.md` ou `.markdown` ouvert dans un éditeur
-  When on choisit le bouton « Aperçu » en haut à droite de l'éditeur, l'entrée « Ouvrir l'aperçu à côté » du menu de son onglet, ou « Affichage > Aperçu Markdown »
+  When on choisit le bouton « Aperçu » en haut à droite de l'éditeur, ou l'entrée « Ouvrir l'aperçu à côté » du menu de son onglet (le menu « Affichage » n'a PAS d'entrée d'aperçu)
   Then un document `preview:<chemin>` (« Aperçu · <nom> ») s'ouvre dans l'AUTRE groupe du centre (le droit, créé au besoin, si l'éditeur est à gauche), l'éditeur
-    reste visible et garde le focus ; redemander réutilise le même onglet (jamais un doublon) ; pour un autre type de fichier, ni bouton ni entrée de menu d'onglet, et
-    « Affichage > Aperçu Markdown » ne fait rien
+    reste visible et garde le focus ; redemander réutilise le même onglet (jamais un doublon) ; pour un autre type de fichier, ni bouton ni entrée de menu d'onglet
 
 Scenario: l'aperçu suit la frappe
   Given l'éditeur et son aperçu côte à côte
@@ -395,7 +394,7 @@ Scenario: aperçu — liens encodés et liens piégés
 
 Scenario: aperçu — le focus reste à l'éditeur
   Given un éditeur, avec ou sans aperçu déjà ouvert, y compris quand le dernier groupe utilisé est celui où l'aperçu s'ouvre
-  When on demande l'aperçu par le bouton, le menu d'onglet (onglet actif ou non) ou le menu Affichage
+  When on demande l'aperçu par le bouton, le menu d'onglet (onglet actif ou non) ou le menu contextuel de l'arborescence
   Then l'éditeur concerné est visible et actif, le curseur y est, le fichier ouvert ensuite va dans SON groupe ; un aperçu déplacé dans le groupe de l'éditeur
     repart dans l'autre groupe
 
@@ -510,3 +509,8 @@ Tasks:
     la ressemblance doit aller jusque-là.
   [?] `Ctrl+W` est intercepté par les navigateurs (fermeture d'onglet du navigateur, non annulable) : le raccourci ne fonctionnera que dans une application installée. Le garder pour le jour où l'IDE tourne en PWA,
     ou le retirer de la spec ?
+
+Scenario: aperçu depuis l'arborescence
+  Given un fichier `.md` ou `.markdown` de l'arborescence, ouvert ou non
+  When son menu contextuel « Ouvrir l'aperçu à côté » est choisi
+  Then l'éditeur du fichier est ouvert (ou retrouvé) et son aperçu l'est dans l'autre groupe, comme par le bouton ; un autre fichier ou un dossier n'a pas cette entrée
