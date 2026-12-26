@@ -58,4 +58,5 @@ Scenario: aucune fonction de lecture globale
   Then elle compte exactement quatre fonctions, aucune ne lit hors d'un projet
 
 Tasks:
+  [ ] 0.2.0 (`dsd/app/semantic.md`, FR-3) : fonction `search(requête)` sur les entrées des flux auxquels l'utilisateur est abonné, dégradée en mots-clés et le disant quand il n'y a pas de modèle ; même fonction déclarée par `./feeds_toolset.rhai`. Test d'abord.
   [x] Tests d'abord, puis `feeds_module.rs`, `feeds_toolset.rhai`, le skill `./skills/vanyline-feeds.md`, la publication de `G_vanyline_feeds` (`./toolsets.sdd`) et le montage dans @deps_assemblage_des_sessions (`./mod.sdd`).

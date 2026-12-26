@@ -1,0 +1,66 @@
+Spec: embedding — modèle d'embedding de l'application
+
+Platform: Rust/vanyline-app — miryad-core (feature `embedding`), lymaille (feature `embedder`), PostgreSQL + `pgvector`
+
+Purpose:
+  Monte le service d'embedding de miryad-core et le nourrit du modèle choisi par l'administrateur (`dsd/app/semantic.md`, FR-1, FR-2, FR-4, FR-5).
+  Réglage : clé `embedding_model` de `vanyline_app_settings`, valeur `{ "provider": <nom d'un fournisseur lymaille>, "model": <nom>, "dimensions": <n> }`.
+  Elle n'est écrite que par les routes de ce fichier, après essai : la ressource générique `app-settings` la refuse (`VNL-SET-001`).
+
+Owns:
+  ./embedding.rs
+
+Can read:
+  ./main.sdd
+  ./api/probes.sdd — résolution de la référence de secret d'un fournisseur
+  ./db/entities/app_settings.sdd
+  /dsd/app/semantic.md
+
+Exposes:
+  @mount(db, secrets) — après les migrations : pose les colonnes vectorielles manquantes (`ensure_vector_schema`), construit le service, enregistre les
+    cibles (flux, `Memory`) et pose le fournisseur du réglage s'il existe. Rend le service, ou rien quand `vector` est indisponible.
+  `GET /api/v1/admin/embedding` — état : `{ extension: bool, setting: {provider, model, dimensions} | null, error: string | null, pending: number }`.
+  `PUT /api/v1/admin/embedding` — corps `{provider, model, dimensions}` : essaie le modèle, enregistre le réglage, remplace le fournisseur en cours.
+  `DELETE /api/v1/admin/embedding` — retire le réglage et le fournisseur ; les vecteurs restent en base.
+
+Must:
+  Réserver les trois routes aux administrateurs.
+  Ne jamais empêcher le démarrage : extension absente, réglage illisible, fournisseur supprimé ou secret introuvable laissent l'application démarrer, la
+    recherche dégradée et la raison dans `error`.
+  Vérifier avant d'enregistrer, par un appel réel, que le modèle répond un vecteur de la dimension annoncée.
+  Appliquer un changement sans redémarrage (`set_provider`).
+
+Must not:
+  Journaliser ou rendre la clé du fournisseur, l'adresse complète ou le texte vectorisé. Créer l'extension ou demander des droits pour le faire.
+
+Raises:
+  `VNL-EMB-001` (422) fournisseur inconnu ; `VNL-EMB-002` (422) essai refusé ou injoignable, avec la raison sans secret ; `VNL-EMB-003` (422) dimension
+  différente de celle rendue (la dimension rendue est dite) ; `VNL-EMB-004` (409) extension `vector` absente.
+
+Tasks:
+  [ ] Attend miryad-core 0.10.0 (`ensure_vector_schema`, `set_provider`, `pending`). Tests d'abord, un par `Scenario`, puis `embedding.rs` et son montage.
+
+Scenario: démarrer sans pgvector
+  Given une base sans l'extension
+  When l'application démarre
+  Then elle démarre ; `GET` rend `extension: false` ; `PUT` répond `VNL-EMB-004`
+
+Scenario: enregistrer un modèle
+  Given un fournisseur qui sert un modèle de dimension 768
+  When `PUT` avec 768
+  Then le réglage est écrit et le fournisseur remplacé sans redémarrage ; `pending` compte le travail restant
+
+Scenario: refus à l'essai
+  Given un modèle inconnu, puis une dimension annoncée de 512 pour un modèle qui rend 768
+  When `PUT`
+  Then `VNL-EMB-002` puis `VNL-EMB-003` citant 768 ; le réglage et le fournisseur précédents restent
+
+Scenario: fournisseur disparu
+  Given un réglage dont le fournisseur a été supprimé
+  When l'application démarre puis `GET`
+  Then elle démarre ; `error` le dit
+
+Scenario: réservé aux administrateurs
+  Given un utilisateur ordinaire
+  When il appelle l'une des trois routes
+  Then 403

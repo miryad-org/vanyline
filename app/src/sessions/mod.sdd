@@ -108,6 +108,7 @@ Scenario: chaque écran agit par ses toolsets (`AC-9`)
     sandbox, et n'existe pas sur les deux autres ; aucune des trois n'a d'avis « toolset omitted »
 
 Tasks:
+  [ ] 0.2.0 (`dsd/app/semantic.md`, FR-3) : passer le service d'@embedding (/app/src/embedding.sdd) à l'assemblage des sessions et au sous-agent de workflow, pour la recherche des `Memory` et des skills ; feature `embedding` de miryad-core et `embedder` de lymaille activées ; le `Must` « recherche sémantique non câblée » est amendé à la livraison. Test d'abord : avec un service, un skill se retrouve sans ses mots ; sans service, comportement inchangé.
   [x] Registre de ressources (`dsd/app/sessions.md#DEC-15`) : @deps_assemblage_des_sessions enregistre, en lecture ET
     écriture (`register`), les entités `definitions::{agent, toolset, profile, provider, private_agent, private_toolset,
     context_type, catalog_context, user_context, mcp_server}` de miryad-core et `miryad_core::dashboards::entity`, et

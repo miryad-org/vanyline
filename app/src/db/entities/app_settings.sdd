@@ -48,6 +48,7 @@ Must not:
     dans leurs entités (profils, agents).
 
 Tasks:
+  [ ] 0.2.0 : la clé `embedding_model` n'est pas écrite par la ressource générique (`VNL-SET-001`) — elle appartient à /app/src/embedding.sdd ; test d'abord.
   [x] `app_settings.rs` : clé `default_profile` et sa validation à la place de `default_model`
     (le couple `{ provider_id, model }` n'a plus de référent depuis C3) ; Scenarios
     ci-dessous.

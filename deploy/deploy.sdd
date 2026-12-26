@@ -35,5 +35,6 @@ Scenario: exemple_conforme_au_schema
   Then aucun champ inconnu, aucun champ requis manquant, et `spec.restate` est présent
 
 Tasks:
+  [ ] 0.2.0 (`dsd/app/semantic.md`, FR-5) : exemple de ressource CNPG `Database` installant `pgvector` dans la base de l'application, et sa ligne dans `./web/application-example.yaml` ; dire que l'extension est facultative et ce qu'on perd sans elle.
   [x] Rédiger `./web/application-example.yaml` (commentaires en français, brefs).
   [ ] Reverse-spécifier les manifests `controller/`, `sandbox/` et `web/`.
