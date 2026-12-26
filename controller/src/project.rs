@@ -719,8 +719,20 @@ async fn apply(project: &Project, ctx: &Context, ns: &str) -> Result<Action, Con
             .await?;
     }
 
+    // Scenario project.sdd « la date du dernier fetch » (0.2.0) : `lastFetch`
+    // suit `status.lastSuccessfulTime` du CronJob de fetch ; absent du
+    // CronJob (jamais réussi ou recréé sans historique), la valeur déjà
+    // écrite dans le status du Project est conservée.
+    let cronjobs: Api<CronJob> = Api::namespaced(ctx.client.clone(), ns);
+    let last_fetch = cronjobs
+        .get_opt(&fetch_cronjob_name(&project.name_any()))
+        .await?
+        .and_then(|cj| cj.status.and_then(|s| s.last_successful_time))
+        .or_else(|| project.status.as_ref().and_then(|s| s.last_fetch.clone()));
+
     let projects: Api<Project> = Api::namespaced(ctx.client.clone(), ns);
-    let status = compute_status(project, cloned);
+    let mut status = compute_status(project, cloned);
+    status.last_fetch = last_fetch;
     let patch = serde_json::json!({ "status": status });
     projects
         .patch_status(
@@ -826,14 +838,21 @@ pub fn error_policy(_project: Arc<Project>, error: &ControllerError, _ctx: Arc<C
 }
 
 pub fn build_controller(client: Client) -> Controller<Project> {
-    let projects: Api<Project> = Api::all(client);
+    let projects: Api<Project> = Api::all(client.clone());
+    // Scenario project.sdd « la date du dernier fetch » (0.2.0) : le
+    // reconciler observe ses CronJobs pour que `status.lastFetch` suive
+    // chaque fetch réussi (RBAC batch/cronjobs déjà accordé —
+    // deploy/controller/controller.yaml).
+    let cronjobs: Api<CronJob> = Api::all(client);
     Controller::new(projects, kube::runtime::watcher::Config::default())
+        .owns(cronjobs, kube::runtime::watcher::Config::default())
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+    use std::sync::{Mutex, PoisonError};
     use vanyline_crds::ProjectSpec;
 
     fn make_project(storage_size: Option<String>) -> Project {
@@ -1867,5 +1886,229 @@ mod tests {
             Some("OnRootMismatch"),
             "fsGroupChangePolicy doit valoir OnRootMismatch (sinon ssh refuse la clé privée)"
         );
+    }
+
+    // Scenario project.sdd: la date du dernier fetch — `lastFetch` du status
+    // suit `status.lastSuccessfulTime` du CronJob de fetch ; absent du
+    // CronJob (jamais réussi ou recréé sans historique), la valeur déjà
+    // écrite dans le status du Project est conservée. Apiserver simulé
+    // (`kube::Client::new` sur `tower::service_fn`), même motif que
+    // namespace.sdd / application.sdd.
+    #[tokio::test]
+    async fn la_date_du_dernier_fetch() {
+        const T: &str = "2026-12-26T10:00:00Z";
+        let requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+
+        // Étape 1 : projet cloné dont le CronJob n'a jamais réussi ⇒
+        // `lastFetch` reste absent du patch de status.
+        let client = fake_project_apiserver(requests.clone(), serde_json::json!({}));
+        let ctx = Context {
+            client,
+            sandbox_image: "registry.example/vanyline-sandbox:latest".to_string(),
+        };
+        apply(&make_project(None), &ctx, "ns")
+            .await
+            .expect("étape 1 : CronJob sans historique");
+        let body = status_patch_body(&requests);
+        assert!(
+            !body.contains(T),
+            "étape 1 : lastFetch doit rester absent : {body}"
+        );
+
+        // Étape 2 : le CronJob réussit à T ⇒ le patch porte T.
+        requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        let client = fake_project_apiserver(
+            requests.clone(),
+            serde_json::json!({ "lastSuccessfulTime": T }),
+        );
+        let ctx = Context {
+            client,
+            sandbox_image: "registry.example/vanyline-sandbox:latest".to_string(),
+        };
+        apply(&make_project(None), &ctx, "ns")
+            .await
+            .expect("étape 2 : CronJob réussi à T");
+        let body = status_patch_body(&requests);
+        assert!(
+            body.contains(T),
+            "étape 2 : lastFetch doit suivre le CronJob : {body}"
+        );
+
+        // Étape 3 : CronJob recréé sans historique, mais le status du
+        // Project porte déjà T ⇒ la valeur déjà écrite est conservée.
+        requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        let client = fake_project_apiserver(requests.clone(), serde_json::json!({}));
+        let ctx = Context {
+            client,
+            sandbox_image: "registry.example/vanyline-sandbox:latest".to_string(),
+        };
+        let mut project = make_project(None);
+        project.status = Some(ProjectStatus {
+            last_fetch: Some(Time(
+                T.parse::<k8s_openapi::jiff::Timestamp>()
+                    .expect("horodatage RFC 3339"),
+            )),
+            ..Default::default()
+        });
+        apply(&project, &ctx, "ns")
+            .await
+            .expect("étape 3 : CronJob recréé sans historique");
+        let body = status_patch_body(&requests);
+        assert!(
+            body.contains(T),
+            "étape 3 : lastFetch déjà écrit doit être conservé : {body}"
+        );
+    }
+
+    /// Corps du patch de status du Project (`demo`) dans les requêtes
+    /// enregistrées par l'apiserver simulé.
+    fn status_patch_body(requests: &Arc<Mutex<Vec<String>>>) -> String {
+        const NEEDLE: &str =
+            "PATCH /apis/vanyline.solidite.fr/v1alpha1/namespaces/ns/projects/demo/status ";
+        let recorded = requests.lock().unwrap_or_else(PoisonError::into_inner);
+        match recorded.iter().find_map(|r| r.strip_prefix(NEEDLE)) {
+            Some(body) => body.to_string(),
+            None => panic!("patch de status attendu, enregistré : {recorded:?}"),
+        }
+    }
+
+    /// Apiserver simulé pour `apply` : enregistre chaque requête
+    /// (`METHODE chemin corps`) ; répond au Namespace d'entrée (label
+    /// `app-namespace` ⇒ `media`), à l'Owner prêt (`status.pvcName` posé), au
+    /// Job init réussi (`succeeded: 1` ⇒ `cloned`), et au `CronJob` de fetch
+    /// avec le `status` passé en paramètre (historique ou non).
+    fn fake_project_apiserver(
+        requests: Arc<Mutex<Vec<String>>>,
+        cronjob_status: serde_json::Value,
+    ) -> Client {
+        let service = tower::service_fn(move |req: http::Request<kube::client::Body>| {
+            let requests = requests.clone();
+            let cronjob_status = cronjob_status.clone();
+            async move {
+                let (parts, body) = req.into_parts();
+                let bytes = body.collect_bytes().await.unwrap_or_default();
+                let path = parts.uri.path().to_string();
+                requests
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(format!(
+                        "{} {path} {}",
+                        parts.method,
+                        String::from_utf8_lossy(&bytes)
+                    ));
+                Ok::<_, std::convert::Infallible>(fake_project_response(&path, &cronjob_status))
+            }
+        });
+        Client::new(service, "ns")
+    }
+
+    /// Réponse 200 au corps JSON adapté au chemin demandé — `kind`/`apiVersion`
+    /// exacts et champs requis selon le type désérialisé par kube.
+    fn fake_project_response(
+        path: &str,
+        cronjob_status: &serde_json::Value,
+    ) -> http::Response<kube::client::Body> {
+        let body = if path == "/api/v1/namespaces/ns" {
+            serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "Namespace",
+                "metadata": {
+                    "name": "ns",
+                    "labels": { "vanyline.solidite.fr/app-namespace": "media" }
+                }
+            })
+        } else if path.ends_with("/owners/alice") {
+            serde_json::json!({
+                "apiVersion": "vanyline.solidite.fr/v1alpha1",
+                "kind": "Owner",
+                "metadata": { "name": "alice", "namespace": "media" },
+                "spec": {},
+                "status": { "pvcName": "owner-alice-home" }
+            })
+        } else if path.ends_with("/jobs/project-demo-init") {
+            serde_json::json!({
+                "apiVersion": "batch/v1",
+                "kind": "Job",
+                "metadata": { "name": "project-demo-init", "namespace": "ns" },
+                "status": { "succeeded": 1 }
+            })
+        } else if path.contains("/cronjobs/project-demo-fetch") {
+            serde_json::json!({
+                "apiVersion": "batch/v1",
+                "kind": "CronJob",
+                "metadata": { "name": "project-demo-fetch", "namespace": "ns" },
+                "spec": {
+                    "schedule": "@every 1h",
+                    "jobTemplate": {
+                        "spec": {
+                            "template": {
+                                "spec": { "containers": [ { "name": "git", "image": "i" } ] }
+                            }
+                        }
+                    }
+                },
+                "status": cronjob_status
+            })
+        } else if path.contains("/projects/demo/status") {
+            serde_json::json!({
+                "apiVersion": "vanyline.solidite.fr/v1alpha1",
+                "kind": "Project",
+                "metadata": { "name": "demo", "namespace": "ns" },
+                "spec": { "owner": "alice", "repoUrl": "https://github.com/owner/repo" },
+                "status": { "cloned": true }
+            })
+        } else if path.ends_with("/sandboxes") {
+            serde_json::json!({
+                "apiVersion": "vanyline.solidite.fr/v1alpha1",
+                "kind": "SandboxList",
+                "metadata": {},
+                "items": []
+            })
+        } else if path.ends_with("/persistentvolumeclaims/project-demo") {
+            serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "PersistentVolumeClaim",
+                "metadata": { "name": "project-demo", "namespace": "ns" }
+            })
+        } else if path.ends_with("/serviceaccounts/project-demo-maint") {
+            serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "ServiceAccount",
+                "metadata": { "name": "project-demo-maint", "namespace": "ns" }
+            })
+        } else if path.ends_with("/roles/project-demo-maint") {
+            serde_json::json!({
+                "apiVersion": "rbac.authorization.k8s.io/v1",
+                "kind": "Role",
+                "metadata": { "name": "project-demo-maint", "namespace": "ns" },
+                "rules": []
+            })
+        } else if path.ends_with("/rolebindings/project-demo-maint") {
+            serde_json::json!({
+                "apiVersion": "rbac.authorization.k8s.io/v1",
+                "kind": "RoleBinding",
+                "metadata": { "name": "project-demo-maint", "namespace": "ns" },
+                "roleRef": {
+                    "apiGroup": "rbac.authorization.k8s.io",
+                    "kind": "Role",
+                    "name": "project-demo-maint"
+                },
+                "subjects": []
+            })
+        } else {
+            serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "Object",
+                "metadata": { "name": "x", "namespace": "ns" }
+            })
+        };
+        let bytes = serde_json::to_vec(&body).expect("JSON sérialisable");
+        http::Response::new(kube::client::Body::from(bytes))
     }
 }
