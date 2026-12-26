@@ -550,3 +550,10 @@ describe('MarkdownPreview — garde source (ide.sdd)', () => {
     expect(SOURCE).not.toContain('console.log');
   });
 });
+describe('MarkdownPreview — listes', () => {
+  // ide.sdd : le reset CSS de l'application retire les marqueurs de liste ; l'aperçu les rétablit.
+  it('les listes à puces et numérotées gardent leur marqueur', () => {
+    expect(SOURCE).toMatch(/:deep\(ul\)\s*\{[^}]*list-style: disc/);
+    expect(SOURCE).toMatch(/:deep\(ol\)\s*\{[^}]*list-style: decimal/);
+  });
+});

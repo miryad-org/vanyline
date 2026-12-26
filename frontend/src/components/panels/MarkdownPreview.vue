@@ -435,6 +435,13 @@ onBeforeUnmount(() => {
   margin: 6px 0;
   padding-left: 22px;
 }
+/* Le reset CSS de l'application retire les marqueurs : les rétablir. */
+.markdown-preview__content :deep(ul) {
+  list-style: disc;
+}
+.markdown-preview__content :deep(ol) {
+  list-style: decimal;
+}
 .markdown-preview__loading {
   padding: 12px;
   color: var(--muted);
