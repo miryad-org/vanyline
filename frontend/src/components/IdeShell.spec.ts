@@ -2703,6 +2703,25 @@ describe('IdeShell — aperçu Markdown : points d\'entrée et texte vivant (ide
     expect(source!.texts['docs/guide.md']).toBeUndefined();
   });
 
+  // Scenario « les deux groupes restent côte à côte » : sans ligne imposée, la
+  // grille renvoie à la ligne suivante un document de gauche placé après un de droite.
+  it('tout document du centre est sur la première ligne, même ouvert après l’aperçu', async () => {
+    const wrapper = await mountShell();
+    captured.openFile!('docs/guide.md');
+    await flush();
+    await wrapper.get('[data-test="ide-preview-button"]').trigger('click');
+    await flush();
+    captured.openFile!('Cargo.toml');
+    await flush();
+
+    const containers = wrapper.findAll('.ide-shell__document');
+    expect(containers.length).toBe(3);
+    for (const container of containers) {
+      expect((container.element as HTMLElement).style.gridRow).toBe('1');
+    }
+    wrapper.unmount();
+  });
+
   it('bouton « Aperçu » : document preview:<chemin> dans l\'autre groupe, éditeur intact ; redemander, pas de doublon', async () => {
     const wrapper = await mountShell();
     captured.openFile!('docs/guide.md');

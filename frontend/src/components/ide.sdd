@@ -531,3 +531,8 @@ Scenario: glyphes powerline au terminal
   Given un terminal dans un navigateur avec puis sans WebGL
   When il s'ouvre
   Then avec WebGL, l'addon est chargé (les séparateurs du prompt sont dessinés sans police particulière) ; sans, le terminal s'ouvre comme avant
+
+Scenario: les deux groupes restent côte à côte
+  Given un éditeur à gauche et son aperçu à droite
+  When un autre fichier est ouvert ou activé à gauche
+  Then il prend la place de l'éditeur, l'aperçu reste affiché à droite, sur la même ligne

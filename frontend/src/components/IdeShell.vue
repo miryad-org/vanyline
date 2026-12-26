@@ -575,6 +575,13 @@ function gridColumnFor(group: IdeDocumentGroup): number | undefined {
   return group === 'left' ? 1 : group === 'right' ? 2 : undefined;
 }
 
+/** Place d'un document dans la zone centrale : sa colonne, et TOUJOURS la première ligne —
+ *  sans elle, le placement automatique de la grille renvoie à la ligne un document de
+ *  gauche qui suit, dans la page, un document de droite. */
+function gridPlacement(group: IdeDocumentGroup): { gridColumn: number | undefined; gridRow: number } {
+  return { gridColumn: gridColumnFor(group), gridRow: 1 };
+}
+
 /** Toujours au moins un terminal ; clés `1`, `2`, … Chaque instance monte sa
  *  propre connexion /ws/terminal (pas d'état partagé). */
 let terminalCount = 1;
@@ -1124,7 +1131,7 @@ defineExpose({ closeFile: closeByPath, openDiff });
                 :key="doc.id"
                 v-show="isActiveInGroup(doc)"
                 class="ide-shell__document"
-                :style="{ gridColumn: gridColumnFor(doc.group) }"
+                :style="gridPlacement(doc.group)"
                 role="tabpanel"
                 :id="docPanelId(doc.id)"
                 :aria-label="doc.title"
@@ -1345,7 +1352,7 @@ defineExpose({ closeFile: closeByPath, openDiff });
                       : isActiveInGroup(term)
                   "
                   class="ide-shell__terminal"
-                  :style="{ gridColumn: gridColumnFor(term.group) }"
+                  :style="gridPlacement(term.group)"
                   role="tabpanel"
                   :id="term.group === 'bottom' ? termPanelId(term.id) : docPanelId(term.id)"
                   :aria-label="term.title"
