@@ -11,6 +11,9 @@ import SshKeySection from './SshKeySection.vue';
 
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA-test-vanyline user@vanyline';
 
+/** Délai contractuel (SshKeySection.sdd) : au-delà, la préparation est déclarée en échec. */
+const PREPARE_TIMEOUT_MS = 120_000;
+
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
     status,
@@ -165,6 +168,79 @@ describe('SshKeySection — Scenario « clé SSH au compte »', () => {
     const before = getKeys(spy);
     await vi.advanceTimersByTimeAsync(9000);
     expect(getKeys(spy)).toBe(before);
+  });
+
+  it("préparation qui n'aboutit pas : après 2 min, relecture arrêtée et alerte avec « Réessayer »", async () => {
+    vi.useFakeTimers();
+    let getCalls = 0;
+    const spy = mockApi({
+      'GET /api/me/ssh-key': () => {
+        getCalls += 1;
+        // 1re relecture en échec : erreur intermédiaire — la relecture ne doit pas s'arrêter.
+        return getCalls === 2
+          ? json({ error: 'VNL-SSH-003: indisponible' }, 500)
+          : json({ publicKey: null });
+      },
+      'POST /api/me/ssh-key': () => json({ publicKey: null }),
+    });
+    const wrapper = mount(SshKeySection);
+    await flushAsync();
+
+    await wrapper.get('[data-testid="ssh-create"]').trigger('click');
+    await flushAsync();
+    expect(wrapper.get('[data-testid="ssh-preparing"]').text()).toContain('en préparation');
+
+    // Relecture à 3 s : erreur transitoire → alerte affichée, mais « en préparation » reste.
+    await vi.advanceTimersByTimeAsync(3000);
+    await flushAsync();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="ssh-preparing"]').exists()).toBe(true);
+
+    // L'erreur intermédiaire n'a pas arrêté la relecture : une 2e a lieu.
+    await vi.advanceTimersByTimeAsync(3000);
+    await flushAsync();
+    expect(getKeys(spy)).toBe(3); // chargement initial + 2 relectures.
+
+    // On atteint la marque des 2 minutes.
+    await vi.advanceTimersByTimeAsync(PREPARE_TIMEOUT_MS - 6000);
+    await flushAsync();
+
+    // Après 2 min sans clé : plus de « en préparation », alerte disant que la préparation
+    // n'aboutit pas (phrase de passe ou initialisation en échec), avec « Réessayer ».
+    expect(wrapper.find('[data-testid="ssh-preparing"]').exists()).toBe(false);
+    expect(wrapper.get('[role="alert"]').text()).toContain("n'aboutit pas");
+    expect(wrapper.get('[data-testid="ssh-retry"]').text()).toBe('Réessayer');
+
+    // Plus aucune relecture.
+    const before = getKeys(spy);
+    await vi.advanceTimersByTimeAsync(9000);
+    await flushAsync();
+    expect(getKeys(spy)).toBe(before);
+  });
+
+  it('clé obtenue avant 2 min : aucune alerte d\'échec de préparation', async () => {
+    vi.useFakeTimers();
+    let keyReady = false;
+    mockApi({
+      'GET /api/me/ssh-key': () => json({ publicKey: keyReady ? KEY : null }),
+      'POST /api/me/ssh-key': () => json({ publicKey: null }),
+    });
+    const wrapper = mount(SshKeySection);
+    await flushAsync();
+
+    await wrapper.get('[data-testid="ssh-create"]').trigger('click');
+    await flushAsync();
+    keyReady = true;
+    await vi.advanceTimersByTimeAsync(3000);
+    await flushAsync();
+    expect(wrapper.get('[data-testid="ssh-key"]').text()).toContain(KEY);
+
+    // Bien au-delà des 2 minutes : aucune alerte d'échec ne doit apparaître.
+    await vi.advanceTimersByTimeAsync(PREPARE_TIMEOUT_MS + 9000);
+    await flushAsync();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="ssh-preparing"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="ssh-create"]').exists()).toBe(false);
   });
 
   it('« Copier » écrit la clé publique dans le presse-papiers', async () => {

@@ -6,11 +6,15 @@ import { ApiError, createApiClient } from '../../api/client';
 // `app/src/api/me.sdd` (`GET`/`POST /api/me/ssh-key` → `{ publicKey: string | null }`).
 // Section « Clé SSH » de l'écran « Mon compte » : sans clé, un bouton « Créer ma clé » ;
 // après POST, la clé peut ne pas être prête — on la relit par GET toutes les 3 s
-// (« en préparation ») jusqu'à l'obtenir, le marquage s'arrêtant au démontage. Avec une
+// (« en préparation ») jusqu'à l'obtenir, le marquage s'arrêtant au démontage ou au
+// délai de 2 min (préparation déclarée en échec, `role="alert"` + « Réessayer »). Avec une
 // clé : la clé publique avec « Copier » et la phrase d'ajout à la forge. La clé privée
 // n'apparaît JAMAIS ici — l'API ne rend que la clé publique.
 
 const POLL_DELAY_MS = 3000;
+/** Au-delà de ce délai sans clé, la préparation est déclarée en échec (contrat :
+ *  `SshKeySection.sdd` — « Après 2 min sans clé : la relecture cesse, un role=alert … »). */
+const PREPARE_TIMEOUT_MS = 120_000;
 
 const client = createApiClient();
 
@@ -24,6 +28,8 @@ const preparing = ref(false);
 
 /** Minuterie de relecture ; `null` : aucune relecture en cours. */
 let poll: ReturnType<typeof setInterval> | null = null;
+/** Minuterie du délai de préparation (2 min) ; `null` : aucune en cours. */
+let prepareDeadline: ReturnType<typeof setTimeout> | null = null;
 
 function describe(err: unknown): string {
   return err instanceof ApiError ? err.message : String(err);
@@ -36,6 +42,10 @@ function stopPolling(): void {
   if (poll !== null) {
     clearInterval(poll);
     poll = null;
+  }
+  if (prepareDeadline !== null) {
+    clearTimeout(prepareDeadline);
+    prepareDeadline = null;
   }
 }
 
@@ -59,7 +69,8 @@ async function pollOnce(): Promise<boolean> {
   return false;
 }
 
-/** Démarre la relecture périodique (toutes les 3 s) jusqu'à la clé obtenue. */
+/** Démarre la relecture périodique (toutes les 3 s) jusqu'à la clé obtenue ou au délai
+ *  de 2 min écoulé (préparation déclarée en échec). */
 function startPolling(): void {
   stopPolling();
   if (unmounted) return;
@@ -70,6 +81,13 @@ function startPolling(): void {
       stopPolling();
     }
   }, POLL_DELAY_MS);
+  prepareDeadline = setTimeout(() => {
+    preparing.value = false;
+    stopPolling();
+    error.value =
+      "La préparation de la clé n'aboutit pas (clé protégée par une phrase de passe, ou " +
+      "initialisation en échec). Réessayez dans un instant.";
+  }, PREPARE_TIMEOUT_MS);
 }
 
 onMounted(async () => {
