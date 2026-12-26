@@ -9,6 +9,12 @@ Purpose:
 Owns:
   ./editorLanguage.ts
   ./editorLanguage.spec.ts
+  ./langSdd.ts
+  ./langSdd.spec.ts
+
+Can modify:
+  ../../theme.css — jetons `--sdd-*`
+  ../../../package.json — dépendance `@lezer/highlight`
 
 Can read:
   ./Editor.vue
@@ -34,6 +40,8 @@ Returns:
     inconnu. Un fichier Ansible garde la coloration YAML.
 
 Must:
+  Colorer les fichiers `.sdd` (éditeur et diff) comme l'extension VS Code SpecDD : mêmes règles de découpage et mêmes couleurs, par un mode `./langSdd.ts`
+  dont les couleurs sont des jetons `--sdd-*` de `theme.css` — aucun littéral de couleur dans le mode.
   Rendre la même décision que @toolchain_for_path (/sandbox/src/tools_impl.sdd) : l'éditeur et les
     outils MCP joignent le même serveur pour un même chemin.
   Laisser l'éditeur utilisable sans serveur : une sandbox sans entrée `ansible` ne produit aucune
@@ -59,3 +67,20 @@ Scenario: extensions_connues
   Given `a.rs`, `App.VUE`, `DOCKERFILE`, `main.pyi`
   When @lspToolchainForPath
   Then `rust`, `node`/`vue`, `docker`, `python`
+
+Scenario: sections_sdd
+  Given une spec `.sdd`
+  When elle est découpée
+  Then un titre de section en début de ligne (`Nom:`) est en gras et coloré selon sa famille : `Spec`/`Platform` (--sdd-meta #7A004B) ; `Purpose`, `Structure`, `Owns`,
+    `References`, `Depends on`, `Done when`, `Example`, `Scenario`, `Tasks` (--sdd-section #58A6FF) ; `Can modify`, `Can read`, `Exposes`, `Accepts`, `Returns`,
+    `Handles` (--sdd-positive #22863A) ; `Must not`, `Forbids`, `Raises` (--sdd-negative #D32F2F) ; `Must` (--sdd-required #B26A00)
+
+Scenario: contenu_sdd
+  Given des lignes de corps
+  When elles sont découpées
+  Then une ligne commençant par `#` est un commentaire (--sdd-comment #6E7781) ; une ligne indentée de 4 espaces ou plus est une continuation (--sdd-continuation
+    #7A828E) entièrement de cette couleur, chemins et symboles compris ; à 2 espaces : `Given When Then And But` (--sdd-required, gras), et dans `Tasks`
+    `[x]` (--sdd-positive), `[ ]` (--sdd-section), `[!]` et tout autre marqueur inconnu (--sdd-negative), `[?]` (--sdd-meta), `[-]` (--sdd-comment, italique) ;
+    ailleurs, le code entre accents graves (--sdd-code #3A6EA5), les chemins `./` `../` `/…` (--sdd-positive, soulignés), les références `@nom`
+    (--sdd-symbol #9B59D0, mais pas `\@` ni une adresse courriel) et les `#12` (--sdd-required, gras) ; le reste garde la couleur du texte ; les marqueurs de tâche sont en gras (sauf `[-]`, italique) et les accents graves
+    eux-mêmes sont en --sdd-continuation

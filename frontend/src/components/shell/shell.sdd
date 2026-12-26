@@ -37,6 +37,8 @@ Exposes:
     `--bg` #0f1012, `--surface` #16181b, `--surface-2` #1d2024, `--border` #2a2e33,
     `--text` #e8eaed, `--muted` #9aa1ab, `--accent` #8b9bff, `--accent-bg` #1f2547,
     `--accent-text` #c4ccff, `--ok` #4ade80, `--warn` #fbbf24, `--err` #f87171,
+    `color-scheme: dark` sur `:root` : les éléments natifs du navigateur (liste d'un `<select>`, cases, barres de défilement) sont rendus sombres et
+    leur texte reste lisible ;
     `--nav-h` 56px (hauteur de la barre d'onglets mobile, lue par `AssistantPanel`),
     `--font-sans` (Inter puis `system-ui`), `--font-mono` (JetBrains Mono puis `monospace`).
     L'accent est la SEULE couleur de marque ; `--ok`/`--warn`/`--err` ne servent qu'aux ÉTATS

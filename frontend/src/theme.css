@@ -2,6 +2,9 @@
    sombre graphite. L'accent est la seule couleur de marque ; --ok/--warn/--err
    ne servent qu'aux états (sandbox, run, santé du code), jamais à la décoration. */
 :root {
+  /* Éléments natifs (liste d'un select, cases, barres de défilement) rendus sombres. */
+  color-scheme: dark;
+
   --bg: #0f1012;
   --surface: #16181b;
   --surface-2: #1d2024;
@@ -14,6 +17,19 @@
   --ok: #4ade80;
   --warn: #fbbf24;
   --err: #f87171;
+
+  /* Coloration des specs `.sdd` (cf. components/panels/editorLanguage.sdd,
+     Scenarios sections_sdd/contenu_sdd) : une couleur par famille de la
+     grammaire SpecDD, lues par le HighlightStyle de langSdd.ts. */
+  --sdd-meta: #7A004B;
+  --sdd-section: #58A6FF;
+  --sdd-positive: #22863A;
+  --sdd-negative: #D32F2F;
+  --sdd-required: #B26A00;
+  --sdd-comment: #6E7781;
+  --sdd-continuation: #7A828E;
+  --sdd-code: #3A6EA5;
+  --sdd-symbol: #9B59D0;
 
   --font-sans: Inter, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', monospace;

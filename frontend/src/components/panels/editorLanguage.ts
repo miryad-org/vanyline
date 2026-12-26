@@ -1,5 +1,5 @@
 import type { Extension } from '@codemirror/state';
-import { StreamLanguage } from '@codemirror/language';
+import { StreamLanguage, syntaxHighlighting } from '@codemirror/language';
 import { html } from '@codemirror/lang-html';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
@@ -12,37 +12,42 @@ import { dockerFile } from '@codemirror/legacy-modes/mode/dockerfile';
 import { toml } from '@codemirror/legacy-modes/mode/toml';
 import { dockerfileName } from './dockerfileName';
 import { handlebarsMode } from './langHandlebars';
+import { sddHighlightStyle, sddMode } from './langSdd';
 import { rhaiMode } from './langRhai';
 
-/** Extension de fichier → extension CodeMirror. Couvre : ts/js/rust (langages
+/** Extension de fichier → extensions CodeMirror. Couvre : ts/js/rust (langages
  *  produits) + json/markdown/toml/yaml (config/doc courants) + python
  *  (`.pyi` alias de `.py` : les stubs typés se colorient comme du python)
- *  + vue (`@codemirror/lang-vue` sur base html) + rhai/hbs/handlebars (modes
- *  `StreamLanguage` maison, coloration seule — cf. `langRhai.ts`/
- *  `langHandlebars.ts`). Les noms Dockerfile/Containerfile sont traités hors
- *  de cette table, par nom de base (`dockerfileName`), dans
+ *  + vue (`@codemirror/lang-vue` sur base html) + rhai/hbs/handlebars/sdd
+ *  (modes `StreamLanguage` maison — cf. `langRhai.ts`/`langHandlebars.ts`/
+ *  `langSdd.ts`). `.sdd` rend DEUX extensions : le mode et le
+ *  `syntaxHighlighting` de `sddHighlightStyle` (couleurs `--sdd-*`, cf.
+ *  `editorLanguage.sdd`) — d'où le tableau, aplati par
+ *  `languageExtensionForPath`. Les noms Dockerfile/Containerfile sont traités
+ *  hors de cette table, par nom de base (`dockerfileName`), dans
  *  `languageExtensionForPath`. Chemin sans extension connue → aucun langage
  *  (coloration désactivée, pas de plantage). */
-const byExtension: Record<string, () => Extension> = {
-  ts: () => javascript({ typescript: true }),
-  tsx: () => javascript({ typescript: true, jsx: true }),
-  js: () => javascript(),
-  jsx: () => javascript({ jsx: true }),
-  mjs: () => javascript(),
-  cjs: () => javascript(),
-  rs: () => rust(),
-  json: () => json(),
-  md: () => markdown(),
-  markdown: () => markdown(),
-  yaml: () => yaml(),
-  yml: () => yaml(),
-  toml: () => StreamLanguage.define(toml),
-  py: () => python(),
-  pyi: () => python(),
-  vue: () => vue({ base: html() }),
-  rhai: () => StreamLanguage.define(rhaiMode),
-  hbs: () => StreamLanguage.define(handlebarsMode),
-  handlebars: () => StreamLanguage.define(handlebarsMode),
+const byExtension: Record<string, () => Extension[]> = {
+  ts: () => [javascript({ typescript: true })],
+  tsx: () => [javascript({ typescript: true, jsx: true })],
+  js: () => [javascript()],
+  jsx: () => [javascript({ jsx: true })],
+  mjs: () => [javascript()],
+  cjs: () => [javascript()],
+  rs: () => [rust()],
+  json: () => [json()],
+  md: () => [markdown()],
+  markdown: () => [markdown()],
+  yaml: () => [yaml()],
+  yml: () => [yaml()],
+  toml: () => [StreamLanguage.define(toml)],
+  py: () => [python()],
+  pyi: () => [python()],
+  vue: () => [vue({ base: html() })],
+  rhai: () => [StreamLanguage.define(rhaiMode)],
+  hbs: () => [StreamLanguage.define(handlebarsMode)],
+  handlebars: () => [StreamLanguage.define(handlebarsMode)],
+  sdd: () => [StreamLanguage.define(sddMode), syntaxHighlighting(sddHighlightStyle)],
 };
 
 /** Mapping chemin → (toolchain, languageId LSP) — miroir de
@@ -129,5 +134,5 @@ export function languageExtensionForPath(path: string | null): Extension[] {
   if (dockerfileName(path)) return [StreamLanguage.define(dockerFile)];
   const ext = path.split('.').pop()?.toLowerCase();
   const factory = ext ? byExtension[ext] : undefined;
-  return factory ? [factory()] : [];
+  return factory ? factory() : [];
 }
