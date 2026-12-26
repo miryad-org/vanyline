@@ -168,6 +168,9 @@ Must:
   Rapporter honnêtement la fraîcheur : `phase` et `stale_since` disent si le rapport reflète le
     code actuel ; un rapport périmé n'est jamais présenté comme `fresh`.
   Renvoyer le @HealthReport tel que produit par le crate, sans réinterprétation.
+  Ne pas laisser les caches des outils de vérification dans le dépôt : les commandes reçoivent `RUFF_CACHE_DIR` et `ANSIBLE_HOME` sous
+    `<tmp>/vanyline-health/cache`, gardés d'un calcul à l'autre ; une variable d'environnement déjà posée n'est pas remplacée (`ANSIBLE_HOME` n'est pas
+    ajouté non plus si un autre chemin Ansible — `ANSIBLE_LIBRARY`, `ANSIBLE_ROLES_PATH`, `ANSIBLE_COLLECTIONS_PATH` — est posé).
   Borner la sortie de l'outil MCP (aucun rapport complet non borné dans le contexte d'un LLM).
 
 Must not:
@@ -389,6 +392,11 @@ Scenario: auth_exigee
   Given aucune en-tête d'autorisation
   When `GET /code-health`, `POST /code-health/refresh` ou l'outil MCP sont appelés
   Then 401 ; avec le jeton valide d'un autre Owner : 403
+
+Scenario: caches_hors_du_depot
+  Given un environnement sans `RUFF_CACHE_DIR` ni variable de chemin Ansible, puis le même avec `ANSIBLE_ROLES_PATH` posé
+  When l'environnement des vérifications est composé
+  Then les deux variables pointent sous la base des caches ; puis seule `RUFF_CACHE_DIR` est ajoutée
 
 Scenario: langage_sans_preset_rapporte
   Given un calcul dont la sélection de langages inclut `go` — par `POST

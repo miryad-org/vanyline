@@ -624,7 +624,7 @@ impl CodeHealth {
             root: self.inner.config.sandbox_root.clone(),
             out_dir,
             base,
-            env: venv_overlay(&self.inner.config.sandbox_root),
+            env: check_env(&self.inner.config.sandbox_root),
             check_timeout: CHECK_TIMEOUT,
             tail_bytes: DEFAULT_TAIL_BYTES,
             unchecked_languages,
@@ -1114,6 +1114,68 @@ fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Environnement additif des vérifications : venv du projet, puis caches des outils hors du
+/// dépôt (`health.sdd`, Scenario `caches_hors_du_depot`).
+fn check_env(sandbox_root: &std::path::Path) -> Vec<(String, String)> {
+    let base = std::env::temp_dir().join("vanyline-health").join("cache");
+    let mut env = venv_overlay(sandbox_root);
+    env.extend(tool_cache_overlay(&base, |name| {
+        std::env::var_os(name).is_some()
+    }));
+    env
+}
+
+/// `RUFF_CACHE_DIR` et `ANSIBLE_HOME` sous `base`, sauf s'ils sont déjà posés ; `ANSIBLE_HOME`
+/// cède aussi devant tout autre chemin Ansible posé par l'environnement.
+fn tool_cache_overlay(
+    base: &std::path::Path,
+    is_set: impl Fn(&str) -> bool,
+) -> Vec<(String, String)> {
+    const ANSIBLE_PATHS: [&str; 4] = [
+        "ANSIBLE_HOME",
+        "ANSIBLE_LIBRARY",
+        "ANSIBLE_ROLES_PATH",
+        "ANSIBLE_COLLECTIONS_PATH",
+    ];
+    let mut env = Vec::new();
+    if !is_set("RUFF_CACHE_DIR") {
+        env.push((
+            "RUFF_CACHE_DIR".to_owned(),
+            base.join("ruff").to_string_lossy().into_owned(),
+        ));
+    }
+    if !ANSIBLE_PATHS.iter().any(|name| is_set(name)) {
+        env.push((
+            "ANSIBLE_HOME".to_owned(),
+            base.join("ansible").to_string_lossy().into_owned(),
+        ));
+    }
+    env
+}
+
+#[cfg(test)]
+mod tool_cache_tests {
+    use super::tool_cache_overlay;
+    use std::path::Path;
+
+    /// Scenario `caches_hors_du_depot`.
+    #[test]
+    fn caches_hors_du_depot() {
+        let base = Path::new("/tmp/base");
+        assert_eq!(
+            tool_cache_overlay(base, |_| false),
+            vec![
+                ("RUFF_CACHE_DIR".to_string(), "/tmp/base/ruff".to_string()),
+                ("ANSIBLE_HOME".to_string(), "/tmp/base/ansible".to_string()),
+            ]
+        );
+        assert_eq!(
+            tool_cache_overlay(base, |name| name == "ANSIBLE_ROLES_PATH"),
+            vec![("RUFF_CACHE_DIR".to_string(), "/tmp/base/ruff".to_string())]
+        );
+    }
 }
 
 #[cfg(test)]
