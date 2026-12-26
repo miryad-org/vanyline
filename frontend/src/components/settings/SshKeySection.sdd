@@ -1,0 +1,44 @@
+Spec: SshKeySection (section « Clé SSH » de l'écran « Mon compte »)
+
+Platform: TypeScript / Vue 3 (vitest)
+
+Purpose:
+  Donner à l'utilisateur la clé publique SSH de son home, à ajouter à sa forge — y compris
+  AVANT de cloner son premier dépôt privé. La clé est produite par l'initialisation du home
+  (/controller/src/owner.sdd) et rendue par /app/src/api/me.sdd.
+
+Owns:
+  ./SshKeySection.vue
+  ./SshKeySection.spec.ts
+
+Can read:
+  ./AccountScreen.vue
+  ./UserSecretsSection.vue
+  ../../api/client.ts
+  /app/src/api/me.sdd
+
+Must:
+  Monté par ./AccountScreen.vue avant la section « Notifications ».
+  Au montage, `GET /api/me/ssh-key` : clé `null` ⇒ bouton « Créer ma clé » ; sinon la clé et
+  « Copier », avec la phrase disant de l'ajouter à sa forge.
+  « Créer ma clé » : `POST /api/me/ssh-key` ; clé encore `null` ⇒ « en préparation », relue par
+  `GET` toutes les 3 s jusqu'à l'obtenir. La relecture cesse au démontage, et ne démarre pas si
+  le `POST` répond après.
+  Erreur affichée en `role="alert"` : au chargement avec « Réessayer » ; pendant la relecture,
+  celle-ci continue.
+
+Must not:
+  Demander, afficher ou journaliser la clé privée.
+
+Tasks:
+  [ ] 0.2.0 section « Clé SSH » (Scenarios ci-dessous).
+
+Scenario: sans clé, puis préparation, puis clé
+  Given un utilisateur sans clé
+  When il clique « Créer ma clé » et que la clé arrive à une relecture suivante
+  Then « en préparation » puis la clé publique avec « Copier » ; plus aucune relecture
+
+Scenario: écran quitté pendant la création
+  Given un `POST` encore en vol
+  When l'écran est démonté puis que la réponse `null` arrive
+  Then aucune relecture n'a lieu

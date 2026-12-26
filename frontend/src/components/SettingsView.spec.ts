@@ -60,7 +60,8 @@ const QWEN = { id: 1, name: 'qwen', profile: { name: 'qwen' }, created_at: '2026
 const LENT = { id: 2, name: 'lent', profile: { name: 'lent' }, created_at: '2026-12-01T00:00:00Z' };
 const GRAFANA = { id: 3, name: 'grafana', url: 'http://grafana:3000', auth_mode: 'none', active: true };
 
-/** Routes communes : identité (`/api/v1/me` miryad-core, `/api/me` app), jetons
+/** Routes communes : identité (`/api/v1/me` miryad-core, `/api/me` app), clé SSH
+ *  (`/api/me/ssh-key`, section « Clé SSH » de l'écran Compte), jetons
  *  personnels de la section « Mes jetons » montée dans l'écran Compte
  *  (`app/src/user_secrets.sdd`), profils, réglages et serveurs MCP. */
 function commonRoutes(
@@ -70,6 +71,7 @@ function commonRoutes(
   return {
     'GET /api/v1/me': () => json({ subject: 'u', email: null, groups }),
     'GET /api/me': () => json({ email: 'u@example.org', k8s_owner_name: 'owner' }),
+    'GET /api/me/ssh-key': () => json({ publicKey: null }),
     'GET /api/me/secrets': () => json([]),
     'GET /api/v1/lymaille_profiles': () => json(paged([QWEN, LENT])),
     'GET /api/v1/app-settings': () => json(paged([])),

@@ -37,6 +37,7 @@ describe('AccountScreen', () => {
   it('affiche email et k8s_owner_name quand présents', async () => {
     const fetchSpy = mockApi({
       'GET /api/me': () => json({ email: 'a@b.c', k8s_owner_name: 'owner-x' }),
+      'GET /api/me/ssh-key': () => json({ publicKey: null }),
       'GET /api/v1/notifications/kinds': () => json([]),
       'GET /api/v1/notifications/mutes': () => json([]),
     });
@@ -52,6 +53,7 @@ describe('AccountScreen', () => {
   it("affiche un libellé d'absence quand k8s_owner_name est null", async () => {
     mockApi({
       'GET /api/me': () => json({ email: 'a@b.c', k8s_owner_name: null }),
+      'GET /api/me/ssh-key': () => json({ publicKey: null }),
       'GET /api/v1/notifications/kinds': () => json([]),
       'GET /api/v1/notifications/mutes': () => json([]),
     });
@@ -80,6 +82,7 @@ describe('AccountScreen', () => {
   it('monte la section Notifications (types notifiables et interrupteur « Recevoir »)', async () => {
     const fetchSpy = mockApi({
       'GET /api/me': () => json({ email: 'a@b.c', k8s_owner_name: 'owner-x' }),
+      'GET /api/me/ssh-key': () => json({ publicKey: null }),
       'GET /api/v1/notifications/kinds': () =>
         json([{ name: 'workflow.run.finished', description: 'Fin d’un run de workflow' }]),
       'GET /api/v1/notifications/mutes': () => json([]),
@@ -91,5 +94,26 @@ describe('AccountScreen', () => {
     expect(fetchSpy).toHaveBeenCalledWith('/api/v1/notifications/kinds', expect.any(Object));
     expect(wrapper.text()).toContain('workflow.run.finished');
     expect(wrapper.text()).toContain('Recevoir');
+  });
+
+  // frontend/src/frontend.sdd, Scenario « clé SSH au compte » (tâche 0.2.0) : la
+  // section « Clé SSH » (SshKeySection) est montée dans l'écran, AVANT la section
+  // « Notifications ».
+  it('monte la section « Clé SSH » avant « Notifications »', async () => {
+    mockApi({
+      'GET /api/me': () => json({ email: 'a@b.c', k8s_owner_name: 'owner-x' }),
+      'GET /api/me/ssh-key': () => json({ publicKey: null }),
+      'GET /api/v1/notifications/kinds': () => json([]),
+      'GET /api/v1/notifications/mutes': () => json([]),
+    });
+
+    const wrapper = mount(AccountScreen);
+    await flush();
+
+    expect(wrapper.text()).toContain('Clé SSH');
+    expect(wrapper.get('[data-testid="ssh-create"]').text()).toBe('Créer ma clé');
+    // Ordre : la section Clé SSH précède la section Notifications dans le DOM.
+    const html = wrapper.element.innerHTML;
+    expect(html.indexOf('Clé SSH')).toBeLessThan(html.indexOf('Notifications'));
   });
 });

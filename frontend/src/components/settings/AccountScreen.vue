@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue';
 import { ApiError, createApiClient } from '../../api/client';
 import NotificationMutes from './NotificationMutes.vue';
+import SshKeySection from './SshKeySection.vue';
 import UserSecretsSection from './UserSecretsSection.vue';
 
 interface Me {
@@ -48,6 +49,9 @@ onMounted(async () => {
           </span>
         </label>
       </div>
+      <!-- Section « Clé SSH » : contrat frontend/src/frontend.sdd, Scenario
+           « clé SSH au compte » (tâche 0.2.0) ; routes app/src/api/me.sdd. -->
+      <SshKeySection />
       <!-- Section « Notifications » (coupures) : contrat ../shell/notifications.sdd,
            `Exposes` « NotificationMutes ». -->
       <NotificationMutes />
