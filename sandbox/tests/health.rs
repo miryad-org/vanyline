@@ -70,10 +70,10 @@ use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 use vanyline_health::checks::{Check, OutputKind};
-use vanyline_health::report::{CheckKind, CheckStatus, Severity};
+use vanyline_health::report::{CheckKind, CheckStatus, Issue, Severity};
 use vanyline_sandbox::auth::test_support;
 use vanyline_sandbox::health::{
-    CheckSource, CodeHealth, empty_preliminary, lsp_preliminary_source,
+    CheckSource, CodeHealth, PreliminarySource, empty_preliminary, lsp_preliminary_source,
 };
 use vanyline_sandbox::lsp::LspToolchain;
 use vanyline_sandbox::lsp_client::LspClient;
@@ -2239,4 +2239,175 @@ async fn diagnostics_lsp_transmis_au_calcul() {
         report.checks.iter().any(|c| c.id == "echo"),
         "la commande du check a bien tourné à côté du résultat lsp"
     );
+}
+
+/// Issue sentinelle du Scenario `metriques_apres_un_calcul` : chemin et
+/// message sont des sentinelles — aucun ne doit atteindre un label de
+/// métrique (FR-7 : ni chemin de fichier ni message de diagnostic).
+fn sentinelle_issue(message: &str, severity: Severity) -> Issue {
+    Issue {
+        check_id: "lsp".to_string(),
+        path: "src/a.rs".to_string(),
+        line: 1,
+        column: 1,
+        severity,
+        code: None,
+        message: message.to_string(),
+    }
+}
+
+/// Preset factice de couverture : une vérification qui écrit un lcov valide
+/// (`src/a.rs`, 4 lignes instrumentées, 2 atteintes ⇒ ratio 0.5) dans
+/// `{out_dir}/cov.lcov` — le runner le fusionne au rapport (`{out_dir}` est
+/// substitué dans l'argv, motif du runner).
+fn couverture_lcov_source(script: &Path) -> CheckSource {
+    let script = script.to_path_buf();
+    Arc::new(move |_languages: &[String]| {
+        vec![Check {
+            id: "cov-factice".to_string(),
+            kind: CheckKind::Coverage,
+            argv: vec![
+                script.to_string_lossy().into_owned(),
+                "{out_dir}".to_string(),
+            ],
+            cwd: String::new(),
+            output: OutputKind::Lcov {
+                path: "cov.lcov".to_string(),
+            },
+            expand: None,
+            serial_group: Some("cov-factice".to_string()),
+            after: None,
+            skip_if_exists: None,
+        }]
+    })
+}
+
+/// Scenario `metriques_apres_un_calcul` (tâche 0.2.0,
+/// `dsd/workspaces/observability.md#FR-5`) : à la fin d'un calcul rendant une
+/// erreur, deux avertissements et une couverture rust, la famille
+/// `vanyline_sandbox_health_*` est rendue — compteur de calculs, durée,
+/// diagnostics par gravité, couverture par langage — sans AUCUNE série de
+/// couverture pour un autre langage, et sans chemin ni message en label.
+///
+/// Recorder : global au process, posé par l'entrée publique idempotente
+/// `telemetry::init_prometheus` (le helper partagé `usage::init_recorder_once`
+/// est `pub(crate)` + `cfg(test)`, invisible des tests d'intégration ;
+/// `init_prometheus` est le même `OnceLock`, protégé contre la double
+/// installation). Les tests de ce binaire tournent en parallèle et partagent
+/// ce recorder : seules les assertions de PRÉSENCE portent sur les séries que
+/// d'autres calculs peuvent aussi émettre (rapports `failed`, issues `error`).
+/// La valeur EXACTE ne porte que sur `coverage_ratio{language="rust"}` — la
+/// seule série que ce test puisse produire (aucun autre test ne produit de
+/// lcov, schedule-indépendant).
+#[tokio::test]
+async fn metriques_apres_un_calcul() {
+    vanyline_sandbox::telemetry::init_prometheus().expect("recorder Prometheus de test");
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    std::fs::create_dir_all(&root).unwrap();
+    init_worktree(&root);
+
+    let script = write_script(
+        tmp.path(),
+        "cov-lcov.sh",
+        "#!/bin/sh\nprintf '%s\\n' 'SF:src/a.rs' 'DA:1,1' 'DA:2,1' 'DA:3,0' 'DA:4,0' 'end_of_record' > \"$1/cov.lcov\"\n",
+    );
+
+    // Une erreur + deux avertissements (preliminary_issues, versés au rapport
+    // AVANT les commandes) ; l'issue `error` fait porter le statut du rapport
+    // à `failed` (résultat `lsp`, contrat H3a).
+    let preliminary: PreliminarySource = Arc::new(|| {
+        vec![
+            sentinelle_issue("ERREUR-SENTINELLE-9f3k", Severity::Error),
+            sentinelle_issue("AVERTISSEMENT-SENTINELLE-2x7p", Severity::Warning),
+            sentinelle_issue("AVERTISSEMENT-SENTINELLE-8q1m", Severity::Warning),
+        ]
+    });
+
+    let config = Arc::new(test_support::test_config(&root));
+    let health = CodeHealth::with_timing(
+        Arc::clone(&config),
+        couverture_lcov_source(&script),
+        Duration::ZERO,
+        Duration::ZERO,
+        preliminary,
+    );
+    health.spawn_background();
+
+    wait_until("calcul terminé en fresh", || {
+        health.snapshot().phase == vanyline_sandbox::health::Phase::Fresh
+    })
+    .await;
+
+    let body = vanyline_sandbox::telemetry::render_metrics().expect("recorder installé");
+
+    // Compteurs et jauges correspondants rendus (présence — voir le doc du
+    // test : valeurs non assertables, d'autres calculs du binaire émettent
+    // leurs propres séries en parallèle).
+    assert!(
+        body.contains("vanyline_sandbox_health_runs_total{status=\"failed\"}"),
+        "compteur de calculs absent :\n{body}"
+    );
+    assert!(
+        body.contains("vanyline_sandbox_health_duration_seconds"),
+        "jauge de durée absente :\n{body}"
+    );
+    assert!(
+        body.contains("vanyline_sandbox_health_issues{severity=\"error\"}"),
+        "compteur de diagnostics `error` absent :\n{body}"
+    );
+    assert!(
+        body.contains("vanyline_sandbox_health_issues{severity=\"warning\"}"),
+        "compteur de diagnostics `warning` absent :\n{body}"
+    );
+
+    // Couverture rust : seule série coverage_ratio possible de ce test —
+    // valeur exacte (4 lignes instrumentées, 2 atteintes ⇒ 0.5).
+    let line = body
+        .lines()
+        .find(|l| l.starts_with("vanyline_sandbox_health_coverage_ratio{"))
+        .unwrap_or_else(|| panic!("série de couverture rust absente :\n{body}"));
+    assert!(
+        line.contains("language=\"rust\""),
+        "langage inattendu : {line}"
+    );
+    let value: f64 = line
+        .rsplit_once(' ')
+        .and_then(|(_, value)| value.parse().ok())
+        .unwrap_or_else(|| panic!("valeur de couverture non parsable : {line}"));
+    assert!(
+        (value - 0.5).abs() < 1e-9,
+        "ratio attendu 0.5 (2/4), obtenu {value} : {line}"
+    );
+
+    // « sans aucune série de couverture pour un autre langage » : toute la
+    // famille `coverage_ratio` ne porte que `rust` (schedule-indépendant —
+    // aucun autre test du binaire ne produit de lcov).
+    for line in body
+        .lines()
+        .filter(|l| l.starts_with("vanyline_sandbox_health_coverage_ratio"))
+    {
+        assert!(
+            line.contains("language=\"rust\""),
+            "série de couverture pour un autre langage : {line}"
+        );
+    }
+
+    // Aucun chemin ni message en label (FR-7) : les sentinelles du rapport
+    // (chemin `src/a.rs`, messages) n'apparaissent dans aucune ligne de la
+    // famille `vanyline_sandbox_health_*`.
+    for line in body
+        .lines()
+        .filter(|l| l.starts_with("vanyline_sandbox_health_"))
+    {
+        assert!(
+            !line.contains("src/a.rs"),
+            "chemin de fichier dans un label :\n{line}"
+        );
+        assert!(
+            !line.contains("SENTINELLE"),
+            "message de diagnostic dans un label :\n{line}"
+        );
+    }
 }

@@ -30,11 +30,17 @@
 //! de `./lsp.rs`), tandis que `new` et `with_timing` gardent un collecteur
 //! vide `empty_preliminary` (les constructeurs existants des `AppState`
 //! de test gardent leur sens).
+//!
+//! À la fin de chaque calcul, la famille `vanyline_sandbox_health_*` est
+//! émise (tâche 0.2.0, `dsd/workspaces/observability.md#FR-5`) : nombre de
+//! calculs par statut, durée, diagnostics du dernier rapport par gravité et
+//! couverture par langage — aucun chemin ni message en label.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -625,8 +631,15 @@ impl CodeHealth {
             output_cap_bytes: DEFAULT_OUTPUT_CAP_BYTES,
         };
 
+        let started = Instant::now();
         match run_checks(&options, &checks).await {
             Ok(report) => {
+                let elapsed = started.elapsed();
+                // Métriques de fin de calcul (tâche 0.2.0) — émises avant la
+                // publication de l'état : les macros `metrics` sont des no-ops
+                // silencieux sans recorder, l'émission ne peut pas échouer
+                // (même motif que `controller/src/metrics.rs`).
+                publish_success_metrics(&report, elapsed);
                 let mut f = self.fields();
                 f.report = Some(report);
                 f.computed_at = Some(now_millis());
@@ -638,6 +651,7 @@ impl CodeHealth {
                 }
             }
             Err(error) => {
+                let elapsed = started.elapsed();
                 // InvalidRef est inaccessible ici (base validée au refresh) ;
                 // ReportIo = rare. Échec : rien n'est publié et l'empreinte du
                 // dernier calcul TERMINÉ n'est pas posée — le cycle suivant
@@ -647,6 +661,10 @@ impl CodeHealth {
                 // peut être dit `fresh` que s'il porte exactement l'empreinte
                 // vue par ce calcul et que rien n'a bougé depuis (`dirty`).
                 tracing::warn!("VNL-SBX-CH-006: health computation failed: {error}");
+                // Un calcul échoué compte (statut `errored`) et dure ; aucun
+                // diagnostic ni couverture n'est émis — les jauges existantes
+                // continuent de porter le dernier rapport RÉUSSI.
+                publish_failure_metrics(elapsed);
                 let mut f = self.fields();
                 f.computing = false;
                 let rapport_courant = fingerprint.is_some()
@@ -781,6 +799,107 @@ impl CodeHealth {
 enum GitRun {
     Spawn(String),
     Failed(String),
+}
+
+// ── Métriques de fin de calcul (tâche 0.2.0, `dsd/workspaces/
+// observability.md#FR-5`) ─────────────────────────────────────────────────────
+
+/// Émet les métriques Prometheus d'un calcul TERMINÉ avec rapport (spec :
+/// `./health.sdd`, tâche 0.2.0) : compteur de calculs par statut, durée,
+/// diagnostics du dernier rapport par gravité et couverture par langage.
+/// Aucun chemin ni message en label (FR-7 — « aucune identité d'utilisateur,
+/// aucun contenu de session, aucun chemin de fichier ni message de
+/// diagnostic ») ; les macros `metrics` sont des no-ops silencieux sans
+/// recorder, l'émission ne peut pas échouer.
+fn publish_success_metrics(report: &HealthReport, elapsed: Duration) {
+    metrics::counter!(
+        "vanyline_sandbox_health_runs_total",
+        "status" => status_label(&report.status())
+    )
+    .increment(1);
+    metrics::gauge!("vanyline_sandbox_health_duration_seconds").set(elapsed.as_secs_f64());
+    metrics::gauge!("vanyline_sandbox_health_issues", "severity" => "error")
+        .set(f64::from(count_issues(report, &Severity::Error)));
+    metrics::gauge!("vanyline_sandbox_health_issues", "severity" => "warning")
+        .set(f64::from(count_issues(report, &Severity::Warning)));
+    for (language, ratio) in coverage_ratio_by_language(report) {
+        metrics::gauge!("vanyline_sandbox_health_coverage_ratio", "language" => language)
+            .set(ratio);
+    }
+}
+
+/// Émet les métriques d'un calcul ÉCHOUÉ (spec : `./health.sdd`, tâche
+/// 0.2.0) : le compteur porte le statut `errored` (le runner n'a pas produit
+/// de rapport) et la durée est publiée ; aucun diagnostic ni couverture n'est
+/// émis — les jauges en place continuent de porter le DERNIER RAPPORT réussi
+/// (« dernier résultat », FR-5).
+fn publish_failure_metrics(elapsed: Duration) {
+    metrics::counter!("vanyline_sandbox_health_runs_total", "status" => "errored").increment(1);
+    metrics::gauge!("vanyline_sandbox_health_duration_seconds").set(elapsed.as_secs_f64());
+}
+
+/// Libellé Prometheus d'un statut de rapport — `snake_case`, comme la
+/// sérialisation de [`CheckStatus`]. [`HealthReport::status`] ne rend jamais
+/// `Skipped` ; la branche existe pour l'exhaustivité du match.
+fn status_label(status: &CheckStatus) -> &'static str {
+    match status {
+        CheckStatus::Passed => "passed",
+        CheckStatus::Failed => "failed",
+        CheckStatus::Errored => "errored",
+        CheckStatus::Skipped => "skipped",
+    }
+}
+
+/// Nombre d'issues du rapport d'une gravité donnée.
+fn count_issues(report: &HealthReport, severity: &Severity) -> u32 {
+    u32::try_from(
+        report
+            .issues
+            .iter()
+            .filter(|issue| &issue.severity == severity)
+            .count(),
+    )
+    .unwrap_or(u32::MAX)
+}
+
+/// Langage d'un chemin de couverture, d'après son extension — les MÊMES noms
+/// que la détection des langages ([`languages_from_paths`], `./maint.sdd`).
+/// `None` si aucune extension connue : le fichier ne contribue à aucune
+/// série (« langage sans mesure », tâche 0.2.0).
+fn coverage_language(path: &str) -> Option<&'static str> {
+    let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
+    match extension {
+        "rs" => Some("rust"),
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" => Some("js-ts"),
+        "vue" => Some("vue"),
+        "py" => Some("python"),
+        _ => None,
+    }
+}
+
+/// Couverture du rapport par langage (spec : `./health.sdd`, tâche 0.2.0) :
+/// chaque fichier instrumenté contribue à la somme de son langage ; le ratio
+/// d'un langage est le pourcentage de ses lignes instrumentées (formule
+/// UNIQUE du crate, [`CoverageTotals::percent`]) ramené à `[0, 1]`. Un
+/// langage sans fichier instrumenté n'apparaît PAS — série absente, jamais 0
+/// (« pas de mesure » ≠ « 0 % », même règle que [`HealthReport::coverage`]).
+fn coverage_ratio_by_language(report: &HealthReport) -> Vec<(&'static str, f64)> {
+    let mut sums: BTreeMap<&'static str, CoverageTotals> = BTreeMap::new();
+    if let Some(coverage) = &report.coverage {
+        for file in &coverage.files {
+            if let Some(language) = coverage_language(&file.path) {
+                let slot = sums.entry(language).or_insert(CoverageTotals {
+                    lines_found: 0,
+                    lines_hit: 0,
+                });
+                slot.lines_found = slot.lines_found.saturating_add(file.lines_found);
+                slot.lines_hit = slot.lines_hit.saturating_add(file.lines_hit);
+            }
+        }
+    }
+    sums.into_iter()
+        .map(|(language, totals)| (language, totals.percent() / 100.0))
+        .collect()
 }
 
 /// Collecteur vide : aucun diagnostic préliminaire (comportement historique
