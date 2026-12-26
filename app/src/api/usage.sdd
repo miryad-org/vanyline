@@ -32,7 +32,9 @@ Handles:
   Contrôle d'accès avant toute requête : la même chaîne utilisateur → Owner → entité que
   ./sandboxes.sdd et ./projects.sdd ; hors de portée, même réponse qu'inexistant.
   CPU : somme de `rate(container_cpu_usage_seconds_total[5m])` des conteneurs du pod `sandbox-<n>`
-  du namespace de l'Owner ; mémoire : somme de `container_memory_working_set_bytes`. Pas : 30 s,
+  du namespace de l'Owner ; mémoire : somme de `container_memory_working_set_bytes`. Les séries
+  agrégées du pod sont exclues (`container!=""`, `container!="POD"`) : certaines collectes les
+  publient et la somme compterait double. Pas : 30 s,
   5 min, 1 h selon la plage.
   Volume : `kubelet_volume_stats_used_bytes` et `_capacity_bytes` du PVC (noms lus dans le statut
   des CR) si présents : `source: "kubelet"`. Sinon

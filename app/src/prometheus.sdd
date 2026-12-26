@@ -15,7 +15,7 @@ Can read:
 
 Exposes:
   @PrometheusClient::from_config(config) -> Option<Self> — `None` sans URL.
-  @Selector::new(metric).eq(label, value) -> Selector — seul moyen de composer un sélecteur.
+  @Selector::new(metric).eq(label, value).ne(label, value) -> Selector — seul moyen de composer un sélecteur.
   @instant(expr) -> Result<Vec<Sample>, PromError> (async)
   @range(expr, start, end, step) -> Result<Vec<Series>, PromError> (async)
 
