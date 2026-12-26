@@ -39,7 +39,7 @@ export const editorTheme: readonly Extension[] = [
       },
 
       // Sélection et curseur.
-      '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
+      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
         backgroundColor: 'var(--accent-bg)',
       },
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--accent)' },

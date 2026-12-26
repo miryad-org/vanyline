@@ -90,6 +90,11 @@ Scenario: couleurs d'état git
     chaque lettre portant en `title` et `aria-label` l'état en français ; un dossier qui contient un changement, à toute profondeur, a son nom coloré sans
     lettre (conflit, sinon modifié, sinon nouveau) ; un fichier propre garde la couleur du texte
 
+Scenario: statut git périmé ignoré
+  Given deux lectures de statut en vol
+  When la plus ancienne répond (ou échoue) après la plus récente
+  Then elle est ignorée : les couleurs restent celles de la plus récente
+
 Scenario: un enregistrement ne referme pas l'arbre
   Given un dossier déplié et un fichier ouvert dans l'éditeur
   When l'éditeur enregistre

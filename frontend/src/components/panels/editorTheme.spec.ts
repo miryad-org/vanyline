@@ -192,3 +192,10 @@ describe('editorTheme — espaces de fin de ligne visibles', () => {
     view.destroy();
   });
 });
+
+describe('editorTheme — sélection au focus', () => {
+  it('la règle au focus est au moins aussi précise que celle de CodeMirror', () => {
+    const source = readFileSync(join(here, 'editorTheme.ts'), 'utf8');
+    expect(source).toContain('&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground');
+  });
+});

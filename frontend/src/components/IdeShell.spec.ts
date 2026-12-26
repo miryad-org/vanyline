@@ -302,6 +302,10 @@ vi.mock('./panels/MemoryEditor.vue', async () => {
         project: { type: String, default: '' },
         title: { type: String, default: '' },
         body: { type: String, default: '' },
+        // Scenario « Ctrl+S vise l'onglet actif » : IdeShell transmet si la
+        // mémoire est l'onglet visible — seule l'instance active réclame
+        // `saveActiveFile` (même contrat que `Editor.vue`).
+        active: { type: Boolean, default: false },
       },
       emits: ['dirty'],
       setup() {
@@ -1800,6 +1804,40 @@ describe('IdeShell — ressources en onglets (lot IDE-C, ide.sdd 0.1.1)', () => 
       'run-current',
     ]);
     expect(wrapper.findComponent(RunDetail).props('runId')).toBe('run-current');
+  });
+
+  // Scenario « Ctrl+S vise l'onglet actif » : un fichier puis une mémoire
+  // ouverts, la mémoire active, le focus hors de son formulaire — c'est la
+  // mémoire qui est enregistrée, jamais le fichier masqué. IdeShell cable
+  // cela en transmettant `active` au `MemoryEditor` (même contrat que
+  // `Editor.vue`) : seule l'instance de l'onglet visible réclame
+  // `saveActiveFile` ; revenir sur le fichier lui rend le raccourci.
+  it('Ctrl+S vise l\'onglet actif : la mémoire active reçoit active=true, le fichier masqué active=false ; revenir sur le fichier inverse', async () => {
+    getMemory.mockResolvedValue({
+      id: 'm-1',
+      title: 'Convention du dépôt',
+      body: 'corps de la mémoire',
+    });
+    const wrapper = await mountShellWithProject();
+
+    captured.openFile!('src/main.rs');
+    await flush();
+    captured.ideOpen!('memory', 'm-1', 'Convention du dépôt');
+    await flush();
+    await flush();
+
+    // La mémoire est le dernier onglet ouvert : elle est l'onglet actif du
+    // groupe gauche — c'est ELLE qui doit porter le raccourci d'enregistrement.
+    expect(wrapper.findComponent(MemoryEditor).exists()).toBe(true);
+    expect(wrapper.findComponent(MemoryEditor).props('active')).toBe(true);
+    expect(wrapper.findComponent(Editor).props('active')).toBe(false);
+
+    // Revenir sur le fichier : le raccourci lui est rendu, la mémoire masquée
+    // ne le réclame plus.
+    wrapper.findComponent(IdeTabs).vm.$emit('activate', 'editor:src/main.rs');
+    await flush();
+    expect(wrapper.findComponent(Editor).props('active')).toBe(true);
+    expect(wrapper.findComponent(MemoryEditor).props('active')).toBe(false);
   });
 
   it('ouvrir une ressource dans un onglet : la lecture d\'une mémoire en échec affiche une erreur lisible', async () => {

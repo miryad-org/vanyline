@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { ref } from 'vue';
 import { mount } from '@vue/test-utils';
 import GitPanel from './GitPanel.vue';
 import type { LogCommit, LogResult } from '../../api/gitClient';
@@ -1047,5 +1048,153 @@ describe('GitPanel.vue — merge', () => {
 
     expect(mockClient.mergeAbort).toHaveBeenCalledWith('s');
     expect(mockClient.status).toHaveBeenCalled();
+  });
+});
+
+// ---------- Scenario « le panneau Git suit les enregistrements »
+// ---------- (ide.sdd) : git-version + statut périmé ignoré ----------
+
+describe('GitPanel.vue — Scenario « le panneau Git suit les enregistrements »', () => {
+  /** Promesse contrôlée à la main — deux lectures de statut en vol, on decide
+   *  de l'ordre de leur réponse. */
+  function deferred<T>() {
+    let resolve!: (v: T) => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  }
+
+  /** Laisse passer tous les microtasks d'un refresh complet
+   *  (Promise.all de quatre mocks + rendu). */
+  async function flushAll() {
+    for (let i = 0; i < 8; i++) await flushMicrotasks();
+  }
+
+  beforeEach(() => {
+    mockClient.status.mockReset();
+    mockClient.branches.mockReset();
+    mockClient.unpushed.mockReset();
+    mockClient.log.mockReset();
+    mockClient.branches.mockResolvedValue({ current: 'main', merging: false, branches: [] });
+    mockClient.unpushed.mockResolvedValue({
+      branch: 'main', upstream: null, commits: [], truncated: false,
+    });
+    mockClient.log.mockResolvedValue({
+      branch: 'main', commits: [] as LogCommit[], truncated: false,
+    });
+  });
+
+  it('un enregistrement depuis l\'éditeur (git-version) relit le statut : le fichier modifié apparaît', async () => {
+    // Given le panneau Git déjà monté et un fichier propre
+    mockClient.status.mockResolvedValueOnce({
+      branch: 'main', clean: true, files: [],
+    });
+    const gitVersion = ref(0);
+    const wrapper = mount(GitPanel, {
+      global: {
+        provide: {
+          'sandbox-name': 's',
+          'git-version': gitVersion,
+        } as Record<string, unknown>,
+      },
+    });
+    await flushAll();
+    expect(wrapper.text()).toContain('Aucun changement');
+
+    // When l'éditeur l'enregistre (IdeShell incrémente git-version)
+    mockClient.status.mockResolvedValueOnce({
+      branch: 'main',
+      clean: false,
+      files: [{ path: 'a.rs', state: 'modified', staged: false }],
+    });
+    gitVersion.value += 1;
+    await flushAll();
+
+    // Then le panneau Git relit le statut (git-version) et le fichier y apparaît
+    expect(mockClient.status).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).toContain('a.rs');
+
+    wrapper.unmount();
+  });
+
+  it('une réponse de statut plus ancienne qu\'une autre déjà reçue est ignorée', async () => {
+    // Given deux lectures de statut en vol : le montage engage la plus
+    // ancienne (premier appel), git-version engage la plus récente.
+    const older = deferred<unknown>();
+    const newer = deferred<unknown>();
+    mockClient.status
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(newer.promise);
+
+    const gitVersion = ref(0);
+    const wrapper = mount(GitPanel, {
+      global: {
+        provide: {
+          'sandbox-name': 's',
+          'git-version': gitVersion,
+        } as Record<string, unknown>,
+      },
+    });
+    gitVersion.value += 1;
+    await flushAll();
+
+    // When la plus récente répond d'abord…
+    newer.resolve({
+      branch: 'main',
+      clean: false,
+      files: [{ path: 'new.rs', state: 'modified', staged: false }],
+    });
+    await flushAll();
+    expect(wrapper.text()).toContain('new.rs');
+
+    // …puis la plus ancienne répond, avec un statut différent.
+    older.resolve({
+      branch: 'main',
+      clean: false,
+      files: [{ path: 'old.rs', state: 'modified', staged: false }],
+    });
+    await flushAll();
+
+    // Then elle est ignorée : seul le statut de la plus récente est tenu.
+    expect(wrapper.text()).toContain('new.rs');
+    expect(wrapper.text()).not.toContain('old.rs');
+
+    wrapper.unmount();
+  });
+
+  it('l\'échec d\'une lecture de statut plus ancienne est ignoré : le statut récent tient', async () => {
+    const older = deferred<unknown>();
+    const newer = deferred<unknown>();
+    mockClient.status
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(newer.promise);
+
+    const gitVersion = ref(0);
+    const wrapper = mount(GitPanel, {
+      global: {
+        provide: {
+          'sandbox-name': 's',
+          'git-version': gitVersion,
+        } as Record<string, unknown>,
+      },
+    });
+    gitVersion.value += 1;
+    await flushAll();
+
+    newer.resolve({
+      branch: 'main',
+      clean: false,
+      files: [{ path: 'new.rs', state: 'modified', staged: false }],
+    });
+    await flushAll();
+
+    older.reject(new Error('stale failure'));
+    await flushAll();
+
+    expect(wrapper.text()).toContain('new.rs');
+    expect(wrapper.text()).not.toContain('old.rs');
+    expect(wrapper.find('.git-error').exists()).toBe(false);
+
+    wrapper.unmount();
   });
 });

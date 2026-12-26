@@ -1026,7 +1026,11 @@ defineExpose({ closeFile: closeByPath, openDiff });
                      MÊME mécanisme que les éditeurs de fichiers ; l'onglet
                      RESTE ouvert après enregistrement (aucune fermeture
                      automatique). Une lecture en échec affiche une erreur
-                     lisible. -->
+                     lisible. La prop `active` (onglet visible) fait réclamer
+                     `saveActiveFile` à la mémoire active — Ctrl+S et «
+                     Enregistrer » visent la mémoire active, jamais un fichier
+                     masqué (Scenario « Ctrl+S vise l'onglet actif », même
+                     contrat que `Editor.vue`). -->
                 <template v-else-if="doc.kind === 'memory'">
                   <ErrorCard
                     v-if="memoryTabs[doc.id]?.status === 'error'"
@@ -1041,6 +1045,7 @@ defineExpose({ closeFile: closeByPath, openDiff });
                     :project="projectName ?? ''"
                     :title="memoryTabs[doc.id]?.entry?.title ?? ''"
                     :body="memoryTabs[doc.id]?.entry?.body ?? ''"
+                    :active="isActiveInGroup(doc)"
                     @dirty="markDirty(doc.id, $event)"
                   />
                 </template>
@@ -1382,6 +1387,7 @@ defineExpose({ closeFile: closeByPath, openDiff });
 }
 /* Liseré de l'onglet actif sur le conteneur, croix comprise (ide.sdd). */
 .ide-shell__terminal-item:has(> [aria-selected='true']) {
+  background: var(--surface-2);
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 .ide-shell__terminal-close {

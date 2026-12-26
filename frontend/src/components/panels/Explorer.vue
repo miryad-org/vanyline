@@ -144,15 +144,21 @@ function entriesForNode(node: FsNode): ContextMenuEntry[] {
 const fileStates = ref<Map<string, string>>(new Map());
 
 /** Refetch du statut git. Échec (pas de repo, erreur réseau) → Map vide,
- *  jamais bloquant. */
+ *  jamais bloquant. Compteur de génération : si une lecture plus récente a
+ *  été engagée entre-temps, la réponse (ou l'échec) périmée est ignorée —
+ *  Scenario « statut git périmé ignoré » (Explorer.sdd). */
+let statusGeneration = 0;
 async function refreshStatus(): Promise<void> {
   if (!sandboxName) return;
+  const generation = ++statusGeneration;
   try {
     const s = await gitClient.status(sandboxName);
+    if (generation !== statusGeneration) return;
     const map = new Map<string, string>();
     for (const f of s.files) map.set(f.path, f.state);
     fileStates.value = map;
   } catch {
+    if (generation !== statusGeneration) return;
     fileStates.value = new Map();
   }
 }

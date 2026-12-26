@@ -309,10 +309,26 @@ Scenario: enregistrement d'une mémoire
     conservée et le point aussi ; titre vide : rien n'est envoyé ; fermer l'onglet modifié demande confirmation ; il n'y a pas d'enregistrement
     automatique (un agent peut écrire la même mémoire)
 
+Scenario: saisie pendant l'enregistrement d'une mémoire
+  Given un enregistrement de mémoire en cours
+  When l'utilisateur continue à saisir puis la réponse arrive
+  Then seul ce qui a été ENVOYÉ est tenu pour enregistré : le point ● reste, la suite de la saisie est conservée et la fermeture demande confirmation
+
+Scenario: Ctrl+S vise l'onglet actif
+  Given un fichier puis une mémoire modifiée ouverts, la mémoire active, le focus hors de son formulaire (sur l'onglet par exemple)
+  When `Ctrl+S` ou le menu « Enregistrer »
+  Then c'est la mémoire qui est enregistrée, jamais le fichier masqué ; revenir sur le fichier rend le raccourci au fichier
+
+Scenario: le panneau Git suit les enregistrements
+  Given le panneau Git déjà monté et un fichier propre
+  When l'éditeur l'enregistre
+  Then le panneau Git relit le statut (`git-version`) et le fichier y apparaît ; une réponse de statut plus ancienne qu'une autre déjà reçue est ignorée
+
 Scenario: espaces de fin de ligne visibles
   Given un fichier dont des lignes finissent par des espaces ou des tabulations
   When il est ouvert dans l'éditeur
-  Then ces caractères ont un fond rouge (`highlightTrailingWhitespace`, `color-mix` sur `--err`), y compris dans les deux côtés d'une diff
+  Then ces caractères ont un fond rouge (`highlightTrailingWhitespace`, `color-mix` sur `--err`) ; dans une diff, seulement sur le document courant (les lignes
+    supprimées, affichées en bloc rapporté, ne sont pas marquées)
 
 Scenario: la croix fait partie de l'onglet actif
   Given un onglet actif, de document ou de terminal

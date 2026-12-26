@@ -1006,6 +1006,119 @@ describe('Explorer.vue — Scenario « un enregistrement ne referme pas l\'arbre
   });
 });
 
+// ---------- Scenario « statut git périmé ignoré » ----------
+
+describe('Explorer.vue — Scenario « statut git périmé ignoré »', () => {
+  let client: ReturnType<typeof makeClient>;
+
+  beforeEach(() => {
+    client = makeClient();
+  });
+
+  afterEach(() => {
+    mockGitStatus.mockReset();
+    document.body.innerHTML = '';
+  });
+
+  /** Promesse contrôlée à la main — les deux lectures de statut sont en vol
+   *  en même temps et on decide de l'ordre de leur réponse. */
+  function deferred<T>() {
+    let resolve!: (v: T) => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  }
+
+  function mountExplorer() {
+    return mount(Explorer, {
+      global: {
+        provide: {
+          'sandbox-fs': ref(client),
+          'sandbox-name': 'foo',
+          'open-file': vi.fn(),
+          'close-file': vi.fn(),
+        } as Record<string, unknown>,
+        components: { ElTree },
+      },
+      attachTo: document.body,
+    });
+  }
+
+  it('la plus ancienne des deux lectures en vol répond après la plus récente : sa réponse est ignorée', async () => {
+    // Given deux lectures de statut en vol : le montage engage la plus
+    // ancienne (premier appel), refreshStatus() expose la plus récente.
+    const older = deferred<unknown>();
+    const newer = deferred<unknown>();
+    mockGitStatus
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(newer.promise);
+
+    const wrapper = mountExplorer();
+    const vm = wrapper.vm as {
+      refreshStatus: () => Promise<void>;
+      fileStates: Map<string, string>;
+    };
+    const second = vm.refreshStatus();
+
+    // When la plus récente répond d'abord…
+    newer.resolve({
+      branch: 'main',
+      clean: false,
+      files: [{ path: 'a.rs', state: 'modified', staged: false }],
+    });
+    await second;
+    await flushMicrotasks();
+
+    // …puis la plus ancienne répond, avec un statut différent.
+    older.resolve({
+      branch: 'main',
+      clean: false,
+      files: [
+        { path: 'a.rs', state: 'untracked', staged: false },
+        { path: 'b.rs', state: 'modified', staged: false },
+      ],
+    });
+    await flushMicrotasks();
+
+    // Then elle est ignorée : les états restent ceux de la plus récente.
+    expect(vm.fileStates.get('a.rs')).toBe('modified');
+    expect(vm.fileStates.has('b.rs')).toBe(false);
+
+    wrapper.unmount();
+  });
+
+  it('la plus ancienne des deux lectures en vol ÉCHOUE après la plus récente : son échec est ignoré', async () => {
+    const older = deferred<unknown>();
+    const newer = deferred<unknown>();
+    mockGitStatus
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(newer.promise);
+
+    const wrapper = mountExplorer();
+    const vm = wrapper.vm as {
+      refreshStatus: () => Promise<void>;
+      fileStates: Map<string, string>;
+    };
+    const second = vm.refreshStatus();
+
+    newer.resolve({
+      branch: 'main',
+      clean: false,
+      files: [{ path: 'a.rs', state: 'modified', staged: false }],
+    });
+    await second;
+    await flushMicrotasks();
+
+    older.reject(new Error('stale failure'));
+    await flushMicrotasks();
+
+    // Then l'échec périmé ne vide pas les états de la plus récente.
+    expect(vm.fileStates.get('a.rs')).toBe('modified');
+
+    wrapper.unmount();
+  });
+});
+
 // ---------- Paragraphe « État git » : relevances du statut ----------
 
 describe('Explorer.vue — relevances du statut git (paragraphe « État git »)', () => {

@@ -1,6 +1,7 @@
 /**
  * Spec : `ide.sdd` — Scenarios « mémoire éditée dans un onglet, sans fenêtre
- * modale » et « enregistrement d'une mémoire ».
+ * modale », « enregistrement d'une mémoire », « saisie pendant l'enregistrement
+ * d'une mémoire » et « Ctrl+S vise l'onglet actif ».
  *
  * `panels/MemoryEditor.vue` est l'éditeur d'une mémoire choisi dans le
  * panneau « Mémoire » : champ « Titre », corps dans un CodeMirror markdown
@@ -18,6 +19,7 @@ import type { VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/client';
 import MemoryEditor from './MemoryEditor.vue';
+import { clearIdeActions, useIdeSession } from '../../composables/useIdeSession';
 
 // Marqueurs : un StateField par module mocké, ajouté aux extensions réelles —
 // sa présence dans `view.state.field(...)` prouve l'inclusion.
@@ -57,12 +59,15 @@ vi.mock('../../api/memoryClient', async (importOriginal) => ({
   updateMemory,
 }));
 
-function memoryProps(overrides: Partial<{ id: string; project: string; title: string; body: string }> = {}) {
+function memoryProps(
+  overrides: Partial<{ id: string; project: string; title: string; body: string; active: boolean }> = {},
+) {
   return {
     id: 'm-1',
     project: 'demo',
     title: 'Convention du dépôt',
     body: '# Corps\n\ntexte de la mémoire',
+    active: false,
     ...overrides,
   };
 }
@@ -75,7 +80,7 @@ async function flush(): Promise<void> {
 let current: VueWrapper | undefined;
 
 function mountEditor(
-  overrides: Partial<{ id: string; project: string; title: string; body: string }> = {},
+  overrides: Partial<{ id: string; project: string; title: string; body: string; active: boolean }> = {},
 ) {
   current = mount(MemoryEditor, { props: memoryProps(overrides) });
   return current;
@@ -240,5 +245,81 @@ describe('MemoryEditor.vue — mémoire éditée dans un onglet (ide.sdd)', () =
 
     release?.();
     await flush();
+  });
+
+  // Scenario « saisie pendant l'enregistrement d'une mémoire » : seul ce qui a
+  // ÉTÉ ENVOYÉ est tenu pour enregistré — la saisie postérieure à l'envoi garde
+  // son point ●, la fermeture demandera confirmation.
+  it('saisie pendant l\'enregistrement : seuls les valeurs ENVOYÉES sont tenues pour enregistrées ; le point ● reste, la saisie est conservée', async () => {
+    let release: (() => void) | undefined;
+    updateMemory.mockReturnValue(
+      new Promise((resolve) => {
+        release = () => resolve({ id: 'm-1', title: 't', body: 'b' });
+      }),
+    );
+    const wrapper = mountEditor();
+
+    await wrapper.get<HTMLInputElement>('[data-testid="memory-title"]').setValue('Première saisie');
+    await wrapper.get('[data-testid="memory-save"]').trigger('click');
+
+    // L'utilisateur continue à saisir pendant que l'envoi est en cours.
+    await wrapper.get<HTMLInputElement>('[data-testid="memory-title"]').setValue('Première saisie + suite');
+    await flush();
+
+    release?.();
+    await flush();
+
+    // L'envoi est parti avec les valeurs FIGÉES au moment du clic.
+    expect(updateMemory).toHaveBeenCalledWith(
+      'm-1',
+      { level: 'shared', reference: 'demo' },
+      expect.objectContaining({ title: 'Première saisie' }),
+    );
+    // La suite de la saisie n'est PAS tenue pour enregistrée : le point ●
+    // reste (dirty true émis après la réponse, jamais false).
+    expect(wrapper.emitted('dirty')?.at(-1)).toEqual([true]);
+    expect(wrapper.emitted('dirty')).not.toContainEqual([false]);
+    // La saisie est conservée dans le champ.
+    expect(wrapper.get<HTMLInputElement>('[data-testid="memory-title"]').element.value).toBe(
+      'Première saisie + suite',
+    );
+  });
+
+  // Scenario « Ctrl+S vise l'onglet actif » : seule la mémoire ACTIVE (onglet
+  // visible) réclame `saveActiveFile` — comme `Editor.vue` — pour que le
+  // raccourci de la coquille (focus hors du formulaire) vise la mémoire et
+  // jamais un fichier masqué.
+  it('l\'onglet actif réclame saveActiveFile ; l\'onglet masqué non ; redevenir actif le réclame', async () => {
+    const { ideActions } = useIdeSession();
+    clearIdeActions();
+
+    const hidden = mount(MemoryEditor, { props: memoryProps({ active: false }) });
+    await flush();
+    expect(ideActions.value.saveActiveFile).toBeUndefined();
+
+    const wrapper = mountEditor({ active: true });
+    await flush();
+    expect(typeof ideActions.value.saveActiveFile).toBe('function');
+
+    // L'action réclamée enregistre CETTE mémoire.
+    await wrapper.get<HTMLInputElement>('[data-testid="memory-title"]').setValue('Titre réclamé');
+    ideActions.value.saveActiveFile?.();
+    await flush();
+    expect(updateMemory).toHaveBeenCalledTimes(1);
+    expect(updateMemory).toHaveBeenCalledWith(
+      'm-1',
+      { level: 'shared', reference: 'demo' },
+      expect.objectContaining({ title: 'Titre réclamé' }),
+    );
+
+    // L'onglet se masque puis redevient visible : l'instance réclame à nouveau
+    // (revenir sur un fichier rend le raccourci à l'éditeur de ce fichier).
+    await wrapper.setProps({ active: false });
+    await wrapper.setProps({ active: true });
+    ideActions.value.saveActiveFile?.();
+    await flush();
+    expect(updateMemory).toHaveBeenCalledTimes(2);
+
+    hidden.unmount();
   });
 });

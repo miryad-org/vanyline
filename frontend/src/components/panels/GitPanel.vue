@@ -16,6 +16,10 @@ const openDiff = inject<(path: string, staged?: boolean) => void>('open-diff', (
 
 const fsVersion = inject<Ref<number> | null>('fs-version', null);
 const notifyFsChange = inject<() => void>('notify-fs-change', () => {});
+// Fourni par IdeShell : compteur des états git, incrémenté après un
+// enregistrement depuis un éditeur — le panneau relit alors le statut
+// (Scenario « le panneau Git suit les enregistrements », ide.sdd).
+const gitVersion = inject<Ref<number> | null>('git-version', null);
 
 const status = ref<GitStatus | null>(null);
 const branches = ref<BranchesResult | null>(null);
@@ -70,21 +74,32 @@ const remoteBranches = computed(() =>
 const unpushedCount = computed(() => unpushed.value?.commits.length ?? 0);
 
 /** Refetch status + branches + unpushed + log (parallèle) — appelé au montage
- *  et après chaque action. Le graphe est re-rendu après chaque refetch. */
+ *  et après chaque action. Le graphe est re-rendu après chaque refetch.
+ *  Compteur de génération : si une lecture plus récente a été engagée
+ *  entre-temps, la réponse (ou l'échec) périmée est ignorée — Scenario
+ *  « le panneau Git suit les enregistrements » (ide.sdd). */
+let statusGeneration = 0;
 async function refresh(): Promise<void> {
   if (!sandboxName) return;
-  const [s, b, u, l] = await Promise.all([
-    gitClient.status(sandboxName),
-    gitClient.branches(sandboxName),
-    gitClient.unpushed(sandboxName),
-    gitClient.log(sandboxName, 50, false),
-  ]);
-  status.value = s;
-  branches.value = b;
-  unpushed.value = u;
-  log.value = l;
-  errorMessage.value = null;
-  renderGraph();
+  const generation = ++statusGeneration;
+  try {
+    const [s, b, u, l] = await Promise.all([
+      gitClient.status(sandboxName),
+      gitClient.branches(sandboxName),
+      gitClient.unpushed(sandboxName),
+      gitClient.log(sandboxName, 50, false),
+    ]);
+    if (generation !== statusGeneration) return;
+    status.value = s;
+    branches.value = b;
+    unpushed.value = u;
+    log.value = l;
+    errorMessage.value = null;
+    renderGraph();
+  } catch (e) {
+    if (generation !== statusGeneration) return;
+    throw e;
+  }
 }
 
 async function stageFile(path: string): Promise<void> {
@@ -271,6 +286,12 @@ function renderGraph(): void {
 
 if (fsVersion) {
   watch(fsVersion, () => { void refresh(); });
+}
+// Enregistrement depuis un éditeur : IdeShell incrémente git-version — le
+// panneau relit le statut (Scenario « le panneau Git suit les
+// enregistrements », ide.sdd).
+if (gitVersion) {
+  watch(gitVersion, () => { void refresh(); });
 }
 
 async function afterFsMutation(): Promise<void> {
