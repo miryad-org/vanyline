@@ -1465,3 +1465,37 @@ async fn detect_and_patch_with_project_fails_without_cluster() {
         "expected K8sPatch error, got {result:?}"
     );
 }
+
+// Scenario: home-init rend la clé publique
+#[test]
+fn home_init_rend_la_cle_publique() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let result_file = tmp.path().join("termination.log");
+    std::fs::create_dir_all(&home).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_vanyline-maint"))
+        .args([
+            "home-init",
+            "--home",
+            home.to_str().unwrap(),
+            "--comment",
+            "test@example",
+            "--result-file",
+            result_file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "home-init failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty());
+    let written = std::fs::read_to_string(result_file).unwrap();
+    assert_eq!(written.lines().count(), 1);
+    let public_key = written.trim();
+    assert!(public_key.starts_with("ssh-ed25519 "));
+    assert!(public_key.ends_with(" test@example"));
+}

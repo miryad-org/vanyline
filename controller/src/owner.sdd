@@ -300,7 +300,7 @@ Handles:
     part d'ici.
 
 Tasks:
-  [ ] 0.2.0 initialisation du home : tant que `status.sshPublicKey` est absent, le reconciler garantit le Job `owner-<name>-home-init` dans le namespace de l'Owner (image sandbox, argv `vanyline-maint home-init --home /home/vanyline --comment <owner>@vanyline`, même gabarit de pod et contexte de sécurité que les Jobs git, PVC home monté) ; Job réussi → le message de terminaison de son Pod devient `status.sshPublicKey`. Les Owner existants sont initialisés à la mise à jour ; un échec du Job ne bloque ni `Ready` ni les Sandboxes. Tests d'abord sur les constructeurs purs et la lecture du message.
+  [ ] 0.2.0 initialisation du home : tant que `status.sshPublicKey` est absent, le reconciler garantit le Job `owner-<name>-home-init` dans le namespace de l'Owner (image sandbox, argv `vanyline-maint home-init --home /home/vanyline --comment <owner>@vanyline`, même gabarit de pod et contexte de sécurité que les Jobs git, PVC home monté) ; Job réussi → le message de terminaison de son Pod devient `status.sshPublicKey`. Les Owner existants sont initialisés à la mise à jour ; un échec du Job ne bloque ni `Ready` ni les Sandboxes. Le Job porte `ttlSecondsAfterFinished: 3600` : un échec passager est donc retenté une fois le Job disparu. Tant que la clé manque, le reconciler repasse de lui-même (10 s ; 5 min si le Job a échoué). Tests d'abord sur les constructeurs purs et la lecture du message.
   [ ] ALIGNEMENT « UN OWNER = UN NAMESPACE » (2026-10-04, ./namespace.sdd) : PVC home et SA
     créés dans `<app-ns>-<owner>` sans ownerReference ; finalizer et namespace via
     ./namespace.rs ; `OwnerStatus.namespace` ; les Scenario d'intégration (`reconcile_*`,

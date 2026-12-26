@@ -932,6 +932,146 @@ fn set_fetch_refspec(bare_path: &Path) -> Result<(), MaintError> {
     }
 }
 
+/// Initialise un home à partir de `/etc/skel`, sans écraser les fichiers
+/// existants, puis garantit une paire ed25519 dans `home/.ssh`.
+///
+/// La clé publique est relue depuis `id_ed25519.pub`, puis dérivée de la clé
+/// privée si nécessaire. Une clé privée protégée ou illisible produit `None`
+/// plutôt qu'une sortie contenant du matériel privé.
+///
+/// # Errors
+///
+/// Rend [`MaintError::Io`] (`VNL-MAINT-005`) pour une erreur de copie, de
+/// création du répertoire `.ssh` ou d'exécution de `ssh-keygen` lors de la
+/// création d'une nouvelle paire.
+pub fn run_home_init(home: &Path, comment: &str) -> Result<Option<String>, MaintError> {
+    run_home_init_with_skel(home, Path::new("/etc/skel"), comment)
+}
+
+fn maint_io_error(path: &Path, source: std::io::Error) -> MaintError {
+    MaintError::Io {
+        path: path.to_string_lossy().into_owned(),
+        source,
+    }
+}
+
+fn copy_skel_entry(source: &Path, destination: &Path) -> Result<(), MaintError> {
+    let source_metadata = std::fs::metadata(source).map_err(|e| maint_io_error(source, e))?;
+    if source_metadata.is_dir() {
+        match std::fs::symlink_metadata(destination) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(destination).map_err(|e| maint_io_error(destination, e))?;
+            }
+            Err(e) => return Err(maint_io_error(destination, e)),
+        }
+        let entries = std::fs::read_dir(source).map_err(|e| maint_io_error(source, e))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| maint_io_error(source, e))?;
+            copy_skel_entry(&entry.path(), &destination.join(entry.file_name()))?;
+        }
+        return Ok(());
+    }
+
+    match std::fs::symlink_metadata(destination) {
+        Ok(_) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(maint_io_error(destination, e)),
+    }
+    let mut input = std::fs::File::open(source).map_err(|e| maint_io_error(source, e))?;
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination)
+        .map_err(|e| maint_io_error(destination, e))?;
+    std::io::copy(&mut input, &mut output).map_err(|e| maint_io_error(destination, e))?;
+    Ok(())
+}
+
+fn copy_skel(skel: &Path, home: &Path) -> Result<(), MaintError> {
+    let entries = std::fs::read_dir(skel).map_err(|e| maint_io_error(skel, e))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| maint_io_error(skel, e))?;
+        copy_skel_entry(&entry.path(), &home.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
+fn generate_ssh_key(private_path: &Path, comment: &str) -> Result<(), MaintError> {
+    let private_path_string = private_path.to_string_lossy().into_owned();
+    let output = Command::new("ssh-keygen")
+        .args([
+            "-t",
+            "ed25519",
+            "-N",
+            "",
+            "-C",
+            comment,
+            "-f",
+            &private_path_string,
+        ])
+        .output()
+        .map_err(|e| maint_io_error(private_path, e))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Err(maint_io_error(
+        private_path,
+        std::io::Error::other(format!(
+            "ssh-keygen failed with {}: {}",
+            output.status,
+            stderr.trim()
+        )),
+    ))
+}
+
+fn read_public_key(public_path: &Path) -> Option<String> {
+    std::fs::read_to_string(public_path)
+        .ok()
+        .map(|key| key.trim().to_string())
+        .filter(|key| !key.is_empty())
+}
+
+fn derive_public_key(private_path: &Path) -> Option<String> {
+    let private_path_string = private_path.to_string_lossy().into_owned();
+    let output = Command::new("ssh-keygen")
+        .args(["-y", "-f", &private_path_string, "-P", ""])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let public_key = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!public_key.is_empty()).then_some(public_key)
+}
+
+fn run_home_init_with_skel(
+    home: &Path,
+    skel: &Path,
+    comment: &str,
+) -> Result<Option<String>, MaintError> {
+    std::fs::create_dir_all(home).map_err(|e| maint_io_error(home, e))?;
+    copy_skel(skel, home)?;
+
+    let ssh_dir = home.join(".ssh");
+    std::fs::create_dir_all(&ssh_dir).map_err(|e| maint_io_error(&ssh_dir, e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&ssh_dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| maint_io_error(&ssh_dir, e))?;
+    }
+
+    let private_path = ssh_dir.join("id_ed25519");
+    let public_path = ssh_dir.join("id_ed25519.pub");
+    if !private_path.exists() {
+        generate_ssh_key(&private_path, comment)?;
+    }
+    Ok(read_public_key(&public_path).or_else(|| derive_public_key(&private_path)))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -1211,6 +1351,63 @@ mod tests {
             ])
             .is_empty(),
             "comparaison sensible à la casse comme les autres marqueurs"
+        );
+    }
+
+    // Scenario: home neuf puis home déjà habité
+    #[test]
+    fn home_neuf_puis_home_deja_habite() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let skel = tmp.path().join("skel");
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(skel.join("nested")).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(skel.join(".bashrc"), "skel\n").unwrap();
+        std::fs::write(skel.join("nested/config"), "skel\n").unwrap();
+
+        let first = run_home_init_with_skel(&home, &skel, "test@example").unwrap();
+        let public_path = home.join(".ssh/id_ed25519.pub");
+        let generated_public = std::fs::read_to_string(&public_path).unwrap();
+        assert_eq!(first.as_deref(), Some(generated_public.trim()));
+        assert_eq!(
+            std::fs::read_to_string(home.join(".bashrc")).unwrap(),
+            "skel\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.join("nested/config")).unwrap(),
+            "skel\n"
+        );
+        assert!(home.join(".ssh/id_ed25519").is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(home.join(".ssh"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+        }
+
+        // L'utilisateur a modifié son home : la seconde passe ne touche à rien.
+        std::fs::write(home.join(".bashrc"), "user\n").unwrap();
+        std::fs::write(home.join(".ssh/id_ed25519"), "user private\n").unwrap();
+        std::fs::write(&public_path, "ssh-ed25519 USER\n").unwrap();
+        let second = run_home_init_with_skel(&home, &skel, "test@example").unwrap();
+        assert_eq!(second.as_deref(), Some("ssh-ed25519 USER"));
+        assert_eq!(
+            std::fs::read_to_string(home.join(".bashrc")).unwrap(),
+            "user\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.join(".ssh/id_ed25519")).unwrap(),
+            "user private\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(public_path).unwrap(),
+            "ssh-ed25519 USER\n"
         );
     }
 }

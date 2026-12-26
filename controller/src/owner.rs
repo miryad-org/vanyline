@@ -124,6 +124,8 @@ pub fn compute_status(owner: &Owner) -> OwnerStatus {
         namespace: owner_namespace_of_cr(owner),
         pvc_name: Some(effective_pvc_name(owner)),
         service_account: Some(service_account_name(&owner.name_any())),
+        // Écrite par la seule initialisation du home ; omise ici, donc préservée.
+        ssh_public_key: None,
         conditions: vec![Condition {
             type_: "Ready".to_string(),
             status: "True".to_string(),

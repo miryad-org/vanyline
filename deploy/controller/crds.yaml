@@ -237,6 +237,13 @@ spec:
                 description: Nom du `ServiceAccount` de l'Owner.
                 nullable: true
                 type: string
+              sshPublicKey:
+                description: |-
+                  Clé publique SSH générée lors de l'initialisation du home. Absent =>
+                  `None` ; les Owner existants restent donc acceptés. `skip_serializing_if` :
+                  le merge patch de routine du reconciler ne doit pas l'effacer.
+                nullable: true
+                type: string
             type: object
         required:
         - spec

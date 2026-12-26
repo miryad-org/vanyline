@@ -61,6 +61,15 @@ enum Cmd {
         #[arg(long)]
         project: Option<String>,
     },
+    /// Initialise le home et écrit la clé publique dans le fichier de résultat.
+    HomeInit {
+        #[arg(long)]
+        home: PathBuf,
+        #[arg(long)]
+        comment: Option<String>,
+        #[arg(long, default_value = "/dev/termination-log")]
+        result_file: PathBuf,
+    },
 }
 
 // tooling.sdd D3c — maint.sdd Must : discipline stdout/stderr du CLI — stdout réservée à
@@ -95,6 +104,17 @@ async fn main() -> ExitCode {
                 Err(e) => Err(e),
             }
         }
+        Cmd::HomeInit {
+            home,
+            comment,
+            result_file,
+        } => maint::run_home_init(&home, comment.as_deref().unwrap_or("")).and_then(|public_key| {
+            let contents = public_key.map_or_else(String::new, |key| format!("{key}\n"));
+            std::fs::write(&result_file, contents).map_err(|source| maint::MaintError::Io {
+                path: result_file.to_string_lossy().into_owned(),
+                source,
+            })
+        }),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

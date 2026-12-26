@@ -138,6 +138,11 @@ pub struct OwnerStatus {
     /// [`owner_namespace_name`]) — posé par le reconciler. UN OWNER = UN NAMESPACE
     /// (décision 2026-10-04).
     pub namespace: Option<String>,
+    /// Clé publique SSH générée lors de l'initialisation du home. Absent =>
+    /// `None` ; les Owner existants restent donc acceptés. `skip_serializing_if` :
+    /// le merge patch de routine du reconciler ne doit pas l'effacer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_public_key: Option<String>,
     /// Conditions K8s standard. Absent => vec vide.
     #[serde(default)]
     pub conditions: Vec<Condition>,
@@ -1875,6 +1880,46 @@ mod tests {
         assert!(
             status_props.contains_key("toolchains"),
             "le schéma status du CRD Sandbox doit porter toolchains, got: {status_props:?}"
+        );
+    }
+
+    // Scenario: statut d'Owner sans clé
+    #[test]
+    fn statut_owner_sans_cle() {
+        let status: OwnerStatus = serde_json::from_str("{}").unwrap();
+        let json = serde_json::to_value(&status).unwrap();
+        assert_eq!(
+            json.get("sshPublicKey"),
+            None,
+            "sans clé, le champ est omis : un merge patch ne l'efface pas"
+        );
+
+        let with_key: OwnerStatus =
+            serde_json::from_str(r#"{"sshPublicKey":"ssh-ed25519 AAA test"}"#).unwrap();
+        let json = serde_json::to_value(&with_key).unwrap();
+        assert_eq!(
+            json.get("sshPublicKey").and_then(serde_json::Value::as_str),
+            Some("ssh-ed25519 AAA test")
+        );
+
+        let crd = Owner::crd();
+        let oas = &crd.spec.versions[0]
+            .schema
+            .as_ref()
+            .unwrap()
+            .open_api_v3_schema
+            .as_ref()
+            .unwrap();
+        let status_schema = &oas.properties.as_ref().unwrap()["status"];
+        let status_props = status_schema.properties.as_ref().unwrap();
+        assert!(status_props.contains_key("sshPublicKey"));
+        assert!(
+            !status_schema
+                .required
+                .clone()
+                .unwrap_or_default()
+                .contains(&"sshPublicKey".to_string()),
+            "sshPublicKey doit être facultatif pour les CR existantes"
         );
     }
 }
