@@ -1,3 +1,4 @@
+pub mod agent_choices;
 pub mod artifacts;
 pub mod feeds;
 pub mod me;
@@ -128,6 +129,16 @@ pub fn api_router() -> Router<AppState> {
         .route(
             "/v1/probes/mcp-servers/{id}/tools",
             post(probes::handler_mcp_tools),
+        )
+        // Choix d'agents par emplacement et par projet (api/agent_choices.sdd —
+        // `dsd/app/sessions.md#FR-17`, `FR-18`).
+        .route(
+            "/agent-choices",
+            get(agent_choices::list).put(agent_choices::put),
+        )
+        .route(
+            "/agent-choices/effective",
+            get(agent_choices::get_effective),
         )
 }
 
@@ -373,6 +384,24 @@ mod tests {
     #[tokio::test]
     async fn api_router_expose_les_chemins_me_ssh_key() {
         for (methode, uri) in [("GET", "/api/me/ssh-key"), ("POST", "/api/me/ssh-key")] {
+            assert_ne!(
+                ask(methode, uri).await,
+                StatusCode::NOT_FOUND,
+                "{methode} {uri} doit être monté"
+            );
+        }
+    }
+
+    /// Chemins des choix d'agents (`./agent_choices.sdd` — `dsd/app/sessions.md#FR-17`,
+    /// `FR-18`) montés sur le router : le refus d'authentification ou la résolution en aval
+    /// sont le contrat de `./agent_choices.rs`, pas de CE fichier.
+    #[tokio::test]
+    async fn api_router_expose_les_chemins_agent_choices() {
+        for (methode, uri) in [
+            ("GET", "/api/agent-choices"),
+            ("PUT", "/api/agent-choices"),
+            ("GET", "/api/agent-choices/effective?context=H_project_demo"),
+        ] {
             assert_ne!(
                 ask(methode, uri).await,
                 StatusCode::NOT_FOUND,

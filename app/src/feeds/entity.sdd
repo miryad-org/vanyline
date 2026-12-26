@@ -43,7 +43,7 @@ Scenario: bornes
 
 Scenario: migration réversible
   Given une base migrée (la chaîne se termine par les flux, `m20261222_000001_migrate_schedules_to_triggers`, dont le `down` est un no-op, puis les jetons personnels `m20261224_000001` et l'activité `m20261226_000001`)
-  When la migration des flux est rejouée : `down` de QUATRE pas (activité, jetons, planification no-op, puis flux) puis `up`
+  When la migration des flux est rejouée : `down` de CINQ pas (choix d'agents, activité, jetons, planification no-op, puis flux) puis `up`
   Then la table `vanyline_project_feeds` existe, disparaît, puis revient
 
 Tasks:
