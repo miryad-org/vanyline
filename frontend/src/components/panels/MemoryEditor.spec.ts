@@ -285,6 +285,47 @@ describe('MemoryEditor.vue — mémoire éditée dans un onglet (ide.sdd)', () =
     );
   });
 
+  // Scenario « le titre suit un renommage » (ide.sdd) : l'enregistrement
+  // réussi émet `saved` avec le titre ENVOYÉ — IdeShell en renomme l'onglet
+  // et fait relire la liste du panneau « Mémoire ».
+  it('enregistrement réussi : émet saved avec le titre envoyé', async () => {
+    const wrapper = mountEditor();
+
+    await wrapper.get<HTMLInputElement>('[data-testid="memory-title"]').setValue('Nouveau titre');
+    await wrapper.get('[data-testid="memory-save"]').trigger('click');
+    await flush();
+
+    expect(wrapper.emitted('saved')).toEqual([['Nouveau titre']]);
+  });
+
+  it('enregistrement en erreur : aucun saved émis', async () => {
+    updateMemory.mockRejectedValue(new Error('panne du store'));
+    const wrapper = mountEditor();
+
+    await wrapper.get('[data-testid="memory-save"]').trigger('click');
+    await flush();
+
+    expect(wrapper.emitted('saved')).toBeUndefined();
+  });
+
+  it('saisie pendant l\'enregistrement : saved porte le titre FIGÉ au moment de l\'envoi', async () => {
+    let release: (() => void) | undefined;
+    updateMemory.mockReturnValue(
+      new Promise((resolve) => {
+        release = () => resolve({ id: 'm-1', title: 't', body: 'b' });
+      }),
+    );
+    const wrapper = mountEditor();
+
+    await wrapper.get<HTMLInputElement>('[data-testid="memory-title"]').setValue('Premier titre');
+    await wrapper.get('[data-testid="memory-save"]').trigger('click');
+    await wrapper.get<HTMLInputElement>('[data-testid="memory-title"]').setValue('Titre saisi après');
+    release?.();
+    await flush();
+
+    expect(wrapper.emitted('saved')).toEqual([['Premier titre']]);
+  });
+
   // Scenario « Ctrl+S vise l'onglet actif » : seule la mémoire ACTIVE (onglet
   // visible) réclame `saveActiveFile` — comme `Editor.vue` — pour que le
   // raccourci de la coquille (focus hors du formulaire) vise la mémoire et

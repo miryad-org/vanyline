@@ -41,7 +41,7 @@ const props = defineProps<{
   active: boolean;
 }>();
 
-const emit = defineEmits<{ dirty: [boolean] }>();
+const emit = defineEmits<{ dirty: [boolean]; saved: [string] }>();
 
 const title = ref(props.title);
 const bodyText = ref(props.body);
@@ -100,6 +100,10 @@ async function save(): Promise<void> {
     // État RÉEL après la réponse : si l'utilisateur a saisi entre-temps, le
     // point ● reste (`isDirty()` vaut true) — jamais un `false` aveugle.
     notifyDirty();
+    // Scenario « le titre suit un renommage » (ide.sdd) : l'onglet prend le
+    // titre ENVOYÉ (figé avant l'envoi — une saisie postérieure ne le
+    // renomme pas) ; IdeShell relit aussi la liste du panneau « Mémoire ».
+    emit('saved', sentTitle);
   } catch (err) {
     error.value = describeError(err);
   } finally {

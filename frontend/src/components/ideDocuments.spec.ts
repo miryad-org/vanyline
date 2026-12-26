@@ -579,3 +579,21 @@ describe("Scenario un terminal monte dans l'éditeur sans redémarrer (modèle)"
     expect(docs.targetGroup.value).toBe('left');
   });
 });
+
+// Scenario « le titre suit un renommage » (ide.sdd) : l'enregistrement réussi
+// d'une mémoire renomme son onglet — IdeShell appelle `setTitle` sur le
+// document `memory:<clé>` (le titre vit dans `ideDocuments.ts`).
+describe('setTitle (ide.sdd, Scenario « le titre suit un renommage »)', () => {
+  it('renomme le document ouvert ; un id inconnu est sans effet', () => {
+    const docs = useIdeDocuments();
+    docs.openMemory('m-1', 'Ancien titre');
+    expect(docs.documents.value[0]?.title).toBe('Ancien titre');
+
+    docs.setTitle('memory:m-1', 'Nouveau titre');
+    expect(docs.documents.value[0]?.title).toBe('Nouveau titre');
+
+    docs.setTitle('memory:inconnu', 'Sans effet');
+    expect(docs.documents.value).toHaveLength(1);
+    expect(docs.documents.value[0]?.title).toBe('Nouveau titre');
+  });
+});

@@ -117,6 +117,12 @@ function notifyGitChange() { gitVersion.value++; }
 provide('git-version', gitVersion);
 provide('notify-git-change', notifyGitChange);
 
+// Compteur des mémoires enregistrées depuis un onglet (ide.sdd, Scenario « le
+// titre suit un renommage », modèle `git-version`) : incrémenté après un
+// enregistrement réussi — le widget « Mémoire » relit sa liste.
+const memoryVersion = ref(0);
+provide('memory-version', memoryVersion);
+
 // --- Documents ouverts du centre (ideDocuments.ts) ------------------------------
 
 const {
@@ -141,6 +147,7 @@ const {
   moveTo,
   targetGroup,
   setDirty,
+  setTitle,
 } = useIdeDocuments();
 
 // Les trois contrats d'IdeShell vers les panneaux (ide.sdd) : les signatures
@@ -229,6 +236,38 @@ watch(
     syncSaisieNonEnregistree();
   },
 );
+
+// --- Quitter l'IDE avec une mémoire modifiée (ide.sdd, Scenario « quitter
+//     l'IDE avec une mémoire modifiée ») -----------------------------------------
+// Au moins un document `memory` est modifié : quitter l'IDE (départ de route,
+// changement de sandbox sur la même route record) ou recharger la page
+// demande une confirmation. Refusée : on reste, la saisie est intacte. Les
+// FICHIERS, à enregistrement automatique, ne déclenchent jamais la question.
+// Les écouteurs (garde de route + `beforeunload`) sont retirés au démontage.
+
+/** Au moins un document mémoire ouvert est-il modifié ? */
+function hasDirtyMemory(): boolean {
+  return Object.keys(dirty).some((id) => id.startsWith('memory:'));
+}
+
+/** `beforeunload` : boîte de dialogue du navigateur au rechargement / à la
+ *  fermeture de la page tant qu'une mémoire est modifiée. */
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (hasDirtyMemory()) event.preventDefault();
+}
+
+/** Désabonnement de la garde de route (posée au montage, retirée au
+ *  démontage — cf. onMounted / onBeforeUnmount ci-dessous). */
+let retirerGardeRoute: (() => void) | null = null;
+
+/** Enregistrement réussi depuis un onglet mémoire (ide.sdd, Scenario « le
+ *  titre suit un renommage ») : l'onglet prend le titre ENVOYÉ (figé par
+ *  l'éditeur avant la requête) et le compteur `memory-version` — relu par le
+ *  panneau « Mémoire » — est incrémenté. */
+function onMemorySaved(docId: string, nouveauTitre: string): void {
+  setTitle(docId, nouveauTitre);
+  memoryVersion.value++;
+}
 
 // --- Onglets de ressource (ide.sdd 0.1.1, Scenario `ouvrir une ressource
 //     dans un onglet`) ----------------------------------------------------------
@@ -815,6 +854,15 @@ onMounted(() => {
   // démontage (onBeforeUnmount ci-dessous).
   document.addEventListener('keydown', onShellKeydown);
 
+  // Garde « quitter l'IDE avec une mémoire modifiée » (ide.sdd) : TOUTE
+  // navigation passe par elle — départ de route comme changement de sandbox
+  // sur la même route record. Retirée au démontage.
+  retirerGardeRoute = router.beforeEach(() => {
+    if (!hasDirtyMemory()) return true;
+    return window.confirm('Des mémoires ont des modifications non enregistrées. Quitter quand même ?');
+  });
+  window.addEventListener('beforeunload', onBeforeUnload);
+
   registerIdeActions({
     closeActiveTab: () => {
       const id = activeId.value;
@@ -879,6 +927,11 @@ onMounted(() => {
 // plus de session active à afficher.
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onShellKeydown);
+  // Garde « mémoire modifiée » retirée : l'IDE démonté ne bloque plus aucune
+  // navigation et le rechargement de page n'est plus intercepté.
+  retirerGardeRoute?.();
+  retirerGardeRoute = null;
+  window.removeEventListener('beforeunload', onBeforeUnload);
   clearIdeActions();
   disposeLspClients(props.sandboxName);
   assistantObserver?.disconnect();
@@ -1047,6 +1100,7 @@ defineExpose({ closeFile: closeByPath, openDiff });
                     :body="memoryTabs[doc.id]?.entry?.body ?? ''"
                     :active="isActiveInGroup(doc)"
                     @dirty="markDirty(doc.id, $event)"
+                    @saved="onMemorySaved(doc.id, $event)"
                   />
                 </template>
 

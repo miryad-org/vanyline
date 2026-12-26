@@ -17,7 +17,7 @@
 // Erreur : `role="alert"` avec « Réessayer » ; 503 : « La mémoire n'est pas
 // disponible sur ce serveur », sans réessai automatique.
 
-import { inject, onMounted, ref } from 'vue';
+import { inject, onMounted, ref, watch, type Ref } from 'vue';
 import { ApiError } from '../../../api/client';
 import { getMemory, listMemories, removeMemory } from '../../../api/memoryClient';
 import type { MemoryEntry, MemoryScope, MemorySummary } from '../../../api/memoryClient';
@@ -38,6 +38,12 @@ const props = defineProps<{
 // dans un onglet du centre au lieu de monter le formulaire partagé par-dessus
 // l'IDE. Hors de l'IDE (non injecté), comportement inchangé.
 const ideOpen = inject<IdeOpenFn | undefined>('ide-open', undefined);
+
+// Compteur des mémoires enregistrées depuis un onglet (ide.sdd, Scenario « le
+// titre suit un renommage », modèle `git-version`) : fourni par `IdeShell`,
+// absent hors de l'IDE. Un enregistrement réussi l'incrémente — la liste est
+// relue (le titre d'une mémoire peut avoir changé).
+const memoryVersion = inject<Ref<number> | undefined>('memory-version', undefined);
 
 /** État d'une section : chargement, servie (triée par identifiant, `FR-1`), erreur
  *  (avec « Réessayer ») ou store indisponible (503, message dédié, pas de réessai). */
@@ -92,6 +98,16 @@ onMounted(() => {
   if (props.project === undefined) return;
   void load();
 });
+
+// Relit la liste à chaque enregistrement réussi depuis un onglet mémoire de
+// l'IDE (ide.sdd, Scenario « le titre suit un renommage »). Hors de l'IDE
+// (compteur non injecté), aucune relecture — comportement inchangé.
+if (memoryVersion !== undefined) {
+  watch(memoryVersion, () => {
+    if (props.project === undefined) return;
+    void load();
+  });
+}
 
 // --- Corps à la demande (« Voir ») ---------------------------------------------------
 

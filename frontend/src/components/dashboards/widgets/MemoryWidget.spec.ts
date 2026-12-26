@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils';
+import { ref } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import MemoryWidget from './MemoryWidget.vue';
 // Source du SFC : tests de structure du style (le rendu réel n'est pas vérifié en
@@ -546,5 +547,39 @@ describe('MemoryWidget', () => {
     expect(widgetSource).not.toMatch(/console\.log/);
     // Aucune couleur en dur dans le style du widget (jetons de theme.css seulement).
     expect(style).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+  });
+
+  // Scenario « le titre suit un renommage » (ide.sdd) : dans l'IDE, IdeShell
+  // fournit un compteur `memory-version` (modèle `git-version`) que le widget
+  // injecte — un enregistrement réussi depuis un onglet mémoire l'incrémente
+  // et le widget relit sa liste. Hors de l'IDE (non injecté), comportement
+  // inchangé : une seule lecture au montage.
+  it('memory-version fourni : la liste est relue à chaque incrément ; hors IDE, une seule lecture', async () => {
+    mockListes({ shared: [mem('p-1', 'Convention du dépôt')], user: [] });
+
+    const version = ref(0);
+    const wrapper = mount(MemoryWidget, {
+      props: { config: {}, project: 'demo' },
+      global: { provide: { 'memory-version': version } },
+    });
+    await flushPromises();
+    expect(mocks.listMemories).toHaveBeenCalledTimes(1);
+
+    version.value += 1;
+    await flushPromises();
+    expect(mocks.listMemories).toHaveBeenCalledTimes(2);
+
+    version.value += 1;
+    await flushPromises();
+    expect(mocks.listMemories).toHaveBeenCalledTimes(3);
+
+    // Hors de l'IDE (compteur non injecté) : une seule lecture au montage,
+    // aucune relecture — comportement inchangé.
+    wrapper.unmount();
+    mocks.listMemories.mockClear();
+    const horsIde = mountWidget();
+    await flushPromises();
+    expect(mocks.listMemories).toHaveBeenCalledTimes(1);
+    horsIde.unmount();
   });
 });

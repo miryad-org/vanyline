@@ -324,6 +324,17 @@ Scenario: le panneau Git suit les enregistrements
   When l'éditeur l'enregistre
   Then le panneau Git relit le statut (`git-version`) et le fichier y apparaît ; une réponse de statut plus ancienne qu'une autre déjà reçue est ignorée
 
+Scenario: quitter l'IDE avec une mémoire modifiée
+  Given une mémoire modifiée non enregistrée
+  When on quitte l'IDE de cette sandbox (lien, rail, fil d'Ariane, changement de sandbox) ou on recharge la page
+  Then une confirmation est demandée ; refusée, on reste et la saisie est intacte ; sans mémoire modifiée, aucune question (les fichiers, à
+    enregistrement automatique, ne la déclenchent pas)
+
+Scenario: le titre suit un renommage
+  Given une mémoire dont le titre a été changé dans son onglet
+  When l'enregistrement réussit
+  Then l'onglet porte le nouveau titre et la liste du panneau « Mémoire » est relue
+
 Scenario: espaces de fin de ligne visibles
   Given un fichier dont des lignes finissent par des espaces ou des tabulations
   When il est ouvert dans l'éditeur

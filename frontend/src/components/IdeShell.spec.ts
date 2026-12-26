@@ -116,6 +116,11 @@ const captured = vi.hoisted(() => ({
   ideOpen: undefined as
     | ((kind: 'memory' | 'artifact' | 'workflow' | 'run', key: string, title?: string) => void)
     | undefined,
+  /** Compteur `memory-version` fourni par IdeShell et injecté par le stub du
+   *  widget Mémoire (ide.sdd, Scenario « le titre suit un renommage ») : un
+   *  enregistrement réussi depuis un onglet mémoire l'incrémente — le widget
+   *  relit sa liste. */
+  memoryVersion: undefined as { value: number } | undefined,
   /** Valeurs de la prop `line` reçues par le stub d'Editor, dans l'ordre des
    *  rendus (« Ouvrir à une position », ide.sdd : la position est une commande
    *  à usage unique — IdeShell la retire une fois transmise, d'où la séquence
@@ -245,6 +250,7 @@ vi.mock('./dashboards/widgets/MemoryWidget.vue', async () => {
       name: 'MemoryWidgetStub',
       setup() {
         captured.ideOpen = inj('ide-open', undefined);
+        captured.memoryVersion = inj('memory-version', undefined);
         return () => hj('div', { class: 'memory-widget-stub' });
       },
     }),
@@ -307,7 +313,9 @@ vi.mock('./panels/MemoryEditor.vue', async () => {
         // `saveActiveFile` (même contrat que `Editor.vue`).
         active: { type: Boolean, default: false },
       },
-      emits: ['dirty'],
+      // Scenario « le titre suit un renommage » : l'enregistrement réussi
+      // émet `saved` avec le nouveau titre — IdeShell renomme l'onglet.
+      emits: ['dirty', 'saved'],
       setup() {
         return () => hj('div', { class: 'memory-editor-stub' });
       },
@@ -427,6 +435,7 @@ function testRouter() {
   return createRouter({
     history: createMemoryHistory(),
     routes: [
+      { path: '/', name: 'home', component: { template: '<div />' } },
       { path: '/p/:projectName/s/:sandboxName', name: 'ide', component: { template: '<div />' } },
       {
         path: '/p/:projectName/s/:sandboxName/overview',
@@ -460,6 +469,7 @@ beforeEach(() => {
   captured.openDiff = undefined;
   captured.projectName = undefined;
   captured.ideOpen = undefined;
+  captured.memoryVersion = undefined;
   captured.editorLineValues.length = 0;
   terminalMounts.count = 0;
   sandboxPhases.value = new Map();
@@ -2388,5 +2398,204 @@ describe('IdeShell — les panneaux latéraux ne touchent pas le bord', () => {
         'ide-shell__side-widget',
       );
     }
+  });
+});
+
+// --- Scenario « quitter l'IDE avec une mémoire modifiée » (ide.sdd) ------------
+// Quitter l'IDE (lien, rail, fil d'Ariane, changement de sandbox sur la même
+// route) ou recharger la page avec au moins une MÉMOIRE modifiée demande une
+// confirmation ; refusée, on reste et la saisie est intacte. Les fichiers, à
+// enregistrement automatique, ne déclenchent JAMAIS la question. Les écouteurs
+// (garde de route + `beforeunload`) sont retirés au démontage.
+
+describe('IdeShell — quitter l\'IDE avec une mémoire modifiée (ide.sdd)', () => {
+  /** Monte l'IDE d'une sandbox avec projet connu, déjà sur sa route
+   *  (`/p/demo/s/foo`), et retourne le routeur pour naviguer. */
+  async function mountOnIdeRoute(): Promise<ReturnType<typeof testRouter>> {
+    const router = testRouter();
+    await router.push('/p/demo/s/foo');
+    current = mount(IdeShell, {
+      props: { sandboxName: 'foo', projectName: 'demo' },
+      global: { plugins: [router] },
+    });
+    await flush();
+    return router;
+  }
+
+  /** Ouvre la mémoire `m-1` dans un onglet et la marque modifiée (saisie en
+   *  attente — le point ● de l'onglet). */
+  async function openDirtyMemory(wrapper: VueWrapper): Promise<void> {
+    getMemory.mockResolvedValue({
+      id: 'm-1',
+      title: 'Convention du dépôt',
+      body: 'corps de la mémoire',
+    });
+    captured.ideOpen!('memory', 'm-1', 'Convention du dépôt');
+    await flush();
+    await flush();
+    const editor = wrapper.findComponent(MemoryEditor);
+    expect(editor.exists()).toBe(true);
+    editor.vm.$emit('dirty', true);
+    await flush();
+  }
+
+  it('quitter avec une mémoire modifiée : confirmation demandée ; refusée, la route et l\'onglet restent (saisie intacte)', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const router = await mountOnIdeRoute();
+    const wrapper = current!;
+    await openDirtyMemory(wrapper);
+
+    await router.push('/');
+    await flush();
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    // Refus : la navigation est annulée et la saisie intacte — le document
+    // mémoire est toujours ouvert, toujours modifié.
+    expect(router.currentRoute.value.path).toBe('/p/demo/s/foo');
+    expect(wrapper.findComponent(MemoryEditor).exists()).toBe(true);
+    expect(wrapper.findComponent(IdeTabs).find('.dirty-dot').exists()).toBe(true);
+  });
+
+  it('quitter avec une mémoire modifiée : acceptée, la navigation passe', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const router = await mountOnIdeRoute();
+    const wrapper = current!;
+    await openDirtyMemory(wrapper);
+
+    await router.push('/');
+    await flush();
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(router.currentRoute.value.path).toBe('/');
+  });
+
+  it('changement de sandbox sur la même route : la garde s\'applique aussi', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const router = await mountOnIdeRoute();
+    const wrapper = current!;
+    await openDirtyMemory(wrapper);
+
+    // `/p/demo/s/foo` → `/p/demo/s/bar` : même route record, autre sandbox.
+    await router.push('/p/demo/s/bar');
+    await flush();
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(router.currentRoute.value.path).toBe('/p/demo/s/foo');
+    expect(wrapper.findComponent(MemoryEditor).exists()).toBe(true);
+  });
+
+  it('sans mémoire modifiée : aucune question — un fichier modifié seul (autosave) ne déclenche pas la garde', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const router = await mountOnIdeRoute();
+    const wrapper = current!;
+
+    captured.openFile!('src/main.rs');
+    await flush();
+    const editor = wrapper.findComponent(Editor);
+    editor.vm.$emit('dirty', true);
+    await flush();
+    // Le fichier est bien marqué modifié (point ●) — mais c'est un FICHIER :
+    // l'enregistrement automatique le rendra propre, aucune question.
+    expect(wrapper.findComponent(IdeTabs).find('.dirty-dot').exists()).toBe(true);
+
+    await router.push('/');
+    await flush();
+
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(router.currentRoute.value.path).toBe('/');
+  });
+
+  it('rechargement de page : beforeunload intercepté tant qu\'une mémoire est modifiée ; écouteur retiré au démontage', async () => {
+    const addSpy = vi.spyOn(window, 'addEventListener');
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+    await mountOnIdeRoute();
+    const wrapper = current!;
+
+    // Sans mémoire modifiée : le rechargement n'est pas intercepté.
+    const neutre = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(neutre);
+    expect(neutre.defaultPrevented).toBe(false);
+
+    await openDirtyMemory(wrapper);
+
+    // Mémoire modifiée : le navigateur est prévenu (preventDefault — la boîte
+    // de dialogue « quitter la page ? » du navigateur).
+    const garde = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(garde);
+    expect(garde.defaultPrevented).toBe(true);
+
+    // Démonté : l'écouteur `beforeunload` est retiré (et avait bien été posé).
+    wrapper.unmount();
+    current = undefined;
+    expect(
+      addSpy.mock.calls.some(([nom]) => nom === 'beforeunload'),
+      'l\'écouteur beforeunload a été posé',
+    ).toBe(true);
+    expect(
+      removeSpy.mock.calls.some(([nom]) => nom === 'beforeunload'),
+      'l\'écouteur beforeunload est retiré au démontage',
+    ).toBe(true);
+  });
+
+  it('démonté : la garde de route est retirée — naviguer sans question', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const router = await mountOnIdeRoute();
+    const wrapper = current!;
+    await openDirtyMemory(wrapper);
+
+    wrapper.unmount();
+    current = undefined;
+
+    await router.push('/');
+    await flush();
+
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(router.currentRoute.value.path).toBe('/');
+  });
+});
+
+// --- Scenario « le titre suit un renommage » (ide.sdd) --------------------------
+// L'enregistrement réussi d'une mémoire (émis par `panels/MemoryEditor.vue`
+// avec le titre FIGÉ envoyé) renomme l'onglet (`setTitle` du document
+// `memory:<clé>`) et fait relire la liste du panneau « Mémoire » via le
+// compteur `memory-version` fourni par IdeShell (modèle `git-version`).
+
+describe('IdeShell — le titre suit un renommage (ide.sdd)', () => {
+  it('enregistrement réussi : l\'onglet prend le nouveau titre et le panneau « Mémoire » relit sa liste', async () => {
+    getMemory.mockResolvedValue({
+      id: 'm-1',
+      title: 'Convention du dépôt',
+      body: 'corps de la mémoire',
+    });
+    const router = testRouter();
+    await router.push('/p/demo/s/foo');
+    current = mount(IdeShell, {
+      props: { sandboxName: 'foo', projectName: 'demo' },
+      global: { plugins: [router] },
+    });
+    await flush();
+    const wrapper = current;
+
+    captured.ideOpen!('memory', 'm-1', 'Convention du dépôt');
+    await flush();
+    await flush();
+
+    // IdeShell fournit le compteur `memory-version` que le widget Mémoire
+    // injecte : il existe et vaut un entier avant l'enregistrement.
+    expect(captured.memoryVersion).toBeDefined();
+    const avant = captured.memoryVersion!.value;
+
+    const editor = wrapper.findComponent(MemoryEditor);
+    expect(editor.exists()).toBe(true);
+    // L'éditeur émet `saved` avec le titre FIGÉ envoyé à l'API.
+    editor.vm.$emit('saved', 'Nouveau titre');
+    await flush();
+
+    // L'onglet porte le nouveau titre ; le compteur a été incrémenté — le
+    // widget Mémoire (qui l'injecte) relit sa liste.
+    expect(
+      wrapper.findComponent(IdeTabs).findAll('.tab-title').map((t) => t.text()),
+    ).toEqual(['Nouveau titre']);
+    expect(captured.memoryVersion!.value).toBe(avant + 1);
   });
 });

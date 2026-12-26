@@ -140,6 +140,10 @@ export interface IdeDocuments {
   setDirty(id: string, dirty: boolean): void;
   /** L'état « modifié » d'un document (faux si inconnu). */
   isDirty(id: string): boolean;
+  /** Renomme un document ouvert (ide.sdd, Scenario « le titre suit un
+   *  renommage » — l'enregistrement réussi d'une mémoire renomme son onglet).
+   *  Sans effet si le document est inconnu. */
+  setTitle(id: string, title: string): void;
 }
 
 /** Kinds de ressource : tout sauf fichier (éditeur/diff) et terminal. */
@@ -389,6 +393,11 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
     return dirtyStates.get(id) ?? false;
   }
 
+  function setTitle(id: string, title: string): void {
+    const document = documents.value.find((d) => d.id === id);
+    if (document) document.title = title;
+  }
+
   return {
     documents,
     activeId,
@@ -412,5 +421,6 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
     moveTo,
     setDirty,
     isDirty,
+    setTitle,
   };
 }
