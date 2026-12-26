@@ -40,7 +40,9 @@ Handles:
   des CR) si présents : `source: "kubelet"`. Sinon
   `vanyline_sandbox_volume_used_bytes` : home = maximum de `area="home"` ; projet = somme des
   `worktree` des sandboxes du projet plus maximum de `repository` et de `cache` ;
-  `source: "sandbox"`, capacité = demande du PVC, `partial` vrai si une sandbox du projet n'a pas de
+  `source: "sandbox"`, capacité = taille demandée dans la CR (`Project.spec.storageSize`,
+  `Owner.spec.homeSize` ; défauts du controller `10Gi` et `1Gi`), car `app` n'a pas le droit de lire
+  les PVC ; quantité illisible : `null`. `partial` vrai si une sandbox du projet n'a pas de
   série. Aucune sandbox active : dernière valeur sur 7 jours avec `measured_at` tiré de
   `vanyline_sandbox_volume_measured_timestamp_seconds` ; aucune : `used_bytes: null`, jamais 0.
 

@@ -59,3 +59,8 @@ Scenario: erreur_sans_fuite
   Given un serveur qui répond 500 avec un corps
   When @range
   Then `VNL-APP-PRM-002`, sans URL ni corps dans le message
+
+Scenario: horodatages_decimaux
+  Given une réponse de plage dont les horodatages valent `1435781451.781`
+  When @range
+  Then les points portent les secondes entières (partie fractionnaire tronquée), sans erreur
