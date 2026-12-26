@@ -128,6 +128,15 @@ pub enum AppError {
     /// `./metrics.sdd`) : l'app ne démarre pas. Payload = adresse et message d'ouverture.
     #[error("VNL-APP-MET-002: metrics endpoint cannot be opened: {0}")]
     MetricsListen(String),
+    /// Plage inconnue des routes d'usage (400, `Raises` de `./api/usage.sdd`) — message
+    /// fixe, sans la valeur venue du client.
+    #[error("VNL-APP-USG-001: unknown usage range")]
+    UsageRangeInvalid,
+    /// Panne Prometheus sur les routes d'usage (502, `Raises` de `./api/usage.sdd`) —
+    /// message fixe, SANS URL ni corps de la cible (`PromError` ne les porte déjà pas) ;
+    /// la panne complète est consignée en `tracing::warn!` par l'appelant.
+    #[error("VNL-APP-USG-002: prometheus unavailable")]
+    UsagePrometheusUnavailable,
 }
 
 /// Tout `DbErr` devient une `InternalError` au marqueur `VNL-DB-006` (un seul seau, voir
@@ -156,6 +165,7 @@ impl IntoResponse for AppError {
             | Self::RequestError(_)
             | Self::K8sConfigError(_)
             | Self::SandboxRelayUnavailable
+            | Self::UsagePrometheusUnavailable
             | Self::ProbeTargetUnreachable => (StatusCode::BAD_GATEWAY, self.to_string()),
             Self::K8sNotFound(_)
             | Self::WorkflowSandboxNotFound
@@ -181,6 +191,7 @@ impl IntoResponse for AppError {
             | Self::WorkflowSandboxNotRunning(_)
             | Self::WorkflowSandboxRequired => (StatusCode::CONFLICT, self.to_string()),
             Self::GitPathInvalid
+            | Self::UsageRangeInvalid
             | Self::WorkflowDagInvalid(_)
             | Self::WorkflowUnknownScope(_)
             | Self::WorkflowSandboxNotAllowed
@@ -274,6 +285,7 @@ mod tests {
     fn fixtures() -> Vec<(AppError, String, StatusCode)> {
         let mut all = fixtures_app();
         all.extend(fixtures_workflow());
+        all.extend(fixtures_usage());
         all
     }
 
@@ -464,10 +476,27 @@ mod tests {
         ]
     }
 
-    /// Garde : une variante ajoutée à `AppError` impose sa ligne de fixture (35 variantes).
+    /// Variantes des routes d'usage (`./api/usage.sdd`, `Raises`) : plage inconnue 400,
+    /// panne Prometheus 502.
+    fn fixtures_usage() -> Vec<(AppError, String, StatusCode)> {
+        vec![
+            (
+                AppError::UsageRangeInvalid,
+                "VNL-APP-USG-001: unknown usage range".into(),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                AppError::UsagePrometheusUnavailable,
+                "VNL-APP-USG-002: prometheus unavailable".into(),
+                StatusCode::BAD_GATEWAY,
+            ),
+        ]
+    }
+
+    /// Garde : une variante ajoutée à `AppError` impose sa ligne de fixture (37 variantes).
     #[test]
     fn une_fixture_par_variante() {
-        assert_eq!(fixtures().len(), 35);
+        assert_eq!(fixtures().len(), 37);
     }
 
     #[test]
@@ -582,7 +611,7 @@ mod tests {
             .split("#[cfg(test)]")
             .next()
             .expect("production part precedes tests");
-        let expected: [(&str, usize); 33] = [
+        let expected: [(&str, usize); 35] = [
             ("VNL-AUTH-004", 1),
             ("VNL-MCP-001", 1),
             ("VNL-REQ-001", 1),
@@ -616,6 +645,8 @@ mod tests {
             ("VNL-APP-PRB-005", 1),
             ("VNL-APP-MET-001", 1),
             ("VNL-APP-MET-002", 1),
+            ("VNL-APP-USG-001", 1),
+            ("VNL-APP-USG-002", 1),
         ];
         for (marker, count) in expected {
             assert_eq!(

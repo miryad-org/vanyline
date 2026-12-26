@@ -5,6 +5,7 @@ pub mod owners;
 pub mod probes;
 pub mod projects;
 pub mod sandboxes;
+pub mod usage;
 pub mod workflows;
 
 use axum::{
@@ -26,6 +27,8 @@ pub fn api_router() -> Router<AppState> {
             "/projects/{name}",
             get(projects::get_project).delete(projects::delete_project),
         )
+        // Espace projet et home depuis Prometheus (api/usage.sdd — `@project_usage`).
+        .route("/projects/{project}/usage", get(usage::project_usage))
         // Artefacts d'un projet (api/artifacts.sdd — lecture seule, montée Q2).
         .route(
             "/projects/{project}/artifacts",
@@ -93,6 +96,9 @@ pub fn api_router() -> Router<AppState> {
             "/sandboxes/{name}/code-health/refresh",
             post(sandboxes::code_health_refresh),
         )
+        // Consommation d'une sandbox depuis Prometheus (api/usage.sdd —
+        // `@sandbox_usage`).
+        .route("/sandboxes/{name}/usage", get(usage::sandbox_usage))
         .route(
             "/sandboxes/{sandbox}/runs",
             get(workflows::list_sandbox_runs),
@@ -333,6 +339,24 @@ mod tests {
                 ask(methode, uri).await,
                 StatusCode::NOT_FOUND,
                 "{methode} {uri} doit être monté"
+            );
+        }
+    }
+
+    /// Chemins d'usage (./usage.sdd — `@sandbox_usage`, `@project_usage`) montés sur le
+    /// router : le refus d'authentification ou de portée en aval est le contrat de
+    /// `./usage.rs`, pas de CE fichier.
+    #[tokio::test]
+    async fn api_router_expose_les_chemins_usage() {
+        for uri in [
+            "/api/sandboxes/demo/usage",
+            "/api/sandboxes/demo/usage?range=24h",
+            "/api/projects/demo/usage",
+        ] {
+            assert_ne!(
+                ask("GET", uri).await,
+                StatusCode::NOT_FOUND,
+                "GET {uri} doit être monté"
             );
         }
     }

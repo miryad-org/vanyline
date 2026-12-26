@@ -628,10 +628,11 @@ pub async fn git_proxy(
 
 /// Scoping owner complet d'une sandbox (`./sandboxes.sdd` §Must : identité →
 /// `resolve_user` → `resolve_owner_name` → `get_sandbox` → `get_project` → match
-/// d'owner), partagé par `git_proxy`, les relais `/code-health` et les lectures
-/// git du module `domain` (`read_sandbox_git_for`). Ne demande AUCUN jeton :
-/// l'appelant le fait APRÈS ce contrôle.
-async fn scope_owned_sandbox(
+/// d'owner), partagé par `git_proxy`, les relais `/code-health`, les lectures git
+/// du module `domain` (`read_sandbox_git_for`) et les routes d'usage
+/// (`./usage.sdd` §Handles : contrôle d'accès avant toute requête). Ne demande
+/// AUCUN jeton : l'appelant le fait APRÈS ce contrôle.
+pub(crate) async fn scope_owned_sandbox(
     state: &AppState,
     subject: &str,
     email: Option<&str>,

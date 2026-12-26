@@ -2,9 +2,7 @@
 //! une plage — contrat `./prometheus.sdd` (`dsd/workspaces/observability.md#FR-13`,
 //! `FR-18`).
 //!
-//! Client livré avant ses appelants (dashboards et runs) : aucun appelant en production
-//! pour l'instant, d'où l'allow `dead_code` du module — à retirer au premier appelant.
-#![allow(dead_code)] // prometheus.sdd : client sans appelant pour l'instant.
+//! Premier appelant en production : les routes d'usage (`./api/usage.sdd`).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -377,15 +375,19 @@ fn valeur_prometheus(brute: &serde_json::Value) -> Option<f64> {
     valeur.is_finite().then_some(valeur)
 }
 
-/// Timestamp Prometheus (secondes epoch, entier) : nombre ou chaîne de l'API ;
-/// fractionnaire, illisible ou hors plage de `i64` ⇒ `None` (l'appelant rend `PRM-003`).
+/// Timestamp Prometheus (secondes epoch) : nombre ou chaîne de l'API ; la partie
+/// fractionnaire est tronquée (Scenario `horodatages_decimaux` de `prometheus.sdd`),
+/// illisible ou hors plage de `i64` ⇒ `None` (l'appelant rend `PRM-003`).
 fn instant_prometheus(brute: &serde_json::Value) -> Option<i64> {
     let texte = match brute {
         serde_json::Value::Number(nombre) => nombre.to_string(),
         serde_json::Value::String(texte) => texte.clone(),
         _ => return None,
     };
-    texte.parse::<i64>().ok()
+    let entier = texte
+        .split_once('.')
+        .map_or(texte.as_str(), |(partie, _)| partie);
+    entier.parse::<i64>().ok()
 }
 
 #[cfg(test)]
@@ -885,6 +887,46 @@ mod tests {
             corps_requete, "query=up&start=1609746000&end=1609746030&step=15s",
             "champs de formulaire de la plage"
         );
+    }
+
+    /// Scenario: `horodatages_decimaux` — une réponse de plage dont les horodatages
+    /// valent `1435781451.781` (nombre ET chaîne de l'API) : les points portent les
+    /// secondes entières, partie fractionnaire tronquée, sans erreur.
+    #[tokio::test]
+    async fn horodatages_decimaux() {
+        let corps = concat!(
+            r#"{"status":"success","data":{"resultType":"matrix","result":["#,
+            r#"{"metric":{"job":"api"},"values":[[1435781451.781,"1"],[1435781452.125,"2.5"],"#,
+            r#"["1435781453.9","3"]]}"#,
+            "]}}"
+        );
+        let serveur = demarrer(ReponseSimulee::Corps {
+            statut: StatusCode::OK,
+            corps: corps.to_string(),
+        })
+        .await;
+        let client = PrometheusClient::from_config(&config_avec_prometheus(
+            Some(&serveur.url),
+            None,
+            None,
+            None,
+            None,
+        ))
+        .expect("une URL posée rend un client");
+
+        let series = client
+            .range("up", 1_435_781_451, 1_435_781_454, 1)
+            .await
+            .expect("des horodatages à partie décimale ne sont pas une erreur");
+
+        assert_eq!(series.len(), 1);
+        let secondes: Vec<i64> = series[0].points.iter().map(|point| point.t).collect();
+        assert_eq!(
+            secondes,
+            vec![1_435_781_451, 1_435_781_452, 1_435_781_453],
+            "la partie fractionnaire est tronquée, secondes entières"
+        );
+        assert_eq!(series[0].points[2].v, Some(3.0), "valeurs inchangées");
     }
 
     /// `prometheus.sdd` §Raises : `status: error` sur HTTP 200 ⇒ `VNL-APP-PRM-002`.
