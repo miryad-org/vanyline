@@ -21,7 +21,7 @@ L'ouverture se fait dans `rhai_pad` (là où vit le module `inspect`) ; l'explor
 se fait ensuite dans `rhai_prod_inspect`, qui refuse tout script tant qu'aucune
 cible n'est ouverte. Exemple : dans `rhai_pad`,
 `inspect::open_context("G_home", "G_home")` ; puis dans `rhai_prod_inspect`,
-`modules()`.
+liste les modules.
 
 - ouvre le CONTEXTE courant (`inspect::open_context`) pour découvrir ce que le
   contexte accorde : toolsets nommés, modules projetés, skills, variables ;

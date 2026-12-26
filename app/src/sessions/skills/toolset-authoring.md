@@ -22,7 +22,7 @@ L'ouverture se fait dans `rhai_pad` (là où vit le module `inspect`) ; l'explor
 se fait ensuite dans `rhai_prod_inspect`, qui refuse tout script tant qu'aucune
 cible n'est ouverte. Exemple : dans `rhai_pad`,
 `inspect::open_context("G_home", "G_home")` ; puis dans `rhai_prod_inspect`,
-`modules()`.
+liste les modules.
 
 La cible se pilote par quatre fonctions du module `inspect` :
 
