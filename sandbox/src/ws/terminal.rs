@@ -203,6 +203,11 @@ pub fn spawn_shell(
     cmd.set_controlling_tty(true);
     cmd.cwd(cwd);
 
+    // Le client est xterm.js : on l'annonce, quel que soit l'environnement du serveur
+    // (un pod n'a en général pas de `TERM`, et les applications se dégradent en « dumb »).
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
+
     // Overlay `.venv/` (feature python-support) : recalculé à chaque spawn —
     // terminal ouvert après un `python -m venv .venv` déjà activé. cwd vaut
     // sandbox_root au seul site d'appel réel (config process, pas une entrée
@@ -609,6 +614,34 @@ mod tests {
     // python-support) — pas de marqueur ⟹ pas d'overlay. Le `[]` lu ne peut
     // PAS provenir de la frappe : le texte tapé contient `$VIRTUAL_ENV`
     // (avec le `$`), jamais `[]` accolés.
+    // Scenario: spawn_shell_annonce_un_terminal_couleur
+    #[test]
+    fn spawn_shell_annonce_un_terminal_couleur() {
+        let state = make_state("pty_term");
+        let (master, _child) = spawn_shell(&state.config.sandbox_root, PtySize::default())
+            .expect("spawn_shell should succeed");
+
+        let mut reader = master.try_clone_reader().expect("should have a reader");
+        let mut writer = master.take_writer().expect("should have a writer");
+        wait_for_shell_ready(&mut reader, std::time::Duration::from_secs(10));
+
+        write!(writer, "echo \"[$TERM|$COLORTERM]\"\r\n").unwrap();
+        write!(writer, "exit\r\n").unwrap();
+
+        let attendu = "[xterm-256color|truecolor]";
+        let start = std::time::Instant::now();
+        let mut output = String::new();
+        while start.elapsed().as_secs() < 10 && !output.contains(attendu) {
+            let mut buf: [u8; 4096] = [0; 4096];
+            match reader.read(&mut buf) {
+                Ok(0) => std::thread::sleep(std::time::Duration::from_millis(50)),
+                Ok(n) => output.push_str(&String::from_utf8_lossy(&buf[..n])),
+                Err(_) => break,
+            }
+        }
+        assert!(output.contains(attendu), "sortie : {output}");
+    }
+
     // Nom de test imposé verbatim par la tâche 05 (`VIRTUAL_ENV` = nom de la
     // variable d'env) — d'où l'allow ciblé plutôt qu'un renommage.
     #[allow(non_snake_case)]

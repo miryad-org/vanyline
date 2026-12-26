@@ -96,8 +96,8 @@ Returns:
     [programme] seul — aucun argument (bash interactif non-login : lit `~/.bashrc`, pas
     `~/.bash_profile`). Environnement : héritage complet du processus serveur, plus
     l'overlay @venv_overlay(cwd) appliqué paire par paire via `cmd.env` (`VIRTUAL_ENV` +
-    `PATH` préfixé de `.venv/bin` si marqueur, rien sinon — ../venv.sdd). `TERM` n'est
-    JAMAIS posé explicitement (hérité, donc possiblement absent du pod — `Tasks` `[?]`).
+    `PATH` préfixé de `.venv/bin` si marqueur, rien sinon — ../venv.sdd). `TERM=xterm-256color`
+    et `COLORTERM=truecolor` sont posés à CHAQUE spawn, quoi que porte le serveur : ils décrivent le client (xterm.js).
   @terminal_session — rien ; ses seuls effets observables sont les frames binaires sortantes
     (octets lus du PTY, jamais enveloppés ni convertis en texte/JSON) et la fermeture.
     Taille initiale du PTY de session : `rows: 24, cols: 80, pixel_width: 0,
@@ -278,10 +278,6 @@ Tasks:
   [?] `SHELL` posé mais VIDNE (chaîne vide) : @std::env::var rend @Ok("") ->
     @CommandBuilder::new("") -> spawn en erreur -> fermeture silencieuse du terminal. Le
     vide devrait-il compter comme « non posé » (défaut `/bin/bash`) ?
-  [?] `TERM` jamais posé explicitement : vim/top/plein écran dépendent du `TERM` hérité
-    du processus serveur, possiblement absent dans un pod lancé par K8s -> apps
-    dégradées en « dumb ». Poser `TERM=xterm-256color` au spawn (le client est xterm.js)
-    ou assumer l'héritage ?
   [?] Cast `as u16` des `cols`/`rows` sans vérification : `65616` -> `80`, `70000` ->
     `4464` — resize silencieux avec taille fausse. Contrôle `u64::try_into` (et ignorer
     si hors plage) ou acquis « clients sains » ?
@@ -369,6 +365,11 @@ Scenario: shell_non_login_argv_programme_seul
   When `shopt -q login_shell && echo L || echo N\r` est écrit sur le stdin après le prompt
   Then la sortie contient `N` — argv = [programme] seul, aucun flag : bash interactif
     NON login (lit `~/.bashrc`, jamais `~/.bash_profile`)
+
+Scenario: spawn_shell_annonce_un_terminal_couleur
+  Given un environnement serveur quelconque (`TERM` absent ou différent)
+  When un shell est lancé et affiche `$TERM` et `$COLORTERM`
+  Then il rend `xterm-256color` et `truecolor`
 
 Scenario: spawn_shell_honore_la_taille_demandee
   Given un @spawn_shell appelé avec @PtySize `rows: 30, cols: 120`
