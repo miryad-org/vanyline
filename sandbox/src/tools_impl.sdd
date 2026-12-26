@@ -540,7 +540,7 @@ Tasks:
     compteurs de version) n'existe pas encore ; les contrats consommés ici sont cités
     depuis le code — à recoudre quand `./lsp.sdd` sera rédigée.
 
-  [ ] 0.2.0 Ansible : test du Scenario `toolchain_for_path_ansible`, puis la règle.
+  [x] 0.2.0 Ansible : test du Scenario `toolchain_for_path_ansible`, puis la règle.
 
 Done when:
   Chaque Scenario est couvert par au moins un test taggé par son titre.

@@ -71,7 +71,7 @@ Source: user instruction, 2026-12-25
   partagent l'extension `.yml` ? **TBD** en spec.
 - **OI-2:** Les collections tierces manquantes font échouer `ansible-lint` : les installer (réseau, cache du Project) ou les
   signaler ? **TBD.**
-- **OI-3:** Poids ajouté à l'image python : à mesurer.
+- **OI-3 (mesuré le 2026-12-26):** environ 114 Mo ajoutés à l'image python (paquets pip 74 Mo, serveur LSP npm 41 Mo).
 
 ## Références
 

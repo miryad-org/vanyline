@@ -41,7 +41,7 @@ Raises:
   ouvrir : le controller s'arrête au démarrage.
 
 Tasks:
-  [ ] Tests des Scenario, puis `metrics.rs`.
+  [x] Tests des Scenario, puis `metrics.rs`.
 
 Scenario: reconciliations_comptees_par_issue
   Given le recorder installé

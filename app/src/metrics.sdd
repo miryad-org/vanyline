@@ -52,7 +52,7 @@ Raises:
   l'app ne démarre pas.
 
 Tasks:
-  [ ] Tests des Scenario, puis `metrics.rs` et les montages (./main.sdd, ./sessions/mod.sdd).
+  [x] Tests des Scenario, puis `metrics.rs` et les montages (./main.sdd, ./sessions/mod.sdd).
   [?] Un consommateur d'événements est servi au moins une fois : un rejeu compte double. Acceptable
     pour une métrique, à confirmer.
 

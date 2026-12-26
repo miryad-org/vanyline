@@ -26,7 +26,7 @@ Must not:
   Porter autre chose que le subject et la date : ni route, ni adresse, ni historique.
 
 Tasks:
-  [ ] Tests des Scenario, puis l'entité.
+  [x] Tests des Scenario, puis l'entité.
 
 Scenario: activite_rafraichie_au_plus_une_fois_par_heure
   Given une ligne vue il y a 10 minutes, puis une autre vue il y a 2 heures

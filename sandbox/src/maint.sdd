@@ -540,7 +540,7 @@ Tasks:
     `detect_dockerfile_order_fixed_full` (recouvert par
     `detect_dockerfile_file_detected` + `detect_python_order_fixed_full`).
 
-  [ ] 0.2.0 Ansible : tests de `detect_ajoute_ansible`, puis le marqueur ; le jumeau de la table côté
+  [x] 0.2.0 Ansible : tests de `detect_ajoute_ansible`, puis le marqueur ; le jumeau de la table côté
     éditeur (`dsd/sandbox/maintenance.md#DEC-4`) suit ./tools_impl.sdd.
 
 Done when:

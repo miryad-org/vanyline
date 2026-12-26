@@ -173,7 +173,7 @@ Tasks:
     (comparaison bidirectionnelle ; `rust-coverage` hors comparat par nature : job CI
     `--json` vs preset `--lcov`, dessein différent).
 
-  [ ] 0.2.0 Ansible : test du Scenario `preset_ansible`, puis le preset et `OutputKind::Sarif`.
+  [x] 0.2.0 Ansible : test du Scenario `preset_ansible`, puis le preset et `OutputKind::Sarif`.
 
 Scenario: preset_rust_complet
   Given le langage `rust`

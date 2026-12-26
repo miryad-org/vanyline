@@ -46,7 +46,7 @@ Must not:
   demande du PVC.
 
 Tasks:
-  [ ] Tests des Scenario, puis `usage.rs`.
+  [x] Tests des Scenario, puis `usage.rs`.
   [?] Coût sur un workspace portant `target/` et `node_modules/` : relever la durée réelle avant de
     figer la période (`dsd/workspaces/observability.md#OI-2`).
 

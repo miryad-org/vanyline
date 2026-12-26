@@ -151,7 +151,7 @@ Tasks:
     `errored` là où l'ancienne redirection fichier rendait `passed` immédiat (la fuite que
     R8 combat). Épingler ce comportement par une phrase au §Handles, ou exiger un abandon du
     drain dès le statut de l'enfant direct ?
-  [ ] 0.2.0 Ansible : router `OutputKind::Sarif` vers ./sarif.sdd (test du Scenario
+  [x] 0.2.0 Ansible : router `OutputKind::Sarif` vers ./sarif.sdd (test du Scenario
     `sortie_sarif_parsee`).
   [?] `ansible-lint` 26.11.1 crée `.ansible/` à la racine du projet (vide, donc invisible à git,
     tant qu'il n'y a pas de `requirements.yml` ; sinon les collections installées s'y trouvent),

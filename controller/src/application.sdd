@@ -508,7 +508,7 @@ Tasks:
     répercuter la liste exacte dans le Scenario `build_application_role_shape` si le client
     évolue.
 
-  [ ] 0.2.0 : test du Scenario `pod_monitor_de_l_app`, puis le port et le PodMonitor ; RBAC
+  [x] 0.2.0 : test du Scenario `pod_monitor_de_l_app`, puis le port et le PodMonitor ; RBAC
     `podmonitors` dans /deploy/controller/controller.yaml.
 
 Done when:

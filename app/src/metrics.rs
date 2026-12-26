@@ -225,15 +225,72 @@ pub async fn serve_metrics(
 }
 
 /// Durée du silence toléré sur une connexion (`metrics.sdd` `Scenario
-/// port_lu_avant_de_calculer`) : une connexion qui n'envoie rien est fermée après 5 s.
+/// port_lu_avant_de_calculer`, `entetes_bornes`) : une connexion qui n'envoie rien — ou
+/// qui interrompt sa requête — est fermée après 5 s.
 const DUREE_SILENCE: Duration = Duration::from_secs(5);
+
+/// Nombre maximal d'octets lus pour une ligne de requête (`metrics.sdd` `Scenario
+/// entetes_bornes`) : 8 Kio lus sans ligne complète ⇒ la connexion est fermée — même borne
+/// que `controller/src/metrics.rs` (`lecture_de_requete_bornee`).
+const MAX_REQUEST_LINE_BYTES: usize = 8192;
+
+/// Prochaine ligne complète depuis `pending` (repleiné depuis `reader` au besoin). `None` :
+/// EOF ou 8 Kio lus sans ligne complète (`metrics.sdd` `Scenario entetes_bornes`).
+async fn next_line(
+    pending: &mut Vec<u8>,
+    reader: &mut tokio::io::BufReader<&mut tokio::net::TcpStream>,
+) -> Result<Option<String>, std::io::Error> {
+    use tokio::io::AsyncReadExt;
+    let mut chunk = [0u8; 512];
+    loop {
+        if let Some(pos) = pending.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = pending.drain(..=pos).collect();
+            return Ok(Some(String::from_utf8_lossy(&line).into_owned()));
+        }
+        if pending.len() >= MAX_REQUEST_LINE_BYTES {
+            return Ok(None);
+        }
+        let read = reader.read(&mut chunk).await?;
+        if read == 0 {
+            return Ok(None);
+        }
+        pending.extend_from_slice(&chunk[..read]);
+    }
+}
+
+/// Phase de lecture d'une requête : ligne de requête puis en-têtes jetés jusqu'à la ligne
+/// vide (ou fin de requête). `None` : EOF ou 8 Kio lus sans ligne complète (`metrics.sdd`
+/// `Scenario entetes_bornes`).
+async fn read_request(
+    reader: &mut tokio::io::BufReader<&mut tokio::net::TcpStream>,
+) -> Result<Option<String>, std::io::Error> {
+    let mut pending: Vec<u8> = Vec::new();
+    let Some(request_line) = next_line(&mut pending, reader).await? else {
+        return Ok(None);
+    };
+    let mut header = String::new();
+    for _ in 0..64 {
+        header.clear();
+        match next_line(&mut pending, reader).await? {
+            Some(line) => {
+                header = line;
+                if header.trim().is_empty() {
+                    break;
+                }
+            }
+            None => break,
+        }
+    }
+    Ok(Some(request_line))
+}
 
 /// Lit une requête HTTP et répond : `GET /metrics` → `200` avec le snapshot rendu au format
 /// d'exposition 0.0.4, APRÈS rafraîchissement des jauges calculées ; toute autre route →
 /// `404` SANS rafraîchissement (`Scenario port_lu_avant_de_calculer` : aucune requête à la
-/// base ni à Restate hors de `/metrics`). La requête est lue AVANT tout calcul ; une
-/// connexion muette est fermée après [`DUREE_SILENCE`]. La connexion est fermée après
-/// réponse (`Connection: close`).
+/// base ni à Restate hors de `/metrics`). La requête est lue AVANT tout calcul, sous délai
+/// ET sous borne de taille (`Scenario entetes_bornes`) : 5 s écoulées, 8 Kio lus sans
+/// ligne complète, ou EOF ⇒ la connexion est fermée sans réponse. La connexion est fermée
+/// après réponse (`Connection: close`).
 async fn handle_connection(
     mut stream: tokio::net::TcpStream,
     handle: PrometheusHandle,
@@ -241,35 +298,21 @@ async fn handle_connection(
     runtime: Option<Arc<dyn RestateAdmin>>,
     cache: Arc<tokio::sync::Mutex<Cache>>,
 ) -> Result<(), std::io::Error> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    use tokio::io::AsyncWriteExt;
     let mut reader = tokio::io::BufReader::new(&mut stream);
-    // La ligne de requête est lue SOUS délai (`Scenario port_lu_avant_de_calculer`) : une
-    // connexion muette est fermée après 5 s, sans aucune requête aux sources.
-    let mut request_line = String::new();
-    match tokio::time::timeout(DUREE_SILENCE, reader.read_line(&mut request_line)).await {
-        Err(_echeance) => {
-            stream.shutdown().await?;
-            return Ok(());
-        }
-        Ok(Ok(0)) => {
-            // Fin de fichier avant toute requête : connexion fermée, rien à servir.
+    // La requête entière (ligne + en-têtes) est lue SOUS délai et sous borne de taille
+    // (`Scenario entetes_bornes`, `port_lu_avant_de_calculer`) : une connexion muette ou
+    // qui déborde 8 Kio sans ligne complète est fermée après 5 s au plus, sans aucune
+    // requête aux sources.
+    let request_line = match tokio::time::timeout(DUREE_SILENCE, read_request(&mut reader)).await {
+        Ok(Ok(Some(line))) => line,
+        // EOF, 8 Kio lus sans ligne complète, ou 5 s écoulées : on ferme.
+        Ok(Ok(None)) | Err(_) => {
             stream.shutdown().await?;
             return Ok(());
         }
         Ok(Err(e)) => return Err(e),
-        Ok(Ok(_)) => {}
-    }
-    // En-têtes jetés jusqu'à la ligne vide (ou fin de requête), bornés.
-    let mut header = String::new();
-    for _ in 0..64 {
-        header.clear();
-        if reader.read_line(&mut header).await? == 0 {
-            break;
-        }
-        if header.trim().is_empty() {
-            break;
-        }
-    }
+    };
     let mut parts = request_line.split(' ');
     let method = parts.next().unwrap_or("");
     let path = parts.next().unwrap_or("");
@@ -509,6 +552,18 @@ mod tests {
         let addr = sonde.local_addr().expect("adresse du port libre");
         drop(sonde);
         addr
+    }
+
+    /// Connexion à `addr` — reconnexion toutes les 20 ms (50 tentatives) tant que le serveur
+    /// n'écoute pas encore (même patron que `get`).
+    async fn connexion(addr: std::net::SocketAddr) -> tokio::net::TcpStream {
+        for _ in 0..50 {
+            if let Ok(stream) = tokio::net::TcpStream::connect(addr).await {
+                return stream;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("le serveur metrics écoute sur {addr}");
     }
 
     /// `GET {path}` sur `addr` → (code de statut, corps) : reconnexion toutes les 20 ms
@@ -1185,6 +1240,47 @@ mod tests {
             compteur.load(Ordering::SeqCst) > 0,
             "GET /metrics interoge Restate"
         );
+        serveur.abort();
+    }
+
+    /// Scenario: `entetes_bornes` — un client qui envoie `GET /metrics HTTP/1.1` puis se
+    /// tait, ou plus de 8 Kio de requête sans ligne complète : la connexion est fermée après
+    /// 5 s au plus, ou dès les 8 Kio lus (même borne que `lecture_de_requete_bornee` de
+    /// `controller/src/metrics.sdd`), sans réponse émise.
+    #[tokio::test]
+    async fn entetes_bornes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let rendu = handle_de_test();
+        let db = real_db().await;
+        let addr = port_libre();
+        let serveur = tokio::spawn(serve_metrics(addr, rendu.clone(), db.clone(), None));
+
+        // Client qui envoie la ligne de requête puis se tait : les en-têtes ne viendront
+        // jamais — fermée après 5 s au plus, sans réponse.
+        let mut muet = connexion(addr).await;
+        muet.write_all(b"GET /metrics HTTP/1.1\r\n")
+            .await
+            .expect("écriture de la ligne de requête");
+        let mut brut = Vec::new();
+        let fin = tokio::time::timeout(Duration::from_secs(8), muet.read_to_end(&mut brut))
+            .await
+            .expect("la connexion muette est fermée par le port (5 s), jamais laissée en attente");
+        assert!(fin.is_ok(), "la connexion se ferme sans données");
+        assert!(brut.is_empty(), "aucune réponse émise : {brut:?}");
+
+        // Plus de 8 Kio de requête sans ligne complète : fermée dès les 8 Kio lus, sans
+        // réponse — la borne de taille, pas le délai de 5 s.
+        let mut lourd = connexion(addr).await;
+        lourd
+            .write_all(&vec![b'x'; 9216])
+            .await
+            .expect("écriture de 8 Kio de bruit");
+        let mut brut = Vec::new();
+        let fin = tokio::time::timeout(Duration::from_secs(3), lourd.read_to_end(&mut brut))
+            .await
+            .expect("la connexion est fermée dès les 8 Kio lus sans ligne complète");
+        assert!(fin.is_ok(), "la connexion se ferme sans données");
+        assert!(brut.is_empty(), "aucune réponse émise : {brut:?}");
         serveur.abort();
     }
 

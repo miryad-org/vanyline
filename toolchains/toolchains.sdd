@@ -114,7 +114,7 @@ Tasks:
   [x] Planification (`dsd/app/planning.md#FR-1`, `DEC-3`) : l'image `node` installe `specdd` à la
     version épinglée `1.2.0` (`npm install -g specdd@1.2.0`) — FAIT 2026-12-17 dans
     `./node/Dockerfile` (validateur Sonnet PASS). La faire avancer = modifier cette ligne.
-  [ ] 0.2.0 Ansible : écrire les vérifications des Scenario `ansible_depuis_le_volume` dans
+  [x] 0.2.0 Ansible : écrire les vérifications des Scenario `ansible_depuis_le_volume` dans
     `./python/test-toolchain-python.sh`, puis l'image ; relever le poids ajouté
     (`dsd/sandbox/ansible.md#OI-3`).
   [ ] Reverse-spécifier les images node (hors `specdd` ci-dessus), docker et python (et le reste

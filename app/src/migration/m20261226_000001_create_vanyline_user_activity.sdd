@@ -16,7 +16,7 @@ Must not:
   Toucher à une table existante.
 
 Tasks:
-  [ ] La migration et son enregistrement dans ./mod.rs.
+  [x] La migration et son enregistrement dans ./mod.rs.
 
 Scenario: migration_aller_retour
   Given une base à la version précédente avec des données

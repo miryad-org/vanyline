@@ -342,7 +342,7 @@ Tasks:
     verrouiller au minimum et faire passer la synthèse du validator au vert (batterie
     complète, AGENTS.md).
 
-  [ ] 0.2.0 : tests des Scenario `drapeaux_de_supervision`, puis les deux drapeaux et le câblage ;
+  [x] 0.2.0 : tests des Scenario `drapeaux_de_supervision`, puis les deux drapeaux et le câblage ;
     mettre à jour `cli_aide_liste_les_dix_neuf_drapeaux` (19 drapeaux).
 
 Done when:

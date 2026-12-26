@@ -271,7 +271,7 @@ Scenario: etat_toujours_disponible_des_le_demarrage
   When `GET /code-health`
   Then 200 avec `phase: "computing"` et `report: null`, jamais 404
 
-  [ ] 0.2.0 (`dsd/workspaces/observability.md#FR-5`) : à la fin de chaque calcul, émettre
+  [x] 0.2.0 (`dsd/workspaces/observability.md#FR-5`) : à la fin de chaque calcul, émettre
     `vanyline_sandbox_health_runs_total{status}`, `vanyline_sandbox_health_duration_seconds`,
     `vanyline_sandbox_health_issues{severity}` et `vanyline_sandbox_health_coverage_ratio{language}`
     (dernier rapport ; langage sans mesure : série absente, jamais 0). Aucun chemin ni message en

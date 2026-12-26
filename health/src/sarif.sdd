@@ -43,7 +43,7 @@ Must not:
   Lire le système de fichiers.
 
 Tasks:
-  [ ] Tests des Scenario, puis `sarif.rs` et `pub mod sarif` (./lib.sdd). Vérifier la forme réelle
+  [x] Tests des Scenario, puis `sarif.rs` et `pub mod sarif` (./lib.sdd). Vérifier la forme réelle
     sur un `ansible-lint --format sarif` de la version épinglée et en faire la donnée de test.
 
 Scenario: defaut_simple

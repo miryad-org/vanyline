@@ -154,7 +154,7 @@ Tasks:
     — `list`/`watch` ne se restreignent PAS par `resourceNames`, `get` seul est possible.
   [x] Convertir chaque Scenario en test taggé par son titre. (Vérifié 2026-10-17 : les 13 Scenarios ont un test homonyme dans controller/src/namespace.rs `mod tests`, vert ; tests antérieurs à la discipline TTD, cf. .claude/memory/haiku-questions/controller.md)
 
-  [ ] 0.2.0 : tests des Scenario `label_de_tenant_recopie`, `service_monitor_sous_drapeau`, puis le
+  [x] 0.2.0 : tests des Scenario `label_de_tenant_recopie`, `service_monitor_sous_drapeau`, puis le
     code ; RBAC `servicemonitors` (get, list, watch, create, patch) dans
     /deploy/controller/controller.yaml.
 

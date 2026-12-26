@@ -43,7 +43,7 @@ Must not:
   Lire le contenu du fichier pour choisir le serveur.
 
 Tasks:
-  [ ] Tests des Scenario `chemin_ansible` et `yaml_quelconque`, puis la règle 2.
+  [x] Tests des Scenario `chemin_ansible` et `yaml_quelconque`, puis la règle 2.
 
 Scenario: chemin_ansible
   Given `roles/web/tasks/main.yml`, `deploy/group_vars/all.yaml`, `SITE.YML`

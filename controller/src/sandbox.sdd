@@ -670,10 +670,10 @@ Tasks:
     `vscode_image` dans @Context et @SandboxPodContext, le montage, l'env et @spec_hash.
     Dépend de la tâche `SandboxSpec.vscode` de /crds/src/lib.sdd.
 
-  [ ] 0.2.0 Ansible : tests des Scenario `toolchain_python_pour_ansible` et `lsp_ansible_derive`, puis
+  [x] 0.2.0 Ansible : tests des Scenario `toolchain_python_pour_ansible` et `lsp_ansible_derive`, puis
     la dérivation et l'entrée LSP.
 
-  [ ] 0.2.0 : test du Scenario `service_de_metriques`, puis le builder et son application ; adapter
+  [x] 0.2.0 : test du Scenario `service_de_metriques`, puis le builder et son application ; adapter
     les tests qui affirment que @OPS_PORT n'est dans aucun Service.
 
 Done when:
