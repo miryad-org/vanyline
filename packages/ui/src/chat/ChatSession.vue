@@ -30,12 +30,17 @@ export const chatHeaderTarget: InjectionKey<HTMLElement | Ref<HTMLElement | null
  *  `indicateur de l'en-tête de l'assistant`) ; sans emplacement, il tient en
  *  une ligne discrète alignée à droite au-dessus des messages (Scenario
  *  `un seul titre` — la session ne rend aucun titre « Assistant » ni en-tête à
- *  elle). Les valeurs sont remises à zéro au changement de conversation. Elles
+ *  elle). L'indicateur est fait de deux étiquettes-boutons (« % » et « t/s »)
+ *  sans info-bulle native : chacune ouvre une bulle Popover de reka-ui (détail
+ *  de l'usage et du débit, Scenario `détail d'une étiquette de statistiques`),
+ *  téléportée dans le DOM — utilisable même lorsque l'indicateur est lui-même
+ *  téléporté. Les valeurs sont remises à zéro au changement de conversation. Elles
  *  ne sont pas persistées : elles apparaissent au premier tour vécu. Couleurs
  *  exclusivement par les jetons de `frontend/src/theme.css` (Must). Rien n'est
  *  journalisé. */
 import { computed, inject, isRef, nextTick, onMounted, ref, watch } from 'vue';
 import { useChat } from '@ai-sdk/vue';
+import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui';
 import type { UIMessageChunk } from 'ai';
 import type { ChatTransport, UIMessage, ChatBackend } from '../ports';
 import ChatMessageList from './ChatMessageList.vue';
@@ -97,6 +102,19 @@ const headerTarget = computed<HTMLElement | null>(() => {
 const contextUsage = ref<ContextUsage | null>(null);
 /** Dernières statistiques de tour connues, ou `null`. */
 const turnStats = ref<TurnStats | null>(null);
+
+/** Étiquette dont la bulle de détail est ouverte ; `null` quand aucune —
+ *  une seule bulle à la fois (Scenario `détail d'une étiquette de
+ *  statistiques`). Remise à zéro au changement de conversation. */
+const openTag = ref<'usage' | 'speed' | null>(null);
+
+/** Applique le changement d'ouverture d'une étiquette : l'ouvrir la fait
+ *  fermer l'autre ; la fermer ne change rien si l'autre a pris la main entre-
+ *  temps. */
+function onTagOpenChange(tag: 'usage' | 'speed', open: boolean): void {
+  if (open) openTag.value = tag;
+  else if (openTag.value === tag) openTag.value = null;
+}
 
 /** Champ numérique défensif : tout ce qui n'est pas un nombre fini donne
  *  `null` (statistique inconnue), jamais une exception. */
@@ -204,27 +222,10 @@ watch(
   () => {
     contextUsage.value = null;
     turnStats.value = null;
+    openTag.value = null;
     emitStats();
   },
 );
-
-/** Libellé de l'occupation du contexte : « 19 % », préfixé « ~ » quand l'usage
- *  est estimé ; `null` tant qu'elle n'est pas connue
- *  (Scenario `indicateur de l'en-tête de l'assistant`). */
-const usageLabel = computed<string | null>(() => {
-  const usage = contextUsage.value;
-  if (usage === null || usage.max <= 0) return null;
-  const percent = Math.round((usage.used / usage.max) * 100);
-  return `${usage.estimated ? '~ ' : ''}${percent} %`;
-});
-
-/** Libellé de la vitesse : « 41,5 t/s » (jetons par seconde, séparateur
- *  décimal français) ; `null` tant qu'elle n'est pas connue. */
-const speedLabel = computed<string | null>(() => {
-  const stats = turnStats.value;
-  if (stats === null || stats.tokensPerSecondMilli === null) return null;
-  return `${(stats.tokensPerSecondMilli / 1000).toFixed(1).replace('.', ',')} t/s`;
-});
 
 /** Nombre entier avec séparateur de milliers français (espace). */
 function formatCount(value: number): string {
@@ -238,43 +239,130 @@ function formatDuration(ms: number): string {
   return `${Math.round(ms)} ms`;
 }
 
-/** Info-bulle des statistiques (au survol ou au focus) : jetons utilisés et
- *  maximum, durées totale, d'inférence et d'outils, temps jusqu'au premier
- *  jeton, jetons d'entrée, de sortie et de raisonnement, nombre d'inférences —
- *  chaque ligne absente quand sa statistique est inconnue. */
-const statsTooltip = computed<string>(() => {
-  const lines: string[] = [];
+/** Débit en jetons par seconde : « 41,5 t/s » (millièmes, séparateur décimal
+ *  français). */
+function formatSpeed(tokensPerSecondMilli: number): string {
+  return `${(tokensPerSecondMilli / 1000).toFixed(1).replace('.', ',')} t/s`;
+}
+
+/** Libellé de l'occupation du contexte : « 19 % », préfixé « ~ » quand l'usage
+ *  est estimé ; `null` tant qu'elle n'est pas connue
+ *  (Scenario `indicateur de l'en-tête de l'assistant`). */
+const usageLabel = computed<string | null>(() => {
   const usage = contextUsage.value;
-  if (usage !== null && usage.max > 0) {
-    lines.push(
-      `Contexte : ${formatCount(usage.used)} / ${formatCount(usage.max)} jetons${
-        usage.estimated ? ' (estimé)' : ''
-      }`,
-    );
-  }
+  if (usage === null || usage.max <= 0) return null;
+  const percent = Math.round((usage.used / usage.max) * 100);
+  return `${usage.estimated ? '~ ' : ''}${percent} %`;
+});
+
+/** Libellé de la vitesse : « 41,5 t/s » ; `null` tant qu'elle n'est pas
+ *  connue. */
+const speedLabel = computed<string | null>(() => {
   const stats = turnStats.value;
-  if (stats !== null) {
-    if (stats.elapsedMs !== null) {
-      const details: string[] = [];
-      if (stats.inferenceMs !== null) details.push(`inférence ${formatDuration(stats.inferenceMs)}`);
-      if (stats.toolsMs !== null) details.push(`outils ${formatDuration(stats.toolsMs)}`);
-      lines.push(
-        details.length === 0
-          ? `Durée : ${formatDuration(stats.elapsedMs)}`
-          : `Durée : ${formatDuration(stats.elapsedMs)} (${details.join(', ')})`,
-      );
-    }
-    if (stats.ttftMs !== null) lines.push(`Premier jeton : ${formatDuration(stats.ttftMs)}`);
-    const tokens: string[] = [];
-    if (stats.promptTokens !== null) tokens.push(`${formatCount(stats.promptTokens)} entrée`);
-    if (stats.completionTokens !== null) tokens.push(`${formatCount(stats.completionTokens)} sortie`);
-    if (stats.reasoningTokens !== null) {
-      tokens.push(`${formatCount(stats.reasoningTokens)} raisonnement`);
-    }
-    if (tokens.length > 0) lines.push(`Jetons : ${tokens.join(', ')}`);
-    if (stats.steps !== null) lines.push(`Inférences : ${stats.steps}`);
+  if (stats === null || stats.tokensPerSecondMilli === null) return null;
+  return formatSpeed(stats.tokensPerSecondMilli);
+});
+
+// Une étiquette qui disparaît emporte sa bulle : elle ne se rouvre pas au retour de la valeur.
+watch([usageLabel, speedLabel], ([usage, speed]) => {
+  if ((openTag.value === 'usage' && usage === null) || (openTag.value === 'speed' && speed === null)) {
+    openTag.value = null;
   }
-  return lines.join('\n');
+});
+
+/** Ligne du détail d'une bulle : libellé et valeur. */
+interface DetailRow {
+  /** Libellé de la ligne (« Jetons utilisés »…). */
+  label: string;
+  /** Valeur déjà formatée. */
+  value: string;
+}
+
+/** Détail de la bulle de l'étiquette « % » : jetons utilisés et maximum,
+ *  mention « Estimé » quand l'usage est estimé — chaque ligne absente quand sa
+ *  valeur est inconnue, les valeurs suivent le flux bulle ouverte
+ *  (Scenario `détail d'une étiquette de statistiques`). */
+const usageDetails = computed<DetailRow[]>(() => {
+  const usage = contextUsage.value;
+  if (usage === null || usage.max <= 0) return [];
+  const rows: DetailRow[] = [
+    { label: 'Jetons utilisés', value: formatCount(usage.used) },
+    { label: 'Maximum', value: formatCount(usage.max) },
+  ];
+  if (usage.estimated) rows.push({ label: 'Estimé', value: 'oui' });
+  return rows;
+});
+
+/** Détail de la bulle de l'étiquette « t/s » : débit, durées totale,
+ *  d'inférence et d'outils, temps jusqu'au premier jeton, jetons d'entrée, de
+ *  sortie et de raisonnement, nombre d'inférences — chaque ligne absente quand
+ *  sa statistique est inconnue, les valeurs suivent le flux bulle ouverte
+ *  (Scenario `détail d'une étiquette de statistiques`). */
+const speedDetails = computed<DetailRow[]>(() => {
+  const stats = turnStats.value;
+  if (stats === null) return [];
+  const rows: DetailRow[] = [];
+  if (stats.tokensPerSecondMilli !== null) {
+    rows.push({ label: 'Débit', value: formatSpeed(stats.tokensPerSecondMilli) });
+  }
+  if (stats.elapsedMs !== null) {
+    rows.push({ label: 'Durée', value: formatDuration(stats.elapsedMs) });
+  }
+  if (stats.inferenceMs !== null) {
+    rows.push({ label: 'Inférence', value: formatDuration(stats.inferenceMs) });
+  }
+  if (stats.toolsMs !== null) {
+    rows.push({ label: 'Outils', value: formatDuration(stats.toolsMs) });
+  }
+  if (stats.ttftMs !== null) {
+    rows.push({ label: 'Premier jeton', value: formatDuration(stats.ttftMs) });
+  }
+  if (stats.promptTokens !== null) {
+    rows.push({ label: "Jetons d'entrée", value: formatCount(stats.promptTokens) });
+  }
+  if (stats.completionTokens !== null) {
+    rows.push({ label: 'Jetons de sortie', value: formatCount(stats.completionTokens) });
+  }
+  if (stats.reasoningTokens !== null) {
+    rows.push({ label: 'Jetons de raisonnement', value: formatCount(stats.reasoningTokens) });
+  }
+  if (stats.steps !== null) rows.push({ label: 'Inférences', value: String(stats.steps) });
+  return rows;
+});
+
+/** Parts du temps modèle et des outils dans la bulle « t/s »
+ *  (Scenario `barre modèle / outils`). Les deux durées doivent être connues
+ *  et positives ou nulles ; une somme nulle ne produit pas de barre. */
+interface TimeSplit {
+  /** Durée d'inférence en millisecondes. */
+  inference: number;
+  /** Durée des outils en millisecondes. */
+  tools: number;
+  /** Part du temps modèle dans la somme. */
+  inferenceShare: number;
+  /** Part du temps outils dans la somme. */
+  toolsShare: number;
+}
+
+const timeSplit = computed<TimeSplit | null>(() => {
+  const stats = turnStats.value;
+  if (
+    stats === null ||
+    stats.inferenceMs === null ||
+    stats.toolsMs === null ||
+    stats.inferenceMs < 0 ||
+    stats.toolsMs < 0
+  ) {
+    return null;
+  }
+  const total = stats.inferenceMs + stats.toolsMs;
+  if (total <= 0) return null;
+  return {
+    inference: stats.inferenceMs,
+    tools: stats.toolsMs,
+    inferenceShare: stats.inferenceMs / total,
+    toolsShare: stats.toolsMs / total,
+  };
 });
 
 /** Liste de messages — `scrollToBottom()` est exposé par `ChatMessageList`
@@ -350,18 +438,79 @@ function onRetry(): void {
          emplacement, une ligne discrète alignée à droite au-dessus des
          messages (Scenario `un seul titre`). La session ne rend AUCUN titre
          « Assistant » ni en-tête à elle ; sans statistique, rien n'est rendu.
-         L'info-bulle (au survol ou au focus : l'indicateur est focusable)
-         donne le détail. -->
+         Deux étiquettes-bouton (Scenario `détail d'une étiquette de
+         statistiques`) : chacune ouvre sous elle une bulle (Popover de
+         reka-ui, téléportée dans le DOM par `PopoverPortal` — utilisable
+         même lorsque l'indicateur est lui-même téléporté) qui reste ouverte,
+         texte sélectionnable, jusqu'à un nouveau clic sur l'étiquette, un
+         clic ailleurs ou Échap ; une seule bulle à la fois (`openTag`).
+         Aucune info-bulle native (`title`). -->
     <Teleport :to="headerTarget" :disabled="headerTarget === null">
       <span
         v-if="usageLabel !== null || speedLabel !== null"
         class="chat-stats"
         :class="{ 'chat-stats--line': headerTarget === null }"
-        tabindex="0"
-        :title="statsTooltip"
       >
-        <span v-if="usageLabel !== null" class="chat-stats__usage">{{ usageLabel }}</span>
-        <span v-if="speedLabel !== null" class="chat-stats__speed">{{ speedLabel }}</span>
+        <PopoverRoot
+          v-if="usageLabel !== null"
+          :open="openTag === 'usage'"
+          @update:open="(open: boolean) => onTagOpenChange('usage', open)"
+        >
+          <PopoverTrigger
+            class="chat-stats__tag chat-stats__usage"
+            :aria-label="`Contexte : ${usageLabel}`"
+            >{{ usageLabel }}</PopoverTrigger
+          >
+          <PopoverPortal>
+            <PopoverContent class="chat-stats-popover" side="bottom" align="end">
+              <p v-for="row in usageDetails" :key="row.label" class="chat-stats-popover__row">
+                {{ row.label }} : {{ row.value }}
+              </p>
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
+        <PopoverRoot
+          v-if="speedLabel !== null"
+          :open="openTag === 'speed'"
+          @update:open="(open: boolean) => onTagOpenChange('speed', open)"
+        >
+          <PopoverTrigger
+            class="chat-stats__tag chat-stats__speed"
+            :aria-label="`Débit : ${speedLabel}`"
+            >{{ speedLabel }}</PopoverTrigger
+          >
+          <PopoverPortal>
+            <PopoverContent class="chat-stats-popover" side="bottom" align="end">
+              <p v-for="row in speedDetails" :key="row.label" class="chat-stats-popover__row">
+                {{ row.label }} : {{ row.value }}
+              </p>
+              <div v-if="timeSplit !== null" class="chat-stats-popover__time">
+                <div class="chat-stats-popover__time-bar" aria-hidden="true">
+                  <span
+                    class="chat-stats-popover__time-model"
+                    :style="{
+                      flexGrow: String(timeSplit.inferenceShare),
+                      minWidth: timeSplit.inference > 0 ? '2px' : '0',
+                      background: 'var(--err)',
+                    }"
+                  ></span>
+                  <span
+                    class="chat-stats-popover__time-tools"
+                    :style="{
+                      flexGrow: String(timeSplit.toolsShare),
+                      minWidth: timeSplit.tools > 0 ? '2px' : '0',
+                      background: 'var(--ok)',
+                    }"
+                  ></span>
+                </div>
+                <div class="chat-stats-popover__time-legend">
+                  <span>Modèle : {{ formatDuration(timeSplit.inference) }}</span>
+                  <span>Outils : {{ formatDuration(timeSplit.tools) }}</span>
+                </div>
+              </div>
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
       </span>
     </Teleport>
 
@@ -415,9 +564,25 @@ function onRetry(): void {
   border-radius: 4px;
 }
 
-/* Indicateur focusable (l'info-bulle native passe aussi au focus) : le focus
-   visible est celui des jetons (Must `chat.sdd`). */
-.chat-stats:focus-visible {
+/* Étiquette-bouton de l'indicateur (Scenario `détail d'une étiquette de
+   statistiques`) : nom accessible natif, activation au clavier par Entrée /
+   Espace ; le focus visible est celui des jetons (Must `chat.sdd`). */
+.chat-stats__tag {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.chat-stats__tag:hover {
+  color: var(--text);
+}
+
+.chat-stats__tag:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -464,5 +629,75 @@ function onRetry(): void {
 .chat-error__retry:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+</style>
+
+<style>
+/* Non scoped (même raison que DialogShell) : `PopoverPortal` téléporte la
+   bulle hors de l'arborescence du composant — le CSS scoped de Vue ne
+   l'atteindrait pas. La bulle doit rester utilisable quand l'indicateur est
+   lui-même téléporté dans l'en-tête de l'hôte (Scenario `indicateur de
+   l'en-tête de l'assistant`). Le sélecteur global `[role='dialog']` de
+   DialogShell atteint aussi cette bulle : `.chat-stats-popover[role='dialog']`
+   (spécificité supérieure) annule tout ce qui déformerait le positionnement
+   de floating-ui (transform, centrage, dimensionnement) et pose le style de
+   la bulle — couleurs exclusivement par les jetons de theme.css (Must). */
+.chat-stats-popover[role='dialog'] {
+  /* `relative`, jamais `fixed` : reka positionne le PARENT, qui mesure ce contenu. */
+  position: relative;
+  top: auto;
+  left: auto;
+  width: auto;
+  height: auto;
+  transform: none;
+  z-index: 1000;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  padding: 6px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 12px;
+  user-select: text;
+}
+
+.chat-stats-popover__row {
+  margin: 0;
+  padding: 1px 0;
+  white-space: nowrap;
+}
+
+/* Barre modèle / outils (Scenario `barre modèle / outils`) : deux parts
+   horizontales dont les facteurs de croissance sont leurs parts de la somme
+   des durées. Le minimum de 2 px est posé en ligne seulement pour une part
+   non nulle ; une part nulle garde une largeur nulle. */
+.chat-stats-popover__time {
+  margin-top: 4px;
+}
+
+.chat-stats-popover__time-bar {
+  display: flex;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+}
+
+.chat-stats-popover__time-model,
+.chat-stats-popover__time-tools {
+  flex-basis: 0;
+  flex-shrink: 1;
+}
+
+.chat-stats-popover__time-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
 }
 </style>

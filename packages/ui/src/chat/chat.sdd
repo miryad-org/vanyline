@@ -175,9 +175,21 @@ Scenario: statistiques de session
 Scenario: indicateur de l'en-tête de l'assistant
   Given ces statistiques, `ChatSession` monté sous un hôte qui fournit par `provide` (clé exportée `chatHeaderTarget`, un élément) un emplacement d'en-tête
   When elles sont rendues
-  Then l'indicateur est téléporté DANS cet emplacement, à côté du titre de l'hôte : « 19 % » (préfixé « ~ » si estimé) et « 41,5 t/s », chacun absent tant qu'il n'est
-    pas connu ; au survol ou au focus, une info-bulle donne jetons utilisés et maximum, durées totale, d'inférence et d'outils, temps jusqu'au premier jeton, jetons
-    d'entrée, de sortie et de raisonnement, nombre d'inférences
+  Then l'indicateur est téléporté DANS cet emplacement, à côté du titre de l'hôte : deux étiquettes distinctes (fond et bordure des jetons du thème), « 19 % »
+    (préfixé « ~ » si estimé) et « 41,5 t/s », chacune absente tant que sa valeur n'est pas connue
+
+Scenario: détail d'une étiquette de statistiques
+  Given les deux étiquettes
+  When on clique l'une d'elles (ou Entrée / Espace au clavier)
+  Then une bulle s'ouvre sous elle et RESTE ouverte, texte sélectionnable, jusqu'à un nouveau clic sur l'étiquette, un clic ailleurs ou Échap ; une seule à la fois.
+    « % » : jetons utilisés et maximum, mention « estimé » ; « t/s » : débit, durées totale, d'inférence et d'outils, temps jusqu'au premier jeton, jetons d'entrée,
+    de sortie et de raisonnement, nombre d'inférences ; les valeurs suivent le flux bulle ouverte ; aucune info-bulle native (`title`) en plus
+
+Scenario: barre modèle / outils
+  Given la bulle « t/s » avec inférence 36 800 ms et outils 83 ms
+  When elle est affichée
+  Then une barre horizontale montre à GAUCHE en rouge (--err) la part du temps modèle et à DROITE en vert (--ok) la part du temps outils, proportionnelles à leur
+    somme (une part non nulle reste visible, 2 px au moins), avec une légende qui donne les deux durées ; les deux durées nulles : pas de barre
 
 Scenario: un seul titre
   Given `ChatSession` avec ou sans emplacement fourni

@@ -152,6 +152,18 @@ describe('ChatSession — statistiques de session', () => {
     return emitted.at(-1)![0] as Record<string, unknown>;
   }
 
+  /** Clic complet sur une étiquette, comme le fait un vrai navigateur :
+   *  `pointerdown` puis `click`. Le `pointerdown` préalable est ce qui dit
+   *  aux bulles déjà ouvertes qu'elles sont sollicitées de l'extérieur —
+   *  sans lui, la bulle fermée rendrait le focus à son propre étiquette et
+   *  la bulle qui s'ouvre la refermerait (focus extérieur). */
+  async function clickTag(tag: HTMLElement): Promise<void> {
+    tag.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    await settle();
+    tag.click();
+    await settle();
+  }
+
   // Scenario: statistiques de session (chat.sdd) — un flux portant
   // `context_usage` puis `turn_stats` : `ChatSession` émet `stats` avec
   // l'occupation du contexte et les dernières statistiques de tour, sans rien
@@ -213,11 +225,10 @@ describe('ChatSession — statistiques de session', () => {
   // Scenario: indicateur de l'en-tête de l'assistant (chat.sdd) — l'hôte
   // fournit par `provide` (clé exportée `chatHeaderTarget`, un élément) un
   // emplacement d'en-tête : l'indicateur y est téléporté, à côté du titre de
-  // l'hôte — « 19 % » (préfixé « ~ » si estimé) et « 41,5 t/s », chacun absent
-  // tant qu'il n'est pas connu ; au survol ou au focus, une info-bulle donne
-  // jetons utilisés et maximum, durées totale, d'inférence et d'outils, temps
-  // jusqu'au premier jeton, jetons d'entrée, de sortie et de raisonnement,
-  // nombre d'inférences.
+  // l'hôte — « ~ 19 % » (estimé) et « 41,5 t/s », chacun absent tant qu'il
+  // n'est pas connu. Ce sont deux étiquettes-boutons (le détail vit dans leur
+  // bulle, Scenario `détail d'une étiquette de statistiques`) : aucune
+  // info-bulle native (`title`) n'est rendue.
   it("indicateur de l'en-tête de l'assistant", async () => {
     // L'emplacement de l'hôte : un élément situé juste après son titre.
     const hostTitle = document.createElement('span');
@@ -252,22 +263,173 @@ describe('ChatSession — statistiques de session', () => {
     expect(target.querySelector('.chat-stats__usage')?.textContent).toBe('~ 19 %');
     expect(target.querySelector('.chat-stats__speed')?.textContent).toBe('41,5 t/s');
 
-    // Au survol ou au focus, une info-bulle (l'indicateur est focusable)
-    // donne les détails du contexte et du tour.
+    // Les deux étiquettes sont des boutons (nom accessible natif, activation
+    // au clavier par Entrée / Espace) et portent AUCUNE info-bulle native
+    // (`title`) — le détail vit dans la bulle du Scenario suivant.
     const stats = target.querySelector<HTMLElement>('.chat-stats');
-    expect(stats?.getAttribute('tabindex')).toBe('0');
-    const tooltip = stats?.getAttribute('title') ?? '';
-    expect(tooltip).toContain('12 000');
-    expect(tooltip).toContain('64 000');
-    expect(tooltip).toContain('estimé');
-    expect(tooltip).toContain('1,2 s');
-    expect(tooltip).toContain('900 ms');
-    expect(tooltip).toContain('300 ms');
-    expect(tooltip).toContain('120 ms');
-    expect(tooltip).toContain('100 entrée');
-    expect(tooltip).toContain('50 sortie');
-    expect(tooltip).toContain('20 raisonnement');
-    expect(tooltip).toContain('2');
+    expect(stats?.getAttribute('title')).toBeNull();
+    const usageTag = target.querySelector('.chat-stats__usage');
+    const speedTag = target.querySelector('.chat-stats__speed');
+    expect(usageTag?.tagName).toBe('BUTTON');
+    expect(speedTag?.tagName).toBe('BUTTON');
+    expect(usageTag?.getAttribute('title')).toBeNull();
+    expect(speedTag?.getAttribute('title')).toBeNull();
+  });
+
+  // Scenario: détail d'une étiquette de statistiques (chat.sdd) — un clic sur
+  // une étiquette (ou Entrée / Espace au clavier : ce sont des boutons) ouvre
+  // sous elle une bulle qui RESTE ouverte, texte sélectionnable, jusqu'à un
+  // nouveau clic sur l'étiquette, un clic ailleurs ou Échap ; une seule à la
+  // fois. « % » : jetons utilisés et maximum, mention « estimé » ; « t/s » :
+  // débit, durées totale, d'inférence et d'outils, temps jusqu'au premier
+  // jeton, jetons d'entrée, de sortie et de raisonnement, nombre d'inférences.
+  // Les valeurs suivent le flux bulle ouverte.
+  it("détail d'une étiquette de statistiques", async () => {
+    // L'emplacement de l'hôte est attaché au DOM : la bulle est positionnée
+    // par floating-ui par rapport à l'étiquette.
+    const target = document.createElement('div');
+    target.className = 'host-header';
+    document.body.append(target);
+
+    const { wrapper, push } = await mountWithStream({ [chatHeaderTarget]: target });
+    const textarea = wrapper.get('textarea');
+    await textarea.setValue('salut');
+    await textarea.trigger('keydown', { key: 'Enter' });
+    await push({ type: 'start' });
+    await push(CONTEXT_USAGE);
+    await push(TURN_STATS);
+
+    const usageTag = target.querySelector<HTMLElement>('.chat-stats__usage')!;
+    const speedTag = target.querySelector<HTMLElement>('.chat-stats__speed')!;
+    const bubbles = (): NodeListOf<Element> =>
+      document.body.querySelectorAll('[role="dialog"]');
+
+    try {
+      // Clic sur l'étiquette « % » : la bulle s'ouvre sous elle — jetons
+      // utilisés et maximum, mention « estimé » — et RESTE ouverte (un rendu
+      // de plus ne la referme pas).
+      await clickTag(usageTag);
+      await settle();
+      expect(bubbles()).toHaveLength(1);
+      expect(bubbles()[0]!.textContent).toContain('12 000');
+      expect(bubbles()[0]!.textContent).toContain('64 000');
+      expect(bubbles()[0]!.textContent).toContain('Estimé');
+      await settle();
+      expect(bubbles()).toHaveLength(1);
+
+      // Les valeurs suivent le flux bulle ouverte : un nouveau contexte
+      // remplace les valeurs de la bulle ET de l'étiquette.
+      await push({
+        type: 'data-context_usage',
+        data: { used: 32000, max: 64000, estimated: false },
+      } as unknown as UIMessageChunk);
+      expect(usageTag.textContent).toBe('50 %');
+      expect(bubbles()[0]!.textContent).toContain('32 000');
+
+      // Une seule à la fois : clic sur l'étiquette « t/s » — la bulle
+      // précédente se ferme, la nouvelle porte débit, durées totale,
+      // d'inférence et d'outils, temps jusqu'au premier jeton, jetons
+      // d'entrée, de sortie et de raisonnement, nombre d'inférences.
+      await clickTag(speedTag);
+      expect(bubbles()).toHaveLength(1);
+      const speedText = bubbles()[0]!.textContent ?? '';
+      expect(speedText).toContain('Débit : 41,5 t/s');
+      expect(speedText).toContain('Durée : 1,2 s');
+      expect(speedText).toContain('Inférence : 900 ms');
+      expect(speedText).toContain('Outils : 300 ms');
+      expect(speedText).toContain('Premier jeton : 120 ms');
+      expect(speedText).toContain("Jetons d'entrée : 100");
+      expect(speedText).toContain('Jetons de sortie : 50');
+      expect(speedText).toContain('Jetons de raisonnement : 20');
+      expect(speedText).toContain('Inférences : 2');
+
+      // Un nouveau clic sur l'étiquette referme sa bulle.
+      speedTag.click();
+      await settle();
+      expect(bubbles()).toHaveLength(0);
+
+      // Un clic ailleurs referme la bulle.
+      speedTag.click();
+      await settle();
+      expect(bubbles()).toHaveLength(1);
+      document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      await settle();
+      expect(bubbles()).toHaveLength(0);
+
+      // Échap referme la bulle.
+      speedTag.click();
+      await settle();
+      expect(bubbles()).toHaveLength(1);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await settle();
+      expect(bubbles()).toHaveLength(0);
+    } finally {
+      target.remove();
+    }
+  });
+
+  // Scenario: barre modèle / outils (chat.sdd) — la bulle « t/s » présente
+  // la part du temps modèle à gauche en `--err` et celle des outils à droite
+  // en `--ok`, proportionnellement à leur somme. Une part non nulle conserve
+  // au moins 2 px ; une légende donne les deux durées. Deux durées nulles ne
+  // produisent aucune barre.
+  it('barre modèle / outils', async () => {
+    const target = document.createElement('div');
+    document.body.append(target);
+
+    const statsChunk = (inferenceMs: number, toolsMs: number): UIMessageChunk =>
+      ({
+        type: 'data-turn_stats',
+        data: {
+          tokens_per_second_milli: 41500,
+          inference_ms: inferenceMs,
+          tools_ms: toolsMs,
+        },
+      }) as unknown as UIMessageChunk;
+
+    try {
+      const { wrapper, push } = await mountWithStream({ [chatHeaderTarget]: target });
+      const textarea = wrapper.get('textarea');
+      await textarea.setValue('salut');
+      await textarea.trigger('keydown', { key: 'Enter' });
+      await push({ type: 'start' });
+      await push(statsChunk(36800, 83));
+
+      const speedTag = target.querySelector<HTMLElement>('.chat-stats__speed')!;
+      await clickTag(speedTag);
+      const bubble = (): HTMLElement | null =>
+        document.body.querySelector<HTMLElement>('.chat-stats-popover');
+
+      expect(bubble()).not.toBeNull();
+      const bar = bubble()!.querySelector<HTMLElement>('.chat-stats-popover__time-bar');
+      expect(bar).not.toBeNull();
+      const model = bar!.querySelector<HTMLElement>('.chat-stats-popover__time-model');
+      const tools = bar!.querySelector<HTMLElement>('.chat-stats-popover__time-tools');
+      expect(model).not.toBeNull();
+      expect(tools).not.toBeNull();
+
+      // Le modèle est à gauche en rouge, les outils à droite en vert ; leurs
+      // facteurs de croissance sont leurs parts de la somme des durées.
+      expect(bar!.children[0]).toBe(model);
+      expect(bar!.children[1]).toBe(tools);
+      expect(model!.getAttribute('style')).toContain('var(--err)');
+      expect(tools!.getAttribute('style')).toContain('var(--ok)');
+      expect(Number(model!.style.flexGrow)).toBeCloseTo(36800 / (36800 + 83), 8);
+      expect(Number(tools!.style.flexGrow)).toBeCloseTo(83 / (36800 + 83), 8);
+      // La part outils est infime mais non nulle : elle reste visible.
+      expect(model!.style.minWidth).toBe('2px');
+      expect(tools!.style.minWidth).toBe('2px');
+
+      // La légende donne les deux durées, avec le formatage existant.
+      expect(bubble()!.textContent).toContain('Modèle : 36,8 s');
+      expect(bubble()!.textContent).toContain('Outils : 83 ms');
+
+      // Deux durées nulles : la barre disparaît, y compris bulle ouverte.
+      await push(statsChunk(0, 0));
+      expect(bubble()!.querySelector('.chat-stats-popover__time-bar')).toBeNull();
+    } finally {
+      target.remove();
+    }
   });
 
   // Scenario: un seul titre (chat.sdd) — `ChatSession` avec ou sans emplacement
