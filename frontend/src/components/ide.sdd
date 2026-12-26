@@ -482,6 +482,7 @@ Scenario: un onglet modifié de l'IDE se déclare
   Then le déclarant `vanyline.unsavedInput` répond vrai tant qu'un document l'est, et il est retiré au démontage
 
 Tasks:
+  [ ] 0.2.0 `exit` ferme le terminal (Scenario « exit ferme le terminal »).
   [x] 0.1.1 déclaration de la saisie non enregistrée (Scenario ci-dessus), test d'abord.
   [x] 0.1.1 conversion de la disposition 0.1.0 dans `ideLayoutState.ts` ; test d'abord.
   [x] 0.1.1 lot IDE-A : modèle des documents (kinds, groupes, déplacement, réordonnancement) dans `ideDocuments.ts`, tests d'abord.
@@ -518,3 +519,9 @@ Scenario: le menu ne double pas la barre latérale
   Given l'IDE
   When « Affichage » est ouvert
   Then il n'a pas d'entrée « Explorer » : la barre latérale de gauche l'offre déjà
+
+Scenario: exit ferme le terminal
+  Given deux terminaux, puis un seul
+  When le shell de l'un se termine (Close `1000` `exit` sur `/ws/terminal`)
+  Then son onglet se ferme, où qu'il soit (panneau ou éditeur) ; si c'était le dernier, un terminal neuf le remplace et le panneau inférieur se replie.
+    Une coupure de connexion sans cette raison ne ferme rien : l'onglet et son historique restent
