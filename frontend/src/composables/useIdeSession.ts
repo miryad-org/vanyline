@@ -31,11 +31,9 @@ export interface IdeActions {
  *  que si une vraie session (conversation créée côté backend) est active. */
 const ideActions = ref<IdeActions>({});
 const activeConversationId: Ref<string | null> = ref(null);
-const startingSession = ref(false);
-const sessionError = ref<string | null>(null);
 
 export function useIdeSession() {
-  return { ideActions, activeConversationId, startingSession, sessionError };
+  return { ideActions, activeConversationId };
 }
 
 /** Fusionne — n'écrase pas les handlers déjà enregistrés par un autre
@@ -50,5 +48,4 @@ export function registerIdeActions(actions: IdeActions): void {
 export function clearIdeActions(): void {
   ideActions.value = {};
   activeConversationId.value = null;
-  sessionError.value = null;
 }

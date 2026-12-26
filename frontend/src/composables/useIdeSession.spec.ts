@@ -29,16 +29,14 @@ describe('useIdeSession', () => {
     expect(useIdeSession().ideActions.value.toggleAssistant).toBe(toggle);
   });
 
-  it('clearIdeActions réinitialise handlers, conversation et erreur', () => {
+  it('clearIdeActions réinitialise handlers et conversation', () => {
     registerIdeActions({ saveActiveFile: () => {} });
-    const { activeConversationId, sessionError, ideActions } = useIdeSession();
+    const { activeConversationId, ideActions } = useIdeSession();
     activeConversationId.value = 'conv-1';
-    sessionError.value = 'boom';
 
     clearIdeActions();
 
     expect(ideActions.value).toEqual({});
     expect(activeConversationId.value).toBeNull();
-    expect(sessionError.value).toBeNull();
   });
 });

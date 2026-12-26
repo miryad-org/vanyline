@@ -9,10 +9,8 @@ import {
   MenubarSeparator,
 } from 'reka-ui';
 import { useRoute, useRouter } from 'vue-router';
-import { computed, watch } from 'vue';
-import { contextChatBackend } from '../api/contextChatBackend';
+import { computed } from 'vue';
 import { useIdeSession } from '../composables/useIdeSession';
-import { useSandboxChatData } from '../composables/useSandboxChatData';
 
 interface Item {
   label: string;
@@ -23,7 +21,7 @@ interface Item {
     | 'save-file'
     | 'close-tab'
     | 'goto-project'
-    | 'start-agent-session'
+    | 'toggle-assistant'
     | 'open-explorer'
     | 'new-terminal'
     | 'show-code-health'
@@ -37,61 +35,7 @@ interface Sep {
 
 const router = useRouter();
 const route = useRoute();
-const { ideActions, activeConversationId, startingSession, sessionError } = useIdeSession();
-
-/** Nom de la sandbox de la route, ou `''` si la route n'a pas de sandbox. */
-function currentSandboxName(): string {
-  const name = route.params.sandboxName;
-  return typeof name === 'string' ? name : '';
-}
-
-// Données du chat de la sandbox de la route (`GET /api/me`) : l'action
-// « nouvelle session d'agent » les lit au choix (panels/Chat.sdd).
-const { data: chatData, error: chatDataError } = useSandboxChatData(currentSandboxName);
-
-/** Résout dès que le composable a une réponse (`data` ou `error` posée),
- *  immédiatement si elle l'a déjà. Résout aussi si la route n'a plus de
- *  sandbox : le composable ne répond alors jamais, et l'action ne doit pas
- *  rester bloquée (`startingSession` doit retomber à faux). */
-function whenChatDataReady(): Promise<void> {
-  if (chatData.value !== null || chatDataError.value !== null) return Promise.resolve();
-  if (currentSandboxName() === '') return Promise.resolve();
-  return new Promise((resolve) => {
-    const stop = watch([chatData, chatDataError, currentSandboxName], () => {
-      if (chatData.value !== null || chatDataError.value !== null || currentSandboxName() === '') {
-        stop();
-        resolve();
-      }
-    });
-  });
-}
-
-/** « Nouvelle session d'agent » (panels/Chat.sdd) : crée une session du
- *  contexte de la sandbox de la route et la pose comme session active de
- *  l'IDE. Un échec (pas d'Owner, aucun profil de modèle, refus du serveur)
- *  pose `sessionError` avec un message lisible et laisse `activeConversationId`
- *  inchangé ; `startingSession` retombe à faux dans tous les cas. */
-async function startAgentSession(): Promise<void> {
-  startingSession.value = true;
-  sessionError.value = null;
-  try {
-    await whenChatDataReady();
-    if (chatDataError.value !== null) {
-      sessionError.value = chatDataError.value;
-      return;
-    }
-    if (chatData.value === null) return;
-    const id = await contextChatBackend('sandbox', chatData.value).createConversation();
-    // La route a pu changer pendant la création : plus sur une sandbox, pas
-    // de session à poser.
-    if (currentSandboxName() === '') return;
-    activeConversationId.value = id;
-  } catch (err) {
-    sessionError.value = err instanceof Error ? err.message : String(err);
-  } finally {
-    startingSession.value = false;
-  }
-}
+const { ideActions } = useIdeSession();
 
 // Uniquement les entrées réellement câblées (un `action` géré par onSelect) —
 // pas d'items décoratifs qui ne font rien au clic. Menu "Aide" supprimé en
@@ -126,6 +70,7 @@ const menus = computed<{ label: string; items: (Item | Sep)[] }[]>(() => [
       // Lot IDE-C (ide.sdd 0.1.1, Scenario `santé du code en onglet`) : ouvre
       // le widget de santé de la sandbox dans un onglet du centre.
       { label: 'Santé du code', action: 'show-code-health' },
+      { label: 'Assistant', shortcut: '⌃⌥B', action: 'toggle-assistant' },
       // Tâche 0.1.1-alpha.2 (ide.sdd, Scenario `vue d'ensemble au menu`) :
       // accès à la vue d'ensemble de la sandbox, retiré de la barre du panneau
       // inférieur — seulement avec un projet connu (action enregistrée).
@@ -135,10 +80,6 @@ const menus = computed<{ label: string; items: (Item | Sep)[] }[]>(() => [
       { sep: true },
       { label: 'Configuration', shortcut: '⌘,', action: 'toggle-settings' },
     ],
-  },
-  {
-    label: 'Exécution',
-    items: [{ label: 'Nouvelle session agent', action: 'start-agent-session' }],
   },
 ]);
 
@@ -162,12 +103,9 @@ function onSelect(item: Item) {
       if (typeof projectName === 'string') router.push(`/p/${projectName}`);
       break;
     }
-    case 'start-agent-session': {
-      if (currentSandboxName() !== '') {
-        void startAgentSession();
-      }
+    case 'toggle-assistant':
+      ideActions.value.toggleAssistant?.();
       break;
-    }
     case 'open-explorer':
       ideActions.value.openExplorer?.();
       break;

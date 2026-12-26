@@ -735,18 +735,6 @@ describe('IdeShell — refonte sans bibliothèque de docking (ide.sdd)', () => {
     expect(fsOnEvent).toHaveBeenCalledWith('flush-request', expect.any(Function));
   });
 
-  it('sessionError s\'affiche en alerte (role=alert)', async () => {
-    const { sessionError } = useIdeSession();
-    sessionError.value = 'échec de session';
-    try {
-      const wrapper = await mountShell();
-      const alert = wrapper.find('[role="alert"]');
-      expect(alert.exists()).toBe(true);
-      expect(alert.text()).toBe('échec de session');
-    } finally {
-      sessionError.value = null;
-    }
-  });
 });
 
 // --- Tâche D8 : colonne d'assistant, raccourcis Ctrl+S / Ctrl+W, lien overview

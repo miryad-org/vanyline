@@ -354,6 +354,11 @@ Scenario: trop d'onglets
     le fait défiler en vue ; un bouton « Onglets ouverts » apparaît à droite de la barre des documents et liste tous les documents du groupe (titre,
     chemin, point de modification, actif marqué) ; en choisir un l'active. Sans débordement, pas de bouton
 
+Scenario: l'assistant au menu
+  Given l'IDE d'une sandbox
+  When on ouvre la barre de menu
+  Then il n'y a pas de menu « Exécution » ; « Affichage » a l'entrée « Assistant » (`Ctrl+Alt+B`), qui montre ou masque la colonne d'assistant
+
 Scenario: santé du code en onglet
   Given l'IDE
   When « Affichage » puis « Santé du code »

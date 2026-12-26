@@ -724,7 +724,7 @@ function onTerminalTablistKeydown(event: KeyboardEvent): void {
 
 // --- Colonne d'assistant (ide.sdd « COLONNE D'ASSISTANT », shell.sdd) -----------
 
-const { sessionError, ideActions, activeConversationId } = useIdeSession();
+const { ideActions, activeConversationId } = useIdeSession();
 
 /** Clé commune de mémorisation de l'état ouvert/fermé de l'assistant — la
  *  MÊME que `DashboardScreen` : la colonne a la même largeur et le même état
@@ -947,10 +947,6 @@ defineExpose({ closeFile: closeByPath, openDiff });
 
 <template>
   <div ref="shellEl" class="ide-shell">
-    <div v-if="sessionError" class="ide-shell__session-error" role="alert">
-      {{ sessionError }}
-    </div>
-
     <!-- Rangée : la coquille à gauche, la colonne d'assistant à droite (les
          deux enfants directs de la rangée — le « Plein largeur » du panneau
          masque la coquille par CSS sans la démonter, shell.sdd). -->
@@ -1302,19 +1298,6 @@ defineExpose({ closeFile: closeByPath, openDiff });
   overflow: hidden;
 }
 
-.ide-shell__session-error {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 20;
-  max-width: 60%;
-  padding: 6px 12px;
-  background: var(--surface-2);
-  color: var(--err);
-  border: 1px solid var(--err);
-  font-size: 12px;
-  border-radius: 6px;
-}
 
 /* --- Rangée : coquille + colonne d'assistant (tâche D8) --------------------- */
 .ide-shell__body {
