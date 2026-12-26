@@ -910,3 +910,8 @@ Scenario: env_prometheus_de_l_app
     `VNL_PROMETHEUS_TENANT` littérales et `VNL_PROMETHEUS_TOKEN`, `VNL_PROMETHEUS_USERNAME`,
     `VNL_PROMETHEUS_PASSWORD` par `secretKeyRef` `optional` sur les clés `token`, `username`,
     `password` ; le controller ne lit pas le Secret
+
+Scenario: la_reconciliation_applique_le_pod_monitor
+  Given un apiserver simulé et la supervision activée, puis désactivée
+  When @reconcile s'exécute
+  Then le PodMonitor est patché dans le premier cas seulement

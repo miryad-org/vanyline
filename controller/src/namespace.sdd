@@ -239,3 +239,11 @@ Scenario: service_monitor_sous_drapeau
   When @ensure_namespace
   Then aucun ServiceMonitor, puis `vanyline-sandboxes` avec son sélecteur, puis un avertissement
     `VNL-CTL-022` et un résultat `Ok`
+
+Scenario: ensure_namespace_applique_tenant_et_service_monitor
+  Given un apiserver simulé (client kube sur un service de test) dont le namespace d'application porte
+    le label de tenant
+  When @ensure_namespace est appelé avec la supervision activée, puis désactivée
+  Then les requêtes émises montrent la lecture du namespace d'application, le label de tenant dans
+    le namespace appliqué, et le patch du ServiceMonitor dans le premier cas seulement ; un échec de
+    lecture du namespace d'application rend une erreur sans aucun patch

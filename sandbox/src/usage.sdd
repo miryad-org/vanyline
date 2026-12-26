@@ -64,3 +64,13 @@ Scenario: racine_absente
   Given une zone dont la racine n'existe pas
   When la mesure s'exécute
   Then aucune série n'est publiée pour elle
+
+Scenario: racine_illisible
+  Given une zone dont la racine existe mais ne peut pas être listée
+  When la mesure s'exécute
+  Then aucune série n'est publiée pour elle
+
+Scenario: zone_home_fixe
+  Given `VNL_SANDBOX_ROOT` quelconque
+  When les zones du démarrage sont composées
+  Then la racine de `home` est `/home/vanyline`, jamais un parent calculé de la racine de travail

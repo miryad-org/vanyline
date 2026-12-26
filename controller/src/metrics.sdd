@@ -53,3 +53,14 @@ Scenario: seule_route_metrics
   Given @serve_metrics sur un port libre
   When `GET /metrics` puis `GET /health`
   Then `200` puis `404`
+
+Scenario: la_duree_est_un_histogramme
+  Given une réconciliation observée
+  When `/metrics` est rendu
+  Then `vanyline_controller_reconcile_duration_seconds_bucket` est présent avec ses `le`, et aucun
+    label `quantile` (seaux fixés à l'installation du recorder : 0.01, 0.05, 0.1, 0.5, 1, 5, 10, 30, 60)
+
+Scenario: lecture_de_requete_bornee
+  Given une connexion au port d'exploitation qui n'envoie pas de ligne complète
+  When 5 s passent, ou 8 Kio sont lus
+  Then la connexion est fermée

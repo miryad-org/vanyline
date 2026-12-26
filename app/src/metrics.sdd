@@ -80,3 +80,24 @@ Scenario: aucune_identite_en_label
   Given des utilisateurs, des sessions et des runs
   When `GET /metrics`
   Then aucun subject, e-mail ni nom d'entité n'apparaît dans le corps
+
+Scenario: anciens_evenements_ignores
+  Given des événements de fin de run antérieurs au démarrage du processus, remis au nouveau
+    consommateur
+  When @RunMetricsConsumer les traite
+  Then ils sont soldés sans incrémenter le compteur
+
+Scenario: les_tours_montes_sont_comptes
+  Given le verrou de tour monté par le `SessionManager` de l'app
+  When un permis est pris à travers lui puis détruit
+  Then la jauge des tours monte puis redescend
+
+Scenario: consommateur_enregistre
+  Given la configuration d'événements de l'app
+  When elle est construite
+  Then ses consommateurs comptent `metrics` en plus de celui des notifications
+
+Scenario: port_lu_avant_de_calculer
+  Given une requête sur une autre route que `/metrics`, ou une connexion muette
+  When le port la traite
+  Then aucune requête à la base ni à Restate ; la connexion muette est fermée après 5 s

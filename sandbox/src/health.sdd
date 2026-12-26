@@ -431,3 +431,9 @@ Scenario: metriques_apres_un_calcul
   When le calcul se termine
   Then les compteurs et jauges correspondants sont rendus, sans aucune série de couverture pour un
     autre langage
+
+Scenario: couverture_disparue
+  Given un premier calcul avec une couverture rust, puis un second sans couverture rust
+  When les métriques sont rendues après le second
+  Then `vanyline_sandbox_health_coverage_ratio{language="rust"}` vaut `NaN` (une série publiée ne se
+    retire pas du recorder ; `NaN` est lu comme une absence de mesure), jamais l'ancien ratio
