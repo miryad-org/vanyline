@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils';
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import UsageWidget from './UsageWidget.vue';
 import type { ProjectUsage, SandboxUsage, UsageVolume } from '../../../api/usageClient';
@@ -62,11 +62,18 @@ function projectUsage(overrides: Partial<Extract<ProjectUsage, { enabled: true }
   };
 }
 
-function mountWidget(props: Record<string, unknown> = {}) {
-  return mount(UsageWidget, { props });
+/** Wrapper du test courant : démonté après chaque test, sinon ses écouteurs
+ *  `visibilitychange` et ses minuteries survivent aux tests suivants. */
+let courant: VueWrapper | undefined;
+
+function mountWidget(props: Record<string, unknown> = {}): VueWrapper {
+  courant = mount(UsageWidget, { props });
+  return courant;
 }
 
 afterEach(() => {
+  courant?.unmount();
+  courant = undefined;
   vi.restoreAllMocks();
   vi.useRealTimers();
   // jsdom : l'état de visibilité est posé par un test ; on le remet avant le suivant.
@@ -272,6 +279,173 @@ describe('UsageWidget', () => {
     await vi.advanceTimersByTimeAsync(120_000);
     await flushPromises();
     expect(mocks.getSandboxUsage).toHaveBeenCalledTimes(1);
+  });
+
+  // --- Cas relevés par la validation (UsageWidget.sdd, Scenarios) --------------------
+
+  it('Scenario: demontage_pendant_une_requete — aucune autre requête après démontage', async () => {
+    vi.useFakeTimers();
+    let resoudre!: (valeur: SandboxUsage) => void;
+    mocks.getSandboxUsage
+      .mockImplementationOnce(
+        () =>
+          new Promise<SandboxUsage>((resolve) => {
+            resoudre = resolve;
+          }),
+      )
+      .mockResolvedValue(sandboxUsage());
+    const wrapper = mountWidget({ sandbox: 'sb1' });
+    await flushPromises();
+    // La requête 1 h est encore en cours quand le widget est démonté.
+    wrapper.unmount();
+
+    resoudre(sandboxUsage());
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(180_000);
+    await flushPromises();
+
+    expect(mocks.getSandboxUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it('Scenario: non_configure_et_visibilite — masqué puis redevient visible : toujours un seul appel', async () => {
+    mocks.getSandboxUsage.mockResolvedValue({ enabled: false });
+    mountWidget({ sandbox: 'sb1' });
+    await flushPromises();
+    expect(mocks.getSandboxUsage).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushPromises();
+
+    expect(mocks.getSandboxUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it('Scenario: reponse_perimee_ignoree — la réponse 7 j prime sur la réponse 1 h en retard', async () => {
+    vi.useFakeTimers();
+    let resoudreRafraichissement!: (valeur: SandboxUsage) => void;
+    let resoudre7d!: (valeur: SandboxUsage) => void;
+    mocks.getSandboxUsage
+      .mockResolvedValueOnce(sandboxUsage())
+      .mockImplementationOnce(
+        () =>
+          new Promise<SandboxUsage>((resolve) => {
+            resoudreRafraichissement = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<SandboxUsage>((resolve) => {
+            resoudre7d = resolve;
+          }),
+      );
+    const wrapper = mountWidget({ sandbox: 'sb1' });
+    await flushPromises();
+    expect(mocks.getSandboxUsage).toHaveBeenLastCalledWith('sb1', '1h', expect.anything());
+
+    // Le rafraîchissement 60 s part (requête 1 h en cours)…
+    await vi.advanceTimersByTimeAsync(60_000);
+    await flushPromises();
+    expect(mocks.getSandboxUsage).toHaveBeenCalledTimes(2);
+    expect(mocks.getSandboxUsage).toHaveBeenLastCalledWith('sb1', '1h', expect.anything());
+
+    // …et l'utilisateur choisit 7 j pendant qu'elle tourne encore.
+    await wrapper.get('[data-test="usage-range"][data-range="7d"]').trigger('click');
+    await flushPromises();
+    expect(mocks.getSandboxUsage).toHaveBeenCalledTimes(3);
+    expect(mocks.getSandboxUsage).toHaveBeenLastCalledWith('sb1', '7d', expect.anything());
+
+    // La réponse 7 j arrive avant la réponse 1 h ; la 1 h arrive ensuite, en retard.
+    resoudre7d(sandboxUsage({ cpu: [[5_000, 1]], memory: [[5_000, 2048]] }));
+    await flushPromises();
+    resoudreRafraichissement(sandboxUsage({ cpu: [[1_000, 9]], memory: [[1_000, 99]] }));
+    await flushPromises();
+
+    const cpu = JSON.parse(
+      wrapper
+        .get('[data-test="usage-courbe"][data-series="cpu"] [data-test="timeseries-stub"]')
+        .attributes('data-config')!,
+    );
+    expect(cpu.series[0].points).toEqual([[5_000_000, 1]]);
+  });
+
+  it('Scenario: series_vides_et_trous — séries vides : « aucune donnée » à la place de la courbe', async () => {
+    mocks.getSandboxUsage.mockResolvedValue(sandboxUsage({ cpu: [], memory: [] }));
+    const wrapper = mountWidget({ sandbox: 'sb1' });
+    await flushPromises();
+
+    expect(wrapper.findAll('[data-test="usage-sans-donnee"]')).toHaveLength(2);
+    expect(wrapper.get('[data-test="usage-sans-donnee"]').text()).toContain('aucune donnée');
+    expect(wrapper.find('[data-test="timeseries-stub"]').exists()).toBe(false);
+  });
+
+  it.each([
+    ['1h', 60, 30],
+    ['24h', 600, 300],
+    ['7d', 7200, 3600],
+  ] as const)(
+    'Scenario: series_vides_et_trous — plage %s : un écart de 2 pas laisse un point null au milieu du trou',
+    async (range, ecart, milieu) => {
+      mocks.getSandboxUsage.mockImplementation(async () =>
+        sandboxUsage({
+          cpu: [
+            [1_000, 1],
+            [1_000 + ecart, 2],
+          ],
+          memory: [
+            [1_000, 2048],
+            [1_000 + ecart, 4096],
+          ],
+        }),
+      );
+      const wrapper = mountWidget({ sandbox: 'sb1' });
+      await flushPromises();
+      if (range !== '1h') {
+        await wrapper.get(`[data-test="usage-range"][data-range="${range}"]`).trigger('click');
+        await flushPromises();
+      }
+
+      const cpu = JSON.parse(
+        wrapper
+          .get('[data-test="usage-courbe"][data-series="cpu"] [data-test="timeseries-stub"]')
+          .attributes('data-config')!,
+      );
+      expect(cpu.series[0].points).toEqual([
+        [1_000_000, 1],
+        [(1_000 + milieu) * 1_000, null],
+        [(1_000 + ecart) * 1_000, 2],
+      ]);
+    },
+  );
+
+  it('Scenario: series_vides_et_trous — un écart de 1,5 pas exactement ne troue pas la ligne', async () => {
+    // Plage 1 h : pas 30 s, seuil 45 s — « plus de 1,5 pas » est strict.
+    mocks.getSandboxUsage.mockResolvedValue(
+      sandboxUsage({
+        cpu: [
+          [1_000, 1],
+          [1_045, 2],
+        ],
+        memory: [
+          [1_000, 2048],
+          [1_045, 4096],
+        ],
+      }),
+    );
+    const wrapper = mountWidget({ sandbox: 'sb1' });
+    await flushPromises();
+
+    const cpu = JSON.parse(
+      wrapper
+        .get('[data-test="usage-courbe"][data-series="cpu"] [data-test="timeseries-stub"]')
+        .attributes('data-config')!,
+    );
+    expect(cpu.series[0].points).toEqual([
+      [1_000_000, 1],
+      [1_045_000, 2],
+    ]);
   });
 
   it('ni projet ni sandbox : le widget l\'annonce et ne lit rien', async () => {

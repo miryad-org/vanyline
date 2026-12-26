@@ -36,6 +36,10 @@ const LIBELLES: Record<UsageRange, string> = { '1h': '1 h', '24h': '24 h', '7d':
 /** Période de rafraîchissement (ms) tant que le widget est affiché et visible. */
 const RAFFRAICHISSEMENT_MS = 60_000;
 
+/** Pas de sondes attendu par plage (s) : au-delà de 1,5 pas sans point, la ligne est
+ *  interrompue d'un point `null` (TimeSeriesWidget accepte les `null` comme trous). */
+const PAS_PAR_PLAGE: Record<UsageRange, number> = { '1h': 30, '24h': 300, '7d': 3600 };
+
 /** Au-delà de cette age, une mesure est « ancienne » et sa date s'affiche. */
 const SEUIL_ANCIENNE_MS = 3_600_000;
 
@@ -85,19 +89,35 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Secondes epoch de l'API → millisecondes, pour l'axe de temps d'ECharts. */
-function enMillisecondes(points: UsagePoints | undefined): Array<[number, number]> {
-  return (points ?? []).map(([t, valeur]) => [t * 1000, valeur]);
+/** Secondes epoch de l'API → millisecondes, pour l'axe de temps d'ECharts. Un écart de
+ *  plus de 1,5 pas entre deux points consécutifs reçoit un point `null` au milieu du
+ *  trou : la ligne s'interrompt au lieu de relier deux mesures distantes. */
+function enMillisecondes(
+  points: UsagePoints | undefined,
+  pasSecondes: number,
+): Array<[number, number | null]> {
+  const resultat: Array<[number, number | null]> = [];
+  let precedent: number | undefined;
+  for (const [t, valeur] of points ?? []) {
+    if (precedent !== undefined && t - precedent > 1.5 * pasSecondes) {
+      resultat.push([Math.floor((precedent + t) / 2) * 1000, null]);
+    }
+    resultat.push([t * 1000, valeur]);
+    precedent = t;
+  }
+  return resultat;
 }
 
 const configCpu = computed(() => ({
   unit: 'cœurs',
-  series: [{ name: 'CPU', points: enMillisecondes(sandboxCourante.value.cpu) }],
+  series: [{ name: 'CPU', points: enMillisecondes(sandboxCourante.value.cpu, PAS_PAR_PLAGE[plage.value]) }],
 }));
 
 const configMemoire = computed(() => ({
   unit: 'octets',
-  series: [{ name: 'Mémoire', points: enMillisecondes(sandboxCourante.value.memory) }],
+  series: [
+    { name: 'Mémoire', points: enMillisecondes(sandboxCourante.value.memory, PAS_PAR_PLAGE[plage.value]) },
+  ],
 }));
 
 /** Séries de la sandbox affichée (vides tant que rien n'est lu). */
@@ -106,9 +126,19 @@ const sandboxCourante = computed<{ cpu?: UsagePoints; memory?: UsagePoints }>(()
   return u !== null && u.enabled ? u : {};
 });
 
+/** Une série sans point ne se trace pas : « aucune donnée » la remplace. */
+function aDesPoints(points: UsagePoints | undefined): boolean {
+  return points !== undefined && points.length > 0;
+}
+
 // --- Minuterie : 60 s, tant que l'onglet est visible -------------------------------
 
 let minuterie: ReturnType<typeof setInterval> | undefined;
+/** Faux dès le démontage : une requête en cours qui aboutit ensuite ne relance rien. */
+let actif = true;
+/** Génération de la requête courante : une réponse périmée (plage changée entre-temps)
+ *  est ignorée au lieu d'écraser la donnée fraîche. */
+let requeteCourante = 0;
 
 function arreter(): void {
   if (minuterie !== undefined) {
@@ -119,30 +149,37 @@ function arreter(): void {
 
 function planifier(): void {
   arreter();
-  // Pas de nouvelle requête quand les métriques ne sont pas configurées, ni quand
-  // l'onglet est masqué.
-  if (desactive.value || document.visibilityState === 'hidden') return;
+  // Pas de nouvelle requête une fois démonté, ni quand les métriques ne sont pas
+  // configurées, ni quand l'onglet est masqué.
+  if (!actif || desactive.value || document.visibilityState === 'hidden') return;
   minuterie = setInterval(() => void charger(), RAFFRAICHISSEMENT_MS);
 }
 
 function surVisibilite(): void {
   if (document.visibilityState === 'hidden') arreter();
-  else void charger();
+  // Pas de relecture quand les métriques ne sont pas configurées.
+  else if (!desactive.value) void charger();
 }
 
 async function charger(): Promise<void> {
-  if (mode.value === null) return;
+  if (mode.value === null || !actif) return;
+  const generation = ++requeteCourante;
   try {
     if (mode.value === 'sandbox') {
-      sandboxUsage.value = await getSandboxUsage(props.sandbox ?? '', plage.value, client);
+      const usage = await getSandboxUsage(props.sandbox ?? '', plage.value, client);
+      if (!actif || generation !== requeteCourante) return;
+      sandboxUsage.value = usage;
     } else {
-      projectUsage.value = await getProjectUsage(props.project ?? '', client);
+      const usage = await getProjectUsage(props.project ?? '', client);
+      if (!actif || generation !== requeteCourante) return;
+      projectUsage.value = usage;
     }
     etat.value = { status: 'ready', message: '' };
   } catch (err) {
+    if (!actif || generation !== requeteCourante) return;
     etat.value = { status: 'error', message: messageOf(err) };
   } finally {
-    planifier();
+    if (actif && generation === requeteCourante) planifier();
   }
 }
 
@@ -155,6 +192,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  actif = false;
   document.removeEventListener('visibilitychange', surVisibilite);
   arreter();
 });
@@ -227,10 +265,16 @@ function dateDe(iso: string): string {
           </button>
         </div>
         <div data-test="usage-courbe" data-series="cpu" class="uw-courbe">
-          <TimeSeriesWidget :config="configCpu" />
+          <p v-if="!aDesPoints(sandboxCourante.cpu)" data-test="usage-sans-donnee" class="uw-state">
+            aucune donnée
+          </p>
+          <TimeSeriesWidget v-else :config="configCpu" />
         </div>
         <div data-test="usage-courbe" data-series="memory" class="uw-courbe">
-          <TimeSeriesWidget :config="configMemoire" />
+          <p v-if="!aDesPoints(sandboxCourante.memory)" data-test="usage-sans-donnee" class="uw-state">
+            aucune donnée
+          </p>
+          <TimeSeriesWidget v-else :config="configMemoire" />
         </div>
       </template>
 
