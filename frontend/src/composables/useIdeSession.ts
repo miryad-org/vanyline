@@ -14,11 +14,6 @@ export interface IdeActions {
    *  (`ide.sdd` 0.1.1, Scenario `santé du code en onglet` ; menu « Affichage »
    *  → « Santé du code » ; enregistrée par `IdeShell.vue`). */
   showCodeHealth?: () => void;
-  /** Ouvre l'aperçu Markdown du fichier édité activement (`ide.sdd`,
-   *  Scenario « ouvrir l'aperçu à côté » ; menu « Affichage » → « Aperçu
-   *  Markdown » ; enregistrée par `IdeShell.vue`). L'entrée du menu est
-   *  toujours présente : sans éditeur markdown actif, l'action ne fait rien. */
-  openPreview?: () => void;
   /** Mène à la vue d'ensemble de la sandbox courante (`ide.sdd`
    *  0.1.1-alpha.2, Scenario `vue d'ensemble au menu` ; menu « Affichage » →
    *  « Vue d'ensemble » ; enregistrée par `IdeShell.vue` SEULEMENT quand la

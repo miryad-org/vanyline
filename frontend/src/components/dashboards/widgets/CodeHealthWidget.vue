@@ -572,8 +572,8 @@ async function refresh(): Promise<void> {
         </div>
 
         <div class="hw-pills">
-          <span data-test="pill-errors" class="hw-pill hw-pill--err">{{ plural(errorCount, 'erreur') }}</span>
-          <span data-test="pill-warnings" class="hw-pill hw-pill--warn">{{ plural(warningCount, 'avertissement') }}</span>
+          <span data-test="pill-errors" class="hw-pill" :class="errorCount === 0 ? 'hw-pill--ok' : 'hw-pill--err'">{{ plural(errorCount, 'erreur') }}</span>
+          <span data-test="pill-warnings" class="hw-pill" :class="warningCount === 0 ? 'hw-pill--ok' : 'hw-pill--warn'">{{ plural(warningCount, 'avertissement') }}</span>
           <span data-test="pill-coverage" class="hw-pill" :class="summary?.coverage_percent == null ? 'hw-pill--warn' : ''">
             {{ summary?.coverage_percent == null ? 'Couverture : non mesurée' : `Couverture : ${formatPercent(summary.coverage_percent)} %` }}
           </span>
@@ -905,6 +905,11 @@ async function refresh(): Promise<void> {
   border: 1px solid var(--border, #d1d9e0);
   color: var(--muted, #59636e);
   overflow-wrap: anywhere;
+}
+
+.hw-pill--ok {
+  color: var(--ok, #1a7f37);
+  border-color: var(--ok, #1a7f37);
 }
 
 .hw-pill--err {

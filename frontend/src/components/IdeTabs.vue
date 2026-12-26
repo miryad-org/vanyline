@@ -62,8 +62,8 @@ const emit = defineEmits<{
   /** Ouvre l'aperçu Markdown d'un fichier (`ide.sdd`, Scenario « ouvrir
    *  l'aperçu à côté ») : émis par l'entrée « Ouvrir l'aperçu à côté » du
    *  menu contextuel d'un onglet editor markdown. `path` : chemin du
-   *  fichier. Le câblage (`IdeShell` → `openPreview`) relève de la
-   *  coquille. */
+   *  fichier. Le câblage (entrée du menu → `IdeShell` → `requestPreviewFor`)
+   *  relève de la coquille. */
   (e: 'preview', path: string): void;
   /** Déplace un document vers un emplacement (`ide.sdd` 0.1.1 « Déplacer et
    *  réordonner » : « Remettre dans le panneau » d'un terminal — lot IDE-B2 ;

@@ -991,7 +991,7 @@ describe('Editor.vue — texte vivant de l\'aperçu Markdown', () => {
 });
 
 // Scenario « aperçu — le focus reste à l'éditeur » (ide.sdd) : les points
-// d'entrée de l'aperçu (bouton « Aperçu », menu d'onglet, menu Affichage)
+// d'entrée de l'aperçu (bouton « Aperçu », menu d'onglet, arborescence)
 // détournent le focus de l'éditeur — IdeShell incrémente alors le jeton de
 // focus de l'éditeur visé (`focusToken`, même modèle de commande à usage
 // unique que la prop `line`) et l'éditeur rend le focus DOM à CodeMirror.

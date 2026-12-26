@@ -648,6 +648,84 @@ describe('Explorer.vue — CRUD arbre', () => {
       expect((dirEntries[7] as { label?: string }).label).toBe('Supprimer');
     });
 
+    it("entrée d'aperçu des fichiers Markdown : seul un .md/.markdown a « Ouvrir l'aperçu à côté », qui appelle l'action injectée `open-preview` (Scenario « entrée d'aperçu des fichiers Markdown »)", async () => {
+      // Scenario Explorer.sdd : « seul le premier a « Ouvrir l'aperçu à
+      // côté » (action injectée `open-preview`, ide.sdd) » — l'entrée ouvre
+      // l'éditeur du fichier puis son aperçu (câblage testé dans IdeShell).
+      const openPreviewSpy = vi.fn();
+      const wrapper = mount(Explorer, {
+        global: {
+          provide: {
+            'sandbox-fs': ref(client),
+            'sandbox-name': 'foo',
+            'open-file': vi.fn(),
+            'close-file': vi.fn(),
+            'open-preview': openPreviewSpy,
+          } as Record<string, unknown>,
+          components: { ElTree },
+        },
+        attachTo: document.body,
+      });
+
+      await flushMicrotasks();
+
+      const { entriesForNode } = wrapper.vm as {
+        entriesForNode: (
+          n: unknown,
+        ) => Array<{ label?: string; action?: () => void }>;
+      };
+
+      // Fichier .md : l'entrée existe et appelle l'action injectée avec le
+      // chemin du fichier.
+      const mdEntries = entriesForNode({
+        id: 'README.md',
+        label: 'README.md',
+        path: 'README.md',
+        leaf: true,
+      });
+      const mdPreview = mdEntries.find((e) => e.label === "Ouvrir l'aperçu à côté");
+      expect(mdPreview, "l'entrée doit exister pour un .md").toBeDefined();
+      mdPreview!.action!();
+      expect(openPreviewSpy).toHaveBeenCalledWith('README.md');
+
+      // Fichier .markdown : idem.
+      const markdownEntries = entriesForNode({
+        id: 'docs/notes.markdown',
+        label: 'notes.markdown',
+        path: 'docs/notes.markdown',
+        leaf: true,
+      });
+      expect(
+        markdownEntries.some((e) => e.label === "Ouvrir l'aperçu à côté"),
+        "l'entrée doit exister pour un .markdown",
+      ).toBe(true);
+
+      // Un autre fichier : pas d'entrée.
+      const pyEntries = entriesForNode({
+        id: 'a.py',
+        label: 'a.py',
+        path: 'a.py',
+        leaf: true,
+      });
+      expect(
+        pyEntries.some((e) => e.label === "Ouvrir l'aperçu à côté"),
+        "un autre fichier n'a pas d'entrée d'aperçu",
+      ).toBe(false);
+
+      // Un dossier : pas d'entrée.
+      const dirEntries = entriesForNode({
+        id: 'src',
+        label: 'src',
+        path: 'src',
+        leaf: false,
+      });
+      expect(
+        dirEntries.some((e) => e.label === "Ouvrir l'aperçu à côté"),
+        "un dossier n'a pas d'entrée d'aperçu",
+      ).toBe(false);
+      expect(openPreviewSpy).toHaveBeenCalledTimes(1);
+    });
+
     it('renommer envoie rename, ferme l\'onglet du fichier et rafraîchit', async () => {
       // Scenario menus_par_type (Explorer.sdd) : « Renommer » d'un fichier
       // ouvert ferme son onglet (close-file).

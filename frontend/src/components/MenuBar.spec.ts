@@ -137,11 +137,12 @@ describe('MenuBar', () => {
     expect(showCodeHealth).toHaveBeenCalledTimes(1);
   });
 
-  // Scenario « ouvrir l'aperçu à côté » (ide.sdd) : « Affichage » porte
-  // « Aperçu Markdown ». L'entrée est TOUJOURS présente (l'action décide :
-  // l'ouverture elle-même — éditeur actif, sans effet pour un autre type de
-  // fichier — est testée dans IdeShell) ; ici le câblage du menu.
-  it('Aperçu Markdown (Affichage) appelle ideActions.openPreview', async () => {
+  // Scenario « ouvrir l'aperçu à côté » (ide.sdd) : le menu « Affichage »
+  // n'a PAS d'entrée d'aperçu — les fichiers markdown ouvrent leur aperçu
+  // depuis l'arborescence (menu contextuel « Ouvrir l'aperçu à côté »,
+  // Scenario « aperçu depuis l'arborescence », câblage testé dans IdeShell)
+  // et depuis le bouton de l'éditeur.
+  it("Affichage : aucune entrée d'aperçu (ide.sdd, Scenario « ouvrir l'aperçu à côté »)", async () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [{ path: '/start', component: { template: '<div>Start</div>' } }],
@@ -150,12 +151,19 @@ describe('MenuBar', () => {
     await router.push('/start');
     await router.isReady();
 
-    const openPreview = vi.fn();
-    registerIdeActions({ openPreview });
-
-    await openMenuAndClick(wrapper, 'Affichage', 'Aperçu Markdown');
-
-    expect(openPreview).toHaveBeenCalledTimes(1);
+    try {
+      const items = await openMenu(wrapper, 'Affichage');
+      expect(
+        items.some((el) => el.textContent?.includes('Aperçu')),
+        'le menu « Affichage » ne doit pas porter d\'entrée d\'aperçu',
+      ).toBe(false);
+      // Les autres entrées du menu restent présentes.
+      expect(items.some((el) => el.textContent?.includes('Santé du code'))).toBe(true);
+    } finally {
+      // Le menu ouvert est téléporté dans `document.body` : le démonter ici
+      // pour ne pas laisser de portail derrière ce test.
+      wrapper.unmount();
+    }
   });
 
   // Tâche 0.1.1-alpha.2 (ide.sdd, Scenario `vue d'ensemble au menu`) : le menu

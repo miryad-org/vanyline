@@ -602,7 +602,7 @@ describe('setTitle (ide.sdd, Scenario « le titre suit un renommage »)', () => 
 // `preview`, son identifiant `preview:<chemin>`, son emplacement (l'AUTRE
 // groupe du centre que celui de l'éditeur du fichier, le droit créé au
 // besoin) et l'absence de doublon. Le câblage (bouton de l'éditeur, menu
-// d'onglet, menu « Affichage ») relève d'IdeShell/IdeTabs/Editor.
+// d'onglet, arborescence) relève d'IdeShell/IdeTabs/Explorer.
 describe('openPreview (ide.sdd, Scenario « ouvrir l\'aperçu à côté »)', () => {
   it('un .md ouvert à gauche : l\'aperçu s\'ouvre dans le groupe droit (créé au besoin)', () => {
     const docs = useIdeDocuments();
@@ -678,7 +678,7 @@ describe('openPreview (ide.sdd, Scenario « ouvrir l\'aperçu à côté »)', ()
 });
 
 // Scenario « aperçu — le focus reste à l'éditeur » (ide.sdd) : la demande
-// d'aperçu (bouton, menu d'onglet — onglet actif ou non —, menu Affichage) ne
+// d'aperçu (bouton, menu d'onglet — onglet actif ou non —, arborescence) ne
 // fait JAMAIS de l'aperçu le document actif ni le dernier groupe ; c'est
 // l'éditeur concerné qui est activé, le fichier ouvert ensuite va dans SON
 // groupe, et un aperçu déplacé dans le groupe de l'éditeur repart dans

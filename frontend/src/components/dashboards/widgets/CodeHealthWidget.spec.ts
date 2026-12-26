@@ -194,6 +194,23 @@ describe('CodeHealthWidget', () => {
     wrapper.unmount();
   });
 
+  it('Scenario: pastilles vertes à zéro, chacune pour son compte', async () => {
+    const etat = healthState('fresh', 'failed', [check('clippy', 'failed')]);
+    etat.report.issues = [issue({ check_id: 'clippy', severity: 'warning', message: 'une' })];
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes/sb1/code-health' ? json(etat) : undefined,
+    );
+
+    const wrapper = mountWidget({ sandbox: 'sb1' });
+    await settle();
+
+    expect(wrapper.get('[data-test="pill-errors"]').classes()).toContain('hw-pill--ok');
+    expect(wrapper.get('[data-test="pill-errors"]').classes()).not.toContain('hw-pill--err');
+    expect(wrapper.get('[data-test="pill-warnings"]').classes()).toContain('hw-pill--warn');
+    expect(wrapper.get('[data-test="pill-warnings"]').classes()).not.toContain('hw-pill--ok');
+    wrapper.unmount();
+  });
+
   it('Scenario: rapport périmé — signalé comme périmé, jamais comme à jour', async () => {
     setupFetch((method, url) =>
       method === 'GET' && url === '/api/sandboxes/sb1/code-health'

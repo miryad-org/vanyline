@@ -30,7 +30,7 @@ const props = defineProps<{
   line?: number;
   /** Jeton de demande de focus DOM (ide.sdd, Scenario « aperçu — le focus
    *  reste à l'éditeur ») : les points d'entrée de l'aperçu (bouton
-   *  « Aperçu », menu d'onglet, menu Affichage) détournent le focus — IdeShell
+   *  « Aperçu », menu d'onglet, arborescence) détournent le focus — IdeShell
    *  l'incrémente pour l'éditeur visé, qui rend alors le focus à CodeMirror.
    *  Commande à usage unique comme `line` : la valeur initiale (0) ne fait
    *  rien, seul un CHANGEMENT rend le focus (un éditeur rouvert avec un jeton
@@ -136,7 +136,7 @@ watch(() => props.line, latchRevealLine, { immediate: true });
 
 // Demande de focus DOM (ide.sdd, Scenario « aperçu — le focus reste à
 // l'éditeur ») : un jeton incrémenté par IdeShell après une demande d'aperçu
-// (bouton « Aperçu », menu d'onglet, menu Affichage) rend le focus à
+// (bouton « Aperçu », menu d'onglet, arborescence) rend le focus à
 // CodeMirror — le curseur y est. SANS `immediate` : la valeur au montage
 // n'est jamais une demande (un éditeur rouvert avec un jeton persistant ne
 // vole pas le focus). `nextTick` : IdeShell vient de rendre l'onglet visible

@@ -6,6 +6,7 @@ import type { Ref } from 'vue';
 import ContextMenu, { type ContextMenuEntry } from '../ContextMenu.vue';
 import { iconForPath } from './fileIcon';
 import { gitClient } from '../../api/gitClient';
+import { isMarkdownPath } from '../ideDocuments';
 
 interface FsNode {
   id: string;        // chemin relatif (unique dans l'arbre)
@@ -25,6 +26,11 @@ const openFile = inject<(path: string) => void>('open-file', () => {});
 
 // Fourni par IdeShell : ferme l'onglet Editor d'un chemin s'il est ouvert.
 const closeFile = inject<(path: string) => void>('close-file', () => {});
+
+// Fourni par IdeShell (ide.sdd, Scenario « aperçu depuis l'arborescence ») :
+// ouvre l'éditeur d'un fichier markdown puis son aperçu dans l'autre groupe
+// du centre — l'entrée « Ouvrir l'aperçu à côté » du menu contextuel.
+const openPreview = inject<(path: string) => void>('open-preview', () => {});
 
 const fsVersion = inject<Ref<number> | null>('fs-version', null);
 const notifyFsChange = inject<() => void>('notify-fs-change', () => {});
@@ -120,7 +126,9 @@ function onNodeClick(data: FsNode) {
  *  - racine ('.') : Nouveau fichier, Nouveau dossier ;
  *  - dossier (non racine) : Nouveau fichier, Nouveau dossier, Copier les chemins,
  *    Renommer, Supprimer ;
- *  - fichier : Copier les chemins, Renommer, Supprimer. */
+ *  - fichier : Copier les chemins, Renommer, Supprimer — un fichier
+ *    `.md`/`.markdown` porte en plus « Ouvrir l'aperçu à côté » (Scenario
+ *    « entrée d'aperçu des fichiers Markdown », Explorer.sdd). */
 function entriesForNode(node: FsNode): ContextMenuEntry[] {
   const entries: ContextMenuEntry[] = [];
   if (!node.leaf) {
@@ -132,6 +140,17 @@ function entriesForNode(node: FsNode): ContextMenuEntry[] {
     entries.push({ label: 'Copier le chemin relatif', action: () => copyRelativePath(node) });
     entries.push({ label: 'Copier le chemin absolu', action: () => copyAbsolutePath(node) });
     entries.push({ sep: true });
+    // Scenario « entrée d'aperçu des fichiers Markdown » (Explorer.sdd) :
+    // seul un fichier `.md`/`.markdown` a cette entrée — l'action injectée
+    // `open-preview` (IdeShell) ouvre l'éditeur du fichier puis son aperçu
+    // dans l'autre groupe du centre, comme par le bouton « Aperçu »
+    // (ide.sdd, Scenario « aperçu depuis l'arborescence »).
+    if (node.leaf && isMarkdownPath(node.path)) {
+      entries.push({
+        label: "Ouvrir l'aperçu à côté",
+        action: () => openPreview(node.path),
+      });
+    }
     entries.push({ label: 'Renommer', action: () => renameNode(node) });
     entries.push({ label: 'Supprimer', action: () => deleteNode(node) });
   }

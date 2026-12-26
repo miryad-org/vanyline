@@ -173,7 +173,8 @@ const {
 
 // Jetons de demande de focus DOM par éditeur (ide.sdd, Scenario « aperçu —
 // le focus reste à l'éditeur ») : le bouton « Aperçu », l'entrée « Ouvrir
-// l'aperçu à côté » du menu d'onglet et « Affichage > Aperçu Markdown »
+// l'aperçu à côté » du menu d'onglet et l'entrée « Ouvrir l'aperçu à côté »
+// du menu contextuel de l'arborescence (action injectée `open-preview`)
 // demandent l'aperçu SANS quitter l'éditeur — chaque demande incrémente le
 // jeton de l'éditeur visé, que `panels/Editor.vue` transmet à CodeMirror (le
 // curseur y est). Même modèle que la prop `line` : commande à usage unique.
@@ -199,6 +200,15 @@ provide('open-file', openEditor);
 // Handler fourni à Explorer : ferme l'éditeur ET la diff d'un chemin s'il est
 // ouvert (renommage/suppression côté Explorer — sans confirmation).
 provide('close-file', closeByPath);
+// Handler fourni à Explorer (ide.sdd, Scenario « aperçu depuis l'arborescence
+// ») : l'entrée « Ouvrir l'aperçu à côté » du menu contextuel d'un fichier
+// markdown — ouvre l'éditeur du fichier (ou le retrouve), puis son aperçu
+// dans l'autre groupe du centre, comme par le bouton « Aperçu » (le focus DOM
+// revient à l'éditeur via `requestPreviewFor`).
+provide('open-preview', (path: string) => {
+  openEditor(path);
+  requestPreviewFor(path);
+});
 // Handler fourni au reste de l'IDE : ouvre (ou active) un onglet Diff.
 provide('open-diff', openDiff);
 
@@ -914,19 +924,6 @@ onMounted(() => {
     // « Affichage » → « Santé du code » ouvre le widget de santé de la sandbox
     // dans un onglet du centre (jamais de doublon).
     showCodeHealth: () => openHealth(props.sandboxName, 'Santé du code'),
-    // Scenario « ouvrir l'aperçu à côté » (ide.sdd) : « Affichage » →
-    // « Aperçu Markdown » ouvre l'aperçu du fichier édité activement. Sans
-    // effet si le document actif n'est pas un éditeur — et le modèle refuse
-    // les non-markdown (garde unique `isMarkdownPath`). Scenario « aperçu —
-    // le focus reste à l'éditeur » : la demande passe par `requestPreviewFor`
-    // (l'éditeur concerné reste actif, le focus DOM lui revient) ; redemander
-    // active le même onglet.
-    openPreview: () => {
-      const doc = active.value;
-      if (doc !== undefined && doc.kind === 'editor' && doc.path !== undefined) {
-        requestPreviewFor(doc.path);
-      }
-    },
     // Tâche 0.1.1-alpha.2 (ide.sdd, Scenario `vue d'ensemble au menu`) :
     // l'entrée « Vue d'ensemble » du menu « Affichage » mène à la vue
     // d'ensemble de la sandbox. Enregistrée SEULEMENT quand la sandbox est
