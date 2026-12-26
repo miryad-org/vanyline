@@ -116,4 +116,21 @@ describe('AccountScreen', () => {
     const html = wrapper.element.innerHTML;
     expect(html.indexOf('Clé SSH')).toBeLessThan(html.indexOf('Notifications'));
   });
+
+  it('Scenario: profil lisible — libellés et valeurs distincts, sous un titre', async () => {
+    mockApi({
+      'GET /api/me': () => json({ email: 'a@b.c', k8s_owner_name: 'owner-x' }),
+      'GET /api/me/ssh-key': () => json({ publicKey: null }),
+      'GET /api/v1/notifications/kinds': () => json([]),
+      'GET /api/v1/notifications/mutes': () => json([]),
+    });
+    const wrapper = mount(AccountScreen);
+    await new Promise((r) => setTimeout(r, 0));
+    await wrapper.vm.$nextTick();
+
+    const profile = wrapper.get('section[aria-label="Profil"]');
+    expect(profile.get('h2').text()).toBe('Profil');
+    expect(profile.findAll('dt').map((e) => e.text())).toEqual(['E-mail', 'Owner Kubernetes']);
+    expect(profile.findAll('dd').map((e) => e.text())).toEqual(['a@b.c', 'owner-x']);
+  });
 });

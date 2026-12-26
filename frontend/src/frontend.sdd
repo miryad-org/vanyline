@@ -139,3 +139,9 @@ Scenario: clé SSH au compte
   When il s'affiche
   Then section « Clé SSH » : un bouton « Créer ma clé », puis « en préparation » (relu jusqu'à l'obtenir), puis la clé publique avec « Copier » et une phrase
     disant de l'ajouter à sa forge ; la clé privée n'apparaît nulle part
+
+Scenario: écran « Mon compte » cohérent
+  Given un utilisateur
+  When « Mon compte » s'affiche
+  Then le profil (e-mail, Owner Kubernetes : libellés et valeurs distincts) et les sections Clé SSH, Notifications et Mes jetons sont des
+    panneaux de même style, espacés, aux seuls jetons de theme.css

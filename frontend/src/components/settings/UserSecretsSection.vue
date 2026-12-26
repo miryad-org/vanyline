@@ -193,11 +193,16 @@ onMounted(load);
   gap: 10px;
   min-width: 0;
   max-width: 760px;
+  padding: 20px 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
 }
 
 .us__title {
   margin: 0;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text);
 }
@@ -216,7 +221,7 @@ onMounted(load);
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--surface);
+  background: var(--surface-2);
 }
 
 .us__row-head {

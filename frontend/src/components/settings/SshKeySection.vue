@@ -206,11 +206,16 @@ async function copy(): Promise<void> {
   gap: 10px;
   min-width: 0;
   max-width: 760px;
+  padding: 20px 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
 }
 
 .ssh__title {
   margin: 0;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text);
 }
