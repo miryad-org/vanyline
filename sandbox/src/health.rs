@@ -237,6 +237,12 @@ struct Fields {
     /// Au moins un cycle de calcul a été tenté (le premier calcul du démarrage
     /// n'a pas à repasser par le délai de calme).
     attempted: bool,
+    /// Langages dont la série `vanyline_sandbox_health_coverage_ratio` a été
+    /// émise par le dernier calcul PUBLIÉ (Scenario `couverture_disparue`) :
+    /// une série publiée ne se retire pas du recorder — un langage qui n'est
+    /// plus mesuré passe à `NaN` (lu comme une absence de mesure), jamais
+    /// l'ancien ratio.
+    coverage_languages: std::collections::BTreeSet<&'static str>,
 }
 
 /// Cœur partagé de `Arc<CodeHealth>` : poignées immuables + état mutable +
@@ -357,6 +363,7 @@ impl CodeHealth {
                     computing: false,
                     dirty: false,
                     attempted: false,
+                    coverage_languages: std::collections::BTreeSet::new(),
                 }),
                 out_seq: AtomicU64::new(0),
                 spawned: AtomicBool::new(false),
@@ -638,9 +645,15 @@ impl CodeHealth {
                 // Métriques de fin de calcul (tâche 0.2.0) — émises avant la
                 // publication de l'état : les macros `metrics` sont des no-ops
                 // silencieux sans recorder, l'émission ne peut pas échouer
-                // (même motif que `controller/src/metrics.rs`).
-                publish_success_metrics(&report, elapsed);
+                // (même motif que `controller/src/metrics.rs`). Les langages
+                // déjà publiés sont lus AVANT (Scenario `couverture_disparue` :
+                // un langage non mesuré par ce calcul passe à `NaN`).
+                let published = {
+                    let f = self.fields();
+                    publish_success_metrics(&report, elapsed, &f.coverage_languages)
+                };
                 let mut f = self.fields();
+                f.coverage_languages = published;
                 f.report = Some(report);
                 f.computed_at = Some(now_millis());
                 f.last_fingerprint = fingerprint;
@@ -811,7 +824,18 @@ enum GitRun {
 /// aucun contenu de session, aucun chemin de fichier ni message de
 /// diagnostic ») ; les macros `metrics` sont des no-ops silencieux sans
 /// recorder, l'émission ne peut pas échouer.
-fn publish_success_metrics(report: &HealthReport, elapsed: Duration) {
+///
+/// `previously_published` porte les langages dont la série de couverture a
+/// déjà été émise : un langage qui n'est plus mesuré passe à `NaN` — une
+/// série publiée ne se retire pas du recorder, `NaN` y est lu comme une
+/// absence de mesure, l'ancien ratio n'est jamais conservé (Scenario
+/// `couverture_disparue`). Le rendu est l'ensemble des langages couverts par
+/// CE rapport, à stocker pour le calcul suivant.
+fn publish_success_metrics(
+    report: &HealthReport,
+    elapsed: Duration,
+    previously_published: &std::collections::BTreeSet<&'static str>,
+) -> std::collections::BTreeSet<&'static str> {
     metrics::counter!(
         "vanyline_sandbox_health_runs_total",
         "status" => status_label(&report.status())
@@ -822,10 +846,21 @@ fn publish_success_metrics(report: &HealthReport, elapsed: Duration) {
         .set(f64::from(count_issues(report, &Severity::Error)));
     metrics::gauge!("vanyline_sandbox_health_issues", "severity" => "warning")
         .set(f64::from(count_issues(report, &Severity::Warning)));
-    for (language, ratio) in coverage_ratio_by_language(report) {
+    let ratios = coverage_ratio_by_language(report);
+    let published: std::collections::BTreeSet<&'static str> =
+        ratios.iter().map(|(language, _)| *language).collect();
+    for (language, ratio) in ratios {
         metrics::gauge!("vanyline_sandbox_health_coverage_ratio", "language" => language)
             .set(ratio);
     }
+    // Langages publiés autrefois et non mesurés par ce rapport : la série
+    // existe déjà dans le recorder, elle passe à `NaN` (jamais l'ancien
+    // ratio) — Scenario `couverture_disparue`.
+    for language in previously_published.difference(&published) {
+        metrics::gauge!("vanyline_sandbox_health_coverage_ratio", "language" => *language)
+            .set(f64::NAN);
+    }
+    published
 }
 
 /// Émet les métriques d'un calcul ÉCHOUÉ (spec : `./health.sdd`, tâche

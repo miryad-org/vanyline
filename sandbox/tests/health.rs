@@ -2282,6 +2282,120 @@ fn couverture_lcov_source(script: &Path) -> CheckSource {
     })
 }
 
+/// Sérialise les tests qui assertent la valeur EXACTE de la série
+/// `vanyline_sandbox_health_coverage_ratio` (`metriques_apres_un_calcul` et
+/// `couverture_disparue`) : le recorder est global au process et les tests
+/// de ce binaire tournent en parallèle.
+static COVERAGE_SERIES_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+/// Value of the series `vanyline_sandbox_health_coverage_ratio{language="rust"}`
+/// in the Prometheus text (parse the value after the last space).
+fn coverage_rust_ratio(body: &str) -> f64 {
+    let line = body
+        .lines()
+        .find(|l| {
+            l.starts_with("vanyline_sandbox_health_coverage_ratio{")
+                && l.contains("language=\"rust\"")
+        })
+        .unwrap_or_else(|| panic!("série de couverture rust absente :\n{body}"));
+    line.rsplit_once(' ')
+        .and_then(|(_, value)| value.parse().ok())
+        .unwrap_or_else(|| panic!("valeur de couverture non parsable : {line}"))
+}
+
+/// Scenario `couverture_disparue` (spec `./health.sdd`) : premier calcul avec
+/// une couverture rust, puis second SANS — une série publiée ne se retire pas
+/// du recorder : le ratio passe à `NaN` (lu comme une absence de mesure),
+/// jamais l'ancien ratio.
+#[tokio::test]
+async fn couverture_disparue() {
+    // Voire le doc de `COVERAGE_SERIES_LOCK` : valeur exacte partagée avec
+    // `metriques_apres_un_calcul` sur le recorder global.
+    let _guard = COVERAGE_SERIES_LOCK.lock().await;
+    vanyline_sandbox::telemetry::init_prometheus().expect("recorder Prometheus de test");
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    std::fs::create_dir_all(&root).unwrap();
+    init_worktree(&root);
+
+    let script = write_script(
+        tmp.path(),
+        "cov-lcov-disparue.sh",
+        "#!/bin/sh\nprintf '%s\\n' 'SF:src/a.rs' 'DA:1,1' 'DA:2,1' 'DA:3,0' 'DA:4,0' 'end_of_record' > \"$1/cov.lcov\"\n",
+    );
+
+    // Source à état : le PREMIER calcul émet une couverture rust (4 lignes
+    // instrumentées, 2 atteintes ⇒ ratio 0.5), les suivants rien du tout.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let source: CheckSource = {
+        let script = script.clone();
+        let calls = Arc::clone(&calls);
+        Arc::new(move |_languages: &[String]| {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                vec![Check {
+                    id: "cov-factice".to_string(),
+                    kind: CheckKind::Coverage,
+                    argv: vec![
+                        script.to_string_lossy().into_owned(),
+                        "{out_dir}".to_string(),
+                    ],
+                    cwd: String::new(),
+                    output: OutputKind::Lcov {
+                        path: "cov.lcov".to_string(),
+                    },
+                    expand: None,
+                    serial_group: Some("cov-factice".to_string()),
+                    after: None,
+                    skip_if_exists: None,
+                }]
+            } else {
+                Vec::new()
+            }
+        })
+    };
+
+    let config = Arc::new(test_support::test_config(&root));
+    let health = CodeHealth::with_timing(
+        config,
+        source,
+        Duration::ZERO,
+        Duration::ZERO,
+        empty_preliminary(),
+    );
+    health.spawn_background();
+
+    wait_until("premier calcul terminé en fresh avec couverture", || {
+        let snap = health.snapshot();
+        snap.phase == vanyline_sandbox::health::Phase::Fresh && snap.report.is_some()
+    })
+    .await;
+
+    let body = vanyline_sandbox::telemetry::render_metrics().expect("recorder installé");
+    let premier = coverage_rust_ratio(&body);
+    assert!(
+        (premier - 0.5).abs() < 1e-9,
+        "ratio rust après premier calcul attendu 0.5 (2/4), obtenu {premier}"
+    );
+
+    // Second calcul forcé (le refresh ignore l'empreinte) : la source ne rend
+    // plus aucune vérification, donc plus aucune couverture rust.
+    health.refresh(None, None).await.unwrap();
+    wait_until("second calcul terminé sans couverture", || {
+        calls.load(Ordering::SeqCst) >= 2
+            && health.snapshot().phase == vanyline_sandbox::health::Phase::Fresh
+    })
+    .await;
+
+    let body = vanyline_sandbox::telemetry::render_metrics().expect("recorder installé");
+    let second = coverage_rust_ratio(&body);
+    assert!(
+        second.is_nan(),
+        "ratio rust attendu NaN après disparition de la couverture (ancien ratio {second} interdit)"
+    );
+}
+
 /// Scenario `metriques_apres_un_calcul` (tâche 0.2.0,
 /// `dsd/workspaces/observability.md#FR-5`) : à la fin d'un calcul rendant une
 /// erreur, deux avertissements et une couverture rust, la famille
@@ -2297,10 +2411,14 @@ fn couverture_lcov_source(script: &Path) -> CheckSource {
 /// ce recorder : seules les assertions de PRÉSENCE portent sur les séries que
 /// d'autres calculs peuvent aussi émettre (rapports `failed`, issues `error`).
 /// La valeur EXACTE ne porte que sur `coverage_ratio{language="rust"}` — la
-/// seule série que ce test puisse produire (aucun autre test ne produit de
-/// lcov, schedule-indépendant).
+/// seule série que ce test puisse produire ; `couverture_disparue` produit
+/// aussi du lcov (rust puis NaN), d'où la sérialisation par
+/// `COVERAGE_SERIES_LOCK` en début de test.
 #[tokio::test]
 async fn metriques_apres_un_calcul() {
+    // Voire le doc de `COVERAGE_SERIES_LOCK` : valeur exacte partagée avec
+    // `couverture_disparue` sur le recorder global.
+    let _guard = COVERAGE_SERIES_LOCK.lock().await;
     vanyline_sandbox::telemetry::init_prometheus().expect("recorder Prometheus de test");
 
     let tmp = tempfile::tempdir().unwrap();

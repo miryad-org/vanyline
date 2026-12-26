@@ -139,8 +139,10 @@ fn publish(area: &'static str, bytes: u64) {
 }
 
 /// Mesure UNE zone hors du runtime des requêtes (`spawn_blocking`,
-/// `Handles`) puis la publie. Racine absente (ou non-répertoire) : rien
-/// n'est publié — la zone n'est jamais publiée en `0` (`Handles`).
+/// `Handles`) puis la publie. Racine absente (ou non-répertoire) OU
+/// existante mais non listable : rien n'est publié — la zone n'est jamais
+/// publiée en `0` (`Handles`, Scenarios `racine_absente` et
+/// `racine_illisible`).
 async fn measure_and_publish(area: &Area) {
     let name = area.name;
     let area = area.clone();
@@ -149,12 +151,16 @@ async fn measure_and_publish(area: &Area) {
         if !meta.is_dir() {
             return None;
         }
+        // Racine illisible à la liste (Scénario `racine_illisible`) : pas
+        // de série publiée — jamais `0`. Les entrées illisibles SOUS la
+        // racine, elles, sont ignorées une par une (`disk_usage`).
+        std::fs::read_dir(&area.root).ok()?;
         Some(disk_usage(&area))
     })
     .await;
     match measured {
         Ok(Some(bytes)) => publish(name, bytes),
-        // Racine absente : pas de série publiée (jamais 0).
+        // Racine absente ou illisible : pas de série publiée (jamais 0).
         Ok(None) => {}
         Err(e) => tracing::warn!("usage measurement for area `{name}` failed: {e}"),
     }
@@ -340,5 +346,77 @@ mod tests {
             !body.contains("absente-test"),
             "zone à racine absente publiée :\n{body}"
         );
+    }
+
+    // Scenario: racine_illisible (spec `./usage.sdd`) : la racine existe
+    // mais ne peut pas être listée ⇒ aucune série publiée pour la zone —
+    // même règle que la racine absente (jamais `0`).
+    //
+    // `#[ignore]` pour le même motif que
+    // `venv::tests::repertoire_venv_inaccessible_traite_comme_absent` : le
+    // processus de développement porte CapEff complet (DAC contourné), un
+    // répertoire mode 000 reste listable — le prémisses du scénario est
+    // improductible ici (cf. `.claude/memory/haiku-questions/sandbox.md`,
+    // « pas de faux vert »). À lancer en non-root sans CAP_DAC_OVERRIDE :
+    // `cargo test -p vanyline-sandbox --lib -- --ignored racine_illisible`.
+    #[tokio::test]
+    #[ignore = "exige un processus soumis au DAC (pas CAP_DAC_OVERRIDE ni CAP_DAC_READ_SEARCH) ; cf. venv.rs et .claude/memory/haiku-questions/sandbox.md"]
+    async fn racine_illisible() {
+        use std::os::unix::fs::PermissionsExt;
+
+        init_recorder_once();
+        let dir = tempfile::tempdir().unwrap();
+        let present = dir.path().join("present");
+        std::fs::create_dir(&present).unwrap();
+        std::fs::write(present.join("f.bin"), vec![0u8; 4096]).unwrap();
+        let illisible = dir.path().join("illisible");
+        std::fs::create_dir(&illisible).unwrap();
+        std::fs::write(illisible.join("f.bin"), vec![0u8; 4096]).unwrap();
+        std::fs::set_permissions(&illisible, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Prémisses du scénario : le chmod 000 rend bien la racine non
+        // listable. Un processus à capacités complètes (CAP_DAC_OVERRIDE ou
+        // CAP_DAC_READ_SEARCH) contourne le DAC : prémisses improductibles.
+        assert!(
+            std::fs::read_dir(&illisible).is_err(),
+            "racine toujours listable malgré chmod 000 (processus soumis au DAC absent ?)"
+        );
+
+        let areas = vec![
+            Area {
+                name: "present-zone-test",
+                root: present,
+                excluded: Vec::new(),
+            },
+            Area {
+                name: "illisible-zone-test",
+                root: illisible.clone(),
+                excluded: Vec::new(),
+            },
+        ];
+        spawn_usage_task(areas, Duration::from_millis(50));
+
+        // Contrôle positif : la zone listable est bien publiée (sinon
+        // l'absence ci-dessous serait vacuouse).
+        for _ in 0..60 {
+            if render().contains("present-zone-test") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // Marge de plusieurs cycles : si la zone illisible était publiée,
+        // ce serait déjà le cas.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let body = render();
+        assert!(
+            body.contains("present-zone-test"),
+            "zone listable jamais publiée :\n{body}"
+        );
+        // Racine illisible : aucune série publiée pour cette zone (jamais 0).
+        assert!(
+            !body.contains("illisible-zone-test"),
+            "zone à racine illisible publiée :\n{body}"
+        );
+        // Permissions restaurées pour que tempfile puisse nettoyer.
+        std::fs::set_permissions(&illisible, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 }

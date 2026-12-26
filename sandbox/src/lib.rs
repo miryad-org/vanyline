@@ -233,6 +233,20 @@ impl FsFlushRequests {
     }
 }
 
+/// Racine du montage du home de l'Owner dans le pod (`/home/vanyline`,
+/// /controller/src/sandbox.sdd).
+const OWNER_HOME_ROOT: &str = "/home/vanyline";
+
+/// Zones mesurées au démarrage par la tâche d'usage (spec `./usage.sdd`,
+/// scénario `zone_home_fixe`) : la racine de `home` est [`OWNER_HOME_ROOT`],
+/// QUELLE que soit `config.sandbox_root` — jamais un parent calculé de la
+/// racine de travail (un worktree monté ailleurs ne doit pas entraîner la
+/// mesure hors du home de l'Owner).
+#[must_use]
+fn usage_startup_areas(config: &Config) -> Vec<usage::Area> {
+    usage::pod_areas(std::path::Path::new(OWNER_HOME_ROOT), &config.sandbox_root)
+}
+
 /// Construit le routeur principal du port d'écoute (`listen`) : routes
 /// protégées par le jeton d'Owner et upgrades WS par ticket, plus les routes
 /// `/vscode*` (garde propre à `./vscode/mod.sdd` : ticket puis cookie de
@@ -250,15 +264,8 @@ pub fn build_app(state: AppState) -> Router {
     // `0` désactive (config.sdd). La mesure tourne en `spawn_blocking`, hors
     // du runtime des requêtes — le démarrage (et l'écoute) n'est pas retardé.
     if state.config.usage_interval_secs > 0 {
-        // `home` = parent du worktree (`/home/vanyline` pour le défaut
-        // `/home/vanyline/workspace`, montage posé par le controller —
-        // /controller/src/sandbox.sdd).
-        let home = state.config.sandbox_root.parent().map_or_else(
-            || state.config.sandbox_root.clone(),
-            std::path::Path::to_path_buf,
-        );
         usage::spawn_usage_task(
-            usage::pod_areas(&home, &state.config.sandbox_root),
+            usage_startup_areas(&state.config),
             Duration::from_secs(state.config.usage_interval_secs),
         );
     }
@@ -530,6 +537,36 @@ async fn track_metrics(req: Request, next: Next) -> Response {
 #[cfg(test)]
 mod tests {
     use super::scrub_ticket_uri;
+
+    // Scenario `zone_home_fixe` (spec `./usage.sdd`) : `VNL_SANDBOX_ROOT`
+    // quelconque — la racine de la zone `home` reste la constante
+    // `/home/vanyline`, jamais un parent calculé de la racine de travail
+    // (un worktree monté ailleurs ne doit pas entraîner la mesure hors du
+    // home de l'Owner).
+    #[test]
+    fn zone_home_fixe() {
+        for root in [
+            "/home/vanyline/workspace",
+            "/home/vanyline/worktrees/sbx-x",
+            "/data/worktrees/sbx-x",
+            "/tmp/solo",
+            "/solo",
+        ] {
+            let config = crate::auth::test_support::test_config(std::path::Path::new(root));
+            let areas = super::usage_startup_areas(&config);
+            let home = areas.iter().find(|a| a.name == "home").expect("zone home");
+            assert_eq!(
+                home.root,
+                std::path::Path::new("/home/vanyline"),
+                "racine de home pour une racine de travail {root}"
+            );
+            let worktree = areas
+                .iter()
+                .find(|a| a.name == "worktree")
+                .expect("zone worktree");
+            assert_eq!(worktree.root, std::path::Path::new(root));
+        }
+    }
 
     #[test]
     fn scrub_ticket_masque_la_valeur() {
