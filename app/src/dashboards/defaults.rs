@@ -13,14 +13,27 @@ use std::sync::OnceLock;
 /// `default_for(screen)` lit l'écran par [`super::screen::Screen`] et rend le défaut de sa
 /// forme, un [`miryad_core::dashboards::DashboardDef`] de la crate ; `None` pour une chaîne
 /// illisible.
-pub struct DefaultDashboards;
+pub struct DefaultDashboards {
+    prometheus: bool,
+}
+
+impl DefaultDashboards {
+    /// Construit la source des défauts avec le fait « une URL Prometheus est configurée »
+    /// (`./defaults.sdd`, Scenario `usage_seulement_avec_prometheus`) : le widget `usage`
+    /// n'entre dans les tableaux par défaut que si ce fait est vrai, reçu À LA CONSTRUCTION.
+    pub fn new(prometheus_configure: bool) -> Self {
+        Self {
+            prometheus: prometheus_configure,
+        }
+    }
+}
 
 impl miryad_core::dashboards::DashboardDefaults for DefaultDashboards {
     fn default_for(&self, screen: &str) -> Option<miryad_core::dashboards::DashboardDef> {
         match super::screen::Screen::parse(screen)? {
             super::screen::Screen::Home => Some(defaut_home().clone()),
-            super::screen::Screen::Project(_) => Some(defaut_projet().clone()),
-            super::screen::Screen::Sandbox(_) => Some(defaut_sandbox().clone()),
+            super::screen::Screen::Project(_) => Some(defaut_projet(self.prometheus).clone()),
+            super::screen::Screen::Sandbox(_) => Some(defaut_sandbox(self.prometheus).clone()),
         }
     }
 }
@@ -60,51 +73,100 @@ fn defaut_home() -> &'static miryad_core::dashboards::DashboardDef {
     })
 }
 
-fn defaut_projet() -> &'static miryad_core::dashboards::DashboardDef {
-    static DEF: OnceLock<miryad_core::dashboards::DashboardDef> = OnceLock::new();
-    DEF.get_or_init(|| {
-        // Deux colonnes (Scenario `défaut projet en deux colonnes`, 2026-12-24) : la
-        // colonne de travail `x=0, w=8` (sandboxes, workflows, runs) et la colonne de
-        // contexte `x=8, w=4` (memory, feed, dashboards, artifacts) ; `usage` puis `chat`
-        // pleine largeur sous les deux (Scenario `usage_dans_les_defauts`). Hauteurs
-        // conservées, aucun chevauchement.
-        construire_crate(json!({
-            "title": "Projet",
-            "layout": { "columns": 12 },
-            "widgets": [
-                { "id": "w-sandboxes",  "type": "sandboxes",  "config": {}, "x": 0, "y": 0,  "w": 8,  "h": 8 },
-                { "id": "w-workflows",  "type": "workflows",  "config": {}, "x": 0, "y": 8,  "w": 8,  "h": 8 },
-                { "id": "w-runs",       "type": "runs",       "config": {}, "x": 0, "y": 16, "w": 8,  "h": 6 },
-                { "id": "w-memory",     "type": "memory",     "config": {}, "x": 8, "y": 0,  "w": 4,  "h": 5 },
-                { "id": "w-feed",       "type": "feed",       "config": {}, "x": 8, "y": 6,  "w": 4,  "h": 6 },
-                { "id": "w-dashboards", "type": "dashboards", "config": {}, "x": 8, "y": 12, "w": 4,  "h": 6 },
-                { "id": "w-artifacts",  "type": "artifacts",  "config": {}, "x": 8, "y": 18, "w": 4,  "h": 8 },
-                { "id": "w-usage",      "type": "usage",      "config": {}, "x": 0, "y": 26, "w": 12, "h": 6 },
-                { "id": "w-chat",       "type": "chat",       "config": {}, "x": 0, "y": 32, "w": 12, "h": 10 }
-            ]
-        }))
-    })
+/// Widgets du défaut projet — deux colonnes (Scenario `défaut projet en deux colonnes`,
+/// 2026-12-24) : la colonne de travail `x=0, w=8` (sandboxes, workflows, runs) et la
+/// colonne de contexte `x=8, w=4` (memory, feed, dashboards, artifacts) ; puis `usage`
+/// (SEULEMENT si Prometheus est configuré — Scenario `usage_seulement_avec_prometheus`)
+/// et `chat` en pleine largeur sous les deux. Sans `usage`, `chat` se pose directement
+/// sous le contenu le plus bas : la grille reste sans trou. Hauteurs conservées, aucun
+/// chevauchement.
+fn widgets_projet(prometheus: bool) -> Vec<serde_json::Value> {
+    let mut widgets = vec![
+        json!({ "id": "w-sandboxes",  "type": "sandboxes",  "config": {}, "x": 0, "y": 0,  "w": 8,  "h": 8 }),
+        json!({ "id": "w-workflows",  "type": "workflows",  "config": {}, "x": 0, "y": 8,  "w": 8,  "h": 8 }),
+        json!({ "id": "w-runs",       "type": "runs",       "config": {}, "x": 0, "y": 16, "w": 8,  "h": 6 }),
+        json!({ "id": "w-memory",     "type": "memory",     "config": {}, "x": 8, "y": 0,  "w": 4,  "h": 5 }),
+        json!({ "id": "w-feed",       "type": "feed",       "config": {}, "x": 8, "y": 6,  "w": 4,  "h": 6 }),
+        json!({ "id": "w-dashboards", "type": "dashboards", "config": {}, "x": 8, "y": 12, "w": 4,  "h": 6 }),
+        json!({ "id": "w-artifacts",  "type": "artifacts",  "config": {}, "x": 8, "y": 18, "w": 4,  "h": 8 }),
+    ];
+    if prometheus {
+        widgets.push(json!({ "id": "w-usage", "type": "usage", "config": {}, "x": 0, "y": 26, "w": 12, "h": 6 }));
+        widgets.push(json!({ "id": "w-chat",  "type": "chat",  "config": {}, "x": 0, "y": 32, "w": 12, "h": 10 }));
+    } else {
+        widgets.push(json!({ "id": "w-chat", "type": "chat", "config": {}, "x": 0, "y": 26, "w": 12, "h": 10 }));
+    }
+    widgets
 }
 
-fn defaut_sandbox() -> &'static miryad_core::dashboards::DashboardDef {
-    static DEF: OnceLock<miryad_core::dashboards::DashboardDef> = OnceLock::new();
-    DEF.get_or_init(|| {
-        // Santé du code en pleine largeur (Scenario `défaut sandbox, santé du code en
-        // pleine largeur`, 2026-12-24) : `code-health` `w=12, h=10`, puis `workflows`,
-        // `runs`, `usage` (Scenario `usage_dans_les_defauts`) et `chat` en pleine largeur
-        // empilés sous lui ; hauteurs conservées, aucun chevauchement.
-        construire_crate(json!({
-            "title": "Sandbox",
-            "layout": { "columns": 12 },
-            "widgets": [
-                { "id": "w-code-health", "type": "code-health", "config": {}, "x": 0, "y": 0,  "w": 12, "h": 10 },
-                { "id": "w-workflows",   "type": "workflows",   "config": {}, "x": 0, "y": 10, "w": 12, "h": 8 },
-                { "id": "w-runs",        "type": "runs",        "config": {}, "x": 0, "y": 18, "w": 12, "h": 6 },
-                { "id": "w-usage",       "type": "usage",       "config": {}, "x": 0, "y": 24, "w": 12, "h": 6 },
-                { "id": "w-chat",        "type": "chat",        "config": {}, "x": 0, "y": 30, "w": 12, "h": 10 }
-            ]
-        }))
-    })
+/// Widgets du défaut sandbox — santé du code en pleine largeur (Scenario `défaut
+/// sandbox, santé du code en pleine largeur`, 2026-12-24) : `code-health` `w=12, h=10`,
+/// puis `workflows` et `runs` en pleine largeur empilés sous lui ; `usage` (SEULEMENT si
+/// Prometheus est configuré — Scenario `usage_seulement_avec_prometheus`) et `chat` en
+/// pleine largeur. Sans `usage`, `chat` se pose directement sous `runs` : la grille reste
+/// sans trou. Hauteurs conservées, aucun chevauchement.
+fn widgets_sandbox(prometheus: bool) -> Vec<serde_json::Value> {
+    let mut widgets = vec![
+        json!({ "id": "w-code-health", "type": "code-health", "config": {}, "x": 0, "y": 0,  "w": 12, "h": 10 }),
+        json!({ "id": "w-workflows",   "type": "workflows",   "config": {}, "x": 0, "y": 10, "w": 12, "h": 8 }),
+        json!({ "id": "w-runs",        "type": "runs",        "config": {}, "x": 0, "y": 18, "w": 12, "h": 6 }),
+    ];
+    if prometheus {
+        widgets.push(json!({ "id": "w-usage", "type": "usage", "config": {}, "x": 0, "y": 24, "w": 12, "h": 6 }));
+        widgets.push(json!({ "id": "w-chat",  "type": "chat",  "config": {}, "x": 0, "y": 30, "w": 12, "h": 10 }));
+    } else {
+        widgets.push(json!({ "id": "w-chat", "type": "chat", "config": {}, "x": 0, "y": 24, "w": 12, "h": 10 }));
+    }
+    widgets
+}
+
+/// Défaut projet — deux constructions paresseuses (`OnceLock`), avec ou sans `usage`
+/// selon le fait « Prometheus configuré » reçu à la construction de
+/// [`DefaultDashboards`] (tableau Structure de `./defaults.sdd`, composition reprise de
+/// l'écran actuel, `AC-7`).
+fn defaut_projet(prometheus: bool) -> &'static miryad_core::dashboards::DashboardDef {
+    static DEF_AVEC_USAGE: OnceLock<miryad_core::dashboards::DashboardDef> = OnceLock::new();
+    static DEF_SANS_USAGE: OnceLock<miryad_core::dashboards::DashboardDef> = OnceLock::new();
+    if prometheus {
+        DEF_AVEC_USAGE.get_or_init(|| {
+            construire_crate(json!({
+                "title": "Projet",
+                "layout": { "columns": 12 },
+                "widgets": widgets_projet(true)
+            }))
+        })
+    } else {
+        DEF_SANS_USAGE.get_or_init(|| {
+            construire_crate(json!({
+                "title": "Projet",
+                "layout": { "columns": 12 },
+                "widgets": widgets_projet(false)
+            }))
+        })
+    }
+}
+
+/// Défaut sandbox — mêmes deux constructions que [`defaut_projet`], pour sa forme.
+fn defaut_sandbox(prometheus: bool) -> &'static miryad_core::dashboards::DashboardDef {
+    static DEF_AVEC_USAGE: OnceLock<miryad_core::dashboards::DashboardDef> = OnceLock::new();
+    static DEF_SANS_USAGE: OnceLock<miryad_core::dashboards::DashboardDef> = OnceLock::new();
+    if prometheus {
+        DEF_AVEC_USAGE.get_or_init(|| {
+            construire_crate(json!({
+                "title": "Sandbox",
+                "layout": { "columns": 12 },
+                "widgets": widgets_sandbox(true)
+            }))
+        })
+    } else {
+        DEF_SANS_USAGE.get_or_init(|| {
+            construire_crate(json!({
+                "title": "Sandbox",
+                "layout": { "columns": 12 },
+                "widgets": widgets_sandbox(false)
+            }))
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -121,7 +183,7 @@ mod trait_tests {
     /// widgets de chaque écran, et une chaîne illisible rend `None`.
     #[test]
     fn les_trois_ecrans_ont_un_defaut() {
-        let defauts = DefaultDashboards;
+        let defauts = DefaultDashboards::new(true);
         // Ordre du tableau Structure — pour l'écran projet, le Scenario
         // `défaut projet en deux colonnes` (2026-12-24) remplace la ligne du tableau.
         let attendu: [(&str, &[&str]); 3] = [
@@ -176,7 +238,7 @@ mod trait_tests {
     /// le défaut repart de ces ids en dur.
     #[test]
     fn chaque_widget_d_un_defaut_a_pour_id_w_type() {
-        let defauts = DefaultDashboards;
+        let defauts = DefaultDashboards::new(true);
         for ecran in ["home", "project/3", "sandbox/3"] {
             let def = defauts
                 .default_for(ecran)
@@ -201,7 +263,7 @@ mod trait_tests {
     /// sont conservées (aucun chevauchement).
     #[test]
     fn defaut_projet_en_deux_colonnes() {
-        let def = DefaultDashboards
+        let def = DefaultDashboards::new(true)
             .default_for("project/1")
             .unwrap_or_else(|| panic!("project/1 doit avoir un défaut"));
         let noms: Vec<&str> = def.widgets.iter().map(|w| w.widget_type.as_str()).collect();
@@ -255,7 +317,7 @@ mod trait_tests {
     /// utilisateur n'est pas touché » relève de `./resolve.sdd`, hors de ce fichier.
     #[test]
     fn defaut_sandbox_sante_du_code_en_pleine_largeur() {
-        let def = DefaultDashboards
+        let def = DefaultDashboards::new(true)
             .default_for("sandbox/1")
             .unwrap_or_else(|| panic!("sandbox/1 doit avoir un défaut"));
         let noms: Vec<&str> = def.widgets.iter().map(|w| w.widget_type.as_str()).collect();
@@ -288,12 +350,14 @@ mod trait_tests {
     }
 
     /// Scenario: `usage_dans_les_defauts` (`./defaults.sdd`,
-    /// `dsd/workspaces/observability.md#FR-15`) — les défauts `project/1` et `sandbox/1`
-    /// portent chacun `w-usage`, en pleine largeur (`x=0`, `w=12`), juste avant `chat`,
-    /// sans chevauchement avec un autre widget du même défaut.
+    /// `dsd/workspaces/observability.md#FR-15`, amendé) — les défauts `project/1` et
+    /// `sandbox/1` AVEC Prometheus configuré portent chacun `w-usage`, en pleine largeur
+    /// (`x=0`, `w=12`), juste avant `chat`, sans chevauchement avec un autre widget du
+    /// même défaut. Le fait « Prometheus configuré » est reçu à la construction de
+    /// `@DefaultDashboards` (Scenario `usage_seulement_avec_prometheus`).
     #[test]
     fn usage_dans_les_defauts() {
-        let defauts = DefaultDashboards;
+        let defauts = DefaultDashboards::new(true);
         for ecran in ["project/1", "sandbox/1"] {
             let def = defauts
                 .default_for(ecran)
@@ -328,6 +392,64 @@ mod trait_tests {
         }
     }
 
+    /// Scenario: `usage_seulement_avec_prometheus` (`./defaults.sdd`,
+    /// `dsd/workspaces/observability.md#AC-7`) — sans URL Prometheus, aucun `w-usage`
+    /// dans les défauts `project/1` et `sandbox/1` ET la grille reste sans trou
+    /// (`chat`, dernier widget, se pose directement sous le contenu le plus bas) ;
+    /// avec, `w-usage` est juste avant `chat`. Le fait est reçu à la construction de
+    /// `@DefaultDashboards`.
+    #[test]
+    fn usage_seulement_avec_prometheus() {
+        // Sans URL Prometheus : aucun w-usage, grille sans trou.
+        let sans = DefaultDashboards::new(false);
+        for ecran in ["project/1", "sandbox/1"] {
+            let def = sans
+                .default_for(ecran)
+                .unwrap_or_else(|| panic!("{ecran} doit avoir un défaut"));
+            assert!(
+                def.widgets.iter().all(|w| w.id != "w-usage"),
+                "{ecran} : sans Prometheus, aucun w-usage"
+            );
+            // Grille sans trou : `chat` (dernier widget) commence exactement là où se
+            // termine le contenu le plus bas des autres widgets — aucun bandeau vide
+            // laissé par l'absence de `w-usage`.
+            let chat = def
+                .widgets
+                .iter()
+                .find(|w| w.id == "w-chat")
+                .unwrap_or_else(|| panic!("{ecran} porte w-chat"));
+            let contenu_le_plus_bas = def
+                .widgets
+                .iter()
+                .filter(|w| w.id != "w-chat")
+                .map(|w| u32::from(w.y) + u32::from(w.h))
+                .max()
+                .unwrap_or(0);
+            assert_eq!(
+                u32::from(chat.y),
+                contenu_le_plus_bas,
+                "{ecran} : la grille reste sans trou sans w-usage"
+            );
+        }
+        // Avec Prometheus configuré : w-usage juste avant chat.
+        let avec = DefaultDashboards::new(true);
+        for ecran in ["project/1", "sandbox/1"] {
+            let def = avec
+                .default_for(ecran)
+                .unwrap_or_else(|| panic!("{ecran} doit avoir un défaut"));
+            let ids: Vec<&str> = def.widgets.iter().map(|w| w.id.as_str()).collect();
+            let position = ids
+                .iter()
+                .position(|id| *id == "w-usage")
+                .unwrap_or_else(|| panic!("{ecran} porte w-usage avec Prometheus"));
+            assert_eq!(
+                ids.get(position + 1),
+                Some(&"w-chat"),
+                "{ecran} : w-usage juste avant w-chat"
+            );
+        }
+    }
+
     /// Scenario: `chaque défaut respecte les bornes d'écriture` — les mêmes garde-fous que le
     /// hook : la validation de la crate (bornes, ids uniques, types enregistrés dans le
     /// registre de `./registry.sdd` — un type inconnu y est un `MRD-DASHBOARDS-008`), sur un
@@ -337,7 +459,7 @@ mod trait_tests {
     #[test]
     fn chaque_defaut_respecte_les_bornes_ecriture() {
         crate::dashboards::configuration_garantie();
-        let defauts = DefaultDashboards;
+        let defauts = DefaultDashboards::new(true);
         for ecran in ["home", "project/3", "sandbox/3"] {
             let def = defauts
                 .default_for(ecran)

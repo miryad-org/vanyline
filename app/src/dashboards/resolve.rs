@@ -425,7 +425,7 @@ mod tests {
             json!(ecran),
             "`screen` remplace `scope`/`project`/`sandbox`"
         );
-        let defaut = crate::dashboards::defaults::DefaultDashboards
+        let defaut = crate::dashboards::defaults::DefaultDashboards::new(true)
             .default_for(&ecran)
             .expect("défaut projet");
         let rendus: Vec<String> = json["dashboard"]["widgets"]

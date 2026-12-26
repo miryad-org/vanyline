@@ -2056,4 +2056,315 @@ mod tests {
         .expect_err("range inconnu");
         assert!(matches!(err, AppError::UsageRangeInvalid), "{err:?}");
     }
+
+    // ── Apiserver simulé (Scenario `routes_de_bout_en_bout`) ──
+
+    /// Namespace d'application du client K8s simulé.
+    const APP_NS: &str = "vnl-app";
+    /// Namespace Prometheus de l'Owner — porté par `OwnerStatus.namespace`, JAMAIS le
+    /// namespace K8s calculé (`vnl-app-alice`) : les requêtes Prometheus portent celui du CR.
+    const PROM_NS: &str = "vnl-alice";
+    /// Préfixe des API groupées vanyline.
+    const APIS: &str = "/apis/vanyline.solidite.fr/v1alpha1/namespaces";
+
+    /// Apiserver simulé (même motif que `controller/src/namespace.rs` : `kube::Client::new`
+    /// sur `tower::service_fn`) : enregistre chaque requête (`METHODE chemin`) et répond
+    /// des CR programmées ; tout le reste rend un 404 `Status` kube. Fixture du Scenario :
+    /// Owner alice (namespace Prometheus `vnl-alice`, home PVC `home-alice`, home 2 Gi),
+    /// projet p1 (workspace PVC `workspace-p1`, 8 Gi), sandboxes sb-a (p1) et sb-b (p2,
+    /// AUTRE projet du même Owner) dans `vnl-app-alice`, et sb-x dans `vnl-app-bob` —
+    /// sandbox d'un AUTRE Owner, jamais atteignable depuis alice.
+    fn demarrer_apiserver(requetes: Arc<Mutex<Vec<String>>>) -> kube::Client {
+        let service = tower::service_fn(move |req: http::Request<kube::client::Body>| {
+            let requetes = Arc::clone(&requetes);
+            async move {
+                let (parts, body) = req.into_parts();
+                drop(body);
+                let path = parts.uri.path().to_string();
+                requetes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(format!("{} {path}", parts.method));
+                let reponse = repondre_apiserver(&path);
+                Ok::<_, std::convert::Infallible>(reponse)
+            }
+        });
+        kube::Client::new(service, APP_NS)
+    }
+
+    /// Réponse 200 au corps JSON donné.
+    fn reponse_apiserver(corps: &serde_json::Value) -> http::Response<kube::client::Body> {
+        let bytes = serde_json::to_vec(corps).expect("JSON sérialisable");
+        http::Response::new(kube::client::Body::from(bytes))
+    }
+
+    /// Réponse 404 (corps `Status` kube) : l'apiserver « introuvable ».
+    fn reponse_404(ressource: &str) -> http::Response<kube::client::Body> {
+        let corps = json!({
+            "kind": "Status",
+            "apiVersion": "v1",
+            "status": "Failure",
+            "message": format!("{ressource} not found"),
+            "reason": "NotFound",
+            "code": 404,
+        });
+        let bytes = serde_json::to_vec(&corps).expect("JSON sérialisable");
+        http::Response::builder()
+            .status(404)
+            .body(kube::client::Body::from(bytes))
+            .expect("réponse valide")
+    }
+
+    /// Aiguillage de l'apiserver simulé : les CR de la fixture, 404 sinon.
+    fn repondre_apiserver(path: &str) -> http::Response<kube::client::Body> {
+        let sandbox = |nom: &str, projet: &str| {
+            json!({
+                "apiVersion": "vanyline.solidite.fr/v1alpha1",
+                "kind": "Sandbox",
+                "metadata": { "name": nom },
+                "spec": { "project": projet, "branch": "main" },
+            })
+        };
+        let corps: Option<serde_json::Value> = match path {
+            p if p == format!("{APIS}/vnl-app/owners/alice") => Some(json!({
+                "apiVersion": "vanyline.solidite.fr/v1alpha1",
+                "kind": "Owner",
+                "metadata": { "name": "alice" },
+                "spec": { "homeSize": "2Gi" },
+                "status": { "namespace": PROM_NS, "pvcName": "home-alice" },
+            })),
+            p if p == format!("{APIS}/vnl-app-alice/projects/p1") => Some(json!({
+                "apiVersion": "vanyline.solidite.fr/v1alpha1",
+                "kind": "Project",
+                "metadata": { "name": "p1" },
+                "spec": {
+                    "owner": "alice",
+                    "repoUrl": "https://example.invalid/p1.git",
+                    "storageSize": "8Gi",
+                },
+                "status": { "pvcName": "workspace-p1" },
+            })),
+            p if p == format!("{APIS}/vnl-app-alice/sandboxes") => Some(json!({
+                "apiVersion": "vanyline.solidite.fr/v1alpha1",
+                "kind": "SandboxList",
+                "items": [sandbox("sb-a", "p1"), sandbox("sb-b", "p2")],
+            })),
+            p if p == format!("{APIS}/vnl-app-alice/sandboxes/sb-a") => Some(sandbox("sb-a", "p1")),
+            p if p == format!("{APIS}/vnl-app-alice/sandboxes/sb-b") => Some(sandbox("sb-b", "p2")),
+            // sb-x existe dans le namespace d'un AUTRE Owner : jamais servi à alice.
+            p if p == format!("{APIS}/vnl-app-bob/sandboxes/sb-x") => Some(sandbox("sb-x", "p1")),
+            _ => None,
+        };
+        match corps {
+            Some(corps) => reponse_apiserver(&corps),
+            None => reponse_404(path),
+        }
+    }
+
+    /// Scenario: `routes_de_bout_en_bout` (`./usage.sdd`) — les DEUX routes appelées par
+    /// l'utilisateur lié, avec un apiserver simulé (Owner, Project, deux Sandbox dont une
+    /// d'un autre projet, statuts portant namespace et PVC distincts) et un Prometheus de
+    /// test : les requêtes émises portent le namespace, le pod et les PVC attendus, chacun
+    /// à sa place ; le JSON a la forme de §Returns ; la sandbox d'un autre Owner reçoit la
+    /// même réponse qu'une inexistante.
+    // Un seul Scenario bout-en-bout : fixture, deux routes et assertions dans un flux —
+    // usage.sdd §Scenario `routes_de_bout_en_bout`.
+    #[allow(clippy::too_many_lines)]
+    #[tokio::test]
+    async fn routes_de_bout_en_bout() {
+        use sea_orm::ActiveModelTrait;
+        use sea_orm::ActiveValue::{NotSet, Set};
+
+        let db = crate::db::test_support::real_db().await;
+        // Utilisateur lié à son Owner K8s (même scoping que api/artifacts.rs).
+        let alice = miryad_core::users::resolve_user(&db, "alice", Some("alice@example.com"))
+            .await
+            .expect("alice est résolue");
+        crate::db::entities::owner_links::ActiveModel {
+            id: NotSet,
+            user_id: Set(alice.id),
+            k8s_owner_name: Set(Some("alice".to_string())),
+        }
+        .insert(&db)
+        .await
+        .expect("lien Owner semé");
+
+        // Prometheus de test : kubelet SANS série (repli sandbox), zones de sb-a, home,
+        // et CPU/mémoire du pod de la route sandbox.
+        let serveur = demarrer_prometheus(vec![
+            (expr_kubelet_used(PROM_NS, "workspace-p1"), vector(&[])),
+            (expr_kubelet_used(PROM_NS, "home-alice"), vector(&[])),
+            (
+                expr_pod(PROM_NS, "sandbox-sb-a"),
+                vector(&[
+                    (r#""area":"worktree""#, 1_600_000_000, "1073741824"),
+                    (r#""area":"repository""#, 1_600_000_000, "2147483648"),
+                    (r#""area":"cache""#, 1_600_000_000, "536870912"),
+                ]),
+            ),
+            (
+                expr_zone(PROM_NS, "home"),
+                vector(&[(r#""area":"home""#, 1_600_000_000, "3221225472")]),
+            ),
+            (
+                expr_cpu(PROM_NS, "sandbox-sb-a"),
+                matrix(&[(r#""pod":"sandbox-sb-a""#, &[(1_000, "0.5")])]),
+            ),
+            (
+                expr_memoire(PROM_NS, "sandbox-sb-a"),
+                matrix(&[(r#""pod":"sandbox-sb-a""#, &[(1_000, "1024")])]),
+            ),
+        ])
+        .await;
+
+        let state = test_state(db, Some(&serveur.url));
+        let requetes_k8s: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let client = vanyline_lib::k8s::VnlK8sClient::from_client(
+            demarrer_apiserver(Arc::clone(&requetes_k8s)),
+            APP_NS.to_string(),
+        );
+        *state.k8s.lock().await = Some(client);
+
+        // 1. Route sandbox : CPU et mémoire du pod de la CR sb-a.
+        let Ok(Json(reponse)) = sandbox_usage(
+            State(state.clone()),
+            test_user(),
+            Path("sb-a".to_string()),
+            Query(FiltresPlage { range: None }),
+        )
+        .await
+        else {
+            panic!("la sandbox de l'utilisateur est servie");
+        };
+        assert_eq!(reponse["enabled"], json!(true));
+        assert_eq!(reponse["cpu"], json!([[1_000, 0.5]]), "§Returns cpu");
+        assert_eq!(
+            reponse["memory"],
+            json!([[1_000, 1024.0]]),
+            "§Returns memory"
+        );
+
+        // 2. Route projet : volumes projet et home (kubelet sans série ⇒ repli sandbox).
+        let Ok(Json(reponse)) =
+            project_usage(State(state.clone()), test_user(), Path("p1".to_string())).await
+        else {
+            panic!("le projet de l'utilisateur est servi");
+        };
+        assert_eq!(reponse["enabled"], json!(true));
+        let projet = &reponse["project"];
+        // 1 Gi worktree + 2 Gi repository + 512 Mio cache.
+        assert_eq!(
+            projet["used_bytes"],
+            json!(3_758_096_384.0),
+            "§Returns projet"
+        );
+        assert_eq!(
+            projet["capacity_bytes"],
+            json!(8_589_934_592.0),
+            "capacité = demande de la CR (8Gi)"
+        );
+        assert_eq!(projet["source"], json!("sandbox"));
+        assert_eq!(projet["measured_at"], json!(null));
+        assert_eq!(projet["partial"], json!(false));
+        let home = &reponse["home"];
+        assert_eq!(home["used_bytes"], json!(3_221_225_472.0));
+        assert_eq!(
+            home["capacity_bytes"],
+            json!(2_147_483_648.0),
+            "capacité home = demande de l'Owner (2Gi)"
+        );
+        assert_eq!(home["source"], json!("sandbox"));
+
+        // 3. Les requêtes émises portent le namespace, le pod et les PVC attendus,
+        // chacun à sa place.
+        let requetes = serveur.requetes();
+        let poses: Vec<&str> = requetes.iter().map(|(_, q)| q.as_str()).collect();
+        for attendue in [
+            expr_kubelet_used(PROM_NS, "workspace-p1"),
+            expr_kubelet_used(PROM_NS, "home-alice"),
+            expr_pod(PROM_NS, "sandbox-sb-a"),
+            expr_zone(PROM_NS, "home"),
+            expr_cpu(PROM_NS, "sandbox-sb-a"),
+            expr_memoire(PROM_NS, "sandbox-sb-a"),
+        ] {
+            assert!(
+                poses.contains(&attendue.as_str()),
+                "requête attendue {attendue} parmi {poses:?}"
+            );
+        }
+        assert!(
+            !requetes.iter().any(|(_, q)| q.contains("sandbox-sb-b")),
+            "la sandbox d'un AUTRE projet n'est jamais interrogée : {requetes:?}"
+        );
+        assert!(
+            requetes
+                .iter()
+                .all(|(_, q)| q.contains(&format!("namespace=\"{PROM_NS}\""))),
+            "toutes les requêtes portent le namespace du statut de l'Owner CR : {requetes:?}"
+        );
+
+        // 4. La sandbox d'un AUTRE Owner reçoit la même réponse qu'une inexistante :
+        // 404 identique, AUCUNE requête Prometheus de plus.
+        let nb_requetes_prom = requetes.len();
+        let err_sb_x = sandbox_usage(
+            State(state.clone()),
+            test_user(),
+            Path("sb-x".to_string()),
+            Query(FiltresPlage { range: None }),
+        )
+        .await
+        .expect_err("sb-x appartient à un autre Owner");
+        let err_inexistante = sandbox_usage(
+            State(state),
+            test_user(),
+            Path("inexistante".to_string()),
+            Query(FiltresPlage { range: None }),
+        )
+        .await
+        .expect_err("sandbox inexistante");
+        assert!(
+            matches!(err_sb_x, AppError::K8sNotFound(_)),
+            "sandbox d'un autre Owner : 404 apiserver, obtenu {err_sb_x:?}"
+        );
+        assert!(
+            matches!(err_inexistante, AppError::K8sNotFound(_)),
+            "sandbox inexistante : 404 apiserver, obtenu {err_inexistante:?}"
+        );
+        let statut_sb_x = err_sb_x.into_response().status();
+        let statut_inexistante = err_inexistante.into_response().status();
+        assert_eq!(
+            statut_sb_x, statut_inexistante,
+            "même réponse HTTP qu'une sandbox inexistante"
+        );
+        assert_eq!(statut_sb_x, StatusCode::NOT_FOUND);
+        assert_eq!(
+            serveur.requetes().len(),
+            nb_requetes_prom,
+            "aucune requête à Prometheus pour une sandbox hors de portée"
+        );
+
+        // 5. Côté apiserver : chaque CR lue À SA PLACE, jamais le namespace d'un autre
+        // Owner (sb-x est cherché dans `vnl-app-alice`, donc 404).
+        let chemins_k8s = requetes_k8s
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        for attendu in [
+            format!("GET {APIS}/vnl-app/owners/alice"),
+            format!("GET {APIS}/vnl-app-alice/projects/p1"),
+            format!("GET {APIS}/vnl-app-alice/sandboxes"),
+            format!("GET {APIS}/vnl-app-alice/sandboxes/sb-a"),
+            format!("GET {APIS}/vnl-app-alice/sandboxes/sb-x"),
+            format!("GET {APIS}/vnl-app-alice/sandboxes/inexistante"),
+        ] {
+            assert!(
+                chemins_k8s.contains(&attendu),
+                "requête apiserver attendue {attendu} parmi {chemins_k8s:?}"
+            );
+        }
+        assert!(
+            !chemins_k8s.iter().any(|r| r.contains("vnl-app-bob")),
+            "aucune requête hors du namespace de l'Owner : {chemins_k8s:?}"
+        );
+    }
 }

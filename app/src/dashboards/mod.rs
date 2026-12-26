@@ -19,7 +19,10 @@ use crate::error::AppError;
 // ---------------------------------------------------------------------------
 
 /// Pose la configuration du backend de tableaux de bord de miryad-core : registre de
-/// [`registry`], défauts de [`defaults`], bornes par défaut de la crate. À appeler UNE fois au
+/// [`registry`], défauts de [`defaults`], bornes par défaut de la crate. `prometheus_configure`
+/// est le fait « une URL Prometheus est configurée » (config de l'app) reçu À LA CONSTRUCTION
+/// des défauts (`./defaults.sdd`, Scenario `usage_seulement_avec_prometheus`) : le widget
+/// `usage` n'entre dans les tableaux par défaut que s'il est vrai. À appeler UNE fois au
 /// démarrage, avant le montage des routes et du MCP (`./mod.sdd` `Must`) — une écriture avant
 /// configuration est refusée par la crate (`MRD-DASHBOARDS-012`).
 ///
@@ -28,11 +31,11 @@ use crate::error::AppError;
 /// Registre refusé ou seconde pose : `AppError::InternalError` citant le code
 /// `MRD-DASHBOARDS-*` de la crate. L'appelant de production (`../main.sdd`) en fait un échec
 /// fatal au démarrage.
-pub fn configurer() -> Result<(), AppError> {
+pub fn configurer(prometheus_configure: bool) -> Result<(), AppError> {
     let registre = registry::registre()?;
     let configuration = miryad_core::dashboards::DashboardsConfig::new(
         registre,
-        Arc::new(defaults::DefaultDashboards),
+        Arc::new(defaults::DefaultDashboards::new(prometheus_configure)),
     );
     miryad_core::dashboards::configure(configuration).map_err(|erreur| echec_crate(erreur.into()))
 }
@@ -83,7 +86,7 @@ pub(crate) fn echec_crate(erreur: miryad_core::dashboards::DashboardsFailure) ->
 /// le Scenario qui pose la configuration s'isole dans un processus dédié).
 #[cfg(test)]
 pub(crate) fn configuration_garantie() {
-    if let Err(AppError::InternalError(message)) = configurer() {
+    if let Err(AppError::InternalError(message)) = configurer(true) {
         assert!(
             message.contains("MRD-DASHBOARDS-013"),
             "seule une seconde pose est tolérée, obtenu : {message}"
@@ -112,9 +115,9 @@ mod montage_tests {
         const MARQUEUR: &str = "VNL_DASHBOARDS_CONFIGURE_TEST";
         if std::env::var_os(MARQUEUR).is_some() {
             // Processus dédié : la cellule est neuve.
-            configurer().expect("la première pose passe");
+            configurer(true).expect("la première pose passe");
             assert!(
-                configurer().is_err(),
+                configurer(true).is_err(),
                 "une seconde pose est une erreur (MRD-DASHBOARDS-013)"
             );
             return;
@@ -139,7 +142,7 @@ mod montage_tests {
     #[test]
     fn les_defauts_livres_passent_la_validation_de_la_crate() {
         configuration_garantie();
-        let defauts = defaults::DefaultDashboards;
+        let defauts = defaults::DefaultDashboards::new(true);
         for ecran in ["home", "project/3", "sandbox/3"] {
             let def = defauts
                 .default_for(ecran)

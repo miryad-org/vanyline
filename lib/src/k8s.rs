@@ -195,11 +195,21 @@ impl VnlK8sClient {
         let app_namespace = namespace_override.unwrap_or_else(|| config.default_namespace.clone());
         let client =
             kube::Client::try_from(config).map_err(|e| VnyError::K8sConfigError(e.to_string()))?;
-        Ok(Self {
+        Ok(Self::from_client(client, app_namespace))
+    }
+
+    /// Construit le client depuis un [`kube::Client`] déjà établi et le namespace
+    /// d'application, SANS découverte de config K8s : chemin des tests à apiserver
+    /// simulé (`kube::Client::new` sur `tower::service_fn` — `app/src/api/usage.sdd`
+    /// `routes_de_bout_en_bout`) et des appelants qui tiennent leur propre client. Le
+    /// cache des jetons d'Owner est neuf.
+    #[must_use]
+    pub fn from_client(client: kube::Client, app_namespace: String) -> Self {
+        Self {
             client,
             app_namespace,
             owner_tokens: Arc::new(Mutex::new(HashMap::new())),
-        })
+        }
     }
 
     /// Namespace de l'Owner `owner` (`{app_namespace}-{owner}`), validé sans

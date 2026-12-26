@@ -339,8 +339,9 @@ async fn main() {
     // registre, défauts et bornes posés UNE fois AVANT le montage des routes et du MCP — une
     // écriture avant configuration est refusée par la crate (`MRD-DASHBOARDS-012`). Panne =
     // refus fermé, l'app ne démarre pas : identifiant `VNL-APP-DSH-013`, suite des
-    // identifiants du montage.
-    dashboards::configurer().unwrap_or_else(|e| {
+    // identifiants du montage. Le fait « Prometheus configuré » conditionne le widget `usage`
+    // des défauts (`dashboards/defaults.sdd`, `usage_seulement_avec_prometheus`).
+    dashboards::configurer(state.config.prometheus_url.is_some()).unwrap_or_else(|e| {
         tracing::error!("VNL-APP-DSH-013: backend de tableaux de bord non configuré: {e}");
         std::process::exit(1);
     });

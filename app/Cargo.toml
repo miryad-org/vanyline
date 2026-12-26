@@ -124,5 +124,11 @@ ts-rs = ["dep:ts-rs"]
 tokio = { version = "1", features = ["full", "test-util"] }
 sea-orm = { version = "2", features = ["sqlx-postgres", "sqlx-sqlite", "runtime-tokio-rustls", "macros", "mock"] }
 sea-orm-migration = { version = "2", features = ["sqlx-postgres", "sqlx-sqlite", "runtime-tokio-rustls"] }
+# Apiserver simulé des tests `api/usage.sdd` `routes_de_bout_en_bout` : `kube::Client::new`
+# sur `tower::service_fn` (même motif que `controller/src/namespace.rs`). Versions et features
+# IDENTIQUES à `lib/Cargo.toml` (kube) pour une seule identité de la crate dans le graphe
+# résolu ; jamais utilisé en production (le client de l'app vient de `VnlK8sClient::discover`).
+kube = { version = "4", default-features = false, features = ["client", "rustls-tls"] }
+http = "1"
 [lints]
 workspace = true
