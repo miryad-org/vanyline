@@ -1,7 +1,7 @@
 //! Registre des types de widgets (`FR-4`, `DEC-1`) — contrat : `./registry.sdd`.
 //! Montée 0.5.0 : le registre est celui de miryad-core (`miryad_core::dashboards::WidgetRegistry`)
 //! — les six types génériques de la crate (`bar`, `markdown`, `mermaid`, `pie`, `scripted`,
-//! `timeseries`) et les dix types de domaine de vanyline. Ce fichier ne fait que le composer :
+//! `timeseries`) et les onze types de domaine de vanyline. Ce fichier ne fait que le composer :
 //! nom, schéma JSON déclaratif de `config` (les clés inconnues sont tolérées), contrôle de
 //! contexte par forme d'écran (`./screen.sdd`). Les besoins et la source de données de l'ancien
 //! registre sont devenus le contrôle de contexte ; la validation de la `config` est celle de la
@@ -64,7 +64,7 @@ pub fn registre() -> Result<miryad_core::dashboards::WidgetRegistry, AppError> {
     });
 
     let objet = || json!({"type": "object"});
-    let definitions: [WidgetTypeDef; 10] = [
+    let definitions: [WidgetTypeDef; 11] = [
         WidgetTypeDef::new("artifacts", objet()).with_context_check(std::sync::Arc::clone(&projet)),
         WidgetTypeDef::new("chat", objet()).with_context_check(std::sync::Arc::clone(&tous)),
         WidgetTypeDef::new("code-health", objet())
@@ -88,6 +88,10 @@ pub fn registre() -> Result<miryad_core::dashboards::WidgetRegistry, AppError> {
         )
         .with_context_check(std::sync::Arc::clone(&tous)),
         WidgetTypeDef::new("sandboxes", objet()).with_context_check(std::sync::Arc::clone(&tous)),
+        // `usage` (observabilité, `dsd/workspaces/observability.md#FR-15`) : écran projet
+        // ou sandbox ; `home` n'a ni projet ni sandbox à consommer.
+        WidgetTypeDef::new("usage", objet())
+            .with_context_check(std::sync::Arc::clone(&projet_ou_sandbox)),
         WidgetTypeDef::new("workflows", objet()).with_context_check(projet_ou_sandbox),
     ];
     for definition in definitions {
@@ -107,9 +111,10 @@ mod registre_tests {
     use super::*;
     use serde_json::json;
 
-    /// Les six génériques de la crate et les dix types de domaine de vanyline
-    /// (`memory` ajouté en alpha.21, `dsd/app/memory.md#FR-1`), et eux seuls.
-    const TYPES_ATTENDUS: [&str; 16] = [
+    /// Les six génériques de la crate et les onze types de domaine de vanyline
+    /// (`usage` ajouté pour l'observabilité, `dsd/workspaces/observability.md#FR-15`),
+    /// et eux seuls.
+    const TYPES_ATTENDUS: [&str; 17] = [
         "artifacts",
         "bar",
         "chat",
@@ -125,21 +130,56 @@ mod registre_tests {
         "sandboxes",
         "scripted",
         "timeseries",
+        "usage",
         "workflows",
     ];
 
-    /// Scenario: `quatorze types sont connus` (comptage adapté en alpha.21 : dix types de
-    /// domaine après l'ajout de `memory`) — les six génériques et les dix de la table, et eux
-    /// seuls.
+    /// Scenario: `quatorze types sont connus` (comptage adapté : dix-sept types après
+    /// l'ajout de `usage`, `dsd/workspaces/observability.md#FR-15`) — les six génériques
+    /// et les onze de la table, et eux seuls.
     #[test]
-    fn seize_types_sont_connus() {
+    fn dix_sept_types_sont_connus() {
         let registry = registre().expect("le registre se construit");
         let mut noms = registry.names();
         noms.sort_unstable();
         assert_eq!(
             noms,
             TYPES_ATTENDUS.to_vec(),
-            "les six génériques et les dix types de domaine, et eux seuls"
+            "les six génériques et les onze types de domaine, et eux seuls"
+        );
+    }
+
+    /// Scenario: `type_usage` (`./registry.sdd`) — `usage` est admis sur `project/1` et
+    /// sur `sandbox/1`, refusé sur `home` ; son schéma est `{"type":"object"}` (les clés
+    /// inconnues sont tolérées) et le type n'est pas scriptable.
+    #[test]
+    fn type_usage() {
+        let registry = registre().expect("le registre se construit");
+        let config = json!({});
+        let usage = registry.get("usage").expect("usage");
+        assert!(
+            usage.validate_in_context("project/1", &config).is_ok(),
+            "usage sur project/1"
+        );
+        assert!(
+            usage.validate_in_context("sandbox/1", &config).is_ok(),
+            "usage sur sandbox/1"
+        );
+        assert!(
+            usage.validate_in_context("home", &config).is_err(),
+            "usage sur home"
+        );
+        assert!(
+            usage.validate_in_context("n-importe", &config).is_err(),
+            "un écran que Screen::parse ne reconnaît pas est refusé pour usage"
+        );
+        assert!(
+            usage.validate_config(&json!({"futur": 1})).is_ok(),
+            "schéma {{\"type\":\"object\"}} : clés inconnues tolérées"
+        );
+        assert!(
+            !usage.is_scriptable(),
+            "aucun type de domaine n'est scriptable"
         );
     }
 
@@ -165,7 +205,7 @@ mod registre_tests {
     }
 
     /// Scenario: `aucun type de domaine n'est scriptable` — l'indicateur ne est vrai que pour
-    /// `bar`, `pie` et `timeseries`, sur les seize types du registre.
+    /// `bar`, `pie` et `timeseries`, sur les dix-sept types du registre.
     #[test]
     fn aucun_type_de_domaine_n_est_scriptable() {
         let registry = registre().expect("le registre se construit");

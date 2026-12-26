@@ -3,7 +3,7 @@ Spec: widgetRegistry — registre frontend des types de widget
 Platform: TypeScript/Vue 3
 
 Purpose:
-  Le registre `type → composant` du moteur de tableaux (`dsd/app/dashboards.md#FR-4`, `FR-6`, `DEC-1`) : pour chacun des treize types livrés
+  Le registre `type → composant` du moteur de tableaux (`dsd/app/dashboards.md#FR-4`, `FR-6`, `DEC-1`) : pour chacun des dix-sept types livrés
   par l'app (`app/src/dashboards/registry.sdd`), le composant qui le rend, le contexte qu'il exige (`needs`) et sa source de données. Le moteur
   place les widgets et ne connaît rien de leur contenu ; un type inconnu est un emplacement d'erreur (`FR-4`, `AC-5`).
 
@@ -16,8 +16,9 @@ Can read:
 
 Exposes:
   `WIDGET_TYPES` : `artifacts`, `bar`, `chat`, `code-health`, `dashboards`, `feed`, `markdown`, `memory`, `mermaid`, `pie`, `projects`, `runs`, `sandboxes`, `scripted`, `timeseries`,
-    `workflows` avec `{ component, needs: { project, sandbox }, source, fill }`. `fill` vrai pour `chat`, `timeseries`, `bar`, `pie` (widgets sans hauteur propre, `./DashboardRenderer.sdd`), faux pour les autres. Besoins : `code-health` une sandbox ;
-    `artifacts`, `dashboards`, `feed`, `memory` et `workflows` un projet ; les autres aucun (`runs` et `sandboxes` s'affichent sur l'accueil).
+    `usage`, `workflows` avec `{ component, needs: { project, sandbox }, source, fill }`. `fill` vrai pour `chat`, `timeseries`, `bar`, `pie` (widgets sans hauteur propre, `./DashboardRenderer.sdd`), faux pour les autres. Besoins : `code-health` une sandbox ;
+    `artifacts`, `dashboards`, `feed`, `memory`, `usage` et `workflows` un projet (la route d'une
+    sandbox porte aussi son projet) ; les autres aucun (`runs` et `sandboxes` s'affichent sur l'accueil).
   `lookup(type)` -> entrée ou `undefined` ; `canMount(type, ctx)` : faux quand le contexte exigé (projet, sandbox) manque.
 
 Must:
@@ -27,10 +28,10 @@ Must:
   Rester aligné sur le registre de l'app (`/app/src/dashboards/registry.sdd`) : un test lit les noms dans
     `app/src/dashboards/registry.rs` et ceux de la crate et les compare à la table.
 
-Scenario: quatorze types connus
+Scenario: dix_sept_types_connus
   Given le registre
   When on le parcourt
-  Then les quatorze noms de l'app, avec leurs `needs`
+  Then les dix-sept noms de l'app, avec leurs `needs`
 
 Scenario: type inconnu
   Given `lookup("hologramme")`

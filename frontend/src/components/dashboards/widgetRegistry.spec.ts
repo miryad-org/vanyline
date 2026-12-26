@@ -6,11 +6,11 @@ import { WIDGET_TYPES, canMount, lookup } from './widgetRegistry';
 import type { WidgetType } from './widgetRegistry';
 
 // Scenarios de widgetRegistry.sdd. Le test d'alignement lit les noms dans
-// app/src/dashboards/registry.rs (les dix types de domaine, `feed` et `memory` ajoutés
-// en alpha.21) et dans le registre de la crate miryad-core (les six types génériques de
-// `GENERIC_TYPES`) et les compare à la table frontend.
+// app/src/dashboards/registry.rs (les onze types de domaine, `feed` et `memory` ajoutés
+// en alpha.21, `usage` pour l'observabilité) et dans le registre de la crate miryad-core
+// (les six types génériques de `GENERIC_TYPES`) et les compare à la table frontend.
 
-const SEIZE: WidgetType[] = [
+const DIX_SEPT: WidgetType[] = [
   'artifacts',
   'bar',
   'chat',
@@ -26,6 +26,7 @@ const SEIZE: WidgetType[] = [
   'sandboxes',
   'scripted',
   'timeseries',
+  'usage',
   'workflows',
 ];
 
@@ -47,7 +48,7 @@ function nomsDuRegistreApp(): string[] {
   }
   const source = readFileSync(chemin, 'utf8');
   const noms = [...source.matchAll(/WidgetTypeDef::new\(\s*"([^"]+)"/g)].map((m) => m[1] as string);
-  expect(noms.length, "le registre de l'app déclare dix types").toBe(10);
+  expect(noms.length, "le registre de l'app déclare onze types").toBe(11);
   return noms;
 }
 
@@ -75,17 +76,17 @@ function nomsDeLaCrate(): string[] {
 }
 
 describe('widgetRegistry', () => {
-  // Comptage adapté en alpha.21 (même décision que le registre de l'app,
-  // app/src/dashboards/registry.rs) : seize types après l'ajout de `feed` et de
-  // `memory` (`dsd/app/memory.md#FR-1`, MemoryWidget.sdd) — dix types de domaine et
-  // les six génériques.
-  it('Scenario: les types connus — les seize noms, avec leurs needs', () => {
-    expect(Object.keys(WIDGET_TYPES).sort()).toEqual([...SEIZE].sort());
+  // Comptage adapté (même décision que le registre de l'app, app/src/dashboards/registry.rs) :
+  // dix-sept types après l'ajout de `usage` (`dsd/workspaces/observability.md#FR-15`,
+  // UsageWidget.sdd) — onze types de domaine et les six génériques.
+  it('Scenario: les types connus — les dix-sept noms, avec leurs needs', () => {
+    expect(Object.keys(WIDGET_TYPES).sort()).toEqual([...DIX_SEPT].sort());
     expect(WIDGET_TYPES.artifacts.needs).toStrictEqual({ project: true, sandbox: false });
     expect(WIDGET_TYPES['code-health'].needs).toStrictEqual({ project: false, sandbox: true });
     expect(WIDGET_TYPES.dashboards.needs).toStrictEqual({ project: true, sandbox: false });
     expect(WIDGET_TYPES.feed.needs).toStrictEqual({ project: true, sandbox: false });
     expect(WIDGET_TYPES.memory.needs).toStrictEqual({ project: true, sandbox: false });
+    expect(WIDGET_TYPES.usage.needs).toStrictEqual({ project: true, sandbox: false });
     expect(WIDGET_TYPES.workflows.needs).toStrictEqual({ project: true, sandbox: false });
     for (const type of ['bar', 'chat', 'markdown', 'mermaid', 'pie', 'projects', 'runs', 'sandboxes', 'scripted', 'timeseries'] as WidgetType[]) {
       expect(WIDGET_TYPES[type].needs, `besoins de ${type}`).toStrictEqual({ project: false, sandbox: false });
@@ -97,15 +98,15 @@ describe('widgetRegistry', () => {
   // widgets ont la hauteur de leur contenu.
   it('champ fill : vrai pour chat, timeseries, bar, pie ; faux pour les autres', () => {
     const fill = ['chat', 'timeseries', 'bar', 'pie'] as WidgetType[];
-    for (const type of SEIZE) {
+    for (const type of DIX_SEPT) {
       expect(WIDGET_TYPES[type].fill, `fill de ${type}`).toBe(fill.includes(type));
     }
   });
 
-  it("alignement sur le registre de l'app : les dix noms de registry.rs et les six de la crate", () => {
+  it("alignement sur le registre de l'app : les onze noms de registry.rs et les six de la crate", () => {
     const attente = [...nomsDuRegistreApp(), ...nomsDeLaCrate()].sort();
     expect(Object.keys(WIDGET_TYPES).sort()).toStrictEqual(attente);
-    expect(attente).toHaveLength(16);
+    expect(attente).toHaveLength(17);
   });
 
   it('Scenario: type inconnu — lookup("hologramme") rend undefined', () => {
@@ -131,6 +132,16 @@ describe('widgetRegistry', () => {
     expect(canMount('memory', {})).toBe(false);
     expect(canMount('memory', { sandbox: 'sb1' })).toBe(false);
     expect(canMount('memory', { project: 'demo' })).toBe(true);
+  });
+
+  // `usage` (registry.sdd, Scenario: type_usage) : admis sur `project/…` et `sandbox/…`,
+  // refusé sur `home`. La route sandbox porte les deux params (`/p/:projectName/s/:sandboxName`),
+  // donc `needs: { project: true, sandbox: false }` couvre les deux écrans — comme `workflows`.
+  it('usage exige un projet : ni sur l\'accueil, ni sans contexte (UsageWidget.sdd, registry.sdd type_usage)', () => {
+    expect(canMount('usage', {})).toBe(false);
+    expect(canMount('usage', { sandbox: 'sb1' })).toBe(false);
+    expect(canMount('usage', { project: 'demo' })).toBe(true);
+    expect(canMount('usage', { project: 'demo', sandbox: 'sb1' })).toBe(true);
   });
 
   it('les composants lourds (bar, pie, mermaid) se chargent à la demande', () => {

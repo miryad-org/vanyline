@@ -11,6 +11,7 @@ import RunsWidget from './widgets/RunsWidget.vue';
 import SandboxesWidget from './widgets/SandboxesWidget.vue';
 import ScriptedWidget from './widgets/ScriptedWidget.vue';
 import TimeSeriesWidget from './widgets/TimeSeriesWidget.vue';
+import UsageWidget from './widgets/UsageWidget.vue';
 import WorkflowsWidget from './widgets/WorkflowsWidget.vue';
 
 /** Contrat : `widgetRegistry.sdd` — le registre `type → composant` du moteur de tableaux.
@@ -20,9 +21,9 @@ import WorkflowsWidget from './widgets/WorkflowsWidget.vue';
  *  (`app/src/dashboards/registry.rs`). Le moteur (DashboardRenderer) place les widgets et
  *  ne connaît rien de leur contenu ; un type inconnu est un emplacement d'erreur. */
 
-/** Les seize types livrés par l'app (six génériques de miryad-core + dix de domaine ;
+/** Les dix-sept types livrés par l'app (six génériques de miryad-core + onze de domaine ;
  *  `feed` et `memory` ajoutés en alpha.21, `dsd/app/feeds.md#FR-3`,
- *  `dsd/app/memory.md#FR-1`). */
+ *  `dsd/app/memory.md#FR-1` ; `usage` pour l'observabilité, `UsageWidget.sdd`). */
 export type WidgetType =
   | 'artifacts'
   | 'bar'
@@ -39,6 +40,7 @@ export type WidgetType =
   | 'sandboxes'
   | 'scripted'
   | 'timeseries'
+  | 'usage'
   | 'workflows';
 
 /** Composant d'un widget : soit le composant lui-même, soit un chargeur dynamique
@@ -98,6 +100,11 @@ export const WIDGET_TYPES: Record<WidgetType, WidgetEntry> = {
   projects: { component: ProjectsWidget, needs: { project: false, sandbox: false }, source: 'shared', fill: false },
   runs: { component: RunsWidget, needs: { project: false, sandbox: false }, source: 'shared', fill: false },
   sandboxes: { component: SandboxesWidget, needs: { project: false, sandbox: false }, source: 'shared', fill: false },
+  // `usage` (observabilité, `dsd/workspaces/observability.md#FR-15`, UsageWidget.sdd) :
+  // écran projet ou sandbox — la route sandbox porte les deux params, donc le besoin projet
+  // couvre les deux écrans (comme `workflows`) ; `home` est refusé (registry.rs, type_usage).
+  // Ses données viennent de `usageClient.ts`, pas de `useDashboardData`.
+  usage: { component: UsageWidget, needs: { project: true, sandbox: false }, source: 'shared', fill: false },
   workflows: { component: WorkflowsWidget, needs: { project: true, sandbox: false }, source: 'shared', fill: false },
 };
 

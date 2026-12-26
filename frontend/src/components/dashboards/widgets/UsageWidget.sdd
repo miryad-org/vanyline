@@ -10,6 +10,7 @@ Owns:
   ./UsageWidget.vue
   ./UsageWidget.spec.ts
   ../../../api/usageClient.ts
+  ../../../api/usageClient.spec.ts
 
 Can modify:
   ../widgetRegistry.ts
@@ -38,7 +39,7 @@ Must not:
   Composer une requête PromQL.
 
 Tasks:
-  [ ] Tests des Scenario, puis le composant, le client et l'entrée `usage` du registre
+  [x] Tests des Scenario, puis le composant, le client et l'entrée `usage` du registre
     (../widgetRegistry.sdd : un type de plus).
 
 Scenario: non_configure

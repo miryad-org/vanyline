@@ -17,7 +17,7 @@ References:
 
 Exposes:
   @registre() -> `Result<WidgetRegistry, AppError>` — `WidgetRegistry::with_generic_types(TimeseriesLimits::default())`
-    plus les dix types de la table (alpha.21 : `feed`, `dsd/app/feeds.md#FR-3`, et `memory`, `dsd/app/memory.md#FR-1`).
+    plus les onze types de la table (alpha.21 : `feed`, `dsd/app/feeds.md#FR-3`, et `memory`, `dsd/app/memory.md#FR-1`).
 
 Structure:
   | nom         | écrans admis (contrôle de contexte) | schéma de `config`                      |
@@ -31,6 +31,7 @@ Structure:
   | projects    | tous                                | `{"type":"object"}`                     |
   | runs        | tous                                | objet, `days` et `max` entiers positifs, facultatifs |
   | sandboxes   | `project/…`, `sandbox/…`, `home`    | `{"type":"object"}`                     |
+  | usage       | `project/…`, `sandbox/…`            | `{"type":"object"}`                     |
   | workflows   | `project/…`, `sandbox/…`            | `{"type":"object"}`                     |
 
 Must:
@@ -44,10 +45,10 @@ Must not:
   Enregistrer un nom réservé par la crate ; contenir de rendu, de chargement de données, de dépendance à axum ou
   SeaORM.
 
-Scenario: quatorze types sont connus
+Scenario: dix_sept_types_sont_connus
   Given @registre
   When ses noms sont listés
-  Then les six génériques et les huit de la table, et eux seuls
+  Then les six génériques et les onze de la table, et eux seuls
 
 Scenario: artifacts_reserve_aux_projets
   Given @registre

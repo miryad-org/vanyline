@@ -73,10 +73,10 @@ Champs : `screen`, `kind`, `title`, `body`. (`id`, `owner_id`, `created_at`,
 
 Types de widget (liste exhaustive, noms EXACTS — un tiret compte) : `artifacts`,
 `bar`, `chat`, `code-health`, `dashboards`, `feed`, `markdown`, `memory`, `mermaid`,
-`pie`, `projects`, `runs`, `sandboxes`, `scripted`, `timeseries`, `workflows`.
+`pie`, `projects`, `runs`, `sandboxes`, `scripted`, `timeseries`, `usage`, `workflows`.
 Restrictions d'écran : `artifacts`, `feed` et `memory` seulement sur `project/<id>` ;
 `code-health`
-seulement sur `sandbox/<id>` ; `dashboards` et `workflows` seulement
+seulement sur `sandbox/<id>` ; `dashboards`, `usage` et `workflows` seulement
 sur `project/<id>` ou `sandbox/<id>` (pas sur `home`) ; les autres sur tout écran.
 Un `markdown` porte son texte dans `config` ; vérifie la forme des autres avec
 `describe()` avant de les écrire.

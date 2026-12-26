@@ -65,8 +65,9 @@ fn defaut_projet() -> &'static miryad_core::dashboards::DashboardDef {
     DEF.get_or_init(|| {
         // Deux colonnes (Scenario `défaut projet en deux colonnes`, 2026-12-24) : la
         // colonne de travail `x=0, w=8` (sandboxes, workflows, runs) et la colonne de
-        // contexte `x=8, w=4` (memory, feed, dashboards, artifacts) ; `chat` pleine
-        // largeur sous les deux. Hauteurs conservées, aucun chevauchement.
+        // contexte `x=8, w=4` (memory, feed, dashboards, artifacts) ; `usage` puis `chat`
+        // pleine largeur sous les deux (Scenario `usage_dans_les_defauts`). Hauteurs
+        // conservées, aucun chevauchement.
         construire_crate(json!({
             "title": "Projet",
             "layout": { "columns": 12 },
@@ -78,7 +79,8 @@ fn defaut_projet() -> &'static miryad_core::dashboards::DashboardDef {
                 { "id": "w-feed",       "type": "feed",       "config": {}, "x": 8, "y": 6,  "w": 4,  "h": 6 },
                 { "id": "w-dashboards", "type": "dashboards", "config": {}, "x": 8, "y": 12, "w": 4,  "h": 6 },
                 { "id": "w-artifacts",  "type": "artifacts",  "config": {}, "x": 8, "y": 18, "w": 4,  "h": 8 },
-                { "id": "w-chat",       "type": "chat",       "config": {}, "x": 0, "y": 26, "w": 12, "h": 10 }
+                { "id": "w-usage",      "type": "usage",      "config": {}, "x": 0, "y": 26, "w": 12, "h": 6 },
+                { "id": "w-chat",       "type": "chat",       "config": {}, "x": 0, "y": 32, "w": 12, "h": 10 }
             ]
         }))
     })
@@ -89,8 +91,8 @@ fn defaut_sandbox() -> &'static miryad_core::dashboards::DashboardDef {
     DEF.get_or_init(|| {
         // Santé du code en pleine largeur (Scenario `défaut sandbox, santé du code en
         // pleine largeur`, 2026-12-24) : `code-health` `w=12, h=10`, puis `workflows`,
-        // `runs` et `chat` en pleine largeur empilés sous lui ; hauteurs conservées,
-        // aucun chevauchement.
+        // `runs`, `usage` (Scenario `usage_dans_les_defauts`) et `chat` en pleine largeur
+        // empilés sous lui ; hauteurs conservées, aucun chevauchement.
         construire_crate(json!({
             "title": "Sandbox",
             "layout": { "columns": 12 },
@@ -98,7 +100,8 @@ fn defaut_sandbox() -> &'static miryad_core::dashboards::DashboardDef {
                 { "id": "w-code-health", "type": "code-health", "config": {}, "x": 0, "y": 0,  "w": 12, "h": 10 },
                 { "id": "w-workflows",   "type": "workflows",   "config": {}, "x": 0, "y": 10, "w": 12, "h": 8 },
                 { "id": "w-runs",        "type": "runs",        "config": {}, "x": 0, "y": 18, "w": 12, "h": 6 },
-                { "id": "w-chat",        "type": "chat",        "config": {}, "x": 0, "y": 24, "w": 12, "h": 10 }
+                { "id": "w-usage",       "type": "usage",       "config": {}, "x": 0, "y": 24, "w": 12, "h": 6 },
+                { "id": "w-chat",        "type": "chat",        "config": {}, "x": 0, "y": 30, "w": 12, "h": 10 }
             ]
         }))
     })
@@ -133,10 +136,14 @@ mod trait_tests {
                     "feed",
                     "dashboards",
                     "artifacts",
+                    "usage",
                     "chat",
                 ],
             ),
-            ("sandbox/4", &["code-health", "workflows", "runs", "chat"]),
+            (
+                "sandbox/4",
+                &["code-health", "workflows", "runs", "usage", "chat"],
+            ),
         ];
         for (ecran, widgets) in attendu {
             let def = defauts
@@ -208,13 +215,14 @@ mod trait_tests {
                 "feed",
                 "dashboards",
                 "artifacts",
+                "usage",
                 "chat",
             ],
             "ordre de la liste du défaut projet"
         );
         // (id, x, y, w, h) — colonne de travail x=0 w=8, colonne de contexte x=8 w=4,
-        // chat pleine largeur sous les deux.
-        let positions: [(&str, u16, u16, u16, u16); 8] = [
+        // puis `usage` pleine largeur et `chat` pleine largeur sous les deux.
+        let positions: [(&str, u16, u16, u16, u16); 9] = [
             ("w-sandboxes", 0, 0, 8, 8),
             ("w-workflows", 0, 8, 8, 8),
             ("w-runs", 0, 16, 8, 6),
@@ -222,7 +230,8 @@ mod trait_tests {
             ("w-feed", 8, 6, 4, 6),
             ("w-dashboards", 8, 12, 4, 6),
             ("w-artifacts", 8, 18, 4, 8),
-            ("w-chat", 0, 26, 12, 10),
+            ("w-usage", 0, 26, 12, 6),
+            ("w-chat", 0, 32, 12, 10),
         ];
         for (id, x, y, w, h) in positions {
             let widget = def
@@ -252,16 +261,17 @@ mod trait_tests {
         let noms: Vec<&str> = def.widgets.iter().map(|w| w.widget_type.as_str()).collect();
         assert_eq!(
             noms,
-            ["code-health", "workflows", "runs", "chat"],
+            ["code-health", "workflows", "runs", "usage", "chat"],
             "ordre de la liste du défaut sandbox (tableau Structure)"
         );
         // (id, x, y, w, h) — tout en pleine largeur (`w=12`, `x=0`), empilé de haut en
         // bas : `code-health` h=10 fixé par le Scenario, hauteurs des autres conservées.
-        let positions: [(&str, u16, u16, u16, u16); 4] = [
+        let positions: [(&str, u16, u16, u16, u16); 5] = [
             ("w-code-health", 0, 0, 12, 10),
             ("w-workflows", 0, 10, 12, 8),
             ("w-runs", 0, 18, 12, 6),
-            ("w-chat", 0, 24, 12, 10),
+            ("w-usage", 0, 24, 12, 6),
+            ("w-chat", 0, 30, 12, 10),
         ];
         for (id, x, y, w, h) in positions {
             let widget = def
@@ -274,6 +284,47 @@ mod trait_tests {
                 (x, y, w, h),
                 "position de {id}"
             );
+        }
+    }
+
+    /// Scenario: `usage_dans_les_defauts` (`./defaults.sdd`,
+    /// `dsd/workspaces/observability.md#FR-15`) — les défauts `project/1` et `sandbox/1`
+    /// portent chacun `w-usage`, en pleine largeur (`x=0`, `w=12`), juste avant `chat`,
+    /// sans chevauchement avec un autre widget du même défaut.
+    #[test]
+    fn usage_dans_les_defauts() {
+        let defauts = DefaultDashboards;
+        for ecran in ["project/1", "sandbox/1"] {
+            let def = defauts
+                .default_for(ecran)
+                .unwrap_or_else(|| panic!("{ecran} doit avoir un défaut"));
+            let noms: Vec<&str> = def.widgets.iter().map(|w| w.id.as_str()).collect();
+            let offset_usage = noms
+                .iter()
+                .position(|id| *id == "w-usage")
+                .unwrap_or_else(|| panic!("{ecran} porte w-usage"));
+            assert_eq!(
+                noms.get(offset_usage + 1),
+                Some(&"w-chat"),
+                "{ecran} : w-usage est juste avant w-chat"
+            );
+            let usage = def
+                .widgets
+                .iter()
+                .find(|w| w.id == "w-usage")
+                .unwrap_or_else(|| panic!("{ecran} porte w-usage"));
+            assert_eq!(
+                (usage.x, usage.w),
+                (0, 12),
+                "{ecran} : w-usage est en pleine largeur"
+            );
+            for autre in def.widgets.iter().filter(|w| w.id != "w-usage") {
+                let disjoint = u32::from(usage.x) + u32::from(usage.w) <= u32::from(autre.x)
+                    || u32::from(autre.x) + u32::from(autre.w) <= u32::from(usage.x)
+                    || u32::from(usage.y) + u32::from(usage.h) <= u32::from(autre.y)
+                    || u32::from(autre.y) + u32::from(autre.h) <= u32::from(usage.y);
+                assert!(disjoint, "{ecran} : w-usage chevauche {}", autre.id);
+            }
         }
     }
 

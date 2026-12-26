@@ -31,8 +31,8 @@ Structure:
   | écran   | widgets (ordre de rendu)                                        |
   |---------|-----------------------------------------------------------------|
   | home    | projects, sandboxes, runs, chat                                 |
-  | project | sandboxes, workflows, runs, dashboards, artifacts, feed, memory, chat |
-  | sandbox | code-health, workflows, runs, chat                              |
+  | project | sandboxes, workflows, runs, dashboards, artifacts, feed, memory, usage, chat |
+  | sandbox | code-health, workflows, runs, usage, chat                       |
 
   Grille 12 colonnes, sans chevauchement : les widgets de contenu par paires de largeur 6
   (`w=6`), dans l'ordre du tableau ; `runs` en pleine largeur (`w=12`) sous la première paire
