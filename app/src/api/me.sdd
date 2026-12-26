@@ -36,6 +36,10 @@ Exposes:
     Visibilité `pub` requise par le montage `.route("/me", @get(me::handler_me))`
     de `./mod.rs` ; grep : @handler_me et @MeResponse n'ont aucun autre
     consommateur hors `./mod.rs` et les tests du fichier.
+  - @handler_me_ssh_key / @handler_me_ssh_key_post — `GET`/`POST /api/me/ssh-key`, rendant
+    `{ publicKey: string | null }`. Identité par @AuthPrincipal (cookie OU bearer, comme
+    `POST /api/projects`, dont le `POST` partage @ensure_owner) ; `null` sans Owner, avec un
+    lien désignant un Owner absent, ou avant l'initialisation ; autre panne K8s : @AppError.
   - `@mod tests` (`#[cfg(test)]`) — harnais @make_app/@test_key et deux tests
     existants : `handler_me_without_cookie_returns_401` (scénario 401 réel) et
     `me_response_serializes` (forme JSON exacte, deux variantes @None/@Some).
@@ -299,3 +303,8 @@ Scenario: clé publique de l'utilisateur
   Given un utilisateur sans Owner, puis après `POST`, puis une fois le home initialisé
   When il lit `GET /api/me/ssh-key`
   Then `null`, puis `null`, puis SA clé publique — jamais celle d'un autre
+
+Scenario: lien Owner périmé
+  Given un utilisateur dont le lien désigne un Owner absent du cluster
+  When il lit `GET /api/me/ssh-key`
+  Then 200 `{ "publicKey": null }`

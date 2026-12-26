@@ -4,7 +4,7 @@ Purpose:
   Entrée du binaire `vanyline-maint` — second binaire du crate `vanyline-sandbox` (déclaré en
   `[[bin]]` dans `../../Cargo.toml`), CLI invoqué en argv direct par les Jobs du controller
   (`command: ["vanyline-maint", ...]`, jamais de shell). Ce fichier ne contient QUE le câblage :
-  parsing clap des six sous-commandes (`init`, `fetch`, `purge`, `checkout`, `remove`, `detect`),
+  parsing clap des sept sous-commandes (`init`, `fetch`, `purge`, `checkout`, `remove`, `detect`, `home-init`),
   délégation à `../maint.rs` (toute la logique y vit, sous sa spec sœur `../maint.sdd`), codes de
   sortie et canaux de rendu (JSON de résultat sur stdout, erreur préfixée sur stderr). Les
   sémantiques git, la validation des noms de branche/sandbox, le patch K8s et la refspec de fetch
@@ -31,13 +31,14 @@ References:
   ../../../AGENTS.md — règle système : toute maintenance des workspaces s'exécute via `vanyline-maint` en argv, jamais par script shell assemblé par le controller
 
 Must:
-  Exposer exactement six sous-commandes et leurs flags (dérivation clap, kebab-case par défaut),
+  Exposer exactement sept sous-commandes et leurs flags (dérivation clap, kebab-case par défaut),
     orthographe figée — c'est le contrat inter-crates avec les Jobs du controller :
     `init --repo <url> --workspace <dir> [--cache <id>]...` (`--cache` répétable, valeurs conservées
     dans l'ordre d'apparition dans argv, admissible absente) ; `fetch --workspace <dir>` ;
     `purge --workspace <dir>` ; `checkout --workspace <dir> --sandbox <nom> --branch <ref> [--default-branch <ref>]` ;
     `remove --workspace <dir> --sandbox <nom>` ;
-    `detect --workspace <dir> [--project <nom>]`. Un flag requis absent = erreur clap avant toute
+    `detect --workspace <dir> [--project <nom>]` ;
+    `home-init --home <dir> [--comment <texte>] [--result-file <chemin>]`. Un flag requis absent = erreur clap avant toute
     exécution.
   Accepter sans erreur les argv exacts construits par le controller (évolution simultanée
     controller↔binaire seulement, co-diffusion depuis le même dépôt) :
@@ -248,7 +249,7 @@ Scenario: absence_de_sous_commande_sort_deux_sans_stdout
   Given le binaire sans aucun argument
   When il est exécuté
   Then le code de sortie est `2`, stdout est vide et stderr contient l'usage clap nommant
-    `vanyline-maint` et ses six sous-commandes
+    `vanyline-maint` et ses sept sous-commandes
 
 Scenario: flag_inconnu_sur_fetch_sort_deux_anti_derive
   Given un workspace temporaire vide `<dir>`

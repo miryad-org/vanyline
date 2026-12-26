@@ -168,7 +168,8 @@ Must not:
     du module de tests subsistent ; logger uniquement via `tracing` (le
     seul appel du fichier est le `warn!` d'@error_policy).
   Interpoler un champ de CRD dans une commande shell (règle /vanyline.sdd) : trivial
-    ici — le fichier ne construit aucune commande ; les champs d'@OwnerSpec ne sortent
+    ici — la seule commande, celle du Job `home-init`, est un argv dont le
+    nom d'Owner n'est qu'un argument ; les champs d'@OwnerSpec ne sortent
     qu'en valeurs structurées de manifests et d'annotations.
   Changer les intervalles de requeue (ci-dessus, et `30 s` en erreur) ou trier les erreurs
     (@ControllerError — seule la variante Kube est produite ici) autrement que par la
@@ -301,7 +302,7 @@ Handles:
     part d'ici.
 
 Tasks:
-  [ ] 0.2.0 initialisation du home : tant que `status.sshPublicKey` est absent, le reconciler garantit le Job `owner-<name>-home-init` dans le namespace de l'Owner (image sandbox, argv `vanyline-maint home-init --home /home/vanyline --comment <owner>@vanyline`, même gabarit de pod et contexte de sécurité que les Jobs git, PVC home monté) ; Job réussi → le message de terminaison de son Pod devient `status.sshPublicKey`. Les Owner existants sont initialisés à la mise à jour ; un échec du Job ne bloque ni `Ready` ni les Sandboxes. Le Job porte `ttlSecondsAfterFinished: 3600` : un échec passager est donc retenté une fois le Job disparu. Tant que la clé manque, le reconciler repasse de lui-même (10 s ; 5 min si le Job a échoué). Tests d'abord sur les constructeurs purs et la lecture du message.
+  [ ] 0.2.0 initialisation du home : tant que `status.sshPublicKey` est absent, le reconciler garantit le Job `owner-<name>-home-init` dans le namespace de l'Owner (image sandbox, argv `vanyline-maint home-init --home /home/vanyline --comment <owner>@vanyline`, même gabarit de pod et contexte de sécurité que les Jobs git, PVC home monté) ; Job réussi → le message de terminaison de son Pod devient `status.sshPublicKey`. Les Owner existants sont initialisés à la mise à jour ; un échec du Job ne bloque ni `Ready` ni les Sandboxes. Le Job porte `activeDeadlineSeconds: 600`, `automountServiceAccountToken: false`, une affinité de pod PRÉFÉRÉE (`kubernetes.io/hostname`) envers les pods portant `vanyline.solidite.fr/sandbox` (home RWO), et `ttlSecondsAfterFinished: 3600` : un échec passager est donc retenté une fois le Job disparu. Tant que la clé manque, le reconciler repasse de lui-même (10 s ; 5 min si le Job a échoué). Tests d'abord sur les constructeurs purs et la lecture du message.
   [ ] ALIGNEMENT « UN OWNER = UN NAMESPACE » (2026-10-04, ./namespace.sdd) : PVC home et SA
     créés dans `<app-ns>-<owner>` sans ownerReference ; finalizer et namespace via
     ./namespace.rs ; `OwnerStatus.namespace` ; les Scenario d'intégration (`reconcile_*`,
@@ -570,3 +571,8 @@ Scenario: initialisation du home une seule fois
   Given un Owner sans clé au statut, puis le même après un Job réussi
   When il est réconcilié
   Then le Job est créé avec `command: ["vanyline-maint", …]` sans shell ; puis la clé est au statut et aucun Job n'est recréé
+
+Scenario: le reconcile crée le Job puis publie la clé
+  Given un apiserver simulé : d'abord sans Job, puis avec un Job réussi et son Pod terminé avec une clé en message
+  When `reconcile` est appelé à chaque état
+  Then une création de Job, puis un patch de statut portant `sshPublicKey`, sans nouvelle création

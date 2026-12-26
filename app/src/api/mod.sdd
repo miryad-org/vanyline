@@ -60,6 +60,7 @@ Structure:
   - `POST` `/v1/probes/providers/{id}/models` → `/api/v1/probes/providers/{id}/models` → ./probes.rs @handler_provider_models
   - `POST` `/v1/probes/mcp-servers/{id}/tools` → `/api/v1/probes/mcp-servers/{id}/tools` → ./probes.rs @handler_mcp_tools
   - `GET` `/me` → `/api/me` → ./me.rs @handler_me
+  - `GET`/`POST` `/me/ssh-key` → `/api/me/ssh-key` → ./me.rs (clé publique SSH)
   - `GET` + `POST` `/projects` → ./projects.rs @list_projects / @create_project
   - `GET` + `DELETE` `/projects/{name}` → @get_project / @delete_project
   - `GET` + `POST` `/sandboxes` → ./sandboxes.rs @list_sandboxes / @create_sandbox

@@ -426,6 +426,7 @@ Depends on:
 
 Tasks:
   [ ] 0.2.0 `run_home_init(home: &Path, comment: &str) -> Result<Option<String>, MaintError>` : (1) copie `/etc/skel` (chemin passé en paramètre interne pour les tests) dans `home`, récursivement, SANS jamais écraser un fichier existant ; (2) crée `home/.ssh` (0700) et, si `id_ed25519` est absente, `ssh-keygen -t ed25519 -N "" -C <comment>` ; (3) rend la clé publique — relue du `.pub`, sinon dérivée de la clé privée, `None` si c'est impossible (clé protégée). Jamais la clé privée dans une sortie ou un journal. Tests d'abord.
+    Le home est contrôlé par l'utilisateur, donc traité comme hostile : la paire n'est générée (`ssh-keygen -t ed25519 -N \"\" -C <comment> -f`) que si NI `id_ed25519` NI `id_ed25519.pub` n'existent, sous quelque forme que ce soit (`symlink_metadata` : lien pendant compris). `.pub` n'est publié que s'il est un fichier régulier (pas un lien) d'au plus 16 Kio, d'une seule ligne commençant par `ssh-`, `ecdsa-` ou `sk-` ; sinon la clé est dérivée de la privée (`ssh-keygen -y -P \"\"`) seulement si celle-ci désigne un fichier régulier, sinon `None`. Une clé privée en fichier régulier est remise en 0600. Les droits de `.ssh` ne sont posés que si c'est un vrai répertoire.
   [x] Planification (`dsd/app/planning.md#P-3`) : `detect` ajoute le « langage » `specdd` quand le
     dépôt suit au moins un fichier `*.sdd` (consommé par /health/src/checks.sdd) — FAIT 2026-12-17
     (validateur Sonnet PASS ; Scenario `detect_ajoute_specdd`).
@@ -1084,3 +1085,12 @@ Scenario: home neuf puis home déjà habité
   Given un `home` vide, puis le même après que l'utilisateur a modifié `.bashrc` et posé sa propre clé
   When `run_home_init` est appelée à chaque fois
   Then les fichiers de `skel` et une clé ed25519 sont créés et la clé publique rendue ; puis rien n'est écrasé et c'est la clé publique de l'utilisateur qui est rendue
+
+Scenario: un home hostile ne fait ni écraser ni fuiter
+  Given un `.pub` seul ; un `id_ed25519.pub` lien vers un autre fichier ; un `id_ed25519` lien pendant ; un `.pub` contenant une clé privée ; une FIFO à sa place
+  When `run_home_init` est appelée sur chacun
+  Then aucun fichier préexistant ni cible de lien n'est créé ou modifié, aucun appel ne bloque, et aucun résultat ne contient autre chose qu'une ligne de clé publique
+Scenario: clé privée élargie au groupe
+  Given une clé privée en 0660
+  When `run_home_init` est appelée
+  Then elle est en 0600 et sa clé publique est rendue

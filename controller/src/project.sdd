@@ -874,3 +874,8 @@ Scenario: cluster_watch_couvre_tous_les_namespaces
   When des @Project existent dans deux namespaces distincts
   Then les deux sont reconciliés (le namespace de chaque reconcile vient de l'objet ; le
     repli `"default"` n'est qu'une assurance) — aucun filtrage par namespace dans le watcher
+
+Scenario: les droits du home ne sont pas élargis à chaque montage
+  Given le contexte de sécurité des pods sandbox
+  When il est construit
+  Then `fsGroupChangePolicy` vaut `OnRootMismatch` (sinon le kubelet ajoute `g+rw` à chaque montage et `ssh` refuse la clé privée)

@@ -26,6 +26,8 @@ Must:
   le `POST` répond après.
   Erreur affichée en `role="alert"` : au chargement avec « Réessayer » ; pendant la relecture,
   celle-ci continue.
+  Après 2 min sans clé : la relecture cesse, un `role="alert"` dit que la préparation n'aboutit pas
+  (clé protégée par une phrase de passe, ou initialisation en échec) avec « Réessayer ».
 
 Must not:
   Demander, afficher ou journaliser la clé privée.
@@ -42,3 +44,8 @@ Scenario: écran quitté pendant la création
   Given un `POST` encore en vol
   When l'écran est démonté puis que la réponse `null` arrive
   Then aucune relecture n'a lieu
+
+Scenario: préparation qui n'aboutit pas
+  Given une clé qui ne vient jamais
+  When 2 min passent après « Créer ma clé »
+  Then plus aucune relecture, et l'alerte avec « Réessayer » ; les erreurs intermédiaires n'avaient pas arrêté la relecture
