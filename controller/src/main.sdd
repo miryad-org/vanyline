@@ -264,7 +264,7 @@ Handles:
 
 Tasks:
   [x] Drapeau `--vscode-image` (`/dsd/sandbox/vscode.md#FR-2`) : tests étendus
-    `cli_defauts_compiles_sans_env` et `cli_aide_liste_les_dix_sept_drapeaux`, puis le champ
+    `cli_defauts_compiles_sans_env` et `cli_aide_liste_les_dix_neuf_drapeaux`, puis le champ
     et son câblage dans @sandbox::Context (avec la tâche VS Code de ./sandbox.sdd).
   [ ] `--restate-image` / `RESTATE_IMAGE` : défaut `:latest` (revue 2026-10-14) — épingler un
     tag (ou digest) ; le moteur de workflow ne doit pas dériver à un redémarrage du controller.
@@ -325,7 +325,7 @@ Tasks:
   [ ] Harnais de tests du binaire à trancher avant le premier `implementer` : le crate n'a pas
     de répertoire `tests/` et ./main.rs aucun module `tests`. Proposition : Scenarios
     `crds_imprime_quatre_manifests_et_sort`, `crds_sort_avant_tracing_et_client_kube`,
-    `cli_drapeau_inconnu_exit_2`, `cli_aide_liste_les_dix_sept_drapeaux`,
+    `cli_drapeau_inconnu_exit_2`, `cli_aide_liste_les_dix_neuf_drapeaux`,
     `cli_version_absente_rejelee`, `client_kube_injoignable_exit_1` en test d'intégration
     `controller/tests/main_cli.rs` lançant le binaire via
     `env!("CARGO_BIN_EXE_vanyline-controller")` (aucun cluster requis — l'absence de cluster
@@ -343,7 +343,7 @@ Tasks:
     complète, AGENTS.md).
 
   [ ] 0.2.0 : tests des Scenario `drapeaux_de_supervision`, puis les deux drapeaux et le câblage ;
-    mettre à jour `cli_aide_liste_les_dix_sept_drapeaux` (19 drapeaux).
+    mettre à jour `cli_aide_liste_les_dix_neuf_drapeaux` (19 drapeaux).
 
 Done when:
   Chaque Scenario est couvert par au moins un test taggé par son titre et passe (tests CLI
@@ -405,7 +405,7 @@ Scenario: cli_drapeau_inconnu_exit_2
   Then le code de sortie est 2 (erreur de parse clap par défaut), l'usage est écrit sur stderr,
     et AUCUN log de démarrage ni tentative de construction de client kube n'apparaît
 
-Scenario: cli_aide_liste_les_dix_sept_drapeaux
+Scenario: cli_aide_liste_les_dix_neuf_drapeaux
   Given le binaire `vanyline-controller`
   When il est invoqué avec `--help`
   Then le code de sortie est 0 et stdout énumère les dix-sept flags longs (`--crds`,

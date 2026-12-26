@@ -93,13 +93,22 @@ impl lymaille::TurnLock for CountingTurnLock {
 /// `workflow.run.finished` et solde la ligne (`Delivery::Done`). Aucun label d'identité
 /// (`Must not`) : seul l'`outcome` contracté (`succeeded` | `failed`) est porté ; un
 /// événement d'un autre type déclaré dans la même configuration solde sans compter.
-pub struct RunMetricsConsumer;
+/// Les événements ANTÉRIEURS au démarrage (`Scenario anciens_evenements_ignores` — rejeu
+/// après redémarrage) sont soldés sans incrémenter le compteur.
+pub struct RunMetricsConsumer {
+    /// Instant du démarrage du processus (construction du consommateur, au démarrage de
+    /// l'app) : les événements de fin de run dont `created_at` est antérieur sont des rejeux
+    /// (`Scenario anciens_evenements_ignores`) — soldés sans compter.
+    demarre_le: chrono::DateTime<chrono::Utc>,
+}
 
 impl RunMetricsConsumer {
-    /// Consommateur neuf (`metrics.sdd` `Exposes`).
+    /// Consommateur neuf (`metrics.sdd` `Exposes`) — horodaté à l'instant de sa construction.
     #[must_use]
     pub fn new() -> Self {
-        Self
+        Self {
+            demarre_le: chrono::Utc::now(),
+        }
     }
 }
 
@@ -120,6 +129,13 @@ impl miryad_core::events::EventConsumer for RunMetricsConsumer {
         _db: &DatabaseConnection,
         event: &miryad_core::events::Event,
     ) -> Result<miryad_core::events::Delivery, String> {
+        if event.created_at < self.demarre_le {
+            // `Scenario anciens_evenements_ignores` : événement antérieur au démarrage du
+            // processus, remis au nouveau consommateur (rejeu) — soldé SANS incrémenter le
+            // compteur, pour qu'un rejeu au redémarrage ne gonfle pas les compteurs.
+            tracing::debug!("événement antérieur au démarrage, soldé sans compter (rejeu)");
+            return Ok(miryad_core::events::Delivery::Done);
+        }
         if event.kind == miryad_core::events::RUN_FINISHED_KIND {
             // `outcome` du contrat (`events/run_finished.sdd`) : `succeeded` | `failed`.
             // Toute autre forme solde sans compter — la métrique ne porte que le contrat.
@@ -208,10 +224,16 @@ pub async fn serve_metrics(
     }
 }
 
+/// Durée du silence toléré sur une connexion (`metrics.sdd` `Scenario
+/// port_lu_avant_de_calculer`) : une connexion qui n'envoie rien est fermée après 5 s.
+const DUREE_SILENCE: Duration = Duration::from_secs(5);
+
 /// Lit une requête HTTP et répond : `GET /metrics` → `200` avec le snapshot rendu au format
 /// d'exposition 0.0.4, APRÈS rafraîchissement des jauges calculées ; toute autre route →
-/// `404` (`metrics.sdd` — la seule route servie). La connexion est fermée après réponse
-/// (`Connection: close`).
+/// `404` SANS rafraîchissement (`Scenario port_lu_avant_de_calculer` : aucune requête à la
+/// base ni à Restate hors de `/metrics`). La requête est lue AVANT tout calcul ; une
+/// connexion muette est fermée après [`DUREE_SILENCE`]. La connexion est fermée après
+/// réponse (`Connection: close`).
 async fn handle_connection(
     mut stream: tokio::net::TcpStream,
     handle: PrometheusHandle,
@@ -220,10 +242,23 @@ async fn handle_connection(
     cache: Arc<tokio::sync::Mutex<Cache>>,
 ) -> Result<(), std::io::Error> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-    rafraichir(&db, runtime.as_deref(), &cache).await;
     let mut reader = tokio::io::BufReader::new(&mut stream);
+    // La ligne de requête est lue SOUS délai (`Scenario port_lu_avant_de_calculer`) : une
+    // connexion muette est fermée après 5 s, sans aucune requête aux sources.
     let mut request_line = String::new();
-    reader.read_line(&mut request_line).await?;
+    match tokio::time::timeout(DUREE_SILENCE, reader.read_line(&mut request_line)).await {
+        Err(_echeance) => {
+            stream.shutdown().await?;
+            return Ok(());
+        }
+        Ok(Ok(0)) => {
+            // Fin de fichier avant toute requête : connexion fermée, rien à servir.
+            stream.shutdown().await?;
+            return Ok(());
+        }
+        Ok(Err(e)) => return Err(e),
+        Ok(Ok(_)) => {}
+    }
     // En-têtes jetés jusqu'à la ligne vide (ou fin de requête), bornés.
     let mut header = String::new();
     for _ in 0..64 {
@@ -239,6 +274,9 @@ async fn handle_connection(
     let method = parts.next().unwrap_or("");
     let path = parts.next().unwrap_or("");
     let (status, body) = if method == "GET" && path == "/metrics" {
+        // Les jauges ne sont calculées QUE pour la route servie (`Scenario
+        // port_lu_avant_de_calculer`) : aucune autre requête ne touche la base ni Restate.
+        rafraichir(&db, runtime.as_deref(), &cache).await;
         ("200 OK", handle.render())
     } else {
         ("404 Not Found", String::new())
@@ -447,6 +485,7 @@ mod tests {
     use lymaille::{SessionId, TurnGate, TurnLock};
     use miryad_core::events::{Event, EventConsumer, RUN_FINISHED_KIND};
     use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// Recorder global installé UNE seule fois par process de test — l'installation est
     /// unique par processus (`metrics.sdd`, `Raises`).
@@ -564,10 +603,15 @@ mod tests {
     }
 
     /// Scenario: `tours_actifs_comptes_et_rendus` — le décorateur compte deux permis pris
-    /// puis rend la jauge à zéro à leur destruction.
+    /// puis rend la jauge à zéro à leur destruction. Recorder NEUF et local à ce fil (même
+    /// pattern que `statut_retombe_a_zero`) : la jauge est un état GLOBAL du recorder —
+    /// un autre test du même process qui prend un permis pendant ce test fausserait la
+    /// valeur lue.
     #[tokio::test]
     async fn tours_actifs_comptes_et_rendus() {
-        let rendu = handle_de_test();
+        let recorder = PrometheusBuilder::new().build_recorder();
+        let rendu = recorder.handle();
+        let _local = metrics::set_default_local_recorder(&recorder);
         let verrou = CountingTurnLock::new(Arc::new(TurnGate::new()));
         let session_un = SessionId::new("session-une").expect("identifiant de session");
         let session_deux = SessionId::new("session-deux").expect("identifiant de session");
@@ -785,6 +829,363 @@ mod tests {
             "un événement d'un autre type n'est pas compté, rendu : {}",
             rendu.render()
         );
+    }
+
+    /// Scenario: `anciens_evenements_ignores` — des événements de fin de run ANTÉRIEURS au
+    /// démarrage du consommateur, remis au nouveau consommateur (rejeu après redémarrage) :
+    /// ils sont soldés (`Delivery::Done`) SANS incrémenter le compteur ; un événement courant
+    /// est compté. Recorder local à ce fil : le compteur est un état GLOBAL du recorder.
+    #[tokio::test]
+    async fn anciens_evenements_ignores() {
+        let recorder = PrometheusBuilder::new().build_recorder();
+        let rendu = recorder.handle();
+        let _local = metrics::set_default_local_recorder(&recorder);
+        let db = real_db().await;
+        let consommateur = RunMetricsConsumer::new();
+
+        // Événement antérieur au démarrage du consommateur (remis au redémarrage).
+        let ancien = Event {
+            id: 1,
+            kind: RUN_FINISHED_KIND.to_string(),
+            scope: "workflow/demo/succeeded".to_string(),
+            payload: serde_json::json!({
+                "run_key": "k-ancien",
+                "workflow": "demo",
+                "outcome": "succeeded",
+                "trigger": "alice",
+            }),
+            created_at: Utc::now()
+                .checked_sub_signed(TimeDelta::try_hours(1).expect("une heure"))
+                .expect("instant valide"),
+            dedup_key: None,
+        };
+        let solde = consommateur
+            .handle(&db, &ancien)
+            .await
+            .expect("l'événement ancien est soldé");
+        assert_eq!(
+            solde,
+            miryad_core::events::Delivery::Done,
+            "l'événement ancien est soldé"
+        );
+        assert!(
+            !rendu
+                .render()
+                .contains("vanyline_app_workflow_runs_finished_total"),
+            "l'événement ancien n'incrémente pas le compteur, rendu : {}",
+            rendu.render()
+        );
+
+        // Événement courant (postérieur au démarrage du consommateur) : compté.
+        let courant = evenement(
+            RUN_FINISHED_KIND,
+            serde_json::json!({"run_key": "k-courant", "workflow": "demo", "outcome": "succeeded", "trigger": "alice"}),
+        );
+        consommateur
+            .handle(&db, &courant)
+            .await
+            .expect("l'événement courant est soldé");
+        assert!(
+            rendu
+                .render()
+                .contains("vanyline_app_workflow_runs_finished_total{outcome=\"succeeded\"} 1"),
+            "l'événement courant est compté, rendu : {}",
+            rendu.render()
+        );
+    }
+
+    /// Scenario: `les_tours_montes_sont_comptes` — le verrou de tour MONTÉ par le
+    /// `SessionManager` de l'app (`sessions/mod.rs`, `deps_du_session_manager`) : un permis
+    /// pris à travers lui fait monter la jauge, sa destruction la fait redescendre.
+    /// Recorder local à ce fil : la jauge est un état GLOBAL du recorder.
+    #[tokio::test]
+    async fn les_tours_montes_sont_comptes() {
+        let recorder = PrometheusBuilder::new().build_recorder();
+        let rendu = recorder.handle();
+        let _local = metrics::set_default_local_recorder(&recorder);
+        let db = real_db().await;
+        let deps = crate::sessions::deps_du_session_manager(None, db, None)
+            .expect("les dépendances du SessionManager se montent");
+        let verrou = deps
+            .turn_lock
+            .expect("le montage porte un verrou de tour compté");
+        let session = SessionId::new("session-montee").expect("identifiant de session");
+
+        let permis = verrou
+            .try_begin(session)
+            .await
+            .expect("permis pris à travers le verrou monté");
+        assert!(
+            rendu.render().contains("vanyline_app_llm_turns_active 1"),
+            "la jauge monte à l'obtention du permis, rendu : {}",
+            rendu.render()
+        );
+        drop(permis);
+        assert!(
+            rendu.render().contains("vanyline_app_llm_turns_active 0"),
+            "la jauge redescend à la destruction du permis, rendu : {}",
+            rendu.render()
+        );
+    }
+
+    /// Scenario: `consommateur_enregistre` — la configuration d'événements de l'app
+    /// (`notifications::configurer_notifications`) construite : ses consommateurs comptent
+    /// `metrics` EN PLUS de celui des notifications. Les consommateurs d'une
+    /// `EventsConfig` ne sont pas inspectables depuis l'app (accesseur `pub(crate)` de la
+    /// crate) : le Scenario est vérifié par REMISE — le test se relance lui-même dans un
+    /// processus dédié (la cellule d'événements se pose UNE fois par processus, même pattern
+    /// que `notifications::tests::configuration_unique`).
+    #[test]
+    fn consommateur_enregistre() {
+        const MARQUEUR: &str = "VNL_METRICS_CONSOMMATEUR_ENREGISTRE";
+        if std::env::var_os(MARQUEUR).is_some() {
+            // Processus dédié : cellules neuves, corps entier.
+            let runtime = tokio::runtime::Runtime::new().expect("runtime de test créé");
+            runtime.block_on(corps_consommateur_enregistre());
+            return;
+        }
+        let binaire = std::env::current_exe().expect("le binaire de test se nomme");
+        let statut = std::process::Command::new(binaire)
+            .args(["metrics::tests::consommateur_enregistre", "--exact"])
+            .env(MARQUEUR, "1")
+            .status()
+            .expect("le processus dédié se lance");
+        assert!(
+            statut.success(),
+            "le Scenario passe dans le processus dédié (code {statut})"
+        );
+    }
+
+    /// Corps du Scenario `consommateur_enregistre` dans le processus dédié : configuration
+    /// posée UNE fois, un événement `workflow.run.finished` remis par `dispatch_once` — le
+    /// compteur `metrics` incrémenté ET une ligne de remise pour le consommateur
+    /// `notifications` (les deux consommateurs sont enregistrés).
+    ///
+    /// Contrainte sqlite : la pool est à connexion UNIQUE (imposée par sea-orm sans option)
+    /// et la transaction de remise la retient tout son cycle — le handle du consommateur de
+    /// notifications (qui lit la DB) expire donc à l'`acquire_timeout` COURT de la base de
+    /// test plutôt qu'après 30 s par défaut. L'assertion sur ce consommateur porte sur la
+    /// PRÉSENCE de sa ligne de remise (le dispatcher n'en écrit que pour un consommateur
+    /// configuré), jamais sur son état : sur sqlite elle est `pending` (handle en échec),
+    /// sur PostgreSQL elle serait `delivered`.
+    async fn corps_consommateur_enregistre() {
+        use miryad_core::events::entity::{
+            ActiveModel as EvenementActif, Entity as EvenementEntite,
+        };
+        use sea_orm::{ActiveValue, ConnectionTrait, EntityTrait, Statement};
+        let db = db_dispatch().await;
+        let alice = miryad_core::users::resolve_user(&db, "alice", None)
+            .await
+            .expect("compte d'alice créé");
+        let rendu = init_metrics().expect("recorder installé");
+        crate::notifications::configurer_notifications(db.clone())
+            .expect("la configuration d'événements se pose");
+
+        // Événement du run terminé — même forme que l'émetteur de la crate.
+        EvenementEntite::insert(EvenementActif {
+            id: ActiveValue::NotSet,
+            kind: ActiveValue::Set(RUN_FINISHED_KIND.to_string()),
+            scope: ActiveValue::Set("workflow/demo/succeeded".to_string()),
+            payload: ActiveValue::Set(serde_json::json!({
+                "run_key": "k-consommateur",
+                "workflow": "demo",
+                "outcome": "succeeded",
+                "trigger": "alice",
+            })),
+            created_at: ActiveValue::Set(Utc::now()),
+            dedup_key: ActiveValue::Set(Some("run-finished:k-consommateur".to_string())),
+        })
+        .exec(&db)
+        .await
+        .expect("l'événement s'insère");
+
+        let rapport = miryad_core::events::dispatch_once(&db)
+            .await
+            .expect("la remise réussit");
+        assert!(rapport.delivered >= 1, "au moins une remise : {rapport:?}");
+
+        // Le consommateur `metrics` est enregistré : il a compté la remise.
+        assert!(
+            rendu
+                .render()
+                .contains("vanyline_app_workflow_runs_finished_total{outcome=\"succeeded\"} 1"),
+            "le consommateur metrics est enregistré et compte : {}",
+            rendu.render()
+        );
+
+        // Le consommateur des notifications est TOUJOURS enregistré : sa ligne de remise
+        // existe dans `miryad_event_deliveries` — le dispatcher n'écrit une ligne que pour
+        // un consommateur de la configuration (état quelconque, cf. doc ci-dessus).
+        let lignes = db
+            .query_all_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT consumer FROM miryad_event_deliveries".to_string(),
+            ))
+            .await
+            .expect("les lignes de remise sont lisibles");
+        let consommateurs: Vec<String> = lignes
+            .iter()
+            .map(|ligne| {
+                ligne
+                    .try_get::<String>("", "consumer")
+                    .expect("consumer chaîne")
+            })
+            .collect();
+        assert!(
+            consommateurs.contains(&"notifications".to_string()),
+            "le consommateur des notifications est enregistré : {consommateurs:?}"
+        );
+        // `alice` est l'audience de l'événement (`trigger`) : son compte résolu documente
+        // le Scenario ; les assertions ci-dessus ne dépendent pas d'une notification posée.
+        let _ = alice;
+    }
+
+    /// Base sqlite du Scenario `consommateur_enregistre` : mêmes migrations que `real_db`,
+    /// pool à `acquire_timeout` COURT (500 ms) — la transaction de remise retient la
+    /// connexion unique de la pool, le handle du consommateur de notifications expire vite
+    /// (cf. doc de [`corps_consommateur_enregistre`]).
+    async fn db_dispatch() -> DatabaseConnection {
+        use sea_orm_migration::MigratorTrait;
+        let mut options = sea_orm::ConnectOptions::new("sqlite::memory:");
+        options.acquire_timeout(std::time::Duration::from_millis(500));
+        let db = sea_orm::Database::connect(options)
+            .await
+            .expect("sqlite en mémoire se connecte");
+        miryad_core::migration::Migrator::up(&db, None)
+            .await
+            .expect("migrations miryad-core appliquées");
+        crate::migration::Migrator::up(&db, None)
+            .await
+            .expect("migrations app appliquées");
+        db
+    }
+
+    /// Faux admin Restate qui COMPTE les requêtes reçues (`port_lu_avant_de_calculer`) :
+    /// chaque `POST /query` rend des lignes vides et incrémente le compteur partagé.
+    async fn spawn_restate_compteur(compteur: Arc<AtomicUsize>) -> String {
+        let app = axum::Router::new().route(
+            "/query",
+            axum::routing::post(move || {
+                let compteur = Arc::clone(&compteur);
+                async move {
+                    compteur.fetch_add(1, Ordering::SeqCst);
+                    (
+                        axum::http::StatusCode::OK,
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        r#"{"rows":[]}"#,
+                    )
+                }
+            }),
+        );
+        let ecoute = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("port du faux Restate");
+        let addr = ecoute.local_addr().expect("adresse du faux Restate");
+        tokio::spawn(async move {
+            let _ = axum::serve(ecoute, app).await;
+        });
+        format!("http://{addr}")
+    }
+
+    /// Scenario: `port_lu_avant_de_calculer` — une requête sur une AUTRE route que
+    /// `/metrics`, ou une connexion muette : AUCUNE requête à la base ni à Restate (les
+    /// jauges calculées ne sont pas posées — aucune série au recorder — et le faux Restate
+    /// ne reçoit rien) ; la connexion muette est fermée après 5 s.
+    #[tokio::test]
+    async fn port_lu_avant_de_calculer() {
+        use tokio::io::AsyncReadExt;
+        let recorder = PrometheusBuilder::new().build_recorder();
+        let rendu = recorder.handle();
+        let _local = metrics::set_default_local_recorder(&recorder);
+
+        let db = real_db().await;
+        let utilisateur = miryad_core::users::resolve_user(&db, "alice", None)
+            .await
+            .expect("utilisateur connu créé");
+        // Un run lancé par l'app : si les jauges sont calculées, Restate est interogé.
+        run_lance(
+            &db,
+            utilisateur.id,
+            "run-port",
+            "inv_port",
+            "projet-port",
+            "workflow-port",
+        )
+        .await;
+
+        let compteur = Arc::new(AtomicUsize::new(0));
+        let base = spawn_restate_compteur(Arc::clone(&compteur)).await;
+        let runtime = Arc::new(RestateFactice { base }) as Arc<dyn RestateAdmin>;
+        let addr = port_libre();
+        let serveur = tokio::spawn(serve_metrics(
+            addr,
+            rendu.clone(),
+            db.clone(),
+            Some(runtime),
+        ));
+
+        // Connexion au port (reconnexion : le serveur écoute peut-être encore — même patron
+        // que `get`).
+        let mut muette = None;
+        for _ in 0..50 {
+            match tokio::net::TcpStream::connect(addr).await {
+                Ok(connectee) => {
+                    muette = Some(connectee);
+                    break;
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        }
+        let mut muette = muette.expect("le serveur metrics écoute sur le port");
+        // Connexion MUETTE : rien n'est envoyé — fermée après 5 s, sans requête aux sources.
+        let depart = Instant::now();
+        let mut brut = Vec::new();
+        let fin = tokio::time::timeout(Duration::from_secs(8), muette.read_to_end(&mut brut))
+            .await
+            .expect("la connexion muette est fermée par le port (5 s), jamais laissée en attente");
+        assert!(fin.is_ok(), "la connexion muette se ferme sans données");
+        assert!(
+            depart.elapsed() >= Duration::from_secs(5),
+            "la connexion muette est fermée après 5 s, écoulé : {:?}",
+            depart.elapsed()
+        );
+        assert_eq!(
+            compteur.load(Ordering::SeqCst),
+            0,
+            "connexion muette : aucune requête à Restate"
+        );
+        assert!(
+            !rendu.render().contains("vanyline_app_users"),
+            "connexion muette : aucune jauge calculée, rendu : {}",
+            rendu.render()
+        );
+
+        // Autre route que /metrics : 404, sans requête à la base ni à Restate.
+        let (statut, _corps) = get(addr, "/autre").await;
+        assert_eq!(statut, 404, "une autre route que /metrics répond 404");
+        assert_eq!(
+            compteur.load(Ordering::SeqCst),
+            0,
+            "autre route : aucune requête à Restate"
+        );
+        assert!(
+            !rendu.render().contains("vanyline_app_users"),
+            "autre route : aucune requête à la base (jauges non posées), rendu : {}",
+            rendu.render()
+        );
+
+        // Contrôle positif : GET /metrics calcule bien (base + Restate interogés).
+        let (statut, corps) = get(addr, "/metrics").await;
+        assert_eq!(statut, 200, "GET /metrics répond");
+        assert!(
+            corps.contains("vanyline_app_users{state=\"known\"} 1"),
+            "GET /metrics calcule les jauges : {corps}"
+        );
+        assert!(
+            compteur.load(Ordering::SeqCst) > 0,
+            "GET /metrics interoge Restate"
+        );
+        serveur.abort();
     }
 
     /// `Raises` — `VNL-APP-MET-001` : le recorder est unique par processus, une seconde

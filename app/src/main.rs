@@ -437,12 +437,13 @@ fn build_router(state: AppState, static_dir: &str) -> Result<Router, AppError> {
         ))
 }
 
-/// Estampille d'activité (`main.sdd`, scénario `metriques_hors_du_port_utilisateur`,
-/// `../db/entities/user_activity.sdd`) : pour chaque requête AUTHENTIFIÉE, avance la ligne
-/// `vanyline_user_activity` du sujet — au plus une écriture par utilisateur et par heure
-/// (`Must` de l'entité). Une écriture en échec est journalisée et ne fait JAMAIS échouer la
-/// requête (`Scenario`). L'extraction de l'identité est celle du chemin session de
-/// miryad-core (`AuthUser`) : sans session, la requête passe sans estampille.
+/// Estampille d'activité (`main.sdd`, scénarios `metriques_hors_du_port_utilisateur` et
+/// `activite_par_jeton`, `../db/entities/user_activity.sdd`) : pour chaque requête
+/// AUTHENTIFIÉE, avance la ligne `vanyline_user_activity` du sujet — au plus une écriture
+/// par utilisateur et par heure (`Must` de l'entité). Une écriture en échec est journalisée
+/// et ne fait JAMAIS échouer la requête (`Scenario`). L'extraction de l'identité est DUALE
+/// (`AuthPrincipal` de miryad-core, comme les routes qui l'acceptent) : cookie de session
+/// OU jeton API (`Authorization: Bearer`) ; sans identité, la requête passe sans estampille.
 async fn touch_activite(
     axum::extract::State(state): axum::extract::State<AppState>,
     request: axum::extract::Request,
@@ -452,10 +453,12 @@ async fn touch_activite(
     // `http::Request` n'expose pas ses parties en mutable : on les sépare, on extrait
     // l'identité, puis on recompose la requête telle quelle pour `next`.
     let (mut parts, body) = request.into_parts();
-    if let Ok(user) = miryad_core::auth::AuthUser::from_request_parts(&mut parts, &state).await {
+    if let Ok(principal) =
+        miryad_core::auth::AuthPrincipal::from_request_parts(&mut parts, &state).await
+    {
         let db = state.auth.db.clone();
         if let Err(erreur) =
-            db::entities::user_activity::touch(&db, &user.subject, chrono::Utc::now()).await
+            db::entities::user_activity::touch(&db, &principal.subject, chrono::Utc::now()).await
         {
             // Jamais la requête à cause de la métrique d'activité (`Scenario`).
             tracing::debug!(error = %erreur, "user activity not recorded");
@@ -1636,6 +1639,68 @@ mod tests {
             repond.status(),
             StatusCode::OK,
             "une écriture d'activité en échec ne doit pas faire échouer la requête"
+        );
+    }
+
+    /// Scenario: `activite_par_jeton` (`main.sdd`) — une requête `/api` authentifiée par
+    /// jeton API (`Authorization: Bearer`), SANS cookie : la ligne `vanyline_user_activity`
+    /// du sujet est posée. Le middleware `touch_activite` reconnaît le jeton API comme les
+    /// routes qui acceptent `AuthPrincipal` de miryad-core (dual-auth), pas seulement le
+    /// cookie de session (`AuthUser`).
+    #[tokio::test]
+    async fn activite_par_jeton() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+        use tower::ServiceExt;
+
+        let state = test_state().await;
+        let sujet = "sub-jeton";
+        miryad_core::users::resolve_user(&state.auth.db, sujet, None)
+            .await
+            .expect("compte du sujet créé");
+        let jeton = miryad_core::auth::issue_token(
+            &state.auth.db,
+            sujet,
+            "test",
+            None,
+            crate::auth::test_support::TEST_TOKEN_PEPPER,
+        )
+        .await
+        .expect("jeton API émis")
+        .token;
+        let app = build_router(state.clone(), "./static").expect("le routeur complet s'assemble");
+
+        // Requête SANS cookie, authentifiée par le jeton API : servie.
+        let repond = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/me")
+                    .header("Authorization", format!("Bearer {jeton}"))
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur répond");
+        assert_eq!(
+            repond.status(),
+            StatusCode::OK,
+            "la requête au jeton API est servie"
+        );
+
+        // Le middleware a estampillé la ligne d'activité du sujet.
+        let activite = crate::db::entities::user_activity::Entity::find()
+            .filter(crate::db::entities::user_activity::Column::Subject.eq(sujet))
+            .one(&state.auth.db)
+            .await
+            .expect("la table d'activité est lisible")
+            .expect("la requête au jeton API a laissé une ligne d'activité");
+        assert!(
+            chrono::Utc::now()
+                .signed_duration_since(activite.last_seen_at)
+                .num_seconds()
+                < 60,
+            "activité estampillée à l'instant"
         );
     }
 }
