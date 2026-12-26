@@ -18,7 +18,7 @@ References:
 
 Exposes:
   Déclarations `pub mod defaults; pub mod registry; pub mod resolve; pub mod screen;`.
-  @configurer() -> `Result<(), AppError>` — appelle `miryad_core::dashboards::configure` avec le registre de
+  @configurer(prometheus_configure: `bool`) -> `Result<(), AppError>` (le booléen, « URL Prometheus configurée », conditionne le widget `usage` des défauts, `./defaults.sdd`) — appelle `miryad_core::dashboards::configure` avec le registre de
     ./registry.sdd, les défauts de ./defaults.sdd et les bornes par défaut de la crate (24 widgets, 64 Kio).
   @supprimer_tableaux_du_projet(db, project_id: `i32`) -> `Result<u64, AppError>` (async) — appelle
     `delete_by_screen` pour chacun des écrans du projet (`./screen.sdd`) et rend le nombre de lignes supprimées.

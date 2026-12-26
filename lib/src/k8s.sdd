@@ -168,6 +168,8 @@ Exposes:
     @Clone (requis par le cache) ; son @Debug MASQUE `token`
     (`OwnerToken { token: "<redacted>", expires_at: … }`), aucun @Display, jamais sérialisé.
   @VnlK8sClient::discover — `pub` : construit le client (namespace résolu, override optionnel).
+  @VnlK8sClient::from_client(client, app_namespace) — `pub` : client depuis un @kube::Client déjà établi, sans découverte de configuration (tests à
+    apiserver simulé, `app/src/api/usage.sdd`) ; cache des jetons d'Owner neuf.
   @VnlK8sClient::list_owners / @VnlK8sClient::get_owner / @VnlK8sClient::create_owner /
     @VnlK8sClient::delete_owner — `pub` CRUD Owner. @VnlK8sClient::create_owner_with_annotations(name, spec,
     annotations: `BTreeMap<String, String>`) — `pub` (2026-12-18, `dsd/workspaces/identity.md#DEC-7`) : comme
