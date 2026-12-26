@@ -20,7 +20,7 @@ References:
 Exposes:
   @DOMAIN_MODULE: `&str` = `"domain"`.
   @DomainModule — `HostModule`, accès `Authenticated`, fonctions à un argument map (aucun argument : `#{}`) :
-    `list_projects(#{})` -> `[#{ name, repo_url, phase }]` ;
+    `list_projects(#{})` -> `[#{ name, repo_url, phase, last_fetch }]` ;
     `create_project(#{ name, repo_url, default_branch? })` -> `#{ name, repo_url }` ;
     `list_sandboxes(#{ project? })` -> `[#{ name, project, branch, phase, vscode }]` ;
     `create_sandbox(#{ name, project, branch, vscode? })` -> `#{ name, project, branch, vscode }` (`vscode` : booléen, défaut `false`) ;
