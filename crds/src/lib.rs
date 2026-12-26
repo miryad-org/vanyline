@@ -426,6 +426,16 @@ pub struct ApplicationSpec {
     /// du reconciler (`controller/src/application.rs`, contrat comportemental :
     /// `controller/src/application.sdd`).
     pub restate: Option<RestateSpec>,
+    /// Endpoint Prometheus distant vers lequel `app` pousse/interroge sa
+    /// télémétrie (`dsd/workspaces/observability.md#FR-13`) : `url` requis,
+    /// `tenant` et `authSecretRef` facultatifs. L'absence de `prometheus` EST
+    /// le contrat « Application sans supervision Prometheus » ; sa présence
+    /// commande les variables `VNL_PROMETHEUS_*` du container `app`
+    /// (contrat comportemental : `controller/src/application.sdd`, Scenario
+    /// `env_prometheus_de_l_app`). `authSecretRef` nomme un Secret du
+    /// namespace portant `token`, ou `username` et `password` — le crate ne
+    /// transporte que des références, il ne lit jamais le Secret.
+    pub prometheus: Option<PrometheusSpec>,
 }
 
 /// Défauts de stockage propagés par `app` lors de ses créations lazily
@@ -466,6 +476,25 @@ pub struct RestateSpec {
     /// `StorageClass` du `volumeClaimTemplate`. None ⇒ classe par défaut du
     /// cluster.
     pub storage_class: Option<String>,
+}
+
+/// Endpoint Prometheus distant configuré sur l'`Application`
+/// (`dsd/workspaces/observability.md#FR-13`). Le crate ne transporte que des
+/// références et des chaînes : `url` est requise ; `tenant` et
+/// `authSecretRef` sont facultatifs (None ⇒ respectivelement pas de variable
+/// `VNL_PROMETHEUS_TENANT` ni de variables `VNL_PROMETHEUS_TOKEN`/
+/// `VNL_PROMETHEUS_USERNAME`/`VNL_PROMETHEUS_PASSWORD`). L'interprétation
+/// (quelles variables, quel Secret) vit dans `controller/src/application.rs`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PrometheusSpec {
+    /// URL de l'endpoint Prometheus (requise).
+    pub url: String,
+    /// Tenant multi-tenant de la source Prometheus. None ⇒ pas de tenant.
+    pub tenant: Option<String>,
+    /// Nom d'un Secret du namespace portant `token`, ou `username` et
+    /// `password`. None ⇒ aucune identification.
+    pub auth_secret_ref: Option<String>,
 }
 
 /// Status de l'Application, posé par son reconciler.
@@ -894,6 +923,7 @@ mod tests {
                 project_access_mode: None,
             }),
             restate: None,
+            prometheus: None,
         };
         let json = serde_json::to_string(&spec).unwrap();
         for key in [
@@ -1307,6 +1337,59 @@ mod tests {
         );
     }
 
+    // Scenario: application_avec_prometheus
+    #[test]
+    fn application_avec_prometheus() {
+        const MINIMAL: &str = r#"{"host":"app.example.com","ingressClassName":"nginx","oidcSecretRef":"oidc","databaseSecretRef":"db","tlsIssuerName":"self-sign"}"#;
+        // CR sans `prometheus` : la désérialisation réussit, le champ reste
+        // non posé et se re-sérialise `null` (convention des autres `Option`
+        // — pas de `skip_serializing_if`) : les CR existantes restent acceptées.
+        let without: ApplicationSpec =
+            serde_json::from_str(MINIMAL).expect("une CR minimale doit se deserialiser");
+        let json = serde_json::to_string(&without).unwrap();
+        assert!(
+            json.contains(r#""prometheus":null"#),
+            "prometheus absent => None ecrit `prometheus: null`, got: {json}"
+        );
+        // CR avec `prometheus: {url, tenant, authSecretRef}` : les clés
+        // camelCase survivent au roundtrip à l'identique, aucune forme
+        // snake_case.
+        let with: ApplicationSpec = serde_json::from_str(
+            r#"{"host":"app.example.com","ingressClassName":"nginx","oidcSecretRef":"oidc","databaseSecretRef":"db","tlsIssuerName":"self-sign","prometheus":{"url":"http://prom.example.com","tenant":"team-a","authSecretRef":"prom-auth"}}"#,
+        )
+        .expect("une CR avec prometheus doit se deserialiser");
+        let json = serde_json::to_string(&with).unwrap();
+        assert!(
+            json.contains(r#""prometheus":{"url":"http://prom.example.com","tenant":"team-a","authSecretRef":"prom-auth"}"#),
+            "l'objet prometheus doit survivre au roundtrip a l'identique, got: {json}"
+        );
+        assert!(
+            !json.contains("auth_secret_ref"),
+            "aucune forme snake_case ne doit apparaitre, got: {json}"
+        );
+        // `url` est requis : un `prometheus` sans `url` échoue à la
+        // désérialisation.
+        assert!(
+            serde_json::from_str::<ApplicationSpec>(
+                r#"{"host":"app.example.com","ingressClassName":"nginx","oidcSecretRef":"oidc","databaseSecretRef":"db","tlsIssuerName":"self-sign","prometheus":{"tenant":"team-a"}}"#
+            )
+            .is_err(),
+            "prometheus sans url doit echouer (url requis)"
+        );
+        // `tenant` et `authSecretRef` facultatifs : un `prometheus` avec seule-
+        // ment `url` se désérialise, les deux clés absentes se re-sérialisent
+        // `null`.
+        let partial: ApplicationSpec = serde_json::from_str(
+            r#"{"host":"app.example.com","ingressClassName":"nginx","oidcSecretRef":"oidc","databaseSecretRef":"db","tlsIssuerName":"self-sign","prometheus":{"url":"http://prom.example.com"}}"#,
+        )
+        .expect("tenant/authSecretRef sont facultatifs");
+        let json = serde_json::to_string(&partial).unwrap();
+        assert!(
+            json.contains(r#""prometheus":{"url":"http://prom.example.com","tenant":null,"authSecretRef":null}"#),
+            "tenant/authSecretRef absents => null, got: {json}"
+        );
+    }
+
     // Scenario: application_spec_provisioning_token_secret_ref
     #[test]
     fn application_spec_provisioning_token_secret_ref() {
@@ -1592,6 +1675,7 @@ mod tests {
                 storage_size: Some("8Gi".to_string()),
                 storage_class: Some("local-path".to_string()),
             }),
+            prometheus: None,
         };
         let json = serde_json::to_string(&spec).unwrap();
         for key in ["restate", "storageSize", "storageClass"] {

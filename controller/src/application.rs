@@ -390,6 +390,46 @@ pub fn build_application_deployment(
             ..Default::default()
         });
     }
+    // Endpoint Prometheus distant (Scenario « env_prometheus_de_l_app »,
+    // `dsd/workspaces/observability.md#FR-13`) : seulement si
+    // `spec.prometheus` est présent — APRÈS les variables existantes,
+    // `VNL_PROMETHEUS_URL` et `VNL_PROMETHEUS_TENANT` en valeurs littérales
+    // (le tenant n'est posé que s'il est renseigné), et
+    // `VNL_PROMETHEUS_TOKEN`/`_USERNAME`/`_PASSWORD` par `secretKeyRef`
+    // `optional` sur les clés `token`/`username`/`password` du Secret nommé
+    // par `authSecretRef` (clé absente => env absente, le pod démarre quand
+    // même). Le controller ne lit jamais le Secret ni ne vérifie son
+    // existence (contrat « ne pas valider les secrets référencés »).
+    if let Some(prometheus) = &app.spec.prometheus {
+        env.push(EnvVar {
+            name: "VNL_PROMETHEUS_URL".to_string(),
+            value: Some(prometheus.url.clone()),
+            ..Default::default()
+        });
+        if let Some(tenant) = &prometheus.tenant {
+            env.push(EnvVar {
+                name: "VNL_PROMETHEUS_TENANT".to_string(),
+                value: Some(tenant.clone()),
+                ..Default::default()
+            });
+        }
+        if let Some(secret_name) = &prometheus.auth_secret_ref {
+            for key in ["token", "username", "password"] {
+                env.push(EnvVar {
+                    name: format!("VNL_PROMETHEUS_{}", key.to_uppercase()),
+                    value_from: Some(EnvVarSource {
+                        secret_key_ref: Some(SecretKeySelector {
+                            name: secret_name.clone(),
+                            key: key.to_string(),
+                            optional: Some(true),
+                        }),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
+            }
+        }
+    }
 
     // Clés de provider LLM (décision 2026-12-18, application.sdd « Clés de
     // provider LLM », dsd/app/configuration.md#DEC-4) : si `spec.secrets_from`
@@ -1377,6 +1417,7 @@ mod tests {
                 ingress_controller: None,
                 storage_defaults: None,
                 restate: None,
+                prometheus: None,
             },
         );
         app.meta_mut().namespace = Some("ns".into());
@@ -1920,6 +1961,109 @@ mod tests {
         );
         let env = container.env.as_ref().expect("should have env");
         assert_eq!(env.len(), 10, "les 10 variables d'env sont inchangées");
+    }
+
+    // Scenario: env_prometheus_de_l_app — sans `spec.prometheus`, l'env est
+    // inchangée ; avec `url`, `tenant` et `authSecretRef`, APRÈS les variables
+    // existantes : `VNL_PROMETHEUS_URL`, `VNL_PROMETHEUS_TENANT` littérales et
+    // `VNL_PROMETHEUS_TOKEN`, `VNL_PROMETHEUS_USERNAME`,
+    // `VNL_PROMETHEUS_PASSWORD` par `secretKeyRef` `optional` sur les clés
+    // `token`, `username`, `password` — le controller ne lit pas le Secret.
+    #[test]
+    fn env_prometheus_de_l_app() {
+        let container_env = |app: &Application| {
+            build_application_deployment(app, TEST_APP_IMAGE, None)
+                .spec
+                .as_ref()
+                .unwrap()
+                .template
+                .spec
+                .as_ref()
+                .unwrap()
+                .containers
+                .first()
+                .expect("should have 1 container")
+                .env
+                .clone()
+                .expect("should have env")
+        };
+
+        // Sans `spec.prometheus` : l'env est inchangée — aucune variable
+        // `VNL_PROMETHEUS_*`.
+        let app = make_application("demo");
+        let env = container_env(&app);
+        assert_eq!(env.len(), 10, "env inchangée sans spec.prometheus");
+        assert!(
+            env.iter().all(|e| !e.name.starts_with("VNL_PROMETHEUS_")),
+            "aucune variable VNL_PROMETHEUS_* sans spec.prometheus"
+        );
+
+        // Avec `url`, `tenant` et `authSecretRef`.
+        let spec: ApplicationSpec = serde_json::from_str(
+            r#"{"host":"app.example.com","ingressClassName":"nginx","oidcSecretRef":"oidc-secret","databaseSecretRef":"db-secret","tlsIssuerName":"self-sign","prometheus":{"url":"http://prom.example.com","tenant":"team-a","authSecretRef":"prom-auth"}}"#,
+        )
+        .expect("une ApplicationSpec avec prometheus doit se deserialiser");
+        let mut app = Application::new("demo", spec);
+        app.meta_mut().namespace = Some("ns".into());
+        app.meta_mut().uid = Some("test-uid-demo".into());
+        let env = container_env(&app);
+
+        // Après les variables existantes.
+        let last_existing = env
+            .iter()
+            .position(|e| e.name == "COOKIE_SECRET")
+            .expect("should have COOKIE_SECRET");
+        let find_after = |name: &str| {
+            let idx = env
+                .iter()
+                .position(|e| e.name == name)
+                .unwrap_or_else(|| panic!("should have env var {name}"));
+            assert!(
+                idx > last_existing,
+                "{name} doit suivre les variables existantes"
+            );
+            &env[idx]
+        };
+
+        // VNL_PROMETHEUS_URL — valeur littérale depuis `spec.prometheus.url`.
+        let url = find_after("VNL_PROMETHEUS_URL");
+        assert_eq!(url.value.as_deref(), Some("http://prom.example.com"));
+        assert!(url.value_from.is_none());
+
+        // VNL_PROMETHEUS_TENANT — valeur littérale.
+        let tenant = find_after("VNL_PROMETHEUS_TENANT");
+        assert_eq!(tenant.value.as_deref(), Some("team-a"));
+        assert!(tenant.value_from.is_none());
+
+        // VNL_PROMETHEUS_TOKEN / _USERNAME / _PASSWORD — secretKeyRef
+        // `optional` sur le Secret nommé par `authSecretRef` (clé absente =>
+        // env absente, le pod démarre quand même ; le controller ne lit jamais
+        // le Secret).
+        for (name, key) in [
+            ("VNL_PROMETHEUS_TOKEN", "token"),
+            ("VNL_PROMETHEUS_USERNAME", "username"),
+            ("VNL_PROMETHEUS_PASSWORD", "password"),
+        ] {
+            let var = find_after(name);
+            assert!(
+                var.value.is_none(),
+                "{name} ne porte pas de valeur littérale"
+            );
+            let skr = var
+                .value_from
+                .as_ref()
+                .expect("secretKeyRef attendu")
+                .secret_key_ref
+                .as_ref()
+                .expect("secretKeyRef attendu");
+            assert_eq!(skr.name, "prom-auth");
+            assert_eq!(skr.key, key);
+            assert_eq!(
+                skr.optional,
+                Some(true),
+                "{name} est optional (clé absente => env absente)"
+            );
+        }
     }
 
     // Scenario (Must « Moteur de workflow », S6c) : quand `spec.restate` est

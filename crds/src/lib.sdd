@@ -245,7 +245,7 @@ Exposes:
   @OwnerSpec, @ProjectDefaults, @IngressControllerRef, @EgressRule, @EgressPort, @OwnerStatus.
   @ProjectSpec, @ProjectStatus.
   @SandboxSpec, @LspSpec, @Toolchain, @SandboxStatus.
-  @ApplicationSpec, @ApplicationStorageDefaults, @RestateSpec, @ApplicationStatus.
+  @ApplicationSpec, @ApplicationStorageDefaults, @RestateSpec, @PrometheusSpec, @ApplicationStatus.
   @crd_manifests — `pub fn () -> String`, @must_use.
   @MCP_PORT — `pub const i32` = `3000`.
   @OPS_PORT — `pub const i32` = `9090` : port d'exploitation de la sandbox (`/health`, `/metrics`,

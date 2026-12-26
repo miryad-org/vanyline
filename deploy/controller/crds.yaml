@@ -976,6 +976,35 @@ spec:
                   PAS redirectUrl — dérivé de `host` au reconcile, jamais dupliqué dans le
                   secret (source unique de vérité, évite un désync silencieux si `host` change).
                 type: string
+              prometheus:
+                description: |-
+                  Endpoint Prometheus distant vers lequel `app` pousse/interroge sa
+                  télémétrie (`dsd/workspaces/observability.md#FR-13`) : `url` requis,
+                  `tenant` et `authSecretRef` facultatifs. L'absence de `prometheus` EST
+                  le contrat « Application sans supervision Prometheus » ; sa présence
+                  commande les variables `VNL_PROMETHEUS_*` du container `app`
+                  (contrat comportemental : `controller/src/application.sdd`, Scenario
+                  `env_prometheus_de_l_app`). `authSecretRef` nomme un Secret du
+                  namespace portant `token`, ou `username` et `password` — le crate ne
+                  transporte que des références, il ne lit jamais le Secret.
+                nullable: true
+                properties:
+                  authSecretRef:
+                    description: |-
+                      Nom d'un Secret du namespace portant `token`, ou `username` et
+                      `password`. None ⇒ aucune identification.
+                    nullable: true
+                    type: string
+                  tenant:
+                    description: Tenant multi-tenant de la source Prometheus. None ⇒ pas de tenant.
+                    nullable: true
+                    type: string
+                  url:
+                    description: URL de l'endpoint Prometheus (requise).
+                    type: string
+                required:
+                - url
+                type: object
               provisioningTokenSecretRef:
                 description: |-
                   Nom d'un Secret du namespace de l'Application (clé `token`) portant le

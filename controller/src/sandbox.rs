@@ -4657,6 +4657,7 @@ mod tests {
                 ingress_controller: None,
                 storage_defaults: None,
                 restate: None,
+                prometheus: None,
             },
         );
         app.meta_mut().namespace = Some("ns".into());

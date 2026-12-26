@@ -222,6 +222,7 @@ mod tests {
                 ingress_controller: None,
                 storage_defaults: None,
                 restate: None,
+                prometheus: None,
             },
         )
     }
