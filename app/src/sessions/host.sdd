@@ -93,6 +93,9 @@ Exposes:
     @resolve_mcp, @resolve_context, @default_profile et @script_grants (les autres méthodes du trait gardent leur
     défaut).
 
+  **Agents choisis (0.2.0)** : @allows_agent(context, agent, caller) rend `true` si et seulement si `agent` est l'agent effectif de ce principal pour ce
+    contexte (`../api/agent_choices.sdd`) ; lecture en échec ⇒ @HostError sans contenu.
+
 Depends on:
   vanyline-lib (feature `k8s`) — @VnlK8sClient.
   sea-orm — relecture de `vanyline_owner_links`, de `vanyline_app_settings` et des entités Project/Sandbox côté hôte.
@@ -170,6 +173,7 @@ Scenario: référence de mémoire partagée
   Then le nom du projet pour les deux premiers ; `None` pour les trois autres (hors portée et inconnu indiscernables)
 
 Tasks:
+  [ ] 0.2.0 `allows_agent` (miryad-core 0.10.0) ; test d'abord.
   [x] `shared_memory_reference(context, caller)` (miryad-core 0.7.0, #146, 2026-12-22) : même résolution et même portée que @resolve_context ; nom du projet (contexte projet ou projet de la sandbox), sinon `None` ; erreur sans contenu ; tests d'abord (Scenario « référence de mémoire partagée »), puis `host.rs`.
   [x] Montée 0.5.0 (2026-12-10) : test du Scenario des toolsets, puis `with_toolset` dans les deux contextes `H_`.
   [x] Lot 2 du retrait des contournements (tickets #70 et #82) : @script_grants ci-dessus et
@@ -193,3 +197,8 @@ Tasks:
     couverte par les integration cluster de `../../../lib/src/k8s.sdd` ; le seam
     `HostGateway` est testé avec un factice léger.
   [x] Toolsets personnels (après la montée 0.6.0) : tests des trois Scenario, puis la lecture dans @resolve_context — FAIT 2026-12-17 (validateur Sonnet PASS ; montage de la ressource : `../../main.sdd`).
+
+Scenario: seul l'agent choisi est accordé
+  Given un utilisateur dont le choix `home` est a
+  When `allows_agent("G_home", a)`, puis avec b, puis pour un autre utilisateur avec a
+  Then `true`, `false`, `false`

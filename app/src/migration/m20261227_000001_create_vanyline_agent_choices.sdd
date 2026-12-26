@@ -1,0 +1,18 @@
+Spec: Migration agent_choices
+
+Platform: Rust/vanyline-app/sea-orm-migration
+
+Purpose:
+  Crée `vanyline_agent_choices` (`../db/entities/agent_choices.sdd`). Ajout seul : rien d'existant n'est modifié.
+
+Owns:
+  ./m20261227_000001_create_vanyline_agent_choices.rs
+
+Must:
+  `up` : la table (`id` auto-incrémenté, `subject`, `project`, `slot`, `agent`, tous non nuls) et l'index unique (`subject`, `project`, `slot`).
+  `down` : supprime la table. Enregistrée à la fin de la liste de `./mod.rs`.
+
+Scenario: aller-retour
+  Given une base au niveau précédent
+  When `up` puis `down`
+  Then la table existe avec son index unique, puis n'existe plus

@@ -124,7 +124,12 @@ Scenario: donnée de contexte invalide
   When `contextId`
   Then une erreur, aucune requête
 
+  **Agents choisis (0.2.0)** : avant d'ouvrir une session, demander `GET /api/agent-choices/effective?context=…` et passer cet agent — il remplace la table
+    figée `G_project`/`G_sandbox` ; pour `G_home` et `G_config`, l'agent n'est passé que s'il diffère de celui du catalogue. Route en échec : le
+    comportement antérieur (table figée).
+
 Tasks:
+  [ ] 0.2.0 agent effectif à l'ouverture ; test d'abord.
   [x] `loadMessages` demande `history(id, { scripts: true })` : tests d'abord (Scenario « historique demandé avec les scripts »), puis `contextChatBackend.ts` (miryad-core#144, 2026-12-22 ; clôt le « détail non conservé » au rechargement).
   [?] Mémoire locale des sessions : à remplacer par un filtre serveur quand miryad-core rendra le contexte (et une date)
     dans `SessionItem`.
@@ -134,3 +139,8 @@ Tasks:
     identifiants d'historique, liste longue (tests d'abord).
   [x] Seconde validation du 2026-12-11 : route des profils, vérification aussi à la création, retrait du repli
     `isMissingProfileRefusal` et de la fermeture automatique de sessions (tests d'abord).
+
+Scenario: l'agent choisi est ouvert
+  Given un agent effectif `a` pour `H_project_p`, puis une route en échec
+  When une session s'ouvre
+  Then elle est créée avec `a`, puis avec `G_project`

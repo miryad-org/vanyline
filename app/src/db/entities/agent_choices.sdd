@@ -1,0 +1,25 @@
+Spec: Agent choices — entité
+
+Platform: Rust/vanyline-app/SeaORM
+
+Purpose:
+  Les choix d'agent d'un utilisateur, par emplacement et éventuellement par projet (`../../api/agent_choices.sdd`). Fichier neuf.
+
+Owns:
+  ./agent_choices.rs
+
+Can read:
+  ../../migration/m20261227_000001_create_vanyline_agent_choices.sdd
+
+Exposes:
+  @Model — table `vanyline_agent_choices` : `id: i32`, `subject: String`, `project: String` (chaîne vide : défaut de l'utilisateur), `slot: String`,
+    `agent: String`.
+
+Must:
+  Une seule ligne par (`subject`, `project`, `slot`).
+
+Must not:
+  Être exposée par le CRUD générique de miryad-core ni par MCP : seules les routes de `agent_choices` l'écrivent.
+
+Tasks:
+  [ ] Avec `../../api/agent_choices.sdd`.

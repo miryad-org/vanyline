@@ -1,0 +1,43 @@
+Spec: AgentChoicesScreen — choix des agents
+
+Platform: TypeScript/Vue 3
+
+Purpose:
+  Écran « Mes agents » de `/settings`, pour tout utilisateur (`dsd/app/sessions.md#FR-17`, `FR-18`). Fichier neuf.
+
+Owns:
+  ./AgentChoicesScreen.vue
+
+Can read:
+  ../../../../app/src/api/agent_choices.sdd
+  ../SettingsView.sdd
+
+Exposes:
+  Quatre listes « Configuration », « Accueil », « Projet », « Sandbox » ; puis, projet par projet (liste des projets de l'utilisateur), deux listes
+    « Projet » et « Sandbox ».
+  Première option : l'héritage, nommé (« Par défaut (G_home) », « Mon choix général (a) »). Les autres : les agents privés et du catalogue de la nature
+    attendue, sous-agents exclus.
+
+Must:
+  Enregistrer à chaque changement (`PUT /api/agent-choices`) ; un refus est affiché tel quel et la liste revient à la valeur enregistrée.
+  Signaler un choix dont l'agent n'existe plus, avec ce qui s'applique à sa place.
+  Dire que le changement vaut pour les nouvelles conversations.
+  Listes au style des autres écrans de réglages (jetons de thème, `--ctl-h`), utilisables à 360 px.
+
+Tasks:
+  [ ] Tests d'abord (un par `Scenario`), puis l'écran, son entrée de navigation (tous les utilisateurs) et le client d'API.
+
+Scenario: listes filtrées par nature
+  Given un agent `Config`, un agent `Work` et un sous-agent
+  When l'écran s'affiche
+  Then « Configuration » propose le premier, les autres listes le second, aucune le sous-agent
+
+Scenario: enregistrer un choix de projet
+  Given un projet p
+  When l'utilisateur choisit a dans « Projet » de p
+  Then `PUT` avec `{ slot: "project", project: "p", agent: "a" }`
+
+Scenario: revenir à l'héritage
+  Given un choix enregistré
+  When l'utilisateur sélectionne la première option
+  Then `PUT` avec `agent: null`
