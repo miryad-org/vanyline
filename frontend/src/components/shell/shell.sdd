@@ -38,7 +38,8 @@ Exposes:
     `--text` #e8eaed, `--muted` #9aa1ab, `--accent` #8b9bff, `--accent-bg` #1f2547,
     `--accent-text` #c4ccff, `--ok` #4ade80, `--warn` #fbbf24, `--err` #f87171,
     `color-scheme: dark` sur `:root` : les éléments natifs du navigateur (liste d'un `<select>`, cases, barres de défilement) sont rendus sombres et
-    leur texte reste lisible ;
+    leur texte reste lisible. La règle est aussi posée sur `html:root` (Element Plus déclare `:root { color-scheme: light }` après le thème), et les
+    options d'un `<select>` reçoivent explicitement le fond `--surface-2` et le texte `--text` ;
     `--nav-h` 56px (hauteur de la barre d'onglets mobile, lue par `AssistantPanel`),
     `--font-sans` (Inter puis `system-ui`), `--font-mono` (JetBrains Mono puis `monospace`).
     L'accent est la SEULE couleur de marque ; `--ok`/`--warn`/`--err` ne servent qu'aux ÉTATS

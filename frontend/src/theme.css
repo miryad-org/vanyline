@@ -37,3 +37,15 @@
   /* Hauteur de la barre d'onglets du shell (sous md), cf. AppNav / AssistantPanel. */
   --nav-h: 56px;
 }
+
+/* Element Plus pose `:root { color-scheme: light }` après ce fichier : priorité plus forte.
+   Les options sont colorées explicitement, sans dépendre du rendu natif du navigateur. */
+html:root {
+  color-scheme: dark;
+}
+
+select option,
+select optgroup {
+  background-color: var(--surface-2);
+  color: var(--text);
+}
