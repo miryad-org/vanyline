@@ -55,6 +55,11 @@ Must:
 Must not:
   Contenir un secret, un jeton ou le contenu d'un script de workflow ; interpréter une valeur de `config` comme du HTML ou du code.
 
+Scenario: catégorie lint neutre
+  Given un rapport avec une vérification de genre `lint` (`ruff`, `ansible-lint`, `clippy`)
+  When la liste des vérifications est rendue
+  Then sa catégorie se lit « Lint » — jamais le nom d'un outil d'un autre langage
+
 Scenario: santé complète
   Given un rapport `passed` avec couverture 82 % et trois vérifications
   When le widget s'affiche

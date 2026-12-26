@@ -944,3 +944,10 @@ describe('CodeHealthWidget', () => {
     wrapper.unmount();
   });
 });
+
+describe('catégorie lint neutre', () => {
+  it('ne nomme pas Clippy pour un outil d\'un autre langage', async () => {
+    const src = (await import('./CodeHealthWidget.vue?raw')).default;
+    expect(src).toMatch(/lint: 'Lint'/);
+  });
+});

@@ -131,7 +131,7 @@ const checkLabels: Record<CheckStatus, string> = {
 
 const KIND_LABELS: Record<HealthReport['checks'][number]['kind'], string> = {
   format: 'Format',
-  lint: 'Clippy / lint',
+  lint: 'Lint',
   tests: 'Tests',
   coverage: 'Couverture',
   new_code: 'Code neuf',
