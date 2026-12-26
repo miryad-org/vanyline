@@ -14,6 +14,7 @@ Can modify:
   ../tests/prompt.rs
 
 Must:
+  L'image pose `LANG=C.UTF-8` (largeur des séparateurs connue de `bash`).
   Chargé par `/etc/bash.bashrc` de l'image (shells non-login du terminal comme shells de connexion).
   Appliqué par `PROMPT_COMMAND`, après `~/.bashrc` : il remplace un prompt d'origine (contenant `\u@\h`, celui de
     `/etc/bash.bashrc` ou du `.bashrc` de `/etc/skel`) et laisse tout autre ; `VANYLINE_PROMPT=0` le désactive. Un
@@ -26,7 +27,7 @@ Must not:
   Afficher le nom d'utilisateur ; appeler `kubectl`.
 
 Tasks:
-  [ ] script, chargement par l'image et tests
+  [ ] script, chargement par l'image et tests (l'image reste à vérifier sur cluster)
 
 Scenario: dans un dépôt puis hors dépôt
   Given un shell couleur avec le prompt par défaut

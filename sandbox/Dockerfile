@@ -41,6 +41,8 @@ COPY --chmod=0644 sandbox/profile.d/vanyline.sh /etc/profile.d/vanyline.sh
 # les shells non-login du terminal comme par les shells de connexion.
 COPY --chmod=0644 sandbox/profile.d/prompt.sh /etc/vanyline/prompt.sh
 RUN printf '\n. /etc/vanyline/prompt.sh\n' >> /etc/bash.bashrc
+# Sans locale UTF-8, bash compte chaque octet d'un séparateur comme une colonne.
+ENV LANG=C.UTF-8
 COPY --from=builder /app/target/release/vanyline-sandbox /usr/local/bin/vanyline-sandbox
 COPY --from=builder /app/target/release/vanyline-maint /usr/local/bin/vanyline-maint
 
