@@ -37,6 +37,10 @@ RUN ln -s /usr/bin/fdfind /usr/local/bin/fd
 # FR-20 / AC-19 (dsd/sandbox/runtime.md) : répose PATH depuis VNL_TOOLCHAIN_PATH
 # dans les shells de connexion (/etc/profile de Debian écrase PATH sans ça).
 COPY --chmod=0644 sandbox/profile.d/vanyline.sh /etc/profile.d/vanyline.sh
+# Prompt du terminal (sandbox/profile.d/prompt.sdd) : /etc/bash.bashrc est lu par
+# les shells non-login du terminal comme par les shells de connexion.
+COPY --chmod=0644 sandbox/profile.d/prompt.sh /etc/vanyline/prompt.sh
+RUN printf '\n. /etc/vanyline/prompt.sh\n' >> /etc/bash.bashrc
 COPY --from=builder /app/target/release/vanyline-sandbox /usr/local/bin/vanyline-sandbox
 COPY --from=builder /app/target/release/vanyline-maint /usr/local/bin/vanyline-maint
 
