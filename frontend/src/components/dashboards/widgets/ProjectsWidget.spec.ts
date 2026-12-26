@@ -288,4 +288,40 @@ describe('ProjectsWidget', () => {
     // L'événement `open` reste émis (contrat inchangé).
     expect(open).toHaveBeenCalledWith('a?b c');
   });
+
+  it('Scenario: dernier fetch affiché — « Cloné » + âge relatif avec la date complète en title, puis « Cloné » seul sans lastFetch', async () => {
+    // Âge figé : un fetch il y a 12 min (tâche 0.2.0, ProjectsWidget.sdd).
+    const ilYa12Min = new Date(Date.now() - 12 * 60_000).toISOString();
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/projects') {
+        return json([
+          {
+            ...project('avec-fetch', true),
+            status: { cloned: true, lastFetch: ilYa12Min },
+          },
+          project('sans-fetch', true),
+        ]);
+      }
+      if (method === 'GET' && url === '/api/sandboxes') return json([]);
+      return undefined;
+    });
+
+    const { wrapper } = mountWidget();
+    await settle();
+
+    const cartes = wrapper.findAll('[data-test="project-card"]');
+    const avec = cartes.find((c) => c.text().includes('avec-fetch'));
+    expect(avec, 'carte avec lastFetch').toBeDefined();
+    expect(avec!.text()).toContain('Cloné');
+    // À côté de « Cloné » : l'âge relatif du dernier fetch, date complète en info-bulle.
+    const age = avec!.get('[data-test="project-fetch-age"]');
+    expect(age.text()).toContain('il y a 12 min');
+    expect(age.attributes('title')).toBe(new Date(ilYa12Min).toLocaleString('fr-FR'));
+
+    // Sans `lastFetch` : « Cloné » seul, rien de plus.
+    const sans = cartes.find((c) => c.text().includes('sans-fetch'));
+    expect(sans, 'carte sans lastFetch').toBeDefined();
+    expect(sans!.text()).toContain('Cloné');
+    expect(sans!.find('[data-test="project-fetch-age"]').exists()).toBe(false);
+  });
 });

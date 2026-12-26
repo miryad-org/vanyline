@@ -321,6 +321,39 @@ describe('ScreenContextBar', () => {
     expect(rule?.[1] ?? '').toMatch(/height\s*:\s*var\(--ctl-h/);
   });
 
+  it('Scenario: dernier fetch affiché — « Cloné » + âge avec la date complète en info-bulle, puis « Cloné » seul sans lastFetch', async () => {
+    // Âge figé : un fetch il y a 12 min (tâche 0.2.0, ScreenContextBar.sdd).
+    const ilYa12Min = new Date(Date.now() - 12 * 60_000).toISOString();
+    let avecFetch = true;
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/projects/demo') {
+        return json({
+          metadata: { name: 'demo' },
+          spec: { repoUrl: 'git@x:y.git', defaultBranch: 'main' },
+          status: avecFetch ? { cloned: true, lastFetch: ilYa12Min } : { cloned: true },
+        });
+      }
+      return undefined;
+    });
+
+    const premier = mountBar({ scope: 'project', projectName: 'demo' }, { project: 'demo' });
+    await settle();
+    const etat = premier.wrapper.get('[data-test="project-state"]');
+    expect(etat.text()).toContain('Cloné');
+    // À côté de « Cloné » : l'âge relatif du dernier fetch, date complète en info-bulle.
+    const age = etat.get('[data-test="project-fetch-age"]');
+    expect(age.text()).toContain('il y a 12 min');
+    expect(age.attributes('title')).toBe(new Date(ilYa12Min).toLocaleString('fr-FR'));
+
+    // Puis sans `lastFetch` : « Cloné » seul, rien de plus.
+    avecFetch = false;
+    const second = mountBar({ scope: 'project', projectName: 'demo' }, { project: 'demo' });
+    await settle();
+    const etat2 = second.wrapper.get('[data-test="project-state"]');
+    expect(etat2.text()).toContain('Cloné');
+    expect(etat2.find('[data-test="project-fetch-age"]').exists()).toBe(false);
+  });
+
   // Garde source (couleurs : jetons du thème uniquement, aucune valeur de repli
   // hexadécimale — shell.sdd « Barre de contexte », couleurs issues des jetons).
   it('garde source — ScreenContextBar.vue ne contient aucune couleur hexadécimale', () => {

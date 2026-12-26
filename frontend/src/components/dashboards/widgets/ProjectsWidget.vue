@@ -13,6 +13,7 @@ import { DialogClose } from 'reka-ui';
 import { ApiError, createApiClient } from '../../../api/client';
 import { reconnectNow } from '../../../composables/useSandboxState';
 import { useDashboardData, type ProjectInfo } from '../useDashboardData';
+import { fetchAge, type FetchAge } from '../fetchAge';
 import DialogShell from '../../common/DialogShell.vue';
 import ErrorCard from '../../common/ErrorCard.vue';
 import Field from '../../common/Field.vue';
@@ -43,6 +44,12 @@ function cloneLabel(p: ProjectInfo): string {
 
 function isCloning(p: ProjectInfo): boolean {
   return p.status?.cloned === false;
+}
+
+/** Âge du dernier fetch affiché à côté de « Cloné » (tâche 0.2.0, ProjectsWidget.sdd) ;
+ *  `null` sans `status.lastFetch` — alors rien de plus. */
+function lastFetch(p: ProjectInfo): FetchAge | null {
+  return fetchAge(p.status?.lastFetch);
 }
 
 function stateTone(p: ProjectInfo): 'ok' | 'warn' | 'muted' {
@@ -173,6 +180,14 @@ function openProject(name: string): void {
           <p class="pw-card__state">
             <span class="pw-dot" :class="`pw-dot--${stateTone(p)}`" aria-hidden="true"></span>
             {{ cloneLabel(p) }}
+            <span
+              v-if="lastFetch(p)"
+              data-test="project-fetch-age"
+              class="pw-fetch-age"
+              :title="lastFetch(p)?.full"
+            >
+              {{ lastFetch(p)?.label }}
+            </span>
           </p>
           <div v-if="isCloning(p)" class="pw-clone" role="progressbar" aria-label="Clonage en cours">
             <span class="pw-clone__bar"></span>
@@ -341,6 +356,15 @@ function openProject(name: string): void {
   margin: 0;
   font-size: 12px;
   color: var(--muted, #59636e);
+}
+
+/* Âge du dernier fetch (tâche 0.2.0) : texte muted comme l'état, jamais la couleur
+   seule — le libellé « à jour il y a … » porte l'information. */
+.pw-fetch-age {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pw-dot {

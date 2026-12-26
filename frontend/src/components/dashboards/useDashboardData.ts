@@ -64,7 +64,7 @@ export type LoadState<T> =
 export interface ProjectInfo {
   metadata: { name: string };
   spec?: { repoUrl?: string; defaultBranch?: string | null } | null;
-  status?: { cloned?: boolean } | null;
+  status?: { cloned?: boolean; lastFetch?: string | null } | null;
 }
 
 /** Sandbox de l'utilisateur (forme des listes `/api/sandboxes`). */

@@ -18,6 +18,7 @@ import { openInVsCode } from '../../api/vscode';
 import { useSandboxState } from '../../composables/useSandboxState';
 import ContextActions from '../shell/ContextActions.vue';
 import { useDashboardData } from './useDashboardData';
+import { fetchAge, type FetchAge } from './fetchAge';
 import { LG_MIN_WIDTH, useViewportWidth } from './viewport';
 import ErrorCard from '../common/ErrorCard.vue';
 
@@ -67,6 +68,10 @@ const cloneLabel = computed<string>(() => {
   if (cloned === false) return 'Clonage en cours';
   return '—';
 });
+
+/** Âge du dernier fetch affiché à côté de « Cloné » (tâche 0.2.0, ScreenContextBar.sdd) ;
+ *  `null` sans `status.lastFetch` — alors rien de plus. */
+const lastFetchAge = computed<FetchAge | null>(() => fetchAge(project.value?.status?.lastFetch));
 
 /** Valeur complète du texte dépôt/branche : affichage tronqué, `title` complet. */
 const projectMetaTitle = computed<string | undefined>(() => {
@@ -176,6 +181,14 @@ async function openVsCode(): Promise<void> {
             aria-hidden="true"
           ></span>
           {{ cloneLabel }}
+          <span
+            v-if="lastFetchAge"
+            data-test="project-fetch-age"
+            class="scb-fetch-age"
+            :title="lastFetchAge.full"
+          >
+            {{ lastFetchAge.label }}
+          </span>
         </span>
         <span
           v-if="project?.spec?.repoUrl"
@@ -347,6 +360,12 @@ async function openVsCode(): Promise<void> {
   gap: 6px;
   font-size: 12px;
   white-space: nowrap;
+}
+
+/* Âge du dernier fetch (tâche 0.2.0) : muted comme l'état ; le libellé « à jour
+   il y a … » porte l'information, jamais la couleur seule. */
+.scb-fetch-age {
+  color: var(--muted);
 }
 
 /* Dépôt / branche : texte muted tronqué, la valeur complète vit dans `title`. */
