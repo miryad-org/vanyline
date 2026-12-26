@@ -128,7 +128,11 @@ async fn publier_agents_par_defaut(
                  avant d'exploiter l'historique des sessions, lis le skill \
                  `config-sessions`. Tu disposes de `rhai_prod_inspect` pour \
                  découvrir les modules et les serveurs MCP sans rien exécuter \
-                 (skill `config-sessions`).{REGLE_POINT_VIRGULE}"
+                 (skill `config-sessions`) : ouvre d'abord la cible dans `rhai_pad` \
+                 avec `inspect::open_context(agent, contexte)` ou \
+                 `inspect::open_session(id)` (pour l'accueil : \
+                 `inspect::open_context(\"G_home\", \"G_home\")`), puis explore-la \
+                 dans `rhai_prod_inspect`, qui ne sait pas l'ouvrir lui-même.{REGLE_POINT_VIRGULE}"
             ),
         ),
         (
@@ -877,6 +881,15 @@ mod tests {
         );
 
         // Le prompt nomme les deux skills et l'outil d'inspection.
+        for skill in [
+            include_str!("skills/config-sessions.md"),
+            include_str!("skills/toolset-authoring.md"),
+        ] {
+            assert!(
+                skill.contains("dans `rhai_pad`"),
+                "le skill dit où ouvrir la cible"
+            );
+        }
         let ligne = agent::Entity::find()
             .filter(agent::Column::AgentId.eq(G_VANYLINE_CONFIG))
             .one(&db)
@@ -893,6 +906,7 @@ mod tests {
             "avant d'exploiter l'historique",
             "rhai_prod_inspect",
             "sans rien exécuter",
+            "ouvre d'abord la cible dans `rhai_pad`",
         ] {
             assert!(
                 prompt.contains(fragment),

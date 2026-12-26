@@ -151,6 +151,8 @@ Scenario: aide de l'agent de configuration (0.1.1)
   Given le catalogue publié
   Then le contexte `G_config` nomme exactement `G_resources`, `G_ui` et `G_authoring`, et le prompt de `G_config` dit de lire le skill `toolset-authoring` avant d'écrire un toolset,
     `config-sessions` avant d'exploiter l'historique, et qu'il dispose de `rhai_prod_inspect` pour découvrir sans exécuter
+  And le prompt et les deux skills disent que la cible s'ouvre par `inspect::open_context` ou `inspect::open_session` DANS `rhai_pad`, puis s'explore dans
+    `rhai_prod_inspect` (un petit modèle les appelait dans ce dernier, qui refuse tout sans cible : constaté le 2026-12-26)
 
 Tasks:
   [x] 0.1.1 contexte et prompt de configuration (2026-12-24) ; suppose miryad-core 0.9 pour `rhai_prod_inspect` ; test d'abord.

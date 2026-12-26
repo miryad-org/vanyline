@@ -18,7 +18,13 @@ cible, les fonctions gardent leurs noms, signatures et documentation, mais
 tout appel rend une erreur d'inspection — rien n'est exécuté, aucun serveur
 n'est contacté.
 
-Le pad ouvre sa cible avec quatre fonctions du module `inspect` :
+L'ouverture se fait dans `rhai_pad` (là où vit le module `inspect`) ; l'exploration
+se fait ensuite dans `rhai_prod_inspect`, qui refuse tout script tant qu'aucune
+cible n'est ouverte. Exemple : dans `rhai_pad`,
+`inspect::open_context("G_home", "G_home")` ; puis dans `rhai_prod_inspect`,
+`modules()`.
+
+La cible se pilote par quatre fonctions du module `inspect` :
 
 - ouvre le CONTEXTE (`inspect::open_context(agent, context)`) pour lister ses
   toolsets, ses skills et ses modules projetés — les modules bruts de l'hôte
