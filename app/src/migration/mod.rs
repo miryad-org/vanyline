@@ -10,6 +10,7 @@ mod m20261210_000003_create_vanyline_workflow_schedules;
 mod m20261220_000001_create_vanyline_project_feeds;
 mod m20261222_000001_migrate_schedules_to_triggers;
 mod m20261224_000001_create_vanyline_user_secrets;
+mod m20261226_000001_create_vanyline_user_activity;
 
 use sea_orm::sea_query::{Alias, DynIden, IntoIden};
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
@@ -40,6 +41,10 @@ impl MigratorTrait for Migrator {
             // Jetons personnels des utilisateurs (`../user_secrets.sdd`, tâche 0.1.1) :
             // dernière position — table additive, aucune donnée existante touchée (`Must`).
             Box::new(m20261224_000001_create_vanyline_user_secrets::Migration),
+            // Dernière activité des utilisateurs (`../db/entities/user_activity.sdd`,
+            // observabilité FR-3) : dernière position — table additive, aucune table
+            // existante touchée (`Must not`).
+            Box::new(m20261226_000001_create_vanyline_user_activity::Migration),
         ]
     }
 
@@ -122,7 +127,11 @@ mod migrations_apply_cleanly {
     /// tâche « Liaisons de données » de `./mod.sdd`). Redimensionné « onze »→« douze » le
     /// 2026-12-24 (`m20261224_000001_create_vanyline_user_secrets` inscrite en dernière
     /// position, jetons personnels des utilisateurs — `../user_secrets.sdd`, tâche 0.1.1 ;
-    /// `./mod.sdd` doit être alignée par spec-dd).
+    /// `./mod.sdd` doit être alignée par spec-dd). Redimensionné « douze »→« treize » le
+    /// 2026-12-26 (`m20261226_000001_create_vanyline_user_activity` inscrite en dernière
+    /// position, dernière activité des utilisateurs —
+    /// `../db/entities/user_activity.sdd`, FR-3 ; `./mod.sdd` doit être alignée par
+    /// spec-dd).
     #[tokio::test]
     async fn les_migrations_sappliquent_dans_lordre_exact_enregistre() {
         use sea_orm::{ConnectionTrait, Statement};
@@ -165,8 +174,9 @@ mod migrations_apply_cleanly {
                 "m20261220_000001_create_vanyline_project_feeds",
                 "m20261222_000001_migrate_schedules_to_triggers",
                 "m20261224_000001_create_vanyline_user_secrets",
+                "m20261226_000001_create_vanyline_user_activity",
             ],
-            "la table de suivi doit porter exactement douze lignes dans l'ordre de `Must`"
+            "la table de suivi doit porter exactement treize lignes dans l'ordre de `Must`"
         );
         for withdrawn in [
             "m20260825_000001_create_vanyline_skills",
@@ -2375,6 +2385,135 @@ mod user_secret_migrations {
         assert!(
             table_columns(&db, "vanyline_user_secrets").await.is_empty(),
             "down must drop vanyline_user_secrets"
+        );
+    }
+}
+
+/// Tests de la migration `m20261226_000001_create_vanyline_user_activity`
+/// (`../db/entities/user_activity.sdd`), dérivés de son `Scenario`
+/// `migration_aller_retour` : une base à la version précédente avec des données, `up`
+/// puis `down` — la table apparaît puis disparaît, les autres données sont intactes.
+/// Harnais : sqlite en mémoire (comme le reste de la chaîne), seeds en SQL brut pour
+/// l'indépendance vis-à-vis des entités.
+#[cfg(test)]
+mod user_activity_migration {
+
+    use sea_orm::{
+        ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, Statement, Value,
+    };
+    use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
+
+    /// Exécute une instruction SQL brute avec paramètres `?`.
+    async fn exec(db: &impl ConnectionTrait, sql: &str, values: Vec<Value>) -> Result<u64, DbErr> {
+        let stmt = Statement::from_sql_and_values(db.get_database_backend(), sql, values);
+        db.execute_raw(stmt).await.map(|res| res.rows_affected())
+    }
+
+    /// Colonnes de `PRAGMA table_info(<table>)` : `(nom, notnull, pk)` dans l'ordre `cid`.
+    /// Vide si la table n'existe pas.
+    async fn table_columns(db: &impl ConnectionTrait, table: &str) -> Vec<(String, i32, i32)> {
+        let stmt = Statement::from_string(
+            db.get_database_backend(),
+            format!("PRAGMA table_info({table})"),
+        );
+        db.query_all_raw(stmt)
+            .await
+            .expect("table_info is queryable")
+            .iter()
+            .map(|row| {
+                (
+                    row.try_get_by_index::<String>(1).expect("name decodes"),
+                    row.try_get_by_index::<i32>(3).expect("notnull decodes"),
+                    row.try_get_by_index::<i32>(5).expect("pk decodes"),
+                )
+            })
+            .collect()
+    }
+
+    /// Nombre de lignes d'une table, par SQL brut.
+    async fn nb_lignes(db: &impl ConnectionTrait, table: &str) -> i64 {
+        let stmt = Statement::from_string(
+            db.get_database_backend(),
+            format!("SELECT COUNT(*) FROM {table}"),
+        );
+        db.query_one_raw(stmt)
+            .await
+            .expect("count is queryable")
+            .expect("COUNT renvoie une ligne")
+            .try_get_by_index::<i64>(0)
+            .expect("count décode en entier")
+    }
+
+    /// Scenario: `migration_aller_retour`.
+    #[tokio::test]
+    async fn migration_aller_retour() {
+        let db = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite connects");
+        miryad_core::migration::Migrator::up(&db, None)
+            .await
+            .expect("miryad-core migrations apply first");
+        // Version précédente : les douze premiers pas de la chaîne app — la migration
+        // testée est la treizième (dernière position du vec).
+        crate::migration::Migrator::up(&db, Some(12))
+            .await
+            .expect("app migrations apply cleanly up to the previous version");
+
+        // Des données à la version précédente : un utilisateur miryad-core et un réglage
+        // de l'app — des tables posées avant la migration testée.
+        miryad_core::users::resolve_user(&db, "alice", None)
+            .await
+            .expect("user seeds");
+        exec(
+            &db,
+            "INSERT INTO vanyline_app_settings (key, value) VALUES (?, ?)",
+            vec![
+                "default_profile".into(),
+                serde_json::json!({"profile": "default"}).to_string().into(),
+            ],
+        )
+        .await
+        .expect("app setting seeds");
+
+        // `up` : la migration s'applique, la table apparaît avec les colonnes contractées
+        // (`Must`) — `subject` texte clé primaire non nul, `last_seen_at` non nul.
+        crate::migration::Migrator::up(&db, None)
+            .await
+            .expect("up applies the migration");
+        assert_eq!(
+            table_columns(&db, "vanyline_user_activity").await,
+            vec![
+                ("subject".to_string(), 1, 1),
+                ("last_seen_at".to_string(), 1, 0),
+            ],
+            "up must pose vanyline_user_activity as contracted (subject PK not null, last_seen_at not null)"
+        );
+
+        // `down` : la table disparaît, seule (`Must` : supprimer cette seule table).
+        super::m20261226_000001_create_vanyline_user_activity::Migration
+            .down(&SchemaManager::new(&db))
+            .await
+            .expect("down succeeds");
+        assert!(
+            table_columns(&db, "vanyline_user_activity")
+                .await
+                .is_empty(),
+            "down must drop vanyline_user_activity"
+        );
+
+        // Les autres données sont intactes : l'utilisateur et le réglage, sémentés avant
+        // la migration, survivent au retour arrière.
+        let alice = miryad_core::users::user::Entity::find()
+            .filter(miryad_core::users::user::Column::Subject.eq("alice"))
+            .one(&db)
+            .await
+            .expect("users table queryable")
+            .expect("alice must survive the down");
+        assert_eq!(alice.subject, "alice");
+        assert_eq!(
+            nb_lignes(&db, "vanyline_app_settings").await,
+            1,
+            "l'app setting must survive the down"
         );
     }
 }

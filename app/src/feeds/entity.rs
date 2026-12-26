@@ -317,9 +317,12 @@ mod tests {
 
     /// Scenario: `migration réversible` (`./entity.sdd`) — sur une base migrée dont la
     /// chaîne se termine par les flux, la migration de données
-    /// `m20261222_000001_migrate_schedules_to_triggers` (dont le `down` est un no-op) puis les
-    /// jetons personnels : `down` de TROIS pas (jetons, planification, flux) puis `up` : la table
-    /// `vanyline_project_feeds` existe, disparaît, puis revient.
+    /// `m20261222_000001_migrate_schedules_to_triggers` (dont le `down` est un no-op), les
+    /// jetons personnels `m20261224_000001` puis l'activité utilisateur
+    /// `m20261226_000001` : `down` de QUATRE pas (activité, jetons, planification, flux)
+    /// puis `up` : la table `vanyline_project_feeds` existe, disparaît, puis revient.
+    /// (2026-12-26 : « trois »→« quatre » pas — `m20261226_000001_create_vanyline_user_
+    /// activity` ajoutée en fin de chaîne ; `./entity.sdd` doit être alignée par spec-dd.)
     #[tokio::test]
     async fn migration_reversible() {
         use sea_orm_migration::MigratorTrait;
@@ -330,9 +333,9 @@ mod tests {
             "témoin positif : la table existe après up"
         );
 
-        crate::migration::Migrator::down(&db, Some(3))
-            .await
-            .expect("trois pas de down : les jetons, la planification (no-op), puis les flux");
+        crate::migration::Migrator::down(&db, Some(4)).await.expect(
+            "quatre pas de down : l'activité, les jetons, la planification (no-op), puis les flux",
+        );
         assert!(
             !table_existe(&db, TABLE).await,
             "la table doit disparaître après down"
