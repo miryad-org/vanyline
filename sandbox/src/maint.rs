@@ -935,9 +935,24 @@ fn set_fetch_refspec(bare_path: &Path) -> Result<(), MaintError> {
 /// Initialise un home à partir de `/etc/skel`, sans écraser les fichiers
 /// existants, puis garantit une paire ed25519 dans `home/.ssh`.
 ///
-/// La clé publique est relue depuis `id_ed25519.pub`, puis dérivée de la clé
-/// privée si nécessaire. Une clé privée protégée ou illisible produit `None`
-/// plutôt qu'une sortie contenant du matériel privé.
+/// Le home est contrôlé par l'utilisateur et traité comme hostile
+/// (`maint.sdd`, tâche 0.2.0) :
+///
+/// - la paire n'est générée (`ssh-keygen -t ed25519 -N "" -C <comment> -f`)
+///   que si NI `id_ed25519` NI `id_ed25519.pub` n'existent sous quelque
+///   forme que ce soit (lien pendant compris — `symlink_metadata`, jamais
+///   `exists()` qui suit les liens) ;
+/// - la clé publique est publiée depuis `id_ed25519.pub` uniquement si c'est
+///   un fichier régulier (pas un lien, pas une FIFO) d'au plus 16 Kio, une
+///   seule ligne commençant par `ssh-`, `ecdsa-` ou `sk-` ; sinon elle est
+///   dérivée de la clé privée (`ssh-keygen -y -P ""`) seulement si celle-ci
+///   désigne un fichier régulier, sinon `None` ;
+/// - une clé privée en fichier régulier est remise en 0600 AVANT toute
+///   dérivation (`ssh-keygen` refuse les clés « too open ») ;
+/// - les droits 0700 de `.ssh` ne sont posés que si c'est un vrai répertoire.
+///
+/// La clé privée n'apparaît jamais dans le résultat ni dans un journal : une
+/// clé protégée ou illisible produit `None`.
 ///
 /// # Errors
 ///
@@ -1027,14 +1042,44 @@ fn generate_ssh_key(private_path: &Path, comment: &str) -> Result<(), MaintError
     ))
 }
 
+/// Taille maximale (octets) d'un `id_ed25519.pub` susceptible d'être publié
+/// (contrat `maint.sdd`, tâche 0.2.0 : « au plus 16 Kio »).
+const MAX_PUBLISHED_PUBLIC_KEY_BYTES: u64 = 16 * 1024;
+
 fn read_public_key(public_path: &Path) -> Option<String> {
-    std::fs::read_to_string(public_path)
-        .ok()
-        .map(|key| key.trim().to_string())
-        .filter(|key| !key.is_empty())
+    // Home hostile (maint.sdd, tâche 0.2.0) : `.pub` n'est lu QUE s'il est un
+    // fichier régulier — un lien ne doit pas fuiter sa cible, une FIFO ne doit
+    // jamais être ouverte (un `open` sans counterpart bloque), un contenu
+    // dépassant 16 Kio ou une clé privée déguisée en `.pub` ne sont pas
+    // publiés.
+    if !is_regular_file(public_path) {
+        return None;
+    }
+    let Ok(metadata) = std::fs::metadata(public_path) else {
+        return None;
+    };
+    if metadata.len() > MAX_PUBLISHED_PUBLIC_KEY_BYTES {
+        return None;
+    }
+    let Ok(contents) = std::fs::read_to_string(public_path) else {
+        return None;
+    };
+    let key = contents.trim();
+    // Une seule ligne, avec un préfixe de clé publique SSH.
+    if key.is_empty() || key.contains('\n') {
+        return None;
+    }
+    let is_public = key.starts_with("ssh-") || key.starts_with("ecdsa-") || key.starts_with("sk-");
+    is_public.then(|| key.to_string())
 }
 
 fn derive_public_key(private_path: &Path) -> Option<String> {
+    // Home hostile (maint.sdd, tâche 0.2.0) : la dérivation n'a lieu que si la
+    // clé privée désigne un fichier régulier — un lien pendant ne doit pas
+    // faire écrire sa cible par ssh-keygen, une FIFO ne doit pas bloquer.
+    if !is_regular_file(private_path) {
+        return None;
+    }
     let private_path_string = private_path.to_string_lossy().into_owned();
     let output = Command::new("ssh-keygen")
         .args(["-y", "-f", &private_path_string, "-P", ""])
@@ -1044,7 +1089,39 @@ fn derive_public_key(private_path: &Path) -> Option<String> {
         return None;
     }
     let public_key = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    (!public_key.is_empty()).then_some(public_key)
+    // Le résultat ne contient rien d'autre qu'une ligne de clé publique.
+    if public_key.is_empty() || public_key.contains('\n') {
+        return None;
+    }
+    Some(public_key)
+}
+
+/// Vrai si le chemin désigne un fichier régulier — jamais un lien (même
+/// pendant), jamais une FIFO, jamais un répertoire : `symlink_metadata` ne
+/// suit pas les liens.
+fn is_regular_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+}
+
+/// Vrai si le chemin existe sous quelque forme que ce soit — lien pendant
+/// compris (`symlink_metadata` ne suit pas les liens, contrairement à
+/// `Path::exists`).
+fn path_exists_any_form(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+/// Remet une clé privée en fichier régulier en 0600 (contrat `maint.sdd`,
+/// tâche 0.2.0 — « clé privée élargie au groupe »). Les chemins non réguliers
+/// (liens, FIFO) ne sont pas touchés. Une erreur de chmod n'est pas une
+/// erreur de l'utilitaire : le contrat `Raises` ne la liste pas et le module
+/// ne loggue rien ; la dérivation suivante échouera d'elle-même (`ssh-keygen`
+/// refuse les clés « too open ») et rendra `None`.
+#[cfg(unix)]
+fn reset_private_key_permissions(private_path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if is_regular_file(private_path) {
+        let _ = std::fs::set_permissions(private_path, std::fs::Permissions::from_mode(0o600));
+    }
 }
 
 fn run_home_init_with_skel(
@@ -1060,15 +1137,32 @@ fn run_home_init_with_skel(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&ssh_dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| maint_io_error(&ssh_dir, e))?;
+        // Les droits ne sont posés que si `.ssh` est un VRAI répertoire : un
+        // lien (même vers un répertoire) ne doit pas voir les droits de sa
+        // cible modifiés — home hostile (maint.sdd, tâche 0.2.0).
+        let is_real_dir =
+            std::fs::symlink_metadata(&ssh_dir).is_ok_and(|metadata| metadata.is_dir());
+        if is_real_dir {
+            std::fs::set_permissions(&ssh_dir, std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| maint_io_error(&ssh_dir, e))?;
+        }
     }
 
     let private_path = ssh_dir.join("id_ed25519");
     let public_path = ssh_dir.join("id_ed25519.pub");
-    if !private_path.exists() {
+    // La paire n'est générée que si NI l'une NI l'autre n'existe sous quelque
+    // forme que ce soit (lien pendant compris) : `ssh-keygen -f` suivrait un
+    // lien et écrirait sa cible, et un `.pub` seul (hostile ou légitime) ne
+    // doit jamais déclencher de génération — home hostile (maint.sdd, tâche
+    // 0.2.0).
+    if !path_exists_any_form(&private_path) && !path_exists_any_form(&public_path) {
         generate_ssh_key(&private_path, comment)?;
     }
+    // Remise en 0600 AVANT la dérivation : `ssh-keygen -y` refuse les clés
+    // « too open » (0660 d'un home élargi au groupe — scénario contractuel).
+    #[cfg(unix)]
+    reset_private_key_permissions(&private_path);
+
     Ok(read_public_key(&public_path).or_else(|| derive_public_key(&private_path)))
 }
 
@@ -1408,6 +1502,217 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(public_path).unwrap(),
             "ssh-ed25519 USER\n"
+        );
+    }
+
+    // ===== run_home_init — home hostile (Scenario « un home hostile ne fait
+    // ni écraser ni fuiter », un test par cas) et droits de la clé privée
+    // (Scenario « clé privée élargie au groupe ») =====
+
+    // Exécute `run_home_init_with_skel` dans un thread sous délai : un appel
+    // bloqué (FIFO lue ou écrite sans counterpart) fait ÉCHOUER le test par
+    // délai plutôt que de le suspendre indéfiniment.
+    fn run_home_init_avec_timeout(
+        home: &Path,
+        skel: &Path,
+        comment: &str,
+        timeout: std::time::Duration,
+    ) -> Option<Result<Option<String>, MaintError>> {
+        let home = home.to_path_buf();
+        let skel = skel.to_path_buf();
+        let comment = comment.to_string();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(run_home_init_with_skel(&home, &skel, &comment));
+        });
+        rx.recv_timeout(timeout).ok()
+    }
+
+    fn make_fifo(path: &Path) {
+        let status = std::process::Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .expect("mkfifo disponible sur l'image sandbox");
+        assert!(status.success(), "mkfifo a réussi");
+    }
+
+    fn setup_skel_home(tmp: &tempfile::TempDir) -> (std::path::PathBuf, std::path::PathBuf) {
+        let skel = tmp.path().join("skel");
+        let home = tmp.path().join("home");
+        std::fs::create_dir(&skel).unwrap();
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        (skel, home)
+    }
+
+    // Cas 1 : un `.pub` seul (fichier régulier valide) — aucune paire n'est
+    // générée, le `.pub` existant n'est ni modifié ni écrasé, sa clé est rendue.
+    #[test]
+    fn home_hostile_pub_seul() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (skel, home) = setup_skel_home(&tmp);
+        let pub_path = home.join(".ssh/id_ed25519.pub");
+        std::fs::write(&pub_path, "ssh-ed25519 AAAAUSER user@host\n").unwrap();
+
+        let result = run_home_init_with_skel(&home, &skel, "c").unwrap();
+
+        assert_eq!(
+            result.as_deref(),
+            Some("ssh-ed25519 AAAAUSER user@host"),
+            "le .pub seul est publié"
+        );
+        assert!(
+            home.join(".ssh/id_ed25519").symlink_metadata().is_err(),
+            "aucune clé privée n'est générée quand le .pub existe"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&pub_path).unwrap(),
+            "ssh-ed25519 AAAAUSER user@host\n",
+            "le .pub existant n'est pas modifié"
+        );
+    }
+
+    // Cas 2 : `id_ed25519.pub` lien vers un autre fichier — ni le lien ni sa
+    // cible ne sont lus ni écrits, aucune paire générée, résultat None.
+    #[test]
+    fn home_hostile_pub_symlink() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (skel, home) = setup_skel_home(&tmp);
+        let cible = tmp.path().join("cible.txt");
+        std::fs::write(&cible, "contenu de la cible\n").unwrap();
+        std::os::unix::fs::symlink(&cible, home.join(".ssh/id_ed25519.pub")).unwrap();
+
+        let result = run_home_init_with_skel(&home, &skel, "c").unwrap();
+
+        assert_eq!(result, None, "un .pub lien n'est jamais publié");
+        assert_eq!(
+            std::fs::read_to_string(&cible).unwrap(),
+            "contenu de la cible\n",
+            "la cible du lien n'est ni créée ni modifiée"
+        );
+        assert!(
+            home.join(".ssh/id_ed25519").symlink_metadata().is_err(),
+            "aucune clé privée n'est générée"
+        );
+        let md = home.join(".ssh/id_ed25519.pub").symlink_metadata().unwrap();
+        assert!(md.file_type().is_symlink(), "le lien reste un lien");
+    }
+
+    // Cas 3 : `id_ed25519` lien pendant — la cible ne doit jamais être créée
+    // (ssh-keygen -f suivrait le lien), aucune paire générée, résultat None.
+    #[test]
+    fn home_hostile_privee_pendant() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (skel, home) = setup_skel_home(&tmp);
+        let cible = tmp.path().join("cible-privee");
+        std::os::unix::fs::symlink(&cible, home.join(".ssh/id_ed25519")).unwrap();
+
+        let result = run_home_init_with_skel(&home, &skel, "c").unwrap();
+
+        assert_eq!(result, None, "rien à publier ni à dériver");
+        assert!(
+            cible.symlink_metadata().is_err(),
+            "la cible du lien pendant n'est jamais créée"
+        );
+        let md = home.join(".ssh/id_ed25519").symlink_metadata().unwrap();
+        assert!(md.file_type().is_symlink(), "le lien reste un lien");
+    }
+
+    // Cas 4 : un `.pub` contenant une clé privée — le contenu privé ne fuite
+    // jamais dans le résultat ; la clé publique est dérivée de la privée et le
+    // `.pub` hostile n'est ni effacé ni réécrit.
+    #[test]
+    fn home_hostile_pub_contient_privee() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (skel, home) = setup_skel_home(&tmp);
+        // Première passe : génère la paire de référence.
+        run_home_init_with_skel(&home, &skel, "c").unwrap();
+        let pub_path = home.join(".ssh/id_ed25519.pub");
+        let priv_path = home.join(".ssh/id_ed25519");
+        let reference_pub = std::fs::read_to_string(&pub_path)
+            .unwrap()
+            .trim()
+            .to_string();
+        let privee = std::fs::read_to_string(&priv_path).unwrap();
+
+        // L'« utilisateur » dépose la clé privée dans le .pub.
+        std::fs::write(&pub_path, &privee).unwrap();
+
+        let result = run_home_init_with_skel(&home, &skel, "c").unwrap();
+
+        assert_eq!(
+            result.as_deref(),
+            Some(reference_pub.as_str()),
+            "la clé publique rendue est celle dérivée de la clé privée"
+        );
+        assert!(
+            !result.as_deref().unwrap().contains("PRIVATE KEY"),
+            "aucun matériel privé dans le résultat"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&pub_path).unwrap(),
+            privee,
+            "le .pub hostile n'est ni effacé ni réécrit"
+        );
+    }
+
+    // Cas 5 : une FIFO à la place du `.pub` — aucun appel ne bloque (le test
+    // échoue par délai, pas par suspension), la FIFO n'est ni lue ni remplacée,
+    // aucune clé privée générée.
+    #[test]
+    fn home_hostile_fifo_ne_bloque_pas() {
+        use std::os::unix::fs::FileTypeExt;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (skel, home) = setup_skel_home(&tmp);
+        let fifo = home.join(".ssh/id_ed25519.pub");
+        make_fifo(&fifo);
+
+        let received =
+            run_home_init_avec_timeout(&home, &skel, "c", std::time::Duration::from_secs(10));
+        let result = received.expect("run_home_init bloque sur la FIFO — délai dépassé");
+
+        assert!(result.is_ok(), "la FIFO ne doit pas produire d'erreur");
+        assert_eq!(result.unwrap(), None, "rien à publier ni à dériver");
+        assert!(
+            home.join(".ssh/id_ed25519").symlink_metadata().is_err(),
+            "aucune clé privée n'est générée"
+        );
+        let md = fifo.symlink_metadata().unwrap();
+        assert!(
+            md.file_type().is_fifo(),
+            "la FIFO n'est ni lue ni remplacée"
+        );
+    }
+
+    // Scenario « clé privée élargie au groupe » : clé privée en fichier
+    // régulier 0660, sans `.pub` → remise en 0600 et clé publique dérivée
+    // rendue.
+    #[test]
+    fn home_cle_privee_elargie_au_groupe() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (skel, home) = setup_skel_home(&tmp);
+        // Première passe : génère la paire de référence.
+        run_home_init_with_skel(&home, &skel, "c").unwrap();
+        let pub_path = home.join(".ssh/id_ed25519.pub");
+        let priv_path = home.join(".ssh/id_ed25519");
+        let reference_pub = std::fs::read_to_string(&pub_path)
+            .unwrap()
+            .trim()
+            .to_string();
+        std::fs::remove_file(&pub_path).unwrap();
+        std::fs::set_permissions(&priv_path, std::fs::Permissions::from_mode(0o660)).unwrap();
+
+        let result = run_home_init_with_skel(&home, &skel, "c").unwrap();
+
+        assert_eq!(
+            result.as_deref(),
+            Some(reference_pub.as_str()),
+            "la clé publique est dérivée de la clé privée"
+        );
+        assert_eq!(
+            std::fs::metadata(&priv_path).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "la clé privée en fichier régulier est remise en 0600"
         );
     }
 }
