@@ -118,6 +118,16 @@ pub struct Config {
     #[arg(long, env = "VNL_RESTATE_INGRESS_URL")]
     pub restate_ingress_url: Option<String>,
 
+    /// Période de mesure du disque (`--usage-interval` / `VNL_USAGE_INTERVAL`,
+    /// spec `./usage.sdd`) ; défaut 900 s, `0` désactive la mesure
+    /// (`dsd/workspaces/observability.md#FR-6`)
+    #[arg(
+        long = "usage-interval",
+        default_value = "900",
+        env = "VNL_USAGE_INTERVAL"
+    )]
+    pub usage_interval_secs: u64,
+
     /// Binaire code-server ; sa présence active VS Code (./vscode/mod.sdd),
     /// posé par le controller
     #[arg(long, env = "VNL_VSCODE_BIN")]
@@ -235,6 +245,7 @@ mod tests {
             health_poll_secs: 60,
             health_base_ref: None,
             restate_ingress_url: None,
+            usage_interval_secs: 0,
             vscode_bin: None,
             vscode_state_dir: None,
             vscode_shared_dir: Path::new("/home/vanyline/.local/share/vanyline-vscode/shared")
@@ -462,5 +473,38 @@ mod tests {
         c.vscode_state_dir = Some(Path::new("").into());
         let err = c.validate().unwrap_err().to_string();
         assert_eq!(err, "vscode paths must not be empty");
+    }
+
+    // Scenario: periode_de_mesure_du_disque
+    // Même restriction que `cooldown_par_defaut` : pas de `set_var` (unsafe en
+    // edition 2024, pollution du process de test) — la surcharge est testée
+    // par drapeau explicite, le câblage env par la déclaration clap.
+    #[test]
+    fn periode_de_mesure_du_disque() {
+        // Défaut : 900 s.
+        let c = Config::try_parse_from(["vanyline-sandbox"]).unwrap();
+        assert_eq!(c.usage_interval_secs, 900);
+        // Surcharge : 60 s.
+        let c = Config::try_parse_from(["vanyline-sandbox", "--usage-interval", "60"]).unwrap();
+        assert_eq!(c.usage_interval_secs, 60);
+        // 0 : la mesure est désactivée.
+        let c = Config::try_parse_from(["vanyline-sandbox", "--usage-interval", "0"]).unwrap();
+        assert_eq!(c.usage_interval_secs, 0);
+    }
+
+    // Câblage env du même Scenario (même motif que `health_base_ref_env_cable`).
+    #[test]
+    fn usage_interval_env_cable() {
+        use clap::CommandFactory;
+        let cmd = Config::command();
+        let arg = cmd
+            .get_arguments()
+            .find(|a| a.get_id() == "usage_interval_secs")
+            .expect("champ usage_interval_secs déclaré");
+        assert_eq!(arg.get_long(), Some("usage-interval"));
+        assert_eq!(
+            arg.get_env(),
+            Some(std::ffi::OsStr::new("VNL_USAGE_INTERVAL"))
+        );
     }
 }

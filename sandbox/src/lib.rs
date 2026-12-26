@@ -40,6 +40,9 @@ pub mod telemetry;
 /// dispatchs `filesystem`/`search`/`command`/`lsp`/`edit_and_check`/`code_health`
 /// (spec : `./tools_impl.sdd`, `./health.sdd`).
 pub mod tools_impl;
+/// Mesure périodique de l'espace occupé par les zones du pod, exportée en
+/// métriques (spec : `./usage.sdd`).
+pub mod usage;
 pub mod venv;
 /// VS Code dans le navigateur via code-server : routes `/vscode/` du port
 /// principal, sessions, processus et relais (spec : `./vscode/mod.sdd`).
@@ -242,6 +245,23 @@ pub fn build_app(state: AppState) -> Router {
     // Idempotent : plusieurs `build_app` sur le même `CodeHealth` ne lancent
     // qu'un seul cycle.
     state.health.spawn_background();
+    // Mesure de l'espace occupé (spec `./usage.sdd`) : tâche détachée,
+    // première mesure dès le démarrage puis chaque `usage_interval_secs` ;
+    // `0` désactive (config.sdd). La mesure tourne en `spawn_blocking`, hors
+    // du runtime des requêtes — le démarrage (et l'écoute) n'est pas retardé.
+    if state.config.usage_interval_secs > 0 {
+        // `home` = parent du worktree (`/home/vanyline` pour le défaut
+        // `/home/vanyline/workspace`, montage posé par le controller —
+        // /controller/src/sandbox.sdd).
+        let home = state.config.sandbox_root.parent().map_or_else(
+            || state.config.sandbox_root.clone(),
+            std::path::Path::to_path_buf,
+        );
+        usage::spawn_usage_task(
+            usage::pod_areas(&home, &state.config.sandbox_root),
+            Duration::from_secs(state.config.usage_interval_secs),
+        );
+    }
     let protected = Router::new()
         .route("/mcp", post(mcp::handle))
         .route("/code-health", get(health::handle_get))
@@ -670,6 +690,70 @@ mod tests {
         assert!(matches!(rx.try_recv(), Err(TryRecvError::Lagged(_))));
     }
 
+    // Scenario: mesure_du_disque_lancee_au_demarrage
+    // Période non nulle ⇒ la tâche de mesure est lancée au démarrage avec les
+    // zones de `pod_areas`, sans retarder l'écoute : `build_app` rend la main
+    // immédiatement et la jauge de la zone `worktree` paraît dans `/metrics`
+    // sans intervention supplémentaire.
+    #[tokio::test]
+    async fn mesure_du_disque_lancee_au_demarrage() {
+        // Recorder partagé (OnceLock unique : évite la course d'installation
+        // documentée dans telemetry.sdd).
+        crate::usage::init_recorder_once();
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("workspace");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("f.txt"), vec![0u8; 8192]).unwrap();
+
+        let config = std::sync::Arc::new({
+            let mut c = crate::auth::test_support::test_config(&root);
+            c.usage_interval_secs = 1;
+            c
+        });
+        let auth = std::sync::Arc::new(crate::auth::test_support::auth_state(config.clone()));
+        let (fs_events, fs_flush) = super::fs_push_channels();
+        let state = super::AppState {
+            vscode: std::sync::Arc::new(crate::vscode::VsCode::new(&config)),
+            health: crate::health::CodeHealth::new(config.clone()),
+            jobs: std::sync::Arc::new(crate::jobs::Jobs::new(std::sync::Arc::clone(&config))),
+            config,
+            auth,
+            tickets: crate::ws::ticket::TicketStore::new(),
+            lsp: std::sync::Arc::new(crate::lsp::LspManager::default()),
+            fs_events,
+            fs_flush,
+        };
+
+        // « sans retarder l'écoute » : `build_app` rend la main sans mesurer.
+        let start = std::time::Instant::now();
+        let _app = super::build_app(state);
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "build_app a retardé le démarrage"
+        );
+
+        // La zone `worktree` paraît dans les métriques sans action externe
+        // (label propre à ce test : pas d'interférence avec les autres).
+        let body = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let body = crate::telemetry::render_metrics().expect("recorder installé");
+                if body.contains("vanyline_sandbox_volume_used_bytes")
+                    && body.contains("area=\"worktree\"")
+                {
+                    break body;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("la série de mesure du disque paraît dans /metrics sous 10 s");
+        assert!(
+            body.contains("vanyline_sandbox_volume_measured_timestamp_seconds"),
+            "horodatage de mesure absent :\n{body}"
+        );
+    }
+
     // Scenario: metriques_vscode_sur_un_seul_chemin
     #[tokio::test]
     async fn metriques_vscode_sur_un_seul_chemin() {
@@ -677,11 +761,10 @@ mod tests {
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt;
 
-        // Recorder Prometheus installé une fois par process de test.
-        static PROMETHEUS_INIT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-        PROMETHEUS_INIT.get_or_init(|| {
-            crate::telemetry::init_prometheus().expect("Prometheus recorder init failed in tests");
-        });
+        // Recorder Prometheus installé une fois par process de test (helper
+        // partagé : évite la course d'installation documentée dans
+        // telemetry.sdd).
+        crate::usage::init_recorder_once();
 
         let dir = tempfile::tempdir().unwrap();
         let config = std::sync::Arc::new(crate::auth::test_support::test_config(dir.path()));

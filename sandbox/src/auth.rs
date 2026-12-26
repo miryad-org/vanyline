@@ -757,6 +757,7 @@ pub mod test_support {
             health_poll_secs: 60,
             health_base_ref: None,
             restate_ingress_url: None,
+            usage_interval_secs: 0,
             vscode_bin: None,
             vscode_state_dir: None,
             vscode_shared_dir: Path::new("/home/vanyline/.local/share/vanyline-vscode/shared")
