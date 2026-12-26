@@ -514,3 +514,8 @@ Scenario: aperçu depuis l'arborescence
   Given un fichier `.md` ou `.markdown` de l'arborescence, ouvert ou non
   When son menu contextuel « Ouvrir l'aperçu à côté » est choisi
   Then l'éditeur du fichier est ouvert (ou retrouvé) et son aperçu l'est dans l'autre groupe, comme par le bouton ; un autre fichier ou un dossier n'a pas cette entrée
+
+Scenario: le menu ne double pas la barre latérale
+  Given l'IDE
+  When « Affichage » est ouvert
+  Then il n'a pas d'entrée « Explorer » : la barre latérale de gauche l'offre déjà

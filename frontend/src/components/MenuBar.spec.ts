@@ -83,7 +83,7 @@ describe('MenuBar', () => {
     expect(router.currentRoute.value.path).toBe('/p/demo');
   });
 
-  it('Explorer (Affichage) appelle ideActions.openExplorer', async () => {
+  it("Affichage n'a pas d'entrée « Explorer » (la barre latérale l'offre déjà)", async () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [{ path: '/start', component: { template: '<div>Start</div>' } }],
@@ -92,12 +92,15 @@ describe('MenuBar', () => {
     await router.push('/start');
     await router.isReady();
 
-    const openExplorer = vi.fn();
-    registerIdeActions({ openExplorer });
-
-    await openMenuAndClick(wrapper, 'Affichage', 'Explorer');
-
-    expect(openExplorer).toHaveBeenCalledTimes(1);
+    // L'entrée voisine prouve que le menu est bien ouvert.
+    await openMenuAndClick(wrapper, 'Affichage', 'Santé du code');
+    wrapper.find('[data-value="Affichage"]').element.dispatchEvent(
+      new PointerEvent('pointerdown', { button: 0, bubbles: true, cancelable: true }),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    const labels = [...document.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent);
+    expect(labels.some((l) => l?.includes('Santé du code'))).toBe(true);
+    expect(labels.some((l) => l?.includes('Explorer'))).toBe(false);
   });
 
   it('Nouveau terminal (Affichage) appelle ideActions.newTerminal', async () => {

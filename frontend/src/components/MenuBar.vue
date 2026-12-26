@@ -22,7 +22,6 @@ interface Item {
     | 'close-tab'
     | 'goto-project'
     | 'toggle-assistant'
-    | 'open-explorer'
     | 'new-terminal'
     | 'show-code-health'
     | 'show-overview'
@@ -65,7 +64,6 @@ const menus = computed<{ label: string; items: (Item | Sep)[] }[]>(() => [
   {
     label: 'Affichage',
     items: [
-      { label: 'Explorer', action: 'open-explorer' },
       { label: 'Nouveau terminal', shortcut: '⌃`', action: 'new-terminal' },
       // Lot IDE-C (ide.sdd 0.1.1, Scenario `santé du code en onglet`) : ouvre
       // le widget de santé de la sandbox dans un onglet du centre.
@@ -105,9 +103,6 @@ function onSelect(item: Item) {
     }
     case 'toggle-assistant':
       ideActions.value.toggleAssistant?.();
-      break;
-    case 'open-explorer':
-      ideActions.value.openExplorer?.();
       break;
     case 'new-terminal':
       ideActions.value.newTerminal?.();

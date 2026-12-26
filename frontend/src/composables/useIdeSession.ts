@@ -3,7 +3,6 @@ import { ref, type Ref } from 'vue';
 export interface IdeActions {
   saveActiveFile?: () => void;
   closeActiveTab?: () => void;
-  openExplorer?: () => void;
   newTerminal?: () => void;
   findInActiveFile?: () => void;
   replaceInActiveFile?: () => void;

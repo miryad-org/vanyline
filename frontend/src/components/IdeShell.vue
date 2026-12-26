@@ -917,7 +917,6 @@ onMounted(() => {
       const id = activeId.value;
       if (id) close(id);
     },
-    openExplorer: () => layoutRef.value?.showSidebar('files'),
     newTerminal: () => addTerminalAndExpand(),
     toggleAssistant,
     // Lot IDE-C (ide.sdd 0.1.1, Scenario `santé du code en onglet`) : le menu
