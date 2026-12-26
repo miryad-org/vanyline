@@ -217,11 +217,13 @@ function onSelect(item: Item) {
   align-items: center;
   height: 100%;
 }
+/* Libellés en `--muted`, en `--text` au survol, au focus et menu ouvert —
+   sur `--surface-2` (ide.sdd, Scenario « barre de menu au thème »). */
 .trigger {
   appearance: none;
   border: none;
   background: transparent;
-  color: rgba(255, 255, 255, 0.75);
+  color: var(--muted);
   font: inherit;
   font-size: 12.5px;
   height: 24px;
@@ -231,12 +233,12 @@ function onSelect(item: Item) {
 }
 .trigger:hover,
 .trigger[data-highlighted] {
-  background: rgba(255, 255, 255, 0.08);
-  color: white;
+  background: var(--surface-2);
+  color: var(--text);
 }
 .trigger[data-state='open'] {
-  background: #2b2b4a;
-  color: white;
+  background: var(--surface-2);
+  color: var(--text);
 }
 
 </style>
@@ -252,13 +254,15 @@ function onSelect(item: Item) {
   global (unscoped), not a workaround left in by mistake.
 -->
 <style>
+/* Menu déroulant : `--surface-2` bordé de `--border`, entrée surlignée sur
+   `--accent-bg` (ide.sdd, Scenario « barre de menu au thème »). */
 [data-reka-menubar-content] {
   min-width: 240px;
-  background-color: #1c1c2a;
-  border: 1px solid #2b2b4a;
+  background-color: var(--surface-2);
+  border: 1px solid var(--border);
   border-radius: 5px;
   padding: 4px;
-  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 8px 24px -8px color-mix(in srgb, var(--bg) 70%, transparent);
   font-size: 12.5px;
   z-index: 9999;
 }
@@ -270,25 +274,25 @@ function onSelect(item: Item) {
   height: 26px;
   padding: 0 8px;
   border-radius: 3px;
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--text);
   cursor: default;
   outline: none;
 }
 [data-reka-menubar-content] [role='menuitem'][data-highlighted] {
-  background: #5b1ecf;
-  color: white;
+  background: var(--accent-bg);
+  color: var(--text);
 }
 [data-reka-menubar-content] .shortcut {
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.45);
+  color: var(--muted);
 }
 [data-reka-menubar-content] [role='menuitem'][data-highlighted] .shortcut {
-  color: rgba(255, 255, 255, 0.75);
+  color: var(--accent-text);
 }
 [data-reka-menubar-content] [role='separator'] {
   height: 1px;
   margin: 4px 6px;
-  background: #2b2b4a;
+  background: var(--border);
 }
 </style>

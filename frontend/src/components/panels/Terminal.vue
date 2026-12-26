@@ -8,6 +8,31 @@ import { openSandboxWs } from '../../api/sandboxWs';
 
 const sandboxName = inject<string>('sandbox-name', '');
 
+/** Jeton de couleur de `theme.css`, lu sur la racine du document ; `null` quand
+ *  le jeton est absent — jamais remplacé par une couleur en dur (ide.sdd,
+ *  Scenario « terminal au thème »). */
+function token(name: string): string | null {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return value === '' ? null : value;
+}
+
+/** Thème xterm dérivé des jetons : `--bg` en fond, `--text` en texte et
+ *  curseur, `--accent-bg` en sélection. Un jeton absent laisse la propriété
+ *  vide — xterm alors garde la sienne, sans couleur inventée. */
+function terminalTheme(): Record<string, string> {
+  const theme: Record<string, string> = {};
+  const background = token('--bg');
+  if (background !== null) theme.background = background;
+  const text = token('--text');
+  if (text !== null) {
+    theme.foreground = text;
+    theme.cursor = text;
+  }
+  const selection = token('--accent-bg');
+  if (selection !== null) theme.selectionBackground = selection;
+  return theme;
+}
+
 const hostRef = useTemplateRef<HTMLDivElement>('host');
 let term: Terminal | undefined;
 let fit: FitAddon | undefined;
@@ -44,12 +69,9 @@ onMounted(() => {
   term = new Terminal({
     fontFamily: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace',
     fontSize: 12,
-    theme: {
-      background: '#000c18',
-      foreground: '#9497a9',
-      cursor: '#9497a9',
-      selectionBackground: '#2b2b4a',
-    },
+    // Couleurs du thème de l'application, lues sur la racine du document
+    // (ide.sdd, Scenario « terminal au thème ») — aucune couleur en dur.
+    theme: terminalTheme(),
     cursorBlink: true,
     scrollback: 200,
     // disableStdin retiré — l'entrée utilisateur part vers le PTY.
@@ -101,11 +123,12 @@ onBeforeUnmount(() => {
   </ContextMenu>
 </template>
 
-<!-- styles inchangés (le mock n'écrit plus de lignes statiques) -->
+<!-- Le conteneur est sur le fond du thème : l'éditeur de terminal se fond dans
+     le panneau inférieur (ide.sdd, Scenario « terminal au thème »). -->
 <style scoped>
 .terminal-host {
   height: 100%;
   padding: 6px 0 0 8px;
-  background: #000c18;
+  background: var(--bg);
 }
 </style>

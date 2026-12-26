@@ -220,6 +220,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* Barre d'état sur le fond du thème, séparée du contenu par une bordure —
+   jamais un aplat `--accent` ; textes en `--muted`, survol en `--text`
+   (ide.sdd, Scenario « barre d'état lisible »). */
 .statusbar {
   height: 22px;
   flex: none;
@@ -227,23 +230,25 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 14px;
   padding: 0 10px;
-  background: var(--accent);
-  color: white;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  color: var(--muted);
   font-size: 11px;
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
 .grow { flex: 1; }
 .item { opacity: 0.92; }
+.item:hover { color: var(--text); }
 .health {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  /* La couleur de texte de la barre, jamais un jeton de santé posé sur le fond
-     `--accent` (ide.sdd, Scenario « barre d'état lisible »). */
+  /* La couleur de texte de la barre, jamais un jeton de santé posé sur un
+     aplat (ide.sdd, Scenario « barre d'état lisible »). */
   color: inherit;
   text-decoration: none;
 }
-.health:hover { text-decoration: underline; }
+.health:hover { color: var(--text); text-decoration: underline; }
 .health-label { opacity: 0.75; }
 .health-status { font-weight: 600; }
 /* Pastille de phase : neutre (couleur de texte de la barre), le texte l'accompagne

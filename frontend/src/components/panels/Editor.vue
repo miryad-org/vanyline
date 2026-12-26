@@ -6,7 +6,7 @@ import { EditorState, StateEffect } from '@codemirror/state';
 import type { LSPClient } from '@codemirror/lsp-client';
 import { jumpToDefinition } from '@codemirror/lsp-client';
 import { renameSymbolFromView } from '../../api/lspRename';
-import { oneDark } from '@codemirror/theme-one-dark';
+import { editorTheme } from './editorTheme';
 import { search, openSearchPanel } from '@codemirror/search';
 import { languageExtensionForPath, lspToolchainForPath } from './editorLanguage';
 import { autosaveExtension, applyDiskReload, registerEditorSync } from './editorAutosave';
@@ -109,11 +109,13 @@ let unregisterEditorSync: (() => void) | undefined;
 
 /** Extensions communes à tout fichier — le langage (dépendant du chemin
  *  ouvert) est ajouté séparément par `loadFile`, cf. `editorLanguage.ts`.
+ *  Le thème (`editorTheme.ts`, ide.sdd « éditeur fondu dans le thème ») se fond
+ *  dans le centre de l'IDE : aucune couleur propre ici.
  *  La reconfigure LSP spreade cette liste dans une config COMPLÈTE
  *  (`StateEffect.reconfigure` remplace tout, il ne fusionne pas) : autosave
  *  n'y est donc jamais déclaré deux fois — et même Spread dupliqué, CM6
  *  dédupplique les extensions par identité (vérifié en test). */
-const baseExtensions = [basicSetup, oneDark, denseTheme, saveKeymap(), search({ top: true }), autosave];
+const baseExtensions = [basicSetup, editorTheme, denseTheme, saveKeymap(), search({ top: true }), autosave];
 
 // Visible le temps d'informer l'utilisateur — un échec de save/read silencieux
 // laisserait croire que l'édition est enregistrée alors qu'elle ne l'est pas.

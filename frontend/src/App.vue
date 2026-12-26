@@ -137,8 +137,12 @@ onMounted(() => {
   flex-direction: column;
   overflow: hidden;
 }
+/* Coquille IDE : les couleurs viennent des jetons de `theme.css`
+   (ide.sdd, Scenarios « barre de menu au thème » et « aucune couleur en dur
+   autour de l'IDE ») — aucun aplat propre à l'IDE. */
 .shell-ide {
-  background: #10192c;
+  background: var(--bg);
+  color: var(--text);
 }
 .topbar {
   flex: none;
@@ -147,9 +151,9 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   padding: 0 8px 0 6px;
-  background: #000c18;
-  border-bottom: 1px solid #1c1c2a;
-  color: white;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
   font-size: 13px;
 }
 .dock {

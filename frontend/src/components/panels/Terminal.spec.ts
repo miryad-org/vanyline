@@ -1,4 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Terminal from './Terminal.vue';
@@ -383,5 +386,87 @@ describe('Terminal.vue — PTY réel', () => {
 
     // Le ws du composant n'a pas été connecté (rejet du ticket).
     expect((wsInstances as any[]).length).toBe(0);
+  });
+
+  // Scenario « terminal au thème » (ide.sdd) : xterm reçoit `--bg` en fond,
+  // `--text` en texte et curseur, `--accent-bg` en sélection, lus sur la racine
+  // du document ; un jeton absent est omis, jamais remplacé par une couleur en
+  // dur ; le conteneur du terminal est sur `--bg`.
+  describe('Scenario: terminal au thème', () => {
+    const TOKENS: Record<string, string> = {
+      '--bg': '#0f1012',
+      '--text': '#e8eaed',
+      '--accent-bg': '#1f2547',
+    };
+
+    function setTokens(tokens: Record<string, string>): void {
+      for (const [name, value] of Object.entries(tokens)) {
+        document.documentElement.style.setProperty(name, value);
+      }
+    }
+
+    function clearTokens(): void {
+      for (const name of Object.keys(TOKENS)) {
+        document.documentElement.style.removeProperty(name);
+      }
+    }
+
+    /** Monte un terminal (ticket déjà ouvert) et rend les options passées à
+     *  `new Terminal(...)`. */
+    async function mountTerminal(): Promise<Record<string, unknown>> {
+      const ws = new FakeWebSocket('wss://example.com/ws/terminal?ticket=abc');
+      ws.emitOpen();
+      (openSandboxWs as any).mockImplementation(() => Promise.resolve(ws));
+      mount(Terminal, { global: { provide: { 'sandbox-name': 'foo' } } });
+      await flushTwo();
+      return ((terminalInstances[0] as any)?.options ?? {}) as Record<string, unknown>;
+    }
+
+    afterEach(() => {
+      clearTokens();
+    });
+
+    it('xterm reçoit --bg, --text et --accent-bg lus sur la racine du document', async () => {
+      setTokens(TOKENS);
+
+      const options = await mountTerminal();
+
+      expect(options.theme).toEqual({
+        background: '#0f1012',
+        foreground: '#e8eaed',
+        cursor: '#e8eaed',
+        selectionBackground: '#1f2547',
+      });
+    });
+
+    it('un jeton absent est omis, jamais remplacé par une couleur en dur', async () => {
+      // Aucun jeton d'accent : la sélection n'est pas déclarée (xterm garde la
+      // sienne), mais aucune couleur en dur n'apparaît.
+      setTokens({ '--bg': TOKENS['--bg'] ?? '', '--text': TOKENS['--text'] ?? '' });
+
+      const options = await mountTerminal();
+
+      expect(options.theme).toEqual({
+        background: '#0f1012',
+        foreground: '#e8eaed',
+        cursor: '#e8eaed',
+      });
+    });
+
+    it('racine sans jeton : aucune couleur passée à xterm', async () => {
+      const options = await mountTerminal();
+
+      expect(options.theme).toEqual({});
+    });
+
+    it('le conteneur du terminal est sur --bg', () => {
+      const source = readFileSync(
+        join(dirname(fileURLToPath(import.meta.url)), 'Terminal.vue'),
+        'utf8',
+      );
+      const host = /(?:^|\})\s*\.terminal-host\s*\{([^}]*)\}/m.exec(source)?.[1] ?? '';
+      expect(host).toMatch(/background:\s*var\(--bg\)/);
+      expect(host).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    });
   });
 });

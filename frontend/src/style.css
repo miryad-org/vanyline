@@ -34,7 +34,7 @@ body {
    Settings. */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #2b2b4a transparent;
+  scrollbar-color: var(--border) transparent;
 }
 *::-webkit-scrollbar {
   width: 10px;
@@ -44,19 +44,22 @@ body {
   background: transparent;
 }
 *::-webkit-scrollbar-thumb {
-  background-color: #2b2b4a;
+  background-color: var(--border);
   border: 2px solid transparent;
   border-radius: 6px;
   background-clip: content-box;
 }
 *::-webkit-scrollbar-thumb:hover {
-  background-color: #3a3a5c;
+  background-color: color-mix(in srgb, var(--border), var(--muted) 55%);
 }
 *::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-/* Thème boutons — commun aux 6 écrans Settings et aux 2 dashboards. */
+/* Thème boutons — commun aux 6 écrans Settings et aux 2 dashboards. Les
+   couleurs viennent des jetons de theme.css (`--err`, `--ok`, `--accent`,
+   `--surface*`, `--text`, `--muted`, `--border`) ; les nuances passent par
+   `color-mix` avec transparence. */
 .btn {
   appearance: none;
   border: none;
@@ -68,53 +71,53 @@ body {
 }
 
 .btn-delete {
-  background: #5b1e3f22;
-  color: #e85d5d;
-  border: 1px solid #e85d5d44;
+  background: color-mix(in srgb, var(--err) 14%, transparent);
+  color: var(--err);
+  border: 1px solid color-mix(in srgb, var(--err) 35%, transparent);
 }
 .btn-delete:hover {
-  background: #e85d5d33;
+  background: color-mix(in srgb, var(--err) 24%, transparent);
 }
 
 .btn-create {
-  background: #4c90f0;
-  color: white;
+  background: var(--accent);
+  color: var(--bg);
   font-weight: 600;
   padding: 6px 16px;
 }
 .btn-create:hover {
-  background: #3a7de0;
+  background: color-mix(in srgb, var(--accent), var(--bg) 15%);
 }
 
 .btn-edit {
-  background: #3fb56d22;
-  color: #3fb56d;
-  border: 1px solid #3fb56d44;
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok);
+  border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent);
 }
 .btn-edit:hover {
-  background: #3fb56d33;
+  background: color-mix(in srgb, var(--ok) 24%, transparent);
 }
 
 .btn-success {
-  background: #3fb56d;
-  color: white;
+  background: var(--ok);
+  color: var(--bg);
   padding: 6px 16px;
 }
 
 /* Style dashboards choisi comme canonique — les 6 écrans Settings avaient un
-   second design (padding 6px 16px, couleur #9497a9, sans bordure), fondu ici. */
+   second design (bouton discret, sans bordure), fondu ici. */
 .btn-cancel {
-  background: #1c1c2a;
-  color: #6a7185;
-  border: 1px solid #2b2b4a;
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--border);
 }
 .btn-cancel:hover {
-  background: #2b2b4a;
-  color: #e6e9f0;
+  background: var(--surface-2);
+  color: var(--text);
 }
 
 .creation-error {
-  color: #e85d5d;
+  color: var(--err);
   font-size: 12px;
   margin-top: 4px;
   margin-bottom: 12px;
@@ -126,14 +129,14 @@ body {
 .field-input {
   width: 100%;
   padding: 6px 10px;
-  background: #0c1420;
-  border: 1px solid #1c1c2a;
+  background: var(--bg);
+  border: 1px solid var(--border);
   border-radius: 6px;
-  color: #e6e9f0;
+  color: var(--text);
   font: inherit;
   font-size: 13px;
 }
 .field-input:focus {
   outline: none;
-  border-color: #4c90f0;
+  border-color: var(--accent);
 }

@@ -2,7 +2,7 @@
 import { computed, inject, onBeforeUnmount, onMounted, useTemplateRef, ref, watch } from 'vue';
 import { EditorView, basicSetup } from 'codemirror';
 import { EditorState } from '@codemirror/state';
-import { oneDark } from '@codemirror/theme-one-dark';
+import { editorTheme } from './editorTheme';
 import { search } from '@codemirror/search';
 import { EditorView as EditorViewMod } from '@codemirror/view';
 import { EditorState as EditorStateMod } from '@codemirror/state';
@@ -39,7 +39,9 @@ const denseTheme = EditorView.theme({
 const hostRef = useTemplateRef<HTMLDivElement>('host');
 let view: EditorView | undefined;
 
-const baseExtensions = [basicSetup, oneDark, denseTheme, search({ top: true })];
+/** Thème partagé avec `Editor` (ide.sdd, « éditeur fondu dans le thème ») :
+ *  les couleurs viennent des jetons de `theme.css`, jamais d'un aplat propre. */
+const baseExtensions = [basicSetup, editorTheme, denseTheme, search({ top: true })];
 
 const statusMessage = ref<string | null>(null);
 let statusTimer: ReturnType<typeof setTimeout> | undefined;
