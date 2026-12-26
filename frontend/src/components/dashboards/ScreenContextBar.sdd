@@ -70,7 +70,16 @@ Scenario: barre de contexte en icônes
     remplace le `title`) ; « Suspendre » / « Reprendre » est dans un menu « … ». Écran sandbox : état puis « Projet <nom> · branche <b> », où
     le nom du projet est un lien vers le projet. Ces règles remplacent les boutons « Retour » et « Retour au projet » décrits plus haut
 
+  **Dernier fetch (0.2.0)** : à côté de « Cloné », l'âge du dernier fetch (`status.lastFetch`) en relatif (« à jour il y a 12 min »), la date complète en
+    info-bulle ; absent, rien de plus.
+
 Tasks:
+  [ ] 0.2.0 date du dernier fetch ; test d'abord.
   [x] Retours UI 2026-12-24, lot E : tests des Scenario ci-dessus d'abord, puis le code.
   [x] `ScreenContextBar.vue` et ses tests (un test par Scenario) ; montage dans `DashboardScreen.vue`.
   [x] Passer dans la barre unique (retrait du `h1` et du bandeau, `ContextActions`) : tests d'abord (2026-12-19).
+
+Scenario: dernier fetch affiché
+  Given un projet cloné avec `lastFetch`, puis sans
+  When la carte s'affiche
+  Then « Cloné » suivi de l'âge avec la date complète en info-bulle, puis « Cloné » seul

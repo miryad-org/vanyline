@@ -212,6 +212,9 @@ Must not:
   Regrouper dans ce reconciler un watch d'@Owner, de @Sandbox ou d'autre chose : la
     propagation vers les Sandboxes passe par la SEULE annotation de bump.
 
+  **Dernier fetch (0.2.0)** : `status.lastFetch` = `status.lastSuccessfulTime` du `CronJob` de fetch du projet ; absent du CronJob, la valeur déjà
+    écrite est conservée. Le reconciler observe ses CronJobs, pour que la date suive chaque fetch réussi.
+
 Depends on:
   ./error.rs — @ControllerError (`VNL-CTL-001` Kube, `VNL-CTL-002` OwnerNotReady,
     `VNL-CTL-003` PurgePending, `VNL-CTL-004` Finalizer).
@@ -344,6 +347,7 @@ Handles:
     erreur ⇒ requeue 30 s, le bump est repris au tour suivant (idempotent, juste re-horodaté).
 
 Tasks:
+  [ ] 0.2.0 `lastFetch` ; test d'abord.
   [ ] RETRAIT DE `existing_pvc` (décision 2026-10-04) : supprimer `existingPvc`/`PvcRef` de
     @ProjectSpec (/crds/src/lib.sdd), `effective_pvc_name`, `effective_sub_path`, la branche `None` de
     @build_workspace_pvc et les `subPath` de projet des mounts ; retirer `--existing-pvc-*` du cli
@@ -879,3 +883,8 @@ Scenario: les droits du home ne sont pas élargis à chaque montage
   Given le contexte de sécurité des pods sandbox
   When il est construit
   Then `fsGroupChangePolicy` vaut `OnRootMismatch` (sinon le kubelet ajoute `g+rw` à chaque montage et `ssh` refuse la clé privée)
+
+Scenario: la date du dernier fetch
+  Given un projet cloné dont le CronJob n'a jamais réussi, puis a réussi à T, puis dont le CronJob est recréé sans historique
+  When le reconciler passe à chaque étape
+  Then `lastFetch` est absent, puis T, puis toujours T

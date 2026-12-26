@@ -59,5 +59,14 @@ Scenario: ouvrir un projet
   When l'utilisateur clique la carte
   Then navigation vers `/p/<nom encodé>` (le widget navigue lui-même ; l'événement `open` reste émis)
 
+  **Dernier fetch (0.2.0)** : à côté de « Cloné », l'âge du dernier fetch (`status.lastFetch`) en relatif (« à jour il y a 12 min »), la date complète en
+    info-bulle ; absent, rien de plus.
+
 Tasks:
+  [ ] 0.2.0 date du dernier fetch ; test d'abord.
   [x] `ProjectsWidget.vue` et ses tests (un test par Scenario) — G6.
+
+Scenario: dernier fetch affiché
+  Given un projet cloné avec `lastFetch`, puis sans
+  When la carte s'affiche
+  Then « Cloné » suivi de l'âge avec la date complète en info-bulle, puis « Cloné » seul

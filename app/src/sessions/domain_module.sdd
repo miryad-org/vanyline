@@ -60,6 +60,10 @@ Must not:
     de suppression par défaut. La suppression passe par la même fonction que la route REST. La route REST et `/mcp/domain` sont inchangés.
     Limite : une écriture entre la vérification et la suppression n'est pas vue ; les fichiers ignorés par git sont supprimés avec le worktree.
 
+  **État d'un projet (0.2.0)** : la projection d'un Project est `#{ name, repo_url, phase, last_fetch }`. `phase` vaut `Cloned` (`status.cloned`),
+    `Cloning` (status présent, pas cloné) ou `Unknown` (sans status) ; `last_fetch` est la date RFC 3339 de `status.lastFetch`, ou `()`.
+    Cette règle remplace la mention « vaut toujours Unknown ». Le skill `skills/vanyline-domain.md` la décrit.
+
 Depends on:
   miryad-core (`lymaille::host_module`), `vanyline-lib` (client Kubernetes), ../api/projects.rs, ../api/sandboxes.rs,
   ../api/owners.rs.
@@ -139,6 +143,7 @@ Scenario: sandbox absente de la liste
   Then `VNL-APP-DOM-002` : aucune suppression n'est tentée sans vérification
 
 Tasks:
+  [ ] 0.2.0 phase et dernier fetch des projets ; test d'abord.
   [x] 0.1.1 corrections de validation : ces trois Scenario, tests d'abord ; `../../../sandbox/src/git.sdd` porte le champ.
   [x] 0.1.1 `delete_sandbox` sans perte (2026-12-24) : tests d'abord (la décision en fonction pure), puis module, `domain_toolset.rhai` (documenté), et le skill
     `vanyline-domain` : demander l'accord de l'utilisateur avant de supprimer, ne jamais commiter ou pousser de soi-même pour débloquer un refus.
@@ -154,3 +159,8 @@ Tasks:
     adapter `aucune_fonction_de_suppression` (six fonctions) ; tests d'abord.
   [?] Nom de l'Owner créé par l'agent pour un utilisateur sans Owner (limite ci-dessus) : porter `preferred_username` dans le
     contexte d'hôte (miryad-core), le mémoriser à la connexion, ou exiger un premier projet créé depuis l'interface ?
+
+Scenario: l'état d'un projet est celui que montre l'interface
+  Given un projet cloné avec une date de fetch, un projet en cours de clonage, un projet sans status
+  When `list_projects`
+  Then `Cloned` avec la date, `Cloning` avec `()`, `Unknown` avec `()`
