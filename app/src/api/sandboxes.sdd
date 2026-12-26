@@ -653,6 +653,7 @@ Scenario: services réutilisés par le module d'agent (0.1.1)
   Then ils appliquent le même contrôle d'Owner et le même relais que les routes, inchangées
 
 Tasks:
+  [ ] 0.2.0 `GET /sandboxes/{name}/specdd` : relais de `GET /specdd` de la sandbox, même patron que `/code-health`.
   [x] Écriture immédiate de l'identité des sandboxes (même patron que `./projects.sdd`).
   [x] VS Code : test du Scenario `creation_avec_vscode` (aucun changement de code attendu : le
     champ passe par le `flatten` de @SandboxSpec).
@@ -798,3 +799,8 @@ Scenario: echec_de_demande_de_jeton_degrade_en_erreur_sans_fuite
   Given l'apiserver refusant la demande de jeton (droit `serviceaccounts/token` manquant)
   When @ws_ticket est appelé par l'owner légitime
   Then une @AppError de classe K8s est rendue (sans jeton ni détail interne) et la sandbox n'est pas contactée
+
+Scenario: relais specdd
+  Given la sandbox de l'utilisateur, puis celle d'un autre
+  When `GET /api/sandboxes/{name}/specdd` est lu
+  Then le statut et le JSON de la sandbox tels quels, puis le même refus que `/code-health`

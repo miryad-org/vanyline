@@ -1,0 +1,44 @@
+Spec: Éléments ouverts SpecDD/DSD
+
+Platform: Rust/vanyline-sandbox
+
+Purpose:
+  Servir ce que `vanyline-specdd` lit dans le worktree (/dsd/sandbox/specdd.md) : route HTTP et outil MCP, lecture seule.
+
+Owns:
+  ./specdd.rs
+
+Can modify:
+  ./lib.rs
+  ./main.rs
+  ./mcp.rs
+  ../Cargo.toml
+
+Can read:
+  /specdd/src/lib.sdd
+  ./health.sdd
+  ./auth.sdd
+
+Exposes:
+  `GET /specdd` (jeton d'Owner) → `{ "items": […], "unreadable": […] }`, `items` au format de `vanyline_specdd::Item`.
+  Outil MCP `specdd` (lecture seule) : `{ kinds?, path?, query?, limit?, governing? }` — texte borné (compte par genre, puis
+    les éléments ; `limit` 50 par défaut, 200 au plus, coupe annoncée) ; avec `governing`, les specs gouvernant ce fichier.
+
+Must:
+  Les fichiers lus sont ceux de `git ls-files --cached --others --exclude-standard` (argv, aucun shell), limités aux `.sdd`
+    et à `dsd/**/*.md`.
+  Mettre le résultat en cache par empreinte du worktree (même empreinte que la santé du code).
+  Dépôt sans `.sdd` ni `dsd/` : listes vides, pas une erreur.
+
+Tasks:
+  [ ] route, cache et outil MCP, tests d'abord
+
+Scenario: liste puis modification
+  Given un worktree avec une tâche ouverte
+  When `GET /specdd` est lu, la tâche cochée, puis relu
+  Then la tâche, puis plus rien ; sans jeton, 401
+
+Scenario: outil borné
+  Given 120 éléments
+  When l'outil est appelé sans argument, puis avec `kinds` et `path`
+  Then 50 éléments et la coupe dite, puis les seuls correspondants

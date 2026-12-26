@@ -1,0 +1,30 @@
+Spec: Analyse des documents DSD
+
+Platform: Rust/vanyline-specdd
+
+Purpose:
+  Extraire des documents sous `dsd/` leurs Open Issues et les identifiants d'éléments (`FR-n`, `AC-n`, `OI-n`, `DEC-n`).
+
+Owns:
+  ./dsd.rs
+
+Can read:
+  ./lib.sdd
+  /.specdd/plugins/github.com/specdd/specdd/dsd/plugin.md
+
+Exposes:
+  `parse(text: &str) -> DsdDocument { title, open_issues, ids }`, lignes à partir de 1.
+
+Must:
+  Une section d'Open Issues est un titre de niveau 2 « Open Issues » ou « Questions ouvertes » ; chaque puce, puce numérotée
+    ou sous-titre de premier niveau y est une entrée, lignes de continuation comprises.
+  Toute entrée est rendue, qu'elle se dise résolue ou non.
+  Un bloc de code clôturé n'ouvre ni section ni entrée.
+
+Tasks:
+  [ ] tests d'abord depuis le Scenario
+
+Scenario: deux titres et un faux ami
+  Given un document avec « ## Questions ouvertes », des puces `**OI-1:**` sur plusieurs lignes, et un bloc de code contenant « ## Open Issues »
+  When il est analysé
+  Then les entrées de la vraie section seulement, avec identifiant, texte et ligne

@@ -211,6 +211,7 @@ Scenario: script en échec relu (0.1.1)
   Then il est affiché comme en direct : en échec, avec sa durée
 
 Tasks:
+  [ ] 0.2.0 pièces jointes (./attachments.sdd) : `ChatComposer` les liste avec retrait et les joint à l'envoi (un envoi sans texte mais avec pièce est permis) ; `ChatMessageList` les montre en blocs repliés.
   [x] 0.1.1-alpha.4 le démontage n'annule pas le tour (Scenario « quitter_le_chat_n_annule_pas_le_tour »), test d'abord.
   [x] 0.1.1 affichage des événements `skill` et des échecs relus (miryad-core 0.9.0) : types régénérés, puis tests d'abord.
   [x] 0.1.1 correction : indicateur téléporté dans l'en-tête de l'hôte, retrait de l'en-tête propre à `ChatSession` ; tests d'abord.
@@ -222,3 +223,8 @@ Tasks:
   [?] Libellé des sessions du sélecteur : le titre porté par le backend de contexte est aujourd'hui « G_vanyline_home · G_home · <date> » (noms internes
     d'agent et de contexte). À reprendre dans `frontend/src/api/contextChatBackend` : titre lisible (date + début du premier message) ; hors de ce lot si
     la spec de ce backend l'interdit.
+
+Scenario: envoyer avec une pièce jointe
+  Given une pièce en attente
+  When le message est envoyé
+  Then la pièce part avec lui, disparaît de la saisie et se relit en bloc replié, distinct du texte tapé

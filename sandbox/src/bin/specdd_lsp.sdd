@@ -1,0 +1,42 @@
+Spec: SpecDD LSP Bin
+
+Platform: Rust/vanyline-sandbox
+
+Purpose:
+  Binaire `vnl-specdd-lsp` : serveur LSP stdio des `.sdd` et des documents DSD (/dsd/sandbox/specdd.md#FR-7, #FR-8),
+  construit dans la toolchain `node` comme `vnl-hadolint-lsp`.
+
+Owns:
+  ./specdd_lsp.rs
+
+Can modify:
+  ../../Cargo.toml
+
+Can read:
+  /specdd/src/lib.sdd
+  ./hadolint_lsp.sdd
+  ../lsp.sdd
+
+Must:
+  Framing et cycle de vie de `vnl-hadolint-lsp` ; racine = répertoire courant.
+  Répondre à : `initialize`, `shutdown`, `textDocument/documentSymbol`, `workspace/symbol`, `textDocument/definition`,
+    `textDocument/references`, `textDocument/hover` ; toute autre requête : `-32601`.
+  Symboles : la spec, ses sections, Scenarios et tâches ; les identifiants DSD. Définition : chemin cité ou `dsd/…#FR-n`.
+    Références : ce qui cite le fichier ou l'identifiant sous le curseur. Survol : la première ligne utile de la cible.
+  Diagnostics : `specdd lint --format json` à l'ouverture et à l'enregistrement, argv sans shell ; CLI absente : aucun
+    diagnostic, aucune erreur.
+  Aucun chemin hors de la racine n'est lu ni rendu.
+
+Tasks:
+  [ ] navigation, tests de bout en bouche d'abord
+  [ ] diagnostics depuis la CLI (faux `specdd` en tête de `PATH` dans les tests)
+
+Scenario: aller à l'exigence
+  Given une spec citant `dsd/x.md#FR-2`
+  When la définition est demandée sur la référence
+  Then la ligne de FR-2 dans le document
+
+Scenario: diagnostics de la CLI
+  Given une CLI simulée rendant une erreur ligne 3
+  When le document est enregistré
+  Then un diagnostic ligne 3 avec son message

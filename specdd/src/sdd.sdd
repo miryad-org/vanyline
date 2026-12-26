@@ -1,0 +1,36 @@
+Spec: Analyse des .sdd
+
+Platform: Rust/vanyline-specdd
+
+Purpose:
+  Analyse structurelle d'un fichier `.sdd` (SpecDD 1.6) : ce dont la liste et le LSP ont besoin, rien de plus.
+
+Owns:
+  ./sdd.rs
+
+Can read:
+  /.specdd/bootstrap.md
+  ./lib.sdd
+
+Exposes:
+  `parse(text: &str) -> Document { title, sections, tasks, scenarios, references }` — lignes à partir de 1.
+  `Task { marker, id, text, line }` ; `Scenario { name, line }` ; `references` : chemins cités (`./x`, `/x`, `dsd/…#FR-n`)
+    avec leur position.
+
+Must:
+  Ne lire des tâches que dans les sections `Tasks`, après exactement deux espaces ; les lignes plus indentées qui suivent
+    continuent le texte de la tâche.
+  Marqueurs `[ ]`, `[x]`, `[X]`, `[-]`, `[!]`, `[?]` ; tout autre contenu est ignoré sans erreur.
+
+Tasks:
+  [ ] tests d'abord depuis les Scenarios
+
+Scenario: tâches et continuations
+  Given une section `Tasks` avec chaque marqueur, un `#3`, une tâche sur trois lignes, puis un `Scenario` citant `[ ]`
+  When le texte est analysé
+  Then chaque tâche a son marqueur, son identifiant, son texte entier et sa ligne ; rien n'est pris hors de `Tasks`
+
+Scenario: accord avec la CLI
+  Given les `.sdd` de ce dépôt
+  When leurs tâches sont comptées par marqueur
+  Then les comptes égalent ceux d'une sortie de `specdd inspect --section Tasks --format json` versionnée avec le test

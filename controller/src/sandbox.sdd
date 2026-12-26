@@ -503,6 +503,7 @@ Handles:
     (suppression de la CR jamais bloquée éternellement par un prérequis manquant).
 
 Tasks:
+  [ ] 0.2.0 LSP SpecDD : `specdd` détecté et toolchain node montée ⇒ `VNL_LSP_TOOLCHAINS` porte, après `node`, `{name: "specdd", bin: "/toolchains/node-lsp/usr/local/bin/vnl-specdd-lsp", args: []}` (procédé d'`ansible` : ni volume ni toolchain de plus).
   [x] alpha.21 (`dsd/workspaces/sandboxes.md#FR-15`) : `compute_status` (ou son appelant) pose `status.toolchains` depuis `effective_toolchains` : `derived = sandbox.spec.toolchains.is_empty()` ; ordre de `effective_toolchains` conservé ; aucune incidence sur le hash de spec ni sur `RestartPending`. Tests d'abord :
     Scenario `status_toolchains_explicites` (spec non vide → `derived: false`), `status_toolchains_derivees` (langages rust+vue → `rust`,`node` avec `derived: true`, un seul `node`), `status_toolchains_vide`, `status_toolchains_sans_restart` (changer les langages ne change pas le hash).
   [x] DÉCIDÉ 2026-10-18 (recommandation validée : règle conservée, formulation corrigée ci-dessus ; recommander `VNL_OPS_ALLOWED_NAMESPACES` en déploiement) — Port d'exploitation (revue 2026-10-18) : la règle d'ingress sans `from` est décrite comme « toute source
@@ -1558,3 +1559,8 @@ Scenario: service_de_metriques
   When les manifests sont construits
   Then `sbm-<n>` porte le seul port `ops` et le label de métriques, le Service principal reste sans
     `ops`, et l'Ingress ne référence que le Service principal
+
+Scenario: entrée LSP specdd
+  Given `languages` avec puis sans `specdd`
+  When le pod est construit
+  Then l'entrée `specdd` est présente puis absente

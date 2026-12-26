@@ -1,0 +1,49 @@
+Spec: Lib
+
+Platform: Rust/vanyline-specdd
+
+Purpose:
+  Crate feuille `vanyline-specdd` : lire les specs `.sdd` et les documents DSD d'un dépôt (/dsd/sandbox/specdd.md).
+  Source unique pour la sandbox (liste, outil des agents) et le serveur LSP. Aucune dépendance à vanyline : extractible.
+  La CLI `specdd` reste l'autorité sur les règles de la norme (SpecDD 1.6) : ce crate lit, il ne valide pas.
+
+Owns:
+  ./lib.rs
+  ./error.rs
+
+Can modify:
+  ../Cargo.toml
+  /Cargo.toml
+
+Can read:
+  ./sdd.sdd
+  ./dsd.sdd
+  /tooling.sdd
+
+Exposes:
+  `Kind` : `TaskOpen`, `TaskBlocked`, `TaskQuestion`, `OpenIssue` (sérialisé `snake_case`).
+  `Item { kind, path, line, component, title, text, id }` — `path` relatif à la racine, `line` à partir de 1, `component`
+    premier segment du chemin (`""` à la racine ; pour `dsd/<domaine>/…`, `dsd/<domaine>`), `title` nom de la spec ou titre
+    du document, `text` l'élément entier, `id` l'identifiant `#n` ou `OI-n` s'il y en a un.
+  `collect(root: &Path, files: &[PathBuf]) -> Collection { items, unreadable: Vec<PathBuf> }` : `files` sont les chemins
+    suivis ou non ignorés, fournis par l'appelant (le crate n'exécute pas git) ; résultat trié par `path` puis `line`.
+  `governing_specs(files: &[PathBuf], target: &Path) -> Vec<PathBuf>` : les `.sdd` qui gouvernent `target`, de la racine au
+    plus proche : la spec de chaque répertoire ancêtre portant son nom (ou `app`/nom du dépôt à la racine), puis la spec de
+    même nom de base que le fichier.
+
+Must:
+  Ignorer les liens symboliques sortant de la racine ; borner la lecture d'un fichier à 2 Mio (au-delà : `unreadable`).
+  Ne jamais paniquer sur une entrée quelconque.
+
+Tasks:
+  [ ] crate, membre du workspace, harnais clippy hérité ; `collect` et `governing_specs`, tests d'abord
+
+Scenario: un dépôt d'exemple
+  Given des `.sdd` portant chaque marqueur, un document `dsd/` avec « Open Issues », un fichier illisible
+  When `collect` est appelé
+  Then exactement les éléments attendus, triés, et le fichier illisible signalé sans interrompre les autres
+
+Scenario: specs gouvernant un fichier
+  Given `x.sdd` à la racine, `a/a.sdd`, `a/src/b.sdd`, `a/src/c.sdd`
+  When `governing_specs` est appelé pour `a/src/b.rs`
+  Then la racine, `a/a.sdd`, `a/src/b.sdd`, dans cet ordre

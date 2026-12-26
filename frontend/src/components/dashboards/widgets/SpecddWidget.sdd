@@ -1,0 +1,38 @@
+Spec: SpecddWidget — éléments ouverts SpecDD/DSD
+
+Platform: TypeScript/Vue 3
+
+Purpose:
+  Widget `specdd`, ouvert aussi en onglet de l'IDE (« Affichage > Spécifications ») : ce qui reste ouvert dans les specs et
+  le DSD (/dsd/sandbox/specdd.md#FR-4, #FR-5), sur le modèle de ./CodeHealthWidget.sdd.
+
+Owns:
+  ./SpecddWidget.vue
+
+Can read:
+  ./CodeHealthWidget.sdd
+  /app/src/api/sandboxes.sdd
+  /packages/ui/src/chat/attachments.sdd
+
+Exposes:
+  `config` `{ sandbox }`.
+
+Must:
+  Compteurs par genre (tâches, bloqués, questions, Open Issues), qui sont aussi les filtres ; filtre par composant ;
+  recherche ; « fichier ouvert » (dans l'IDE : éléments du fichier édité ou des specs qui le gouvernent) ; tri par composant
+  et fichier (défaut). Au plus 200 entrées rendues puis « … N autres ». Les filtres survivent à un rechargement de la liste.
+  Clic : ouvre le fichier à la ligne. « Envoyer à l'assistant » joint l'élément (genre `spec`).
+  Texte des éléments rendu en texte brut. Erreur et liste vide dites distinctement.
+
+Tasks:
+  [ ] widget, onglet et registre, tests d'abord
+
+Scenario: filtrer et ouvrir
+  Given des éléments de chaque genre sur deux composants
+  When on active « Questions », puis un composant, puis on tape un mot, puis on clique une entrée
+  Then seules les correspondantes, puis le fichier s'ouvre à la ligne
+
+Scenario: beaucoup d'éléments
+  Given 1 000 éléments
+  When le widget est rendu
+  Then 200 entrées et « … 800 autres »

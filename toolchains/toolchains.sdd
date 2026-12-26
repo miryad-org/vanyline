@@ -105,6 +105,7 @@ Scenario: specdd_installe_dans_l_image_node
     (`dsd/app/planning.md#FR-1`, `DEC-3`)
 
 Tasks:
+  [ ] 0.2.0 image node : `vnl-specdd-lsp` construit et copié dans `/usr/local/bin` (comme `vnl-hadolint-lsp` dans l'image docker), avec son smoke.
   [x] `rustfmt` et `clippy` dans `./rust/Dockerfile` et leurs vérifications dans `./rust/test-toolchain-health.sh` — FAIT 2026-12-18
     (cause de `rust-fmt`/`rust-clippy` en Échec sur toute sandbox, constatée alpha.14) ; à rebuilder au prochain tag.
   [x] Image `vscode` : écrire `./vscode/test-toolchain-vscode.sh` (les deux Scenarios, version
@@ -125,3 +126,8 @@ Scenario: ansible_depuis_le_volume
     utilisateur non root, `HOME` sur un tmpfs, avec le `PATH` et le `LD_LIBRARY_PATH` de la toolchain
   When `ansible --version`, `ansible-lint --version` puis `ansible-language-server --stdio` sont lancés
   Then les deux premiers impriment les versions épinglées et le serveur répond à `initialize`
+
+Scenario: vnl-specdd-lsp dans l'image node
+  Given l'image toolchain node construite
+  When `vnl-specdd-lsp` reçoit `initialize` sur stdin
+  Then il répond ses capacités
