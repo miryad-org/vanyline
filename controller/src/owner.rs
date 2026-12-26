@@ -4,12 +4,13 @@ use std::time::Duration;
 
 use k8s_openapi::api::batch::v1::{Job, JobSpec};
 use k8s_openapi::api::core::v1::{
-    Container, EnvVar, PersistentVolumeClaim, PersistentVolumeClaimSpec,
-    PersistentVolumeClaimVolumeSource, Pod, PodSpec, PodTemplateSpec, ServiceAccount, Volume,
-    VolumeMount, VolumeResourceRequirements,
+    Affinity, Container, EnvVar, PersistentVolumeClaim, PersistentVolumeClaimSpec,
+    PersistentVolumeClaimVolumeSource, Pod, PodAffinity, PodAffinityTerm, PodSpec, PodTemplateSpec,
+    ServiceAccount, Volume, VolumeMount, VolumeResourceRequirements, WeightedPodAffinityTerm,
 };
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{LabelSelector, LabelSelectorRequirement};
 use kube::api::{Api, ListParams, ObjectMeta, Patch, PatchParams, PostParams};
 use kube::runtime::controller::{Action, Controller};
 use kube::{Client, Resource, ResourceExt};
@@ -26,6 +27,11 @@ const DEFAULT_HOME_ACCESS_MODE: &str = "ReadWriteMany";
 /// Point de montage du PVC home (Owner) — sert de `$HOME` partout où il est monté
 /// (Jobs git du Project, pod Sandbox).
 pub const HOME_MOUNT_PATH: &str = "/home/vanyline";
+
+/// Label porté par les pods sandbox (`sandbox.rs::build_sandbox_pod`) — cible de
+/// l'affinité préférée du Job `home-init` (home RWO : préférer le nœud qui porte
+/// déjà une sandbox de l'Owner).
+const SANDBOX_POD_LABEL: &str = "vanyline.solidite.fr/sandbox";
 
 /// Contexte unique du reconciler Owner.
 pub struct Context {
@@ -188,6 +194,9 @@ fn build_home_init_job(owner: &Owner, sandbox_image: &str) -> Job {
         spec: Some(JobSpec {
             backoff_limit: Some(3),
             ttl_seconds_after_finished: Some(3600),
+            // Tâche owner.sdd 0.2.0 : borne du Job (un Job bloqué ne peut pas
+            // survivre au-delà de 10 minutes).
+            active_deadline_seconds: Some(600),
             template: PodTemplateSpec {
                 metadata: Some(ObjectMeta {
                     labels: Some(labels),
@@ -205,6 +214,40 @@ fn build_home_init_job(owner: &Owner, sandbox_image: &str) -> Job {
                     restart_policy: Some("Never".to_string()),
                     volumes: Some(volumes),
                     security_context: Some(crate::project::sandbox_security_context()),
+                    // Tâche owner.sdd 0.2.0 : le SA `owner-<nom>` est une pure
+                    // identité d'authentification — aucun droit RBAC, donc aucun
+                    // jeton à monter dans ce pod.
+                    automount_service_account_token: Some(false),
+                    // Tâche owner.sdd 0.2.0 : le home est RWO — préférer le nœud
+                    // qui porte déjà un pod sandbox (label posé par
+                    // `sandbox.rs::build_sandbox_pod`) pour éviter un montage
+                    // concurrent depuis un autre nœud. Affinité PRÉFÉRÉE : sans
+                    // pod sandbox sur le cluster, le Job tourne quand même.
+                    affinity: Some(Affinity {
+                        pod_affinity: Some(PodAffinity {
+                            preferred_during_scheduling_ignored_during_execution: Some(vec![
+                                WeightedPodAffinityTerm {
+                                    weight: 100,
+                                    pod_affinity_term: PodAffinityTerm {
+                                        label_selector: Some(LabelSelector {
+                                            match_expressions: Some(vec![
+                                                LabelSelectorRequirement {
+                                                    key: SANDBOX_POD_LABEL.to_string(),
+                                                    operator: "Exists".to_string(),
+                                                    values: None,
+                                                },
+                                            ]),
+                                            ..Default::default()
+                                        }),
+                                        topology_key: "kubernetes.io/hostname".to_string(),
+                                        ..Default::default()
+                                    },
+                                },
+                            ]),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
                     ..Default::default()
                 }),
             },
@@ -477,6 +520,7 @@ pub fn build_controller(client: Client) -> Controller<Owner> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+    use std::sync::{Mutex, PoisonError};
 
     fn make_owner(home_size: Option<String>, home_storage_class: Option<String>) -> Owner {
         let mut owner = Owner::new(
@@ -848,5 +892,330 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(home_init_requeue(Some(&job)), Duration::from_secs(300));
+    }
+
+    // Tâche owner.sdd 0.2.0 : le Job home-init porte `activeDeadlineSeconds: 600`,
+    // `automountServiceAccountToken: false` et une affinité de pod PRÉFÉRÉE
+    // (`kubernetes.io/hostname`) envers les pods portant le label
+    // `vanyline.solidite.fr/sandbox` (home RWO — le label réellement posé sur les
+    // pods sandbox par `sandbox.rs::build_sandbox_pod`).
+    #[test]
+    fn home_init_job_deadline_affinite_automount() {
+        let owner = make_owner(None, None);
+        let job = build_home_init_job(&owner, "registry.example/sandbox:test");
+        let spec = job.spec.as_ref().unwrap();
+        assert_eq!(
+            spec.active_deadline_seconds,
+            Some(600),
+            "activeDeadlineSeconds: 600 attendu sur le Job home-init"
+        );
+        let pod_spec = spec.template.spec.as_ref().unwrap();
+        assert_eq!(
+            pod_spec.automount_service_account_token,
+            Some(false),
+            "automountServiceAccountToken: false attendu (le SA owner-<nom> est une pure identité)"
+        );
+        let affinity = pod_spec.affinity.as_ref().expect("affinité posée");
+        let pod_affinity = affinity.pod_affinity.as_ref().expect("podAffinity");
+        let preferred = pod_affinity
+            .preferred_during_scheduling_ignored_during_execution
+            .as_ref()
+            .expect("affinité préférée (pas exigeante)");
+        assert_eq!(preferred.len(), 1, "un seul terme préféré");
+        let term = &preferred[0].pod_affinity_term;
+        assert_eq!(term.topology_key, "kubernetes.io/hostname");
+        let selector = term
+            .label_selector
+            .as_ref()
+            .expect("sélecteur de pods sandbox");
+        assert!(
+            selector.match_labels.is_none(),
+            "sélecteur par expressions uniquement (existence du label)"
+        );
+        let exprs = selector
+            .match_expressions
+            .as_ref()
+            .expect("matchExpressions");
+        assert_eq!(exprs.len(), 1);
+        assert_eq!(exprs[0].key, "vanyline.solidite.fr/sandbox");
+        assert_eq!(exprs[0].operator, "Exists");
+        assert!(exprs[0].values.is_none());
+    }
+
+    // ── Apiserver simulé (Scenario `le_reconcile_cree_le_job_puis_publie_la_cle`) ──
+    //
+    // Même motif que `namespace.rs` : `kube::Client::new` sur `tower::service_fn`.
+    // Ce test ÉCHOUE si l'appel à `reconcile_home_init` est retiré du
+    // `reconcile` : ni création de Job, ni patch de statut portant `sshPublicKey`.
+
+    const TEST_SSH_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAATEST alice@vanyline";
+
+    /// État piloté du Job home-init dans l'apiserver simulé.
+    #[derive(Default)]
+    struct HomeInitState {
+        job_exists: bool,
+        pod_key: Option<String>,
+    }
+
+    /// Réponse 200 au corps JSON donné.
+    fn ok_json(body: &serde_json::Value) -> http::Response<kube::client::Body> {
+        let bytes = serde_json::to_vec(body).expect("JSON sérialisable");
+        http::Response::new(kube::client::Body::from(bytes))
+    }
+
+    /// Réponse d'erreur (corps `Status` kube) au code et à la reason donnés.
+    fn error_json(code: u16, reason: &str, message: &str) -> http::Response<kube::client::Body> {
+        let body = serde_json::json!({
+            "kind": "Status",
+            "apiVersion": "v1",
+            "status": "Failure",
+            "message": message,
+            "reason": reason,
+            "code": code,
+        });
+        let bytes = serde_json::to_vec(&body).expect("JSON sérialisable");
+        http::Response::builder()
+            .status(code)
+            .body(kube::client::Body::from(bytes))
+            .expect("réponse valide")
+    }
+
+    /// Corps JSON du Job `owner-alice-home-init` (minimal, désérialisable) —
+    /// `succeeded: true` pose `status.succeeded = 1`.
+    fn home_init_job_body(succeeded: bool) -> serde_json::Value {
+        let mut body = serde_json::json!({
+            "apiVersion": "batch/v1",
+            "kind": "Job",
+            "metadata": { "name": "owner-alice-home-init", "namespace": "ns-alice" },
+            "spec": {
+                "template": { "spec": { "containers": [
+                    { "name": "home-init", "image": "registry.example/sandbox:test" }
+                ] } }
+            },
+        });
+        if succeeded {
+            body["status"] = serde_json::json!({ "succeeded": 1 });
+        }
+        body
+    }
+
+    /// Corps JSON du `PodList` du Job réussi : un pod terminé exit 0 dont le
+    /// message de terminaison porte la clé (`None` ⇒ liste vide).
+    fn home_init_pod_list_body(key: Option<&str>) -> serde_json::Value {
+        let items = match key {
+            Some(key) => serde_json::json!([{
+                "metadata": {
+                    "name": "home-init-pod",
+                    "namespace": "ns-alice",
+                    "labels": { "job-name": "owner-alice-home-init" },
+                },
+                "status": {
+                    "containerStatuses": [{
+                        "name": "home-init",
+                        "state": { "terminated": { "exitCode": 0, "message": key } },
+                    }],
+                },
+            }]),
+            None => serde_json::json!([]),
+        };
+        serde_json::json!({
+            "apiVersion": "v1",
+            "kind": "PodList",
+            "metadata": {},
+            "items": items,
+        })
+    }
+
+    /// Aiguillage de l'apiserver simulé : chaque chemin connu du reconcile Owner
+    /// rend un objet JSON minimal désérialisable ; un chemin inattendu rend une
+    /// erreur 500 (le test échoue bruyamment plutôt que silencieusement).
+    fn route(
+        path: &str,
+        method: http::Method,
+        state: &HomeInitState,
+    ) -> http::Response<kube::client::Body> {
+        let unexpected = format!("chemin inattendu : {method} {path}");
+        match (method, path) {
+            // ensure_namespace : label de tenant du namespace d'application,
+            // namespace d'Owner absent (404), puis apply.
+            (http::Method::GET, "/api/v1/namespaces/ns") => ok_json(&serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "Namespace",
+                "metadata": { "name": "ns" },
+            })),
+            (http::Method::GET, "/api/v1/namespaces/ns-alice") => {
+                error_json(404, "NotFound", "namespaces \"ns-alice\" not found")
+            }
+            (http::Method::PATCH, "/api/v1/namespaces/ns-alice") => ok_json(&serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "Namespace",
+                "metadata": { "name": "ns-alice" },
+            })),
+            // PVC home et ServiceAccount (apply SSA).
+            (
+                http::Method::PATCH,
+                "/api/v1/namespaces/ns-alice/persistentvolumeclaims/owner-alice-home",
+            ) => ok_json(&serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "PersistentVolumeClaim",
+                "metadata": { "name": "owner-alice-home", "namespace": "ns-alice" },
+            })),
+            (http::Method::PATCH, "/api/v1/namespaces/ns-alice/serviceaccounts/owner-alice") => {
+                ok_json(&serde_json::json!({
+                    "apiVersion": "v1",
+                    "kind": "ServiceAccount",
+                    "metadata": { "name": "owner-alice", "namespace": "ns-alice" },
+                }))
+            }
+            // Status de l'Owner (routine puis publication de la clé).
+            (http::Method::PATCH, p) if p.ends_with("/owners/alice/status") => {
+                ok_json(&serde_json::json!({
+                    "apiVersion": "vanyline.solidite.fr/v1alpha1",
+                    "kind": "Owner",
+                    "metadata": { "name": "alice", "namespace": "ns" },
+                    "spec": {},
+                }))
+            }
+            // Bump egress : aucun Project ⇒ scan des Sandboxes court-circuité.
+            (
+                http::Method::GET,
+                "/apis/vanyline.solidite.fr/v1alpha1/namespaces/ns-alice/projects",
+            ) => ok_json(&serde_json::json!({
+                "apiVersion": "vanyline.solidite.fr/v1alpha1",
+                "kind": "ProjectList",
+                "metadata": {},
+                "items": [],
+            })),
+            // Job home-init : lecture puis création (état 1) ou lecture réussie (état 2).
+            (
+                http::Method::GET,
+                "/apis/batch/v1/namespaces/ns-alice/jobs/owner-alice-home-init",
+            ) => {
+                if state.job_exists {
+                    ok_json(&home_init_job_body(true))
+                } else {
+                    error_json(404, "NotFound", "jobs \"owner-alice-home-init\" not found")
+                }
+            }
+            (http::Method::POST, "/apis/batch/v1/namespaces/ns-alice/jobs") => {
+                ok_json(&home_init_job_body(false))
+            }
+            // Pods du Job réussi : le message de terminaison porte la clé.
+            (http::Method::GET, "/api/v1/namespaces/ns-alice/pods") => {
+                ok_json(&home_init_pod_list_body(state.pod_key.as_deref()))
+            }
+            _ => error_json(500, "InternalError", &unexpected),
+        }
+    }
+
+    /// Apiserver simulé : enregistre chaque requête (`METHODE chemin corps`) et
+    /// aiguille via [`route`].
+    fn fake_owner_apiserver(
+        requests: Arc<Mutex<Vec<String>>>,
+        state: Arc<Mutex<HomeInitState>>,
+    ) -> Client {
+        let service = tower::service_fn(move |req: http::Request<kube::client::Body>| {
+            let requests = requests.clone();
+            let state = state.clone();
+            async move {
+                let (parts, body) = req.into_parts();
+                let bytes = body.collect_bytes().await.unwrap_or_default();
+                let path = parts.uri.path().to_string();
+                requests
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(format!(
+                        "{} {path} {}",
+                        parts.method,
+                        String::from_utf8_lossy(&bytes)
+                    ));
+                let state = state.lock().unwrap_or_else(PoisonError::into_inner);
+                let response = route(&path, parts.method, &state);
+                Ok::<_, std::convert::Infallible>(response)
+            }
+        });
+        Client::new(service, "ns")
+    }
+
+    // Scenario owner.sdd: le reconcile crée le Job puis publie la clé —
+    // d'abord sans Job (création), puis avec un Job réussi et son Pod terminé
+    // avec une clé en message (patch de statut portant `sshPublicKey`, sans
+    // nouvelle création de Job).
+    #[tokio::test]
+    async fn le_reconcile_cree_le_job_puis_publie_la_cle() {
+        let requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let state: Arc<Mutex<HomeInitState>> = Arc::new(Mutex::new(HomeInitState::default()));
+        let ctx = Arc::new(Context {
+            client: fake_owner_apiserver(requests.clone(), state.clone()),
+            monitoring: false,
+            sandbox_image: "registry.example/sandbox:test".to_string(),
+        });
+        let mut owner = make_owner(None, None);
+        // Finalizer déjà posé : le test cible l'initialisation du home, pas le cadre.
+        owner.meta_mut().finalizers = Some(vec![OWNER_FINALIZER.to_string()]);
+
+        // État 1 : pas de Job — le reconcile doit le créer et requeue 10 s.
+        let action = reconcile(Arc::new(owner.clone()), ctx.clone())
+            .await
+            .expect("reconcile réussi (état 1)");
+        assert_eq!(
+            action,
+            Action::requeue(Duration::from_secs(10)),
+            "requeue 10 s tant que la clé manque"
+        );
+        let recorded = requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert!(
+            recorded
+                .iter()
+                .any(|r| r.starts_with("POST /apis/batch/v1/namespaces/ns-alice/jobs ")),
+            "création du Job home-init attendue : {recorded:?}"
+        );
+        assert!(
+            !recorded.iter().any(|r| r.contains("sshPublicKey")),
+            "aucun sshPublicKey tant que le Job n'a pas réussi : {recorded:?}"
+        );
+
+        // État 2 : Job réussi, Pod terminé avec la clé en message.
+        state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .job_exists = true;
+        state.lock().unwrap_or_else(PoisonError::into_inner).pod_key =
+            Some(TEST_SSH_KEY.to_string());
+        requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+
+        let action = reconcile(Arc::new(owner), ctx)
+            .await
+            .expect("reconcile réussi (état 2)");
+        assert_eq!(
+            action,
+            Action::requeue(Duration::from_secs(300)),
+            "requeue 300 s une fois la clé au statut"
+        );
+        let recorded = requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert!(
+            recorded.iter().any(|r| {
+                r.starts_with(
+                    "PATCH /apis/vanyline.solidite.fr/v1alpha1/namespaces/ns/owners/alice/status",
+                ) && r.contains("sshPublicKey")
+                    && r.contains(TEST_SSH_KEY)
+            }),
+            "patch de statut portant sshPublicKey attendu : {recorded:?}"
+        );
+        assert!(
+            !recorded
+                .iter()
+                .any(|r| r.starts_with("POST /apis/batch/v1/namespaces/ns-alice/jobs")),
+            "aucune nouvelle création de Job : {recorded:?}"
+        );
     }
 }

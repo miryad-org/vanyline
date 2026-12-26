@@ -286,6 +286,10 @@ pub fn sandbox_security_context() -> PodSecurityContext {
         run_as_group: Some(SANDBOX_UID),
         run_as_non_root: Some(true),
         fs_group: Some(SANDBOX_UID),
+        // Scenario project.sdd `les droits du home ne sont pas élargis à chaque
+        // montage` : sans OnRootMismatch, le kubelet ajoute g+rw à chaque montage
+        // et ssh refuse la clé privée du home.
+        fs_group_change_policy: Some("OnRootMismatch".to_string()),
         ..Default::default()
     }
 }
@@ -1850,5 +1854,18 @@ mod tests {
         assert_eq!(c1.observed_generation, Some(7));
         assert!(c1.last_transition_time.0 >= before);
         assert!(second.conditions[0].last_transition_time.0 >= c1.last_transition_time.0);
+    }
+
+    // Scenario project.sdd: les droits du home ne sont pas élargis à chaque montage
+    // — sans OnRootMismatch, le kubelet ajoute g+rw à chaque montage et ssh refuse
+    // la clé privée.
+    #[test]
+    fn les_droits_du_home_ne_sont_pas_elargis_a_chaque_montage() {
+        let sc = sandbox_security_context();
+        assert_eq!(
+            sc.fs_group_change_policy.as_deref(),
+            Some("OnRootMismatch"),
+            "fsGroupChangePolicy doit valoir OnRootMismatch (sinon ssh refuse la clé privée)"
+        );
     }
 }
