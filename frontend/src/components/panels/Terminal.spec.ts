@@ -77,6 +77,19 @@ vi.mock('@xterm/addon-fit', () => ({
   },
 }));
 
+// Addon WebGL : `available` simule un navigateur avec ou sans WebGL.
+const webgl = vi.hoisted(() => ({ available: true, created: 0 }));
+vi.mock('@xterm/addon-webgl', () => ({
+  WebglAddon: class {
+    constructor() {
+      if (!webgl.available) throw new Error('WebGL indisponible');
+      webgl.created += 1;
+    }
+    onContextLoss() {}
+    dispose() {}
+  },
+}));
+
 vi.mock('../../api/sandboxWs', () => ({
   openSandboxWs: vi.fn(),
 }));
@@ -535,5 +548,24 @@ describe('Terminal.vue — Scenario « exit ferme le terminal »', () => {
     ws.emitClose(1000, 'part autre chose');
 
     expect(wrapper.emitted('exit')).toBeUndefined();
+  });
+});
+
+describe('Terminal — glyphes powerline (ide.sdd, Scenario « glyphes powerline au terminal »)', () => {
+  afterEach(() => {
+    webgl.available = true;
+  });
+
+  it.each([true, false])('WebGL disponible : %s — le terminal s’ouvre dans les deux cas', (available) => {
+    webgl.available = available;
+    webgl.created = 0;
+    terminalInstances.length = 0;
+    vi.mocked(openSandboxWs).mockReturnValue(new Promise(() => {}));
+
+    const wrapper = mount(Terminal);
+
+    expect(terminalInstances[0]?.openedWith).toBeDefined();
+    expect(webgl.created).toBe(available ? 1 : 0);
+    wrapper.unmount();
   });
 });

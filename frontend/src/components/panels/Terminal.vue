@@ -2,6 +2,7 @@
 import { onMounted, onBeforeUnmount, useTemplateRef, inject } from 'vue';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import ContextMenu, { type ContextMenuEntry } from '../ContextMenu.vue';
 import { openSandboxWs } from '../../api/sandboxWs';
@@ -85,6 +86,15 @@ onMounted(() => {
   fit = new FitAddon();
   term.loadAddon(fit);
   term.open(hostRef.value!);
+  // Le rendu WebGL dessine lui-même les glyphes « powerline » du prompt, sans
+  // police particulière (ide.sdd). Sans WebGL, le rendu par défaut reste.
+  try {
+    const webgl = new WebglAddon();
+    webgl.onContextLoss(() => webgl.dispose());
+    term.loadAddon(webgl);
+  } catch {
+    // Navigateur sans WebGL.
+  }
   fit.fit();
 
   resizeObserver = new ResizeObserver(() => {
