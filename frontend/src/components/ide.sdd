@@ -27,6 +27,7 @@ Owns:
   ./panels/Workflow.vue
   ./panels/editorTheme.ts
   ./panels/MemoryEditor.vue
+  ./panels/MarkdownPreview.vue
 
 Can modify:
   ./MenuBar.vue — actions de menu (affichage des zones), et ses tests
@@ -41,6 +42,8 @@ Can modify:
   ../main.ts — retrait de l'enregistrement de dockview
   ../style.css — retrait de l'import `dockview.css`
   ../../package.json — retrait de `dockview-vue`
+  ./panels/Editor.vue — publication du texte vivant pour l'aperçu Markdown
+  ../composables/useIdeSession.ts — action `openPreview`
 
 Can read:
   ../frontend.sdd
@@ -358,6 +361,48 @@ Scenario: l'assistant au menu
   Given l'IDE d'une sandbox
   When on ouvre la barre de menu
   Then il n'y a pas de menu « Exécution » ; « Affichage » a l'entrée « Assistant » (`Ctrl+Alt+B`), qui montre ou masque la colonne d'assistant
+
+Scenario: ouvrir l'aperçu à côté
+  Given un fichier `.md` ou `.markdown` ouvert dans un éditeur
+  When on choisit le bouton « Aperçu » en haut à droite de l'éditeur, l'entrée « Ouvrir l'aperçu à côté » du menu de son onglet, ou « Affichage > Aperçu Markdown »
+  Then un document `preview:<chemin>` (« Aperçu · <nom> ») s'ouvre dans l'AUTRE groupe du centre (le droit, créé au besoin, si l'éditeur est à gauche), l'éditeur
+    reste visible et garde le focus ; redemander réutilise le même onglet (jamais un doublon) ; pour un autre type de fichier, ni bouton ni entrée de menu d'onglet, et
+    « Affichage > Aperçu Markdown » ne fait rien
+
+Scenario: l'aperçu suit la frappe
+  Given l'éditeur et son aperçu côte à côte
+  When on modifie le texte, avant même l'enregistrement automatique
+  Then l'aperçu montre le nouveau texte (anti-rebond de 200 ms au plus) sans perdre sa position de défilement ; éditeur fermé, l'aperçu montre le contenu du
+    fichier lu dans la sandbox ; lecture en échec : message `role="alert"`
+
+Scenario: l'aperçu n'exécute ni ne télécharge rien
+  Given un fichier avec du HTML brut, une image, un lien `javascript:`, un lien externe et un lien relatif `../docs/a.md`
+  When il est rendu (`panels/MarkdownPreview.vue`, `markdown-it` avec `html: false`)
+  Then le HTML brut reste du texte, l'image est remplacée par son texte alternatif, le lien `javascript:` n'est pas un lien, le lien externe s'ouvre dans un
+    nouvel onglet (`rel="noopener noreferrer"`), le lien relatif ouvre le fichier visé DANS l'IDE (jamais de navigation de la page) ; un chemin sortant du
+    dépôt ou une ancre seule ne fait rien ; couleurs par les jetons de `theme.css`
+
+Scenario: marge de la santé du code
+  Given l'onglet « Santé du code »
+  When il est affiché
+  Then son contenu garde une marge sur les quatre côtés, ne touche jamais le bord de l'onglet et défile dans celui-ci
+
+Scenario: aperçu — liens encodés et liens piégés
+  Given des liens `[a](été.md)`, `[b](<mon fichier.md>)`, `c.md?x=1`, `%2e%2e/%2e%2e/x.md`, `bad%.md` et `//hote/x`
+  When on les active, au clic comme au clic du milieu
+  Then `été.md` et `mon fichier.md` s'ouvrent sous leur vrai nom, la requête `?…` est ignorée, la sortie du dépôt reste sans effet même encodée, un `%` mal formé
+    ne plante rien, `//hote/x` est un lien externe (nouvel onglet) ; un lien qui n'est pas externe n'ouvre jamais d'onglet du navigateur
+
+Scenario: aperçu — le focus reste à l'éditeur
+  Given un éditeur, avec ou sans aperçu déjà ouvert, y compris quand le dernier groupe utilisé est celui où l'aperçu s'ouvre
+  When on demande l'aperçu par le bouton, le menu d'onglet (onglet actif ou non) ou le menu Affichage
+  Then l'éditeur concerné est visible et actif, le curseur y est, le fichier ouvert ensuite va dans SON groupe ; un aperçu déplacé dans le groupe de l'éditeur
+    repart dans l'autre groupe
+
+Scenario: aperçu — jamais de contenu périmé
+  Given un éditeur fermé, rouvert, modifié puis refermé, et une relecture lente puis en échec
+  When l'aperçu change de source
+  Then l'ancienne lecture et l'ancienne erreur sont effacées : on voit un chargement puis le contenu ou l'alerte ; le texte vivant revenu efface l'erreur
 
 Scenario: santé du code en onglet
   Given l'IDE

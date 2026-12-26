@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, useTemplateRef, inject, ref, watch } from 'vue';
+import { onMounted, onBeforeUnmount, useTemplateRef, inject, ref, watch, nextTick } from 'vue';
 import { EditorView, basicSetup } from 'codemirror';
 import { keymap } from '@codemirror/view';
 import { EditorState, StateEffect } from '@codemirror/state';
@@ -13,6 +13,7 @@ import { autosaveExtension, applyDiskReload, registerEditorSync } from './editor
 import { registerIdeActions } from '../../composables/useIdeSession';
 import type { Ref } from 'vue';
 import type { SandboxFsClient } from '../../api/sandboxWs';
+import type { PreviewTextSource } from './MarkdownPreview.vue';
 import ContextMenu, { type ContextMenuEntry } from '../ContextMenu.vue';
 
 // Un panel Editor par fichier ouvert (ideDocuments.ts) : le chemin est
@@ -23,7 +24,19 @@ import ContextMenu, { type ContextMenuEntry } from '../ContextMenu.vue';
 // document ». `line` (optionnelle, « Ouvrir à une position » d'ide.sdd) est
 // une commande à usage unique : IdeShell la retire après transmission. Plus
 // aucune API de docking (refonte du 2026-12-19).
-const props = defineProps<{ path: string; active: boolean; line?: number }>();
+const props = defineProps<{
+  path: string;
+  active: boolean;
+  line?: number;
+  /** Jeton de demande de focus DOM (ide.sdd, Scenario « aperçu — le focus
+   *  reste à l'éditeur ») : les points d'entrée de l'aperçu (bouton
+   *  « Aperçu », menu d'onglet, menu Affichage) détournent le focus — IdeShell
+   *  l'incrémente pour l'éditeur visé, qui rend alors le focus à CodeMirror.
+   *  Commande à usage unique comme `line` : la valeur initiale (0) ne fait
+   *  rien, seul un CHANGEMENT rend le focus (un éditeur rouvert avec un jeton
+   *  déjà positif ne vole pas le focus). */
+  focusToken?: number;
+}>();
 const filePath = props.path;
 
 // `dirty` : une écriture autosave est en attente (marque de modification de
@@ -47,6 +60,28 @@ const notifyFsChange = inject<() => void>('notify-fs-change', () => {});
 // (git-version), jamais l'arbre (fs-version) — Explorer.sdd, Scenario « un
 // enregistrement ne referme pas l'arbre ».
 const notifyGitChange = inject<() => void>('notify-git-change', () => {});
+
+// Texte vivant de l'aperçu Markdown (ide.sdd, Scenario « l'aperçu suit la
+// frappe ») : registre fourni par IdeShell, tenu à jour par chaque éditeur
+// ouvert. `null` hors IdeShell (tests) : l'éditeur fonctionne normalement,
+// l'aperçu lit alors le fichier dans la sandbox.
+const previewText = inject<PreviewTextSource | null>('preview-text', null);
+
+/** Publie le document courant dans le registre du texte vivant — appelé après
+ *  chaque chargement (setState) et à chaque changement (extension
+ *  `previewSync`). Sans registre fourni : aucun effet. */
+function publishPreviewText(): void {
+  if (previewText === null || view === undefined) return;
+  previewText.publish(filePath, view.state.doc.toString());
+}
+
+// Publication à CHAQUE changement de document (ide.sdd, Scenario « l'aperçu
+// suit la frappe ») — avant même l'enregistrement automatique. La reconfigure
+// LSP spreadera cette liste dans une config complète : CM6 dédupplique par
+// identité (cf. commentaire de `baseExtensions`).
+const previewSync = EditorView.updateListener.of((update) => {
+  if (update.docChanged) publishPreviewText();
+});
 
 const denseTheme = EditorView.theme({
   '&': { height: '100%', fontSize: '12.5px' },
@@ -99,6 +134,21 @@ function revealPendingLine(): void {
 // automatiquement au démontage.
 watch(() => props.line, latchRevealLine, { immediate: true });
 
+// Demande de focus DOM (ide.sdd, Scenario « aperçu — le focus reste à
+// l'éditeur ») : un jeton incrémenté par IdeShell après une demande d'aperçu
+// (bouton « Aperçu », menu d'onglet, menu Affichage) rend le focus à
+// CodeMirror — le curseur y est. SANS `immediate` : la valeur au montage
+// n'est jamais une demande (un éditeur rouvert avec un jeton persistant ne
+// vole pas le focus). `nextTick` : IdeShell vient de rendre l'onglet visible
+// dans le même cycle — le focus d'un élément masqué échoue silencieusement.
+watch(
+  () => props.focusToken,
+  () => {
+    if ((props.focusToken ?? 0) <= 0) return;
+    void nextTick(() => view?.focus());
+  },
+);
+
 // Autosave par onglet (tâche 07a) : la valeur retournée est une extension
 // valide, utilisable telle quelle dans la config, portant le `flush` de CETTE
 // instance (save(), démontage, defineExpose) — cf. EditorAutosave.
@@ -119,7 +169,7 @@ let unregisterEditorSync: (() => void) | undefined;
  *  (`StateEffect.reconfigure` remplace tout, il ne fusionne pas) : autosave
  *  n'y est donc jamais déclaré deux fois — et même Spread dupliqué, CM6
  *  dédupplique les extensions par identité (vérifié en test). */
-const baseExtensions = [basicSetup, editorTheme, denseTheme, saveKeymap(), search({ top: true }), autosave];
+const baseExtensions = [basicSetup, editorTheme, denseTheme, saveKeymap(), search({ top: true }), autosave, previewSync];
 
 // Visible le temps d'informer l'utilisateur — un échec de save/read silencieux
 // laisserait croire que l'édition est enregistrée alors qu'elle ne l'est pas.
@@ -285,6 +335,10 @@ async function loadFile(path: string): Promise<void> {
         extensions: [...baseExtensions, ...langExts],
       }),
     );
+    // Publication du texte vivant (ide.sdd, Scenario « l'aperçu suit la
+    // frappe ») : setState remplace l'état sans transaction — pas de
+    // `previewSync`, publication à la main.
+    publishPreviewText();
     // 2. Puis, si une toolchain LSP couvre ce chemin, attendre le client et
     //    RECONFIGURER l'état avec le plugin (diagnostics/hover/complétion/keymaps).
     const lsp = lspToolchainForPath(path);
@@ -383,6 +437,10 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   stopFsClientWatch?.();
+  // Fermeture de l'éditeur (ide.sdd, Scenario « l'aperçu suit la frappe ») :
+  // son texte vivant quitte le registre — l'aperçu retombe sur le fichier lu
+  // dans la sandbox.
+  previewText?.unpublish(filePath);
   // Dernière frappe à moins de 300 ms du debounce ne doit pas être perdue :
   // flush tant que la vue et le client sont encore valides (avant destroy).
   autosave.flush();

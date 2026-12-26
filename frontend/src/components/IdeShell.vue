@@ -67,6 +67,8 @@ import ArtifactView from './artifacts/ArtifactView.vue';
 import RunDetail from './workflows/RunDetail.vue';
 import WorkflowEditor from './workflows/WorkflowEditor.vue';
 import MemoryEditor from './panels/MemoryEditor.vue';
+import MarkdownPreview from './panels/MarkdownPreview.vue';
+import type { PreviewTextSource } from './panels/MarkdownPreview.vue';
 import ErrorCard from './common/ErrorCard.vue';
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu.vue';
 import { openSandboxWs, SandboxFsClient } from '../api/sandboxWs';
@@ -77,7 +79,7 @@ import type { MemoryEntry } from '../api/memoryClient';
 import { createWorkflowsClient } from '../api/workflowsClient';
 import { makeFileChangedHandler, makeFlushRequestHandler } from './panels/editorAutosave';
 import { dirRootUri } from './panels/editorLanguage';
-import { useIdeDocuments } from './ideDocuments';
+import { isMarkdownPath, useIdeDocuments } from './ideDocuments';
 import type { IdeDocument, IdeDocumentGroup, IdeOpenFn, IdeOpenKind } from './ideDocuments';
 import type { IdeBottomTab, IdeSidebarTab } from './ideLayoutState';
 import { UNSAVED_INPUT_KEY, type DeclarerSaisie } from '../uiActions';
@@ -123,6 +125,24 @@ provide('notify-git-change', notifyGitChange);
 const memoryVersion = ref(0);
 provide('memory-version', memoryVersion);
 
+// Texte vivant des aperçus Markdown (ide.sdd, Scenario « l'aperçu suit la
+// frappe ») : chaque éditeur ouvert publie son document à chaque changement
+// (`panels/Editor.vue`) et le retire à sa fermeture ; l'aperçu
+// (`panels/MarkdownPreview.vue`) le lit avant même l'enregistrement
+// automatique, sinon il retombe sur le fichier lu dans la sandbox. Record
+// réactif — la réactivité vient de la mutation (même modèle que `dirty`).
+const previewTexts = reactive<Record<string, string>>({});
+const previewTextSource: PreviewTextSource = {
+  texts: previewTexts,
+  publish: (path: string, text: string) => {
+    previewTexts[path] = text;
+  },
+  unpublish: (path: string) => {
+    delete previewTexts[path];
+  },
+};
+provide('preview-text', previewTextSource);
+
 // --- Documents ouverts du centre (ideDocuments.ts) ------------------------------
 
 const {
@@ -133,6 +153,7 @@ const {
   activeIdIn,
   openEditor,
   openDiff,
+  openPreview,
   openTerminal,
   openMemory,
   openArtifact,
@@ -149,6 +170,24 @@ const {
   setDirty,
   setTitle,
 } = useIdeDocuments();
+
+// Jetons de demande de focus DOM par éditeur (ide.sdd, Scenario « aperçu —
+// le focus reste à l'éditeur ») : le bouton « Aperçu », l'entrée « Ouvrir
+// l'aperçu à côté » du menu d'onglet et « Affichage > Aperçu Markdown »
+// demandent l'aperçu SANS quitter l'éditeur — chaque demande incrémente le
+// jeton de l'éditeur visé, que `panels/Editor.vue` transmet à CodeMirror (le
+// curseur y est). Même modèle que la prop `line` : commande à usage unique.
+const previewFocusTokens = reactive<Record<string, number>>({});
+
+/** Demande l'aperçu d'un fichier SANS déplacer le focus de son éditeur :
+ *  ouvre (ou replace) l'aperçu dans l'autre groupe du centre, puis rend le
+ *  focus DOM à l'éditeur concerné (les trois points d'entrée du Scenario
+ *  « aperçu — le focus reste à l'éditeur » passent par ici). */
+function requestPreviewFor(path: string): void {
+  openPreview(path);
+  const key = `editor:${path}`;
+  previewFocusTokens[key] = (previewFocusTokens[key] ?? 0) + 1;
+}
 
 // Les trois contrats d'IdeShell vers les panneaux (ide.sdd) : les signatures
 // d'avant sont conservées — Explorer/GitPanel/lspWorkspace ne changent pas.
@@ -875,6 +914,19 @@ onMounted(() => {
     // « Affichage » → « Santé du code » ouvre le widget de santé de la sandbox
     // dans un onglet du centre (jamais de doublon).
     showCodeHealth: () => openHealth(props.sandboxName, 'Santé du code'),
+    // Scenario « ouvrir l'aperçu à côté » (ide.sdd) : « Affichage » →
+    // « Aperçu Markdown » ouvre l'aperçu du fichier édité activement. Sans
+    // effet si le document actif n'est pas un éditeur — et le modèle refuse
+    // les non-markdown (garde unique `isMarkdownPath`). Scenario « aperçu —
+    // le focus reste à l'éditeur » : la demande passe par `requestPreviewFor`
+    // (l'éditeur concerné reste actif, le focus DOM lui revient) ; redemander
+    // active le même onglet.
+    openPreview: () => {
+      const doc = active.value;
+      if (doc !== undefined && doc.kind === 'editor' && doc.path !== undefined) {
+        requestPreviewFor(doc.path);
+      }
+    },
     // Tâche 0.1.1-alpha.2 (ide.sdd, Scenario `vue d'ensemble au menu`) :
     // l'entrée « Vue d'ensemble » du menu « Affichage » mène à la vue
     // d'ensemble de la sandbox. Enregistrée SEULEMENT quand la sandbox est
@@ -941,7 +993,10 @@ onBeforeUnmount(() => {
 });
 
 // API exposée conservée d'avant : fermer le document d'un chemin (sans
-// confirmation — le fichier n'existe plus) et ouvrir une diff.
+// confirmation — le fichier n'existe plus) et ouvrir une diff. L'aperçu
+// Markdown a ses propres points d'entrée (bouton de l'éditeur, menu de
+// l'onglet, menu « Affichage » — ide.sdd, Scenario « ouvrir l'aperçu à
+// côté ») : plus d'exposition.
 defineExpose({ closeFile: closeByPath, openDiff });
 </script>
 
@@ -1001,6 +1056,7 @@ defineExpose({ closeFile: closeByPath, openDiff });
                 @close-others="closeOthers($event)"
                 @close-all="closeAll()"
                 @move="onDocumentMove"
+                @preview="requestPreviewFor($event)"
               />
               <IdeTabs
                 v-if="rightDocuments.length > 0"
@@ -1014,6 +1070,7 @@ defineExpose({ closeFile: closeByPath, openDiff });
                 @close-others="closeOthers($event)"
                 @close-all="closeAll()"
                 @move="onDocumentMove"
+                @preview="requestPreviewFor($event)"
               />
             </div>
 
@@ -1052,11 +1109,28 @@ defineExpose({ closeFile: closeByPath, openDiff });
                 :id="docPanelId(doc.id)"
                 :aria-label="doc.title"
               >
+                <!-- Bouton « Aperçu » (ide.sdd, Scenario « ouvrir l'aperçu à
+                     côté ») : en haut à droite de l'éditeur d'un fichier
+                     markdown — ouvre l'aperçu dans l'AUTRE groupe du centre.
+                     Pour un autre type de fichier, ni bouton ni entrée de
+                     menu d'onglet (garde : `isMarkdownPath`, la même que le
+                     modèle). -->
+                <button
+                  v-if="doc.kind === 'editor' && doc.path !== undefined && isMarkdownPath(doc.path)"
+                  type="button"
+                  class="ide-shell__preview-button"
+                  title="Aperçu Markdown"
+                  data-test="ide-preview-button"
+                  @click="requestPreviewFor(doc.path)"
+                >
+                  Aperçu
+                </button>
                 <Editor
                   v-if="doc.kind === 'editor' && doc.path !== undefined"
                   :path="doc.path"
                   :active="isActiveInGroup(doc)"
                   :line="revealLineFor(doc.path)"
+                  :focus-token="previewFocusTokens[doc.id] ?? 0"
                   @dirty="markDirty(doc.id, $event)"
                 />
                 <DiffView
@@ -1138,9 +1212,17 @@ defineExpose({ closeFile: closeByPath, openDiff });
 
                 <!-- La santé du code de la sandbox (menu « Affichage » →
                      « Santé du code », Scenario `santé du code en onglet`). -->
-                <CodeHealthWidget
-                  v-else-if="doc.kind === 'health'"
-                  :sandbox="resourceKey(doc)"
+                <div v-else-if="doc.kind === 'health'" class="ide-health-doc">
+                  <CodeHealthWidget :sandbox="resourceKey(doc)" />
+                </div>
+
+                <!-- L'aperçu Markdown d'un fichier (Scenario « ouvrir l'aperçu
+                     à côté ») : rendu à côté de l'éditeur, alimenté par son
+                     texte vivant quand l'éditeur est ouvert, sinon par le
+                     fichier lu dans la sandbox. -->
+                <MarkdownPreview
+                  v-else-if="doc.kind === 'preview' && doc.path !== undefined"
+                  :path="doc.path"
                 />
               </div>
               <!-- Sandbox non démarrée (phase définie ≠ 'Running') : le centre
@@ -1369,9 +1451,44 @@ defineExpose({ closeFile: closeByPath, openDiff });
   grid-template-columns: 1fr 1fr;
 }
 .ide-shell__document {
+  /* Ancre du bouton « Aperçu » (ide.sdd, Scenario « ouvrir l'aperçu à
+     côté ») — positionné en haut à droite de l'éditeur markdown. */
+  position: relative;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+/* Bouton « Aperçu » (ide.sdd, Scenario « ouvrir l'aperçu à côté ») : en haut
+   à droite de l'éditeur d'un fichier markdown. Couleurs : jetons de
+   `theme.css` seulement (garde `ide.guard.spec.ts`). */
+.ide-shell__preview-button {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  z-index: 5;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.ide-shell__preview-button:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.ide-shell__preview-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* Le bouton « Aperçu » ne recouvre pas le panneau de recherche de l'éditeur
+   (CodeMirror `search({ top: true })` — panneau en haut, pleine largeur) :
+   il se cache tant que le panneau est ouvert ; le replier le fait
+   réapparaître. Le sélecteur `:has()` porte sur le panneau rendu par
+   CodeMirror dans le conteneur de document. */
+.ide-shell__document:has(.cm-panel.cm-search) .ide-shell__preview-button {
+  display: none;
 }
 .ide-shell__empty {
   margin: 0;
@@ -1479,5 +1596,13 @@ defineExpose({ closeFile: closeByPath, openDiff });
 .ide-shell__new-terminal:hover {
   color: var(--text);
   border-color: var(--accent);
+}
+
+/* Santé du code en onglet (ide.sdd, « marge de la santé du code »). */
+.ide-health-doc {
+  height: 100%;
+  box-sizing: border-box;
+  padding: 10px 14px;
+  overflow: auto;
 }
 </style>

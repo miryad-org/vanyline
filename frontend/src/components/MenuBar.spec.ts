@@ -137,6 +137,27 @@ describe('MenuBar', () => {
     expect(showCodeHealth).toHaveBeenCalledTimes(1);
   });
 
+  // Scenario « ouvrir l'aperçu à côté » (ide.sdd) : « Affichage » porte
+  // « Aperçu Markdown ». L'entrée est TOUJOURS présente (l'action décide :
+  // l'ouverture elle-même — éditeur actif, sans effet pour un autre type de
+  // fichier — est testée dans IdeShell) ; ici le câblage du menu.
+  it('Aperçu Markdown (Affichage) appelle ideActions.openPreview', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/start', component: { template: '<div>Start</div>' } }],
+    });
+    const wrapper = mount(MenuBar, { global: { plugins: [router] } });
+    await router.push('/start');
+    await router.isReady();
+
+    const openPreview = vi.fn();
+    registerIdeActions({ openPreview });
+
+    await openMenuAndClick(wrapper, 'Affichage', 'Aperçu Markdown');
+
+    expect(openPreview).toHaveBeenCalledTimes(1);
+  });
+
   // Tâche 0.1.1-alpha.2 (ide.sdd, Scenario `vue d'ensemble au menu`) : le menu
   // « Affichage » porte « Vue d'ensemble », qui mène à la route
   // `sandbox-overview` — l'entrée n'existe que si l'IDE courant a enregistré

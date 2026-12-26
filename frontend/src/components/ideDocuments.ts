@@ -11,8 +11,8 @@
  * d'onglets.
  *
  * Modèle 0.1.1 : chaque document porte un `kind` (`editor`, `diff`,
- * `terminal`, `memory`, `artifact`, `workflow`, `run`, `health`), un
- * identifiant unique `<kind>:<clé>` et un emplacement — groupe `left` ou
+ * `terminal`, `memory`, `artifact`, `workflow`, `run`, `health`, `preview`),
+ * un identifiant unique `<kind>:<clé>` et un emplacement — groupe `left` ou
  * `right` du centre, ou panneau inférieur (`bottom`, terminaux seuls). Le
  * groupe droit n'existe que s'il a un onglet ; chaque groupe a son document
  * actif ; le dernier groupe utilisé reçoit les ouvertures. Déplacer
@@ -31,7 +31,8 @@ export type IdeDocumentKind =
   | 'artifact'
   | 'workflow'
   | 'run'
-  | 'health';
+  | 'health'
+  | 'preview';
 
 /** Emplacement d'un document : groupe `left` ou `right` du centre, ou panneau
  *  inférieur (`bottom`, réservé aux terminaux). */
@@ -53,13 +54,14 @@ export type IdeOpenFn = (kind: IdeOpenKind, key: string, title?: string) => void
 export type IdeCenterGroup = 'left' | 'right';
 
 /** Un document ouvert dans l'IDE. `id` = `<kind>:<clé>` (jamais de doublon) ;
- *  `title` = nom de base (`Diff · <nom>` pour une diff, la clé pour une
- *  ressource tant que l'appelant ne fournit pas de titre) ; `path` réservé aux
- *  éditeurs et diffs ; `group` = emplacement. */
+ *  `title` = nom de base (`Diff · <nom>` pour une diff, `Aperçu · <nom>` pour
+ *  un aperçu, la clé pour une ressource tant que l'appelant ne fournit pas de
+ *  titre) ; `path` réservé aux éditeurs, diffs et aperçus ; `group` =
+ *  emplacement. */
 export interface IdeDocument {
   id: string;
   kind: IdeDocumentKind;
-  /** Chemin du fichier — éditeurs et diffs uniquement. */
+  /** Chemin du fichier — éditeurs, diffs et aperçus uniquement. */
   path?: string;
   /** Diff indexée (diffs uniquement). */
   staged?: boolean;
@@ -95,6 +97,17 @@ export interface IdeDocuments {
   /** Ouvre (ou active) la diff d'un chemin ; un `staged` différent met à jour
    *  la diff existante — jamais de doublon. */
   openDiff(path: string, staged?: boolean): void;
+  /** Ouvre (ou active) l'aperçu Markdown d'un chemin dans l'AUTRE groupe du
+   *  centre (`ide.sdd`, Scenarios « ouvrir l'aperçu à côté » et « aperçu — le
+   *  focus reste à l'éditeur ») : le groupe opposé à celui de l'éditeur du
+   *  fichier (celui-ci, ou le dernier groupe utilisé sans éditeur ouvert), le
+   *  droit créé au besoin. La demande ne fait JAMAIS de l'aperçu le document
+   *  actif ni le dernier groupe : c'est l'éditeur concerné qui est activé
+   *  (visible, curseur, ouvertures suivantes dans SON groupe) ; un aperçu
+   *  déplacé dans le groupe de l'éditeur repart dans l'autre. Sans effet pour
+   *  un chemin qui n'est pas markdown (`isMarkdownPath`) — ni bouton ni
+   *  entrée de menu pour les autres types. Jamais de doublon. */
+  openPreview(path: string): void;
   /** Ouvre (ou laisse ouvert) un terminal dans le panneau inférieur — jamais
    *  de doublon. Le sous-onglet actif du panneau inférieur reste la décision
    *  de l'IDE (lot IDE-B) : rouvrir un terminal existant n'a pas d'effet ici. */
@@ -146,8 +159,8 @@ export interface IdeDocuments {
   setTitle(id: string, title: string): void;
 }
 
-/** Kinds de ressource : tout sauf fichier (éditeur/diff) et terminal. */
-type IdeResourceKind = Exclude<IdeDocumentKind, 'editor' | 'diff' | 'terminal'>;
+/** Kinds de ressource : tout sauf fichier (éditeur/diff/aperçu) et terminal. */
+type IdeResourceKind = Exclude<IdeDocumentKind, 'editor' | 'diff' | 'terminal' | 'preview'>;
 
 function editorId(path: string): string {
   return `editor:${path}`;
@@ -155,6 +168,13 @@ function editorId(path: string): string {
 
 function diffId(path: string): string {
   return `diff:${path}`;
+}
+
+/** Un chemin est markdown quand son extension est `.md` ou `.markdown`
+ *  (insensible à la casse) — seuls ces fichiers ont un aperçu (`ide.sdd`,
+ *  Scenario « ouvrir l'aperçu à côté »). */
+export function isMarkdownPath(path: string): boolean {
+  return /\.(md|markdown)$/i.test(path);
 }
 
 /** Nom de base : dernier segment après `/`. */
@@ -296,6 +316,60 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
     pushInCenter(document);
   }
 
+  /** Ouvre (ou active) l'aperçu Markdown d'un chemin dans l'AUTRE groupe du
+   *  centre (`ide.sdd`, Scenarios « ouvrir l'aperçu à côté » et « aperçu — le
+   *  focus reste à l'éditeur »). */
+  function openPreview(path: string): void {
+    // Ni bouton ni entrée de menu pour un autre type de fichier : le modèle
+    // refuse également (garde unique pour tous les points d'entrée).
+    if (!isMarkdownPath(path)) return;
+    const id = `preview:${path}`;
+    const editor = documents.value.find((d) => d.id === editorId(path));
+    const editorGroup: IdeCenterGroup | undefined =
+      editor !== undefined && editor.group !== 'bottom' ? editor.group : undefined;
+    const existing = documents.value.find((d) => d.id === id);
+    if (existing) {
+      // Un aperçu glissé dans le groupe de l'éditeur repart dans l'autre
+      // (Scenario « aperçu — le focus reste à l'éditeur ») — via `moveTo`,
+      // donc sans recréer le document (même id, même état dirty).
+      if (editorGroup !== undefined && existing.group === editorGroup) {
+        moveTo(id, editorGroup === 'left' ? 'right' : 'left');
+      }
+      // Le focus reste à l'éditeur : c'est LUI qui est activé (visible,
+      // curseur, et les ouvertures suivantes vont dans SON groupe) — l'aperçu
+      // n'est jamais le document actif. Sans éditeur ouvert sur le chemin,
+      // l'onglet aperçu est activé.
+      activate(editor !== undefined ? editor.id : existing.id);
+      return;
+    }
+    // L'aperçu s'ouvre dans le groupe opposé à celui de l'éditeur du fichier
+    // (Scenario « ouvrir l'aperçu à côté ») ; sans éditeur ouvert sur ce
+    // chemin, c'est le groupe opposé au dernier groupe utilisé. Le groupe
+    // d'arrivée est créé au besoin (le droit n'existe que s'il a un onglet).
+    const other: IdeCenterGroup =
+      editorGroup !== undefined
+        ? editorGroup === 'left'
+          ? 'right'
+          : 'left'
+        : lastGroup.value === 'left'
+          ? 'right'
+          : 'left';
+    documents.value.push({
+      id,
+      kind: 'preview',
+      path,
+      title: `Aperçu · ${baseName(path)}`,
+      group: other,
+    });
+    activeByGroup.value[other] = id;
+    // L'éditeur concerné reste l'actif de SON groupe (même si la demande vient
+    // de son menu d'onglet alors qu'un autre document de son groupe était
+    // actif) et le dernier groupe utilisé redevient le sien : les ouvertures
+    // suivantes vont dans SON groupe (Scenario « aperçu — le focus reste à
+    // l'éditeur »).
+    if (editorGroup !== undefined && editor !== undefined) activate(editor.id);
+  }
+
   /** Ouvre (ou active) un document de ressource dans un groupe du centre —
    *  identifiant `<kind>:<clé>`, jamais de doublon. */
   function openResource(kind: IdeResourceKind, key: string, title?: string): void {
@@ -407,6 +481,7 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
     targetGroup,
     openEditor,
     openDiff,
+    openPreview,
     openTerminal,
     openMemory,
     openArtifact,

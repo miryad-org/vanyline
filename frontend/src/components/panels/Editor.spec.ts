@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { ref } from 'vue';
+import { ref, nextTick } from 'vue';
 import { mount } from '@vue/test-utils';
 import { EditorView } from 'codemirror';
 import { EditorSelection } from '@codemirror/state';
@@ -905,5 +905,167 @@ describe('Editor.vue — ouvrir à une position (ide.sdd « Ouvrir à une positi
     const view = viewOf(wrapper);
     expect(view.state.doc.lines).toBe(100);
     expect(view.state.selection.main.from).toBe(view.state.doc.line(92).from);
+  });
+});
+
+// --- Texte vivant de l'aperçu Markdown (ide.sdd, Scenario « l'aperçu suit la
+//     frappe ») : l'éditeur publie son document dans le registre fourni par
+//     IdeShell à CHAQUE changement (avant l'enregistrement automatique) et le
+//     retire à sa fermeture — l'aperçu montre alors le fichier lu dans la
+//     sandbox. Le registre lui-même (provide) est testé dans IdeShell.spec,
+//     sa consommation dans MarkdownPreview.spec.
+
+describe('Editor.vue — texte vivant de l\'aperçu Markdown', () => {
+  function makePreviewRegistry() {
+    const texts: Record<string, string> = {};
+    return {
+      texts,
+      publish: vi.fn((path: string, text: string) => {
+        texts[path] = text;
+      }),
+      unpublish: vi.fn((path: string) => {
+        delete texts[path];
+      }),
+    };
+  }
+
+  it('publie le contenu chargé, puis chaque changement de document (avant autosave)', async () => {
+    const client = makeClient();
+    const registry = makePreviewRegistry();
+    const wrapper = mount(Editor, {
+      props: editorProps('src/main.py'),
+      global: {
+        provide: { 'sandbox-fs': ref(client), 'preview-text': registry },
+        components: { ContextMenu },
+      },
+    });
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    // Le contenu chargé est publié tout de suite (le chargement passe par
+    // setState — pas de transaction, donc publication à la main).
+    expect(registry.publish).toHaveBeenCalledWith('src/main.py', 'ligne1\nligne2\n');
+    expect(registry.texts['src/main.py']).toBe('ligne1\nligne2\n');
+
+    // Chaque changement publie le texte courant — avant même l'enregistrement
+    // automatique (l'anti-rebond de 300 ms n'est pas expiré).
+    const { getView } = wrapper.vm as { getView: () => EditorView };
+    getView().dispatch({ changes: { from: 0, to: 0, insert: 'X' }, userEvent: 'input' });
+    expect(registry.texts['src/main.py']).toBe('Xligne1\nligne2\n');
+    expect(client.request).not.toHaveBeenCalledWith('write', expect.anything());
+
+    wrapper.unmount();
+  });
+
+  it('la fermeture de l\'éditeur retire son texte du registre', async () => {
+    const client = makeClient();
+    const registry = makePreviewRegistry();
+    const wrapper = mount(Editor, {
+      props: editorProps('src/main.py'),
+      global: {
+        provide: { 'sandbox-fs': ref(client), 'preview-text': registry },
+        components: { ContextMenu },
+      },
+    });
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(registry.texts['src/main.py']).toBeDefined();
+
+    wrapper.unmount();
+
+    expect(registry.unpublish).toHaveBeenCalledWith('src/main.py');
+    expect(registry.texts['src/main.py']).toBeUndefined();
+  });
+
+  it('hors IdeShell (aucun registre fourni) : l\'éditeur fonctionne normalement', async () => {
+    const client = makeClient();
+    const wrapper = mount(Editor, {
+      props: editorProps('src/main.py'),
+      global: { provide: { 'sandbox-fs': ref(client) }, components: { ContextMenu } },
+    });
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(wrapper.element.textContent).toContain('ligne1');
+    wrapper.unmount();
+  });
+});
+
+// Scenario « aperçu — le focus reste à l'éditeur » (ide.sdd) : les points
+// d'entrée de l'aperçu (bouton « Aperçu », menu d'onglet, menu Affichage)
+// détournent le focus de l'éditeur — IdeShell incrémente alors le jeton de
+// focus de l'éditeur visé (`focusToken`, même modèle de commande à usage
+// unique que la prop `line`) et l'éditeur rend le focus DOM à CodeMirror.
+describe('Editor.vue — focus rendu à CodeMirror (ide.sdd, Scenario « aperçu — le focus reste à l\'éditeur »)', () => {
+  // Même correctif que « ouvrir à une position » : `view.focus()` met à jour
+  // la sélection, ce qui schedule une mesure CodeMirror dont le callback rAF
+  // appelle `Range.getClientRects` — absent de jsdom (cf. commentaire là-bas).
+  const rangeProto = Range.prototype as unknown as Record<string, unknown>;
+  let originalGetClientRects: unknown;
+  let mounted: Array<{ unmount(): void }> = [];
+
+  beforeEach(() => {
+    originalGetClientRects = rangeProto.getClientRects;
+    rangeProto.getClientRects = () => [{ width: 8, height: 16 }];
+    mounted = [];
+  });
+
+  afterEach(async () => {
+    mounted.forEach((w) => w.unmount());
+    mounted = [];
+    await new Promise((r) => setTimeout(r, 40));
+    if (originalGetClientRects === undefined) {
+      delete rangeProto.getClientRects;
+    } else {
+      rangeProto.getClientRects = originalGetClientRects;
+    }
+  });
+
+  async function mountLoaded(focusToken: number) {
+    const wrapper = mount(Editor, {
+      // Attaché au document : jsdom ne déplace `activeElement` que pour un
+      // élément focusable rattaché (même pattern que les tests clavier
+      // d'`IdeTabs.spec.ts`).
+      attachTo: document.body,
+      props: { path: 'docs/guide.md', active: true, focusToken },
+      global: {
+        provide: { 'sandbox-fs': ref(makeClient()) },
+        components: { ContextMenu },
+      },
+    });
+    mounted.push(wrapper);
+    await flushMicrotasks();
+    await flushMicrotasks();
+    await flushMicrotasks();
+    return wrapper;
+  }
+
+  function viewOf(wrapper: ReturnType<typeof mount>): EditorView {
+    return (wrapper.vm as unknown as { getView: () => EditorView }).getView();
+  }
+
+  it('un jeton incrémenté rend le focus DOM à CodeMirror (le curseur y est)', async () => {
+    const wrapper = await mountLoaded(0);
+    const view = viewOf(wrapper);
+
+    // Le focus est d'abord ailleurs (le bouton « Aperçu » ou un menu l'a
+    // détourné) : un blur net.
+    view.focus();
+    expect(view.hasFocus).toBe(true);
+    view.contentDOM.blur();
+    expect(view.hasFocus).toBe(false);
+
+    // IdeShell incrémente le jeton pour cet éditeur (demande d'aperçu).
+    await wrapper.setProps({ focusToken: 1 });
+    await nextTick();
+    await nextTick();
+
+    expect(view.hasFocus).toBe(true);
+  });
+
+  it('monter avec un jeton déjà positif ne vole pas le focus (commande à usage unique)', async () => {
+    // Un éditeur rouvert pendant qu'un aperçu existe déjà : le jeton persiste
+    // côté coquille — le montage seul ne rend jamais le focus.
+    const wrapper = await mountLoaded(3);
+    expect(viewOf(wrapper).hasFocus).toBe(false);
   });
 });

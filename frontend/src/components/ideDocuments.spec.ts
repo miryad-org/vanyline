@@ -6,7 +6,7 @@
  * réordonnancement).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useIdeDocuments } from './ideDocuments';
+import { isMarkdownPath, useIdeDocuments } from './ideDocuments';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -595,5 +595,169 @@ describe('setTitle (ide.sdd, Scenario « le titre suit un renommage »)', () => 
     docs.setTitle('memory:inconnu', 'Sans effet');
     expect(docs.documents.value).toHaveLength(1);
     expect(docs.documents.value[0]?.title).toBe('Nouveau titre');
+  });
+});
+
+// Scenario « ouvrir l'aperçu à côté » (ide.sdd) — partie modèle : le kind
+// `preview`, son identifiant `preview:<chemin>`, son emplacement (l'AUTRE
+// groupe du centre que celui de l'éditeur du fichier, le droit créé au
+// besoin) et l'absence de doublon. Le câblage (bouton de l'éditeur, menu
+// d'onglet, menu « Affichage ») relève d'IdeShell/IdeTabs/Editor.
+describe('openPreview (ide.sdd, Scenario « ouvrir l\'aperçu à côté »)', () => {
+  it('un .md ouvert à gauche : l\'aperçu s\'ouvre dans le groupe droit (créé au besoin)', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('docs/guide.md');
+
+    docs.openPreview('docs/guide.md');
+
+    expect(docs.documents.value.map((d) => d.id)).toEqual([
+      'editor:docs/guide.md',
+      'preview:docs/guide.md',
+    ]);
+    expect(docs.documents.value[1]).toMatchObject({
+      kind: 'preview',
+      path: 'docs/guide.md',
+      title: 'Aperçu · guide.md',
+      group: 'right',
+    });
+    // L'éditeur reste l'actif de SON groupe ; le droit a son onglet actif.
+    expect(docs.activeIdIn('left').value).toBe('editor:docs/guide.md');
+    expect(docs.activeIdIn('right').value).toBe('preview:docs/guide.md');
+    expect(docs.documentsIn('right').value).toHaveLength(1);
+  });
+
+  it('un .markdown ouvert à droite : l\'aperçu s\'ouvre dans le groupe gauche', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('docs/notes.markdown');
+    docs.moveTo('editor:docs/notes.markdown', 'right');
+
+    docs.openPreview('docs/notes.markdown');
+
+    expect(docs.documentsIn('left').value.map((d) => d.id)).toEqual([
+      'preview:docs/notes.markdown',
+    ]);
+    expect(docs.documentsIn('right').value.map((d) => d.id)).toEqual([
+      'editor:docs/notes.markdown',
+    ]);
+  });
+
+  it('sans éditeur ouvert sur le chemin : le groupe opposé au dernier utilisé', () => {
+    const docs = useIdeDocuments();
+    docs.openPreview('a.md');
+
+    expect(docs.documentsIn('right').value.map((d) => d.id)).toEqual(['preview:a.md']);
+  });
+
+  it('redemander, sans doublon : le focus reste à l\'éditeur (Scenario « aperçu — le focus reste à l\'éditeur »)', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('a.md');
+    docs.openPreview('a.md');
+    docs.activate('editor:a.md');
+
+    docs.openPreview('a.md');
+
+    expect(docs.documents.value.filter((d) => d.kind === 'preview')).toHaveLength(1);
+    // La spec prime : la demande d'aperçu ne fait PAS de l'aperçu le document
+    // actif — c'est l'éditeur concerné qui reste actif, l'aperçu dans l'AUTRE
+    // groupe (ancien comportement : l'aperçu devenait actif).
+    expect(docs.activeId.value).toBe('editor:a.md');
+    expect(docs.activeIdIn('left').value).toBe('editor:a.md');
+    expect(docs.activeIdIn('right').value).toBe('preview:a.md');
+  });
+
+  it('un fichier qui n\'est pas markdown : aucun document (ni bouton ni entrée de menu)', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('src/main.rs');
+
+    docs.openPreview('src/main.rs');
+    docs.openPreview('README.txt');
+    docs.openPreview('sans-extension');
+
+    expect(docs.documents.value.map((d) => d.id)).toEqual(['editor:src/main.rs']);
+  });
+});
+
+// Scenario « aperçu — le focus reste à l'éditeur » (ide.sdd) : la demande
+// d'aperçu (bouton, menu d'onglet — onglet actif ou non —, menu Affichage) ne
+// fait JAMAIS de l'aperçu le document actif ni le dernier groupe ; c'est
+// l'éditeur concerné qui est activé, le fichier ouvert ensuite va dans SON
+// groupe, et un aperçu déplacé dans le groupe de l'éditeur repart dans
+// l'autre.
+describe('openPreview (ide.sdd, Scenario « aperçu — le focus reste à l\'éditeur »)', () => {
+  it('le dernier groupe utilisé est celui où l\'aperçu s\'ouvre : l\'éditeur reste actif et les ouvertures suivantes vont dans SON groupe', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('docs/guide.md');
+    // Le droit devient le dernier groupe utilisé (déplacement de l'éditeur).
+    docs.moveTo('editor:docs/guide.md', 'right');
+    expect(docs.targetGroup.value).toBe('right');
+
+    docs.openPreview('docs/guide.md');
+
+    // L'aperçu s'ouvre dans le groupe opposé à celui de l'ÉDITEUR (le
+    // gauche), même si c'est le groupe droit qui était le dernier utilisé.
+    expect(docs.documentsIn('left').value.map((d) => d.id)).toEqual([
+      'preview:docs/guide.md',
+    ]);
+    // L'éditeur concerné est actif, et le dernier groupe utilisé redevient
+    // SON groupe : le fichier ouvert ensuite va dans le droit.
+    expect(docs.activeId.value).toBe('editor:docs/guide.md');
+    expect(docs.targetGroup.value).toBe('right');
+    docs.openEditor('src/main.rs');
+    expect(docs.documentsIn('right').value.map((d) => d.id)).toEqual([
+      'editor:docs/guide.md',
+      'editor:src/main.rs',
+    ]);
+  });
+
+  it('un aperçu déplacé dans le groupe de l\'éditeur repart dans l\'autre groupe', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('a.md');
+    docs.openPreview('a.md');
+    expect(docs.activeIdIn('right').value).toBe('preview:a.md');
+
+    // Glisser-déposer : l'aperçu rejoint le groupe de l'éditeur.
+    docs.moveTo('preview:a.md', 'left');
+    expect(docs.documentsIn('left').value.map((d) => d.id)).toEqual([
+      'editor:a.md',
+      'preview:a.md',
+    ]);
+
+    // Redemander l'aperçu : il repart dans l'autre groupe (jamais de
+    // doublon), l'éditeur concerné redevient actif.
+    docs.openPreview('a.md');
+
+    expect(docs.documents.value.filter((d) => d.kind === 'preview')).toHaveLength(1);
+    expect(docs.documentsIn('left').value.map((d) => d.id)).toEqual(['editor:a.md']);
+    expect(docs.documentsIn('right').value.map((d) => d.id)).toEqual(['preview:a.md']);
+    expect(docs.activeId.value).toBe('editor:a.md');
+    expect(docs.activeIdIn('left').value).toBe('editor:a.md');
+    expect(docs.activeIdIn('right').value).toBe('preview:a.md');
+  });
+
+  it('la demande vient d\'un onglet non actif : c\'est son éditeur qui redevient actif', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('a.md');
+    docs.openEditor('b.txt');
+    docs.activate('editor:b.txt');
+
+    // Entrée « Ouvrir l'aperçu à côté » du menu de l'onglet a.md (non actif).
+    docs.openPreview('a.md');
+
+    expect(docs.activeId.value).toBe('editor:a.md');
+    expect(docs.documentsIn('right').value.map((d) => d.id)).toEqual(['preview:a.md']);
+    expect(docs.targetGroup.value).toBe('left');
+  });
+});
+
+describe('isMarkdownPath (ide.sdd, Scenario « ouvrir l\'aperçu à côté »)', () => {
+  it('.md et .markdown (insensible à la casse) — pas autre chose', () => {
+    expect(isMarkdownPath('docs/guide.md')).toBe(true);
+    expect(isMarkdownPath('docs/notes.markdown')).toBe(true);
+    expect(isMarkdownPath('README.MD')).toBe(true);
+    expect(isMarkdownPath('NOTES.MARKDOWN')).toBe(true);
+    expect(isMarkdownPath('src/main.rs')).toBe(false);
+    expect(isMarkdownPath('docs/md')).toBe(false);
+    expect(isMarkdownPath('md')).toBe(false);
+    expect(isMarkdownPath('a.md.txt')).toBe(false);
   });
 });

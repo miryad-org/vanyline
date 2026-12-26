@@ -580,3 +580,72 @@ describe('IdeTabs — trop d’onglets', () => {
     wrapper.unmount();
   });
 });
+
+// --- Scenario « ouvrir l'aperçu à côté » (ide.sdd) : le menu contextuel ----
+// L'onglet d'un éditeur markdown propose « Ouvrir l'aperçu à côté » (emit
+// `preview(path)` — le câblage vers `openPreview` relève d'IdeShell) ; pour
+// un autre type de fichier, ni bouton ni entrée de menu d'onglet. Un menu
+// par test (les portails `document.body` se contamineraient — cf. plus haut).
+
+describe('IdeTabs — menu contextuel : « Ouvrir l\'aperçu à côté » (ide.sdd, Scenario « ouvrir l\'aperçu à côté »)', () => {
+  afterEach(() => {
+    // Le menu contextuel est téléporté dans `document.body` (reka-ui) :
+    // aucun portail laissé derrière un test qui l'ouvre sans le fermer.
+    document.body.innerHTML = '';
+  });
+
+  function mdEditorDoc(path: string): IdeDocument {
+    const base = path.slice(path.lastIndexOf('/') + 1);
+    return { id: `editor:${path}`, kind: 'editor', path, title: base, group: 'left' };
+  }
+
+  function mountSingle(doc: IdeDocument) {
+    return mount(IdeTabs, {
+      // Attaché au document : le menu contextuel de reka-ui s'ouvre comme en
+      // usage réel (cf. `mountTabs`).
+      attachTo: document.body,
+      props: {
+        documents: [doc],
+        activeId: doc.id,
+        dirty: {} as Record<string, boolean>,
+        group: 'left' as const,
+      },
+    });
+  }
+
+  it('un onglet editor markdown propose « Ouvrir l\'aperçu à côté » et émet preview(path)', async () => {
+    const wrapper = mountSingle(mdEditorDoc('docs/guide.md'));
+    const items = await openMenuOf(wrapper, 'editor:docs/guide.md');
+    const labels = items.map((el) => el.textContent ?? '');
+    expect(labels.some((l) => l.includes('Ouvrir l\'aperçu à côté'))).toBe(true);
+    const item = items.find((el) => el.textContent?.includes('Ouvrir l\'aperçu à côté'));
+    expect(item).toBeTruthy();
+    item!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('preview')).toEqual([['docs/guide.md']]);
+    wrapper.unmount();
+  });
+
+  it('.markdown (insensible à la casse) l\'a aussi', async () => {
+    const wrapper = mountSingle(mdEditorDoc('docs/NOTES.MARKDOWN'));
+    const items = await openMenuOf(wrapper, 'editor:docs/NOTES.MARKDOWN');
+    expect(items.some((el) => el.textContent?.includes('Ouvrir l\'aperçu à côté'))).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('un editor d\'un autre type de fichier : aucune entrée « Ouvrir l\'aperçu à côté »', async () => {
+    const wrapper = mountSingle(editorDoc('src/main.rs'));
+    const items = await openMenuOf(wrapper, 'editor:src/main.rs');
+    expect(items.some((el) => el.textContent?.includes('Ouvrir l\'aperçu à côté'))).toBe(false);
+    // Les autres entrées de l'onglet restent présentes.
+    expect(items.some((el) => el.textContent?.includes('Copier le chemin'))).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('la diff d\'un fichier .md : aucune entrée (le Given est « ouvert dans un éditeur »)', async () => {
+    const wrapper = mountSingle(diffDoc('docs/guide.md'));
+    const items = await openMenuOf(wrapper, 'diff:docs/guide.md');
+    expect(items.some((el) => el.textContent?.includes('Ouvrir l\'aperçu à côté'))).toBe(false);
+    wrapper.unmount();
+  });
+});

@@ -35,6 +35,7 @@ import {
   DropdownMenuTrigger,
 } from 'reka-ui';
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu.vue';
+import { isMarkdownPath } from './ideDocuments';
 import type {
   IdeCenterGroup,
   IdeDocument,
@@ -58,6 +59,12 @@ const emit = defineEmits<{
   (e: 'close', id: string): void;
   (e: 'closeOthers', id: string): void;
   (e: 'closeAll'): void;
+  /** Ouvre l'aperçu Markdown d'un fichier (`ide.sdd`, Scenario « ouvrir
+   *  l'aperçu à côté ») : émis par l'entrée « Ouvrir l'aperçu à côté » du
+   *  menu contextuel d'un onglet editor markdown. `path` : chemin du
+   *  fichier. Le câblage (`IdeShell` → `openPreview`) relève de la
+   *  coquille. */
+  (e: 'preview', path: string): void;
   /** Déplace un document vers un emplacement (`ide.sdd` 0.1.1 « Déplacer et
    *  réordonner » : « Remettre dans le panneau » d'un terminal — lot IDE-B2 ;
    *  glisser-déposer et « Déplacer avant »/« Déplacer après » — index cible).
@@ -284,10 +291,12 @@ function onItemFocusOut(doc: IdeDocument, event: FocusEvent): void {
 
 /** Entrées du menu contextuel d'un onglet : Fermer, Fermer les autres,
  *  Fermer tout, puis « Copier le chemin » pour les éditeurs uniquement
- *  (seuls éditeurs et diffs portent un `path` — spec 0.1.1), « Remettre
- *  dans le panneau » pour les terminaux (lot IDE-B2) et « Déplacer à
- *  droite »/« Déplacer à gauche » pour les documents des deux groupes du
- *  centre. */
+ *  (seuls éditeurs et diffs portent un `path` — spec 0.1.1), « Ouvrir
+ *  l'aperçu à côté » pour les éditeurs markdown (`ide.sdd`, Scenario «
+ *  ouvrir l'aperçu à côté » — pour un autre type de fichier, ni bouton ni
+ *  entrée), « Remettre dans le panneau » pour les terminaux (lot IDE-B2) et
+ *  « Déplacer à droite »/« Déplacer à gauche » pour les documents des deux
+ *  groupes du centre. */
 function entriesFor(doc: IdeDocument): ContextMenuEntry[] {
   const entries: ContextMenuEntry[] = [
     { label: 'Fermer', action: () => emit('close', doc.id) },
@@ -298,6 +307,14 @@ function entriesFor(doc: IdeDocument): ContextMenuEntry[] {
     const path = doc.path; // capture : le narrowing survit dans la closure
     entries.push({ sep: true });
     entries.push({ label: 'Copier le chemin', action: () => copyPath(path) });
+    // Scenario « ouvrir l'aperçu à côté » : seuls les fichiers markdown —
+    // pour un autre type, ni bouton ni entrée de menu d'onglet.
+    if (isMarkdownPath(path)) {
+      entries.push({
+        label: 'Ouvrir l\'aperçu à côté',
+        action: () => emit('preview', path),
+      });
+    }
   }
   if (doc.kind === 'terminal') {
     entries.push({ sep: true });
