@@ -613,6 +613,29 @@ function closeTerminal(id: string): void {
   if (wasActive) syncActiveTerminal();
 }
 
+/** Fin du shell d'un terminal (ide.sdd, Scenario « exit ferme le terminal »,
+ *  tâche 0.2.0) : le serveur annonce Close 1000 raison « exit » et `Terminal`
+ *  n'émet `exit` que pour ce couple — une coupure sans cette raison n'arrive
+ *  jamais jusqu'ici (garde dans `panels/Terminal.vue`). L'onglet se ferme
+ *  où qu'il soit (panneau inférieur ou groupe du centre). Si c'était le
+ *  dernier terminal, un terminal neuf le remplace et le panneau inférieur se
+ *  replie : le shell est mort, il n'y a rien à afficher. */
+function onTerminalExit(id: string): void {
+  const doc = documents.value.find((d) => d.id === id);
+  if (doc === undefined || doc.kind !== 'terminal') return;
+  const dernier = terminalDocuments.value.length <= 1;
+  const etaitSousOngletActif = activeTerminalId.value === id;
+  close(id);
+  if (dernier) {
+    terminalCount += 1;
+    openTerminal(String(terminalCount), `Terminal ${terminalCount}`);
+    activeTerminalId.value = `terminal:${terminalCount}`;
+    layoutRef.value?.hideBottom();
+    return;
+  }
+  if (etaitSousOngletActif) syncActiveTerminal();
+}
+
 /** Le sous-onglet actif suit le panneau inférieur : si celui qui était actif
  *  n'y est plus (déplacé dans l'éditeur, fermé), le premier qui y reste (ou
  *  `null`). */
@@ -880,6 +903,7 @@ function onShellKeydown(event: KeyboardEvent): void {
 const layoutRef = useTemplateRef<{
   showSidebar(tab: IdeSidebarTab): void;
   showBottom(tab: IdeBottomTab): void;
+  hideBottom(): void;
 } | null>('layoutRef');
 
 /** Mène à la vue d'ensemble de la sandbox courante (action `showOverview` du
@@ -1326,7 +1350,10 @@ defineExpose({ closeFile: closeByPath, openDiff });
                   :id="term.group === 'bottom' ? termPanelId(term.id) : docPanelId(term.id)"
                   :aria-label="term.title"
                 >
-                  <Terminal />
+                  <!-- `exit` (Close 1000 raison « exit », ide.sdd Scenario « exit
+                       ferme le terminal ») : le shell est terminé — IdeShell ferme
+                       l'onglet de ce terminal, où qu'il soit. -->
+                  <Terminal @exit="onTerminalExit(term.id)" />
                 </div>
               </Teleport>
             </template>

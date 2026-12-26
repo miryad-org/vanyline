@@ -8,6 +8,11 @@ import { openSandboxWs } from '../../api/sandboxWs';
 
 const sandboxName = inject<string>('sandbox-name', '');
 
+/** Événements du composant (ide.sdd, Scenario « exit ferme le terminal ») :
+ *  `exit` — le shell s'est terminé (Close 1000 raison « exit » du serveur sur
+ *  /ws/terminal) ; IdeShell en ferme l'onglet. */
+const emit = defineEmits<{ exit: [] }>();
+
 /** Jeton de couleur de `theme.css`, lu sur la racine du document ; `null` quand
  *  le jeton est absent — jamais remplacé par une couleur en dur (ide.sdd,
  *  Scenario « terminal au thème »). */
@@ -100,6 +105,15 @@ onMounted(() => {
       ws.addEventListener('message', (ev: MessageEvent) => {
         if (typeof ev.data === 'string') return; // le serveur n'envoie que du binaire
         term!.write(new Uint8Array(ev.data));
+      });
+      // Fin du shell annoncée par le serveur (Close code 1000, raison
+      // `exit`, sur /ws/terminal — sandbox/src/ws/terminal.rs) : émet
+      // `exit`, qu'IdeShell traduit en fermeture de l'onglet (ide.sdd,
+      // Scenario « exit ferme le terminal »). TOUTE autre coupure (autre
+      // code, autre raison, pas de raison) n'émet rien : l'onglet et son
+      // historique restent — une coupure ne ferme rien.
+      ws.addEventListener('close', (ev: CloseEvent) => {
+        if (ev.code === 1000 && ev.reason === 'exit') emit('exit');
       });
       // openSandboxWs ne résout qu'à l'event 'open' réel (cf. sandboxWs.ts) :
       // le socket est déjà OPEN ici, la taille initiale part immédiatement.

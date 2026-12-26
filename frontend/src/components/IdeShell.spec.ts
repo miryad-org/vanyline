@@ -265,6 +265,11 @@ vi.mock('./panels/Terminal.vue', async () => {
   return {
     default: dc({
       name: 'TerminalStub',
+      // Scenario « exit ferme le terminal » (ide.sdd, tâche 0.2.0) : le vrai
+      // Terminal émet `exit` quand le serveur annonce la fin du shell
+      // (Close 1000 raison « exit ») ; le stub le déclare pour que les tests
+      // déclenchent `vm.$emit('exit')` comme le ferait la trame du serveur.
+      emits: ['exit'],
       setup() {
         // Compte les MONTAGES : le Scenario exige qu'un ajout de terminal ne
         // démonte pas le premier (Must not « ne pas remonter »).
@@ -2885,5 +2890,142 @@ describe('IdeShell — aperçu Markdown : points d\'entrée et texte vivant (ide
     expect(ideShellSource).toMatch(
       /\.ide-shell__document:has\(\.cm-panel\.cm-search\) \.ide-shell__preview-button \{[^}]*display: none;/,
     );
+  });
+});
+
+// --- Tâche 0.2.0 (ide.sdd, Scenario « exit ferme le terminal ») : le serveur
+//     annonce la fin du shell d'un terminal par une trame Close code 1000,
+//     raison `exit`, sur /ws/terminal ; `panels/Terminal.vue` n'émet `exit`
+//     que pour ce couple (le garde « une coupure sans cette raison ne ferme
+//     rien » vit là — Terminal.spec.ts). IdeShell ferme alors l'onglet du
+//     terminal concerné, OÙ QU'IL SOIT (panneau inférieur ou éditeur). Si
+//     c'était le dernier terminal, un terminal neuf le remplace et le panneau
+//     inférieur se replie (le shell est mort : rien à afficher).
+
+describe('IdeShell — exit ferme le terminal (ide.sdd, Scenario « exit ferme le terminal »)', () => {
+  /** Vrai si l'élément est masqué (`v-show` pose `display: none`). */
+  function isHidden(el: Element): boolean {
+    return (el.getAttribute('style') ?? '').includes('display: none');
+  }
+
+  // Montage attaché au document pour le test « dans l'éditeur » : le portail
+  // du menu contextuel (reka-ui) vit dans `document.body` — même pattern que
+  // les lots IDE-B2 et F3.
+  async function mountShellAttached(): Promise<VueWrapper> {
+    current = mount(IdeShell, {
+      props: { sandboxName: 'foo' },
+      global: { plugins: [testRouter()] },
+      attachTo: document.body,
+    });
+    await flush();
+    return current;
+  }
+
+  afterEach(() => {
+    if (current?.exists()) current.unmount();
+    current = undefined;
+    document.body.innerHTML = '';
+  });
+
+  /** Ouvre le menu contextuel d'un élément (contextmenu sur l'élément). */
+  async function openMenuOn(selector: string): Promise<void> {
+    current!.get(selector).element.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+    );
+    await flush();
+  }
+
+  /** Clique l'item de menu dont le libellé contient `label`. */
+  async function clickMenuItem(label: string): Promise<void> {
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (el) => (el.textContent ?? '').includes(label),
+    );
+    expect(item, `un item « ${label} » doit exister`).toBeTruthy();
+    item!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await flush();
+  }
+
+  it('exit sur un terminal du panneau (deux terminaux) : son onglet se ferme, le survivant reste, le panneau ne se replie pas', async () => {
+    const wrapper = await mountShell({ sandboxName: 'foo' });
+    await wrapper.get('button[aria-label="Nouveau terminal"]').trigger('click');
+    await flush();
+    expect(wrapper.findAllComponents(Terminal)).toHaveLength(2);
+
+    // When : le shell du premier terminal se termine — Terminal émet exit.
+    wrapper.findAllComponents(Terminal)[0]!.vm.$emit('exit');
+    await flush();
+
+    // Then : son onglet se ferme (panneau inférieur) ; le survivant reste,
+    // actif, sans remontage.
+    expect(wrapper.findAllComponents(Terminal)).toHaveLength(1);
+    expect(wrapper.findAll('.ide-shell__terminal-item')).toHaveLength(1);
+    const tab = wrapper.get('.ide-shell__terminal-item [role="tab"]');
+    expect(tab.text()).toBe('Terminal 2');
+    expect(tab.attributes('aria-selected')).toBe('true');
+    expect(terminalMounts.count).toBe(2);
+    // Pas le dernier terminal : le panneau inférieur reste ouvert.
+    expect(isHidden(wrapper.get('.ide-layout__bottom-body').element)).toBe(false);
+  });
+
+  it('exit sur un terminal de l\'éditeur : son onglet se ferme aussi — où qu\'il soit', async () => {
+    const wrapper = await mountShellAttached();
+
+    // Given : le terminal-1 déplacé dans l'éditeur (menu contextuel du
+    // sous-onglet), et un second terminal dans le panneau pour qu'il ne soit
+    // pas le dernier.
+    await openMenuOn('.ide-shell__terminal-item');
+    await clickMenuItem('Déplacer dans l\'éditeur');
+    await wrapper.get('button[aria-label="Nouveau terminal"]').trigger('click');
+    await flush();
+    expect(wrapper.findAllComponents(Terminal)).toHaveLength(2);
+
+    // When : le shell du terminal de l'éditeur se termine (ordre des
+    // documents : terminal:1 — éditeur — puis terminal:2 — panneau).
+    wrapper.findAllComponents(Terminal)[0]!.vm.$emit('exit');
+    await flush();
+
+    // Then : son onglet a disparu de la barre du centre ET de la zone des
+    // documents ; le survivant du panneau reste, sans remontage.
+    expect(
+      wrapper.findComponent(IdeTabs).find('[data-doc-id="terminal:1"]').exists(),
+    ).toBe(false);
+    expect(
+      wrapper.find(`.ide-shell__documents #${docPanelId('terminal:1')}`).exists(),
+    ).toBe(false);
+    expect(wrapper.findAllComponents(Terminal)).toHaveLength(1);
+    expect(wrapper.get('.ide-shell__terminal-item [role="tab"]').text()).toBe('Terminal 2');
+    // Montages : terminal:1 à l'ouverture, terminal:2 par le « + » — aucun
+    // remontage au déplacement ni à la fermeture de l'autre.
+    expect(terminalMounts.count).toBe(2);
+    expect(isHidden(wrapper.get('.ide-layout__bottom-body').element)).toBe(false);
+  });
+
+  it('exit sur le dernier terminal : un terminal neuf le remplace et le panneau inférieur se replie', async () => {
+    const wrapper = await mountShell({ sandboxName: 'foo' });
+    expect(wrapper.findAllComponents(Terminal)).toHaveLength(1);
+    const instance = wrapper.findComponent(Terminal).vm;
+    expect(isHidden(wrapper.get('.ide-layout__bottom-body').element)).toBe(false);
+
+    // When : le shell de l'unique terminal se termine.
+    wrapper.findComponent(Terminal).vm.$emit('exit');
+    await flush();
+
+    // Then : un terminal neuf le remplace — nouvelle instance montée (l'ancienne
+    // est démontée avec sa connexion), pas la même.
+    expect(wrapper.findAllComponents(Terminal)).toHaveLength(1);
+    expect(wrapper.findComponent(Terminal).vm).not.toBe(instance);
+    expect(terminalMounts.count).toBe(2);
+
+    // Le panneau inférieur se replie ; la barre et ses onglets restaient
+    // visibles (contrat « panneau inférieur replié »).
+    expect(isHidden(wrapper.get('.ide-layout__bottom-body').element)).toBe(true);
+    const bar = wrapper.get('.ide-layout__bottom-bar');
+    expect(isHidden(bar.element)).toBe(false);
+    expect(bar.find('.ide-shell__terminal-tabs').exists()).toBe(true);
+
+    // Le sous-onglet porte le terminal neuf, actif.
+    const tab = wrapper.get('.ide-shell__terminal-item [role="tab"]');
+    expect(tab.text()).toBe('Terminal 2');
+    expect(tab.attributes('aria-selected')).toBe('true');
   });
 });

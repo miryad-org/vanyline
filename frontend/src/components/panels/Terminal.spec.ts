@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mount } from '@vue/test-utils';
+import { mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Terminal from './Terminal.vue';
 import { openSandboxWs } from '../../api/sandboxWs';
@@ -135,6 +135,18 @@ class FakeWebSocket {
     this.readyState = FakeWebSocket.OPEN;
     for (const cb of [...(this.listeners['open'] ?? [])]) {
       cb({});
+    }
+  }
+
+  /** Simule la trame Close reçue du serveur (event 'close' avec code et
+   *  raison — le CloseEvent du navigateur) : readyState passe à CLOSED.
+   *  Scenario « exit ferme le terminal » (ide.sdd) : le serveur annonce la
+   *  fin du shell par Close 1000 raison « exit » ; toute autre fin ferme
+   *  sans message applicatif. */
+  emitClose(code: number, reason: string) {
+    this.readyState = 3; // CLOSED
+    for (const cb of [...(this.listeners['close'] ?? [])]) {
+      cb({ code, reason });
     }
   }
 
@@ -468,5 +480,60 @@ describe('Terminal.vue — PTY réel', () => {
       expect(host).toMatch(/background:\s*var\(--bg\)/);
       expect(host).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     });
+  });
+});
+
+// Scenario « exit ferme le terminal » (ide.sdd, tâche 0.2.0) : le serveur
+// annonce la fin du shell par une trame Close code 1000, raison `exit`, sur
+// /ws/terminal (sandbox/src/ws/terminal.rs). Terminal écoute l'event `close`
+// du socket et émet `exit` UNIQUEMENT pour ce couple (code 1000 + raison
+// « exit ») ; IdeShell en ferme l'onglet. Toute autre coupure de connexion
+// (autre code, autre raison, pas de raison) n'émet rien : l'onglet et son
+// historique restent — une coupure ne ferme rien.
+describe('Terminal.vue — Scenario « exit ferme le terminal »', () => {
+  afterEach(() => {
+    (openSandboxWs as any).mockClear();
+    (terminalInstances as any[]).length = 0;
+    (wsInstances as any[]).length = 0;
+    (resizeInstances as any[]).length = 0;
+  });
+
+  /** Monte un terminal avec une connexion /ws/terminal ouverte. */
+  async function mountConnected(): Promise<{
+    wrapper: VueWrapper;
+    ws: FakeWebSocket;
+  }> {
+    const ws = new FakeWebSocket('wss://example.com/ws/terminal?ticket=abc');
+    ws.emitOpen();
+    (openSandboxWs as any).mockImplementation(() => Promise.resolve(ws));
+    const wrapper = mount(Terminal, {
+      global: { provide: { 'sandbox-name': 'foo' } },
+    });
+    await flushTwo();
+    return { wrapper, ws };
+  }
+
+  it('Close 1000 avec raison « exit » → émet exit (le shell est terminé)', async () => {
+    const { wrapper, ws } = await mountConnected();
+
+    ws.emitClose(1000, 'exit');
+
+    expect(wrapper.emitted('exit')).toHaveLength(1);
+  });
+
+  it('Close sans cette raison (1006 — coupure réseau) : n\'émet pas exit, la coupure ne ferme rien', async () => {
+    const { wrapper, ws } = await mountConnected();
+
+    ws.emitClose(1006, '');
+
+    expect(wrapper.emitted('exit')).toBeUndefined();
+  });
+
+  it('Close 1000 avec une autre raison : n\'émet pas exit (seul « exit » ferme)', async () => {
+    const { wrapper, ws } = await mountConnected();
+
+    ws.emitClose(1000, 'part autre chose');
+
+    expect(wrapper.emitted('exit')).toBeUndefined();
   });
 });

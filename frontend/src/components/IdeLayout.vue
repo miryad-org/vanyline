@@ -244,6 +244,14 @@ function showBottom(tab: IdeBottomTab): void {
   state.value.bottom.collapsed = false;
 }
 
+/** Replie le panneau inférieur SANS le rouvrir (exposé pour IdeShell —
+ *  ide.sdd, Scenario « exit ferme le terminal » : le dernier terminal est
+ *  mort, un neuf le remplace, rien à afficher). Contrairement à
+ *  `toggleBottom`, jamais d'effet inverse quand le panneau est déjà replié. */
+function hideBottom(): void {
+  state.value.bottom.collapsed = true;
+}
+
 // --- Raccourcis (écouteur sur le `document` — ide.sdd « Raccourcis ») ---------------
 
 /** Vrai si le focus est dans une saisie HORS de l'éditeur CodeMirror : les
@@ -302,7 +310,7 @@ const SlotBoundary = defineComponent({
   },
 });
 
-defineExpose({ toggleSidebar, toggleBottom, showBottom, showSidebar });
+defineExpose({ toggleSidebar, toggleBottom, showBottom, showSidebar, hideBottom });
 </script>
 
 <template>
