@@ -9,7 +9,7 @@ Un administrateur déclare le modèle d'embedding comme il déclare les modèles
 
 - Lot de la 0.2.0 (user instruction, 2026-12-26), avant ACP qui reste le dernier.
 - Couvre : la déclaration du modèle d'embedding, l'extension `pgvector`, la recherche des entrées de flux, des `Memory` et des skills, l'état visible.
-- **Non-goal :** la recherche sémantique des ressources de configuration (`G_resources`) : voir `OI-3`.
+- **Non-goal :** la recherche sémantique des ressources de configuration (`G_resources`).
 - **Non-goal :** un fournisseur d'embedding hébergé par vanyline ; l'indexation du code des dépôts.
 
 ## Current State and Target State
@@ -27,8 +27,10 @@ Un administrateur déclare le modèle d'embedding comme il déclare les modèles
   L'application vérifie par un appel réel que le modèle répond avec cette dimension avant d'enregistrer.
     - **Source:** user instruction, 2026-12-26
     - **Verified by:** `AC-1`
-- **FR-2 - MUST:** Changer de modèle revectorise l'existant sans migration ni action de l'utilisateur.
-    - **Source:** `miryad-core/embedding#FR-5`
+- **FR-2 - MUST:** Un changement de modèle prend effet sans redémarrage et revectorise l'existant sans migration. Avant d'enregistrer, l'écran prévient que
+  tout sera revectorisé, que cela peut être long et que la recherche sera incomplète entre-temps, avec le nombre d'éléments concernés ; puis il montre
+  l'avancement (éléments restants).
+    - **Source:** user instruction, 2026-12-26 ; `miryad-core/embedding#FR-5`
     - **Verified by:** `AC-2`
 - **FR-3 - MUST:** Les agents cherchent par le sens dans les entrées de veille auxquelles l'utilisateur est abonné, dans les `Memory` de leur portée et dans les
   skills qui leur sont présentés ; les droits sont ceux de la lecture ordinaire.
@@ -38,7 +40,8 @@ Un administrateur déclare le modèle d'embedding comme il déclare les modèles
   L'extension installée plus tard est prise en compte au redémarrage suivant.
     - **Source:** `vanyline.sdd` (« Il y a des utilisateurs »)
     - **Verified by:** `AC-4`
-- **FR-5 - MUST:** L'administrateur voit l'état : extension absente (avec la façon de l'installer), aucun modèle, modèle en erreur, nombre d'éléments en attente.
+- **FR-5 - MUST:** L'administrateur installe `pgvector` (le rôle de l'application n'en a pas le droit) ; `deploy/` en donne l'exemple (ressource CNPG
+  `Database`). Il voit l'état : extension absente (avec la façon de l'installer), aucun modèle, modèle en erreur, nombre d'éléments en attente.
   Une recherche dégradée l'annonce à l'agent.
     - **Source:** user instruction, 2026-12-26 (« Ca doit pas bien marcher » : l'absence ne se voyait nulle part)
     - **Verified by:** `AC-5`
@@ -63,7 +66,7 @@ Un administrateur déclare le modèle d'embedding comme il déclare les modèles
 
 - Les migrations vectorielles (flux, `Memory`) doivent pouvoir être différées quand `pgvector` est absente, puis appliquées plus tard (`FR-4`). Bloquant :
   sans cela, activer la feature empêche l'application de démarrer sur une base sans l'extension.
-- Le fournisseur est fixé au montage et son nom de modèle est emprunté : un changement de réglage sans redémarrage demande un port remplaçable (`OI-1`).
+- Le fournisseur est fixé au montage et son nom de modèle est emprunté : `FR-2` demande un fournisseur remplaçable en cours d'exécution.
 
 ## Acceptance Criteria
 
@@ -77,6 +80,5 @@ Un administrateur déclare le modèle d'embedding comme il déclare les modèles
 
 ## Open Issues
 
-- **OI-1:** le changement de modèle prend-il effet sans redémarrage (port amont remplaçable) ou au redémarrage (rien à changer en amont) ?
-- **OI-2:** la distribution doit-elle installer l'extension elle-même (exemple de ressource `Database` CNPG dans `deploy/`), faute de droit côté application ?
-- **OI-3:** faut-il aussi la recherche sémantique des ressources de configuration (`search` de `G_resources`) ?
+Aucune : modèle sans redémarrage (`FR-2`), extension installée par l'administrateur (`FR-5`) et ressources de configuration hors périmètre, arbitrés le
+2026-12-26 (user instruction).
