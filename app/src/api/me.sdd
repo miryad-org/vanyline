@@ -144,9 +144,10 @@ Must:
     `../../../tooling.sdd` ; le fichier est vierge de log aujourd'hui).
 
 Must not:
-  - Appeler @crate::k8s::client, @ensure_owner, ou toute écriture vers
-    Kubernetes / `vanyline_owner_links` : un @GET ne provisionne pas (décision
-    « lazy provisioning restreint à `POST /api/projects` » de `./owners.rs`).
+  - `GET /api/me` : appeler @crate::k8s::client. Aucun @GET de ce fichier n'appelle
+    @ensure_owner ni n'écrit vers Kubernetes / `vanyline_owner_links` : un @GET ne
+    provisionne pas. Seuls `POST /api/projects` et `POST /api/me/ssh-key` (0.2.0)
+    provisionnent (« lazy provisioning » de `./owners.rs`).
   - Exposer @AuthUser.id_token, `subject`, ou un quelconque claim dans la
     réponse ou un log : le JWT brut ne sort jamais de l'app (principe
     `docs/architecture.md`, sections auth et relais).

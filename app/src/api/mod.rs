@@ -18,6 +18,12 @@ use crate::AppState;
 pub fn api_router() -> Router<AppState> {
     Router::new()
         .route("/me", get(me::handler_me))
+        // Clé SSH de l'utilisateur (api/me.sdd tâche 0.2.0) : GET lecture pure,
+        // POST garantit l'Owner puis rend la même forme.
+        .route(
+            "/me/ssh-key",
+            get(me::handler_me_ssh_key).post(me::handler_me_ssh_key_post),
+        )
         // Projects (OIDC)
         .route(
             "/projects",
@@ -357,6 +363,20 @@ mod tests {
                 ask("GET", uri).await,
                 StatusCode::NOT_FOUND,
                 "GET {uri} doit être monté"
+            );
+        }
+    }
+
+    /// Chemins de la clé SSH de l'utilisateur (me.sdd tâche 0.2.0) montés à côté de
+    /// `/me` : le refus d'authentification en aval est le contrat de `./me.rs`, pas de
+    /// CE fichier.
+    #[tokio::test]
+    async fn api_router_expose_les_chemins_me_ssh_key() {
+        for (methode, uri) in [("GET", "/api/me/ssh-key"), ("POST", "/api/me/ssh-key")] {
+            assert_ne!(
+                ask(methode, uri).await,
+                StatusCode::NOT_FOUND,
+                "{methode} {uri} doit être monté"
             );
         }
     }
