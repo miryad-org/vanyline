@@ -1,0 +1,381 @@
+{
+  "root": {
+    "children": [
+      {
+        "directoryLevel": false,
+        "name": "continuation.sdd",
+        "path": "continuation.sdd",
+        "sections": {
+          "Tasks": [
+            {
+              "body": "première\nseconde avec une continuation",
+              "entries": [
+                {
+                  "kind": "task",
+                  "lineNumber": 7,
+                  "rawLines": [
+                    "  [?] première"
+                  ],
+                  "task": {
+                    "id": null,
+                    "marker": "[?]",
+                    "status": "question",
+                    "text": "première"
+                  },
+                  "text": "première"
+                },
+                {
+                  "kind": "task",
+                  "lineNumber": 8,
+                  "rawLines": [
+                    "  [!] #12 seconde",
+                    "    avec une continuation"
+                  ],
+                  "task": {
+                    "id": "#12",
+                    "marker": "[!]",
+                    "status": "blocked",
+                    "text": "seconde avec une continuation"
+                  },
+                  "text": "seconde avec une continuation"
+                }
+              ],
+              "inlineValue": null,
+              "lineNumber": 6,
+              "name": "Tasks"
+            }
+          ]
+        },
+        "title": "Exemple de section suivie",
+        "type": "spec"
+      },
+      {
+        "directoryLevel": false,
+        "name": "markers.sdd",
+        "path": "markers.sdd",
+        "sections": {
+          "Tasks": [
+            {
+              "body": "à faire\nfaite\nfaite aussi\nécartée\nbloquée\nà trancher\nnumérotée\nsur plusieurs lignes, la suite indentée, et encore une.",
+              "entries": [
+                {
+                  "kind": "task",
+                  "lineNumber": 7,
+                  "rawLines": [
+                    "  [ ] à faire"
+                  ],
+                  "task": {
+                    "id": null,
+                    "marker": "[ ]",
+                    "status": "open",
+                    "text": "à faire"
+                  },
+                  "text": "à faire"
+                },
+                {
+                  "kind": "task",
+                  "lineNumber": 8,
+                  "rawLines": [
+                    "  [x] faite"
+                  ],
+                  "task": {
+                    "id": null,
+                    "marker": "[x]",
+                    "status": "done",
+                    "text": "faite"
+                  },
+                  "text": "faite"
+                },
+                {
+                  "kind": "task",
+                  "lineNumber": 9,
+                  "rawLines": [
+                    "  [X] faite aussi"
+                  ],
+                  "task": {
+                    "id": null,
+                    "marker": "[X]",
+                    "status": "done",
+                    "text": "faite aussi"
+                  },
+                  "text": "faite aussi"
+                },
+                {
+                  "kind": "task",
+                  "lineNumber": 10,
+                  "rawLines": [
+                    "  [-] écartée"
+                  ],
+                  "task": {
+                    "id": null,
+                    "marker": "[-]",
+                    "status": "skipped",
+                    "text": "écartée"
+                  },
+                  "text": "écartée"
+                },
+                {
+                  "kind": "task",
+                  "lineNumber": 11,
+                  "rawLines": [
+                    "  [!] bloquée"
+                  ],
+                  "task": {
+                    "id": null,
+                    "marker": "[!]",
+                    "status": "blocked",
+                    "text": "bloquée"
+                  },
+                  "text": "bloquée"
+                },
+                {
+                  "kind": "task",
+                  "lineNumber": 12,
+                  "rawLines": [
+                    "  [?] à trancher"
+                  ],
+                  "task": {
+                    "id": null,
+                    "marker": "[?]",
+                    "status": "question",
+                    "text": "à trancher"
+                  },
+                  "text": "à trancher"
+                },
+                {
+                  "kind": "task",
+                  "lineNumber": 13,
+                  "rawLines": [
+                    "  [ ] #3 numérotée"
+                  ],
+                  "task": {
+                    "id": "#3",
+                    "marker": "[ ]",
+                    "status": "open",
+                    "text": "numérotée"
+                  },
+                  "text": "numérotée"
+                },
+                {
+                  "kind": "task",
+                  "lineNumber": 14,
+                  "rawLines": [
+                    "  [ ] sur plusieurs lignes,",
+                    "    la suite indentée,",
+                    "    et encore une."
+                  ],
+                  "task": {
+                    "id": null,
+                    "marker": "[ ]",
+                    "status": "open",
+                    "text": "sur plusieurs lignes, la suite indentée, et encore une."
+                  },
+                  "text": "sur plusieurs lignes, la suite indentée, et encore une."
+                }
+              ],
+              "inlineValue": null,
+              "lineNumber": 6,
+              "name": "Tasks"
+            }
+          ]
+        },
+        "title": "Exemple des marqueurs",
+        "type": "spec"
+      }
+    ],
+    "name": "fixtures",
+    "path": ".",
+    "spec": null,
+    "specs": [],
+    "type": "directory"
+  },
+  "rootDirectoryPath": ".",
+  "sectionNames": [
+    "Tasks"
+  ],
+  "specs": [
+    {
+      "directoryLevel": false,
+      "name": "continuation.sdd",
+      "path": "continuation.sdd",
+      "sections": {
+        "Tasks": [
+          {
+            "body": "première\nseconde avec une continuation",
+            "entries": [
+              {
+                "kind": "task",
+                "lineNumber": 7,
+                "rawLines": [
+                  "  [?] première"
+                ],
+                "task": {
+                  "id": null,
+                  "marker": "[?]",
+                  "status": "question",
+                  "text": "première"
+                },
+                "text": "première"
+              },
+              {
+                "kind": "task",
+                "lineNumber": 8,
+                "rawLines": [
+                  "  [!] #12 seconde",
+                  "    avec une continuation"
+                ],
+                "task": {
+                  "id": "#12",
+                  "marker": "[!]",
+                  "status": "blocked",
+                  "text": "seconde avec une continuation"
+                },
+                "text": "seconde avec une continuation"
+              }
+            ],
+            "inlineValue": null,
+            "lineNumber": 6,
+            "name": "Tasks"
+          }
+        ]
+      },
+      "title": "Exemple de section suivie",
+      "type": "spec"
+    },
+    {
+      "directoryLevel": false,
+      "name": "markers.sdd",
+      "path": "markers.sdd",
+      "sections": {
+        "Tasks": [
+          {
+            "body": "à faire\nfaite\nfaite aussi\nécartée\nbloquée\nà trancher\nnumérotée\nsur plusieurs lignes, la suite indentée, et encore une.",
+            "entries": [
+              {
+                "kind": "task",
+                "lineNumber": 7,
+                "rawLines": [
+                  "  [ ] à faire"
+                ],
+                "task": {
+                  "id": null,
+                  "marker": "[ ]",
+                  "status": "open",
+                  "text": "à faire"
+                },
+                "text": "à faire"
+              },
+              {
+                "kind": "task",
+                "lineNumber": 8,
+                "rawLines": [
+                  "  [x] faite"
+                ],
+                "task": {
+                  "id": null,
+                  "marker": "[x]",
+                  "status": "done",
+                  "text": "faite"
+                },
+                "text": "faite"
+              },
+              {
+                "kind": "task",
+                "lineNumber": 9,
+                "rawLines": [
+                  "  [X] faite aussi"
+                ],
+                "task": {
+                  "id": null,
+                  "marker": "[X]",
+                  "status": "done",
+                  "text": "faite aussi"
+                },
+                "text": "faite aussi"
+              },
+              {
+                "kind": "task",
+                "lineNumber": 10,
+                "rawLines": [
+                  "  [-] écartée"
+                ],
+                "task": {
+                  "id": null,
+                  "marker": "[-]",
+                  "status": "skipped",
+                  "text": "écartée"
+                },
+                "text": "écartée"
+              },
+              {
+                "kind": "task",
+                "lineNumber": 11,
+                "rawLines": [
+                  "  [!] bloquée"
+                ],
+                "task": {
+                  "id": null,
+                  "marker": "[!]",
+                  "status": "blocked",
+                  "text": "bloquée"
+                },
+                "text": "bloquée"
+              },
+              {
+                "kind": "task",
+                "lineNumber": 12,
+                "rawLines": [
+                  "  [?] à trancher"
+                ],
+                "task": {
+                  "id": null,
+                  "marker": "[?]",
+                  "status": "question",
+                  "text": "à trancher"
+                },
+                "text": "à trancher"
+              },
+              {
+                "kind": "task",
+                "lineNumber": 13,
+                "rawLines": [
+                  "  [ ] #3 numérotée"
+                ],
+                "task": {
+                  "id": "#3",
+                  "marker": "[ ]",
+                  "status": "open",
+                  "text": "numérotée"
+                },
+                "text": "numérotée"
+              },
+              {
+                "kind": "task",
+                "lineNumber": 14,
+                "rawLines": [
+                  "  [ ] sur plusieurs lignes,",
+                  "    la suite indentée,",
+                  "    et encore une."
+                ],
+                "task": {
+                  "id": null,
+                  "marker": "[ ]",
+                  "status": "open",
+                  "text": "sur plusieurs lignes, la suite indentée, et encore une."
+                },
+                "text": "sur plusieurs lignes, la suite indentée, et encore une."
+              }
+            ],
+            "inlineValue": null,
+            "lineNumber": 6,
+            "name": "Tasks"
+          }
+        ]
+      },
+      "title": "Exemple des marqueurs",
+      "type": "spec"
+    }
+  ],
+  "targetDirectoryPath": ".",
+  "targetPath": "."
+}

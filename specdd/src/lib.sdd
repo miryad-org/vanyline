@@ -28,8 +28,8 @@ Exposes:
   `collect(root: &Path, files: &[PathBuf]) -> Collection { items, unreadable: Vec<PathBuf> }` : `files` sont les chemins
     suivis ou non ignorés, fournis par l'appelant (le crate n'exécute pas git) ; résultat trié par `path` puis `line`.
   `governing_specs(files: &[PathBuf], target: &Path) -> Vec<PathBuf>` : les `.sdd` qui gouvernent `target`, de la racine au
-    plus proche : la spec de chaque répertoire ancêtre portant son nom (ou `app`/nom du dépôt à la racine), puis la spec de
-    même nom de base que le fichier.
+    plus proche : à la racine, les `.sdd` sans fichier voisin de même nom de base (spec du projet, `tooling.sdd`) ; puis la
+    spec de chaque répertoire ancêtre portant son nom ; puis la spec de même nom de base que le fichier.
 
 Must:
   Ignorer les liens symboliques sortant de la racine ; borner la lecture d'un fichier à 2 Mio (au-delà : `unreadable`).

@@ -31,6 +31,7 @@ Scenario: tâches et continuations
   Then chaque tâche a son marqueur, son identifiant, son texte entier et sa ligne ; rien n'est pris hors de `Tasks`
 
 Scenario: accord avec la CLI
-  Given les `.sdd` de ce dépôt
-  When leurs tâches sont comptées par marqueur
-  Then les comptes égalent ceux d'une sortie de `specdd inspect --section Tasks --format json` versionnée avec le test
+  Given les specs d'exemple de `specdd/tests/fixtures/` et la sortie de `specdd inspect --section Tasks --format json-extended`
+    sur elles, versionnée à côté (`specdd@1.2.0`)
+  When leurs tâches sont analysées
+  Then mêmes tâches, avec les mêmes marqueurs, que dans la sortie de la CLI

@@ -1,0 +1,20 @@
+Spec: Exemple des marqueurs
+
+Purpose:
+  Spec d'exemple pour comparer l'analyse de `vanyline-specdd` à la CLI.
+
+Tasks:
+  [ ] à faire
+  [x] faite
+  [X] faite aussi
+  [-] écartée
+  [!] bloquée
+  [?] à trancher
+  [ ] #3 numérotée
+  [ ] sur plusieurs lignes,
+    la suite indentée,
+    et encore une.
+
+Scenario: un marqueur hors des tâches
+  Given un texte citant [ ] et [?]
+  Then ce ne sont pas des tâches

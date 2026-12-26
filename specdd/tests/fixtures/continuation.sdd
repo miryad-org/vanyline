@@ -1,0 +1,12 @@
+Spec: Exemple de section suivie
+
+Purpose:
+  Une section de tâches suivie d'une autre section.
+
+Tasks:
+  [?] première
+  [!] #12 seconde
+    avec une continuation
+
+Must:
+  Rester lisible.
