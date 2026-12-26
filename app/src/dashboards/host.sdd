@@ -1,0 +1,46 @@
+Spec: Host — crochet de vanyline pour les routes de tableaux de miryad-core
+
+Platform: Rust/vanyline-app — miryad-core 0.10 (feature `dashboards`, issue #156)
+
+Purpose:
+  Les routes de résolution et d'exécution sont celles de la crate (`GET /api/v1/dashboards/resolve`, `POST /api/v1/dashboards/widgets/run`) ; vanyline n'en
+  fournit que le crochet. Remplace `./resolve.sdd` (route `/api/dashboards/resolve`) et `../widgets/run.sdd` (route `/api/widgets/run`), retirés avec leur
+  code et leurs types (`../widgets/model.sdd`). Fichier neuf.
+
+Owns:
+  ./host.rs
+
+Can read:
+  ./screen.sdd ./mod.sdd ../widgets/runtime.sdd
+  miryad-core `src/dashboards/routes.sdd`
+
+Exposes:
+  @VnlDashboardHost — implémente `miryad_core::dashboards::DashboardRouteHost`.
+
+Must:
+  `screen` : `scope=home` → `home` ; `scope=project&project=<nom>` → `project/<id>` ; `scope=sandbox&sandbox=<nom K8s>` → `sandbox/<id du projet de la
+    sandbox>` ; le tout vérifié comme appartenant à l'appelant, sinon refus. Scope inconnu, paramètre absent ou vide : refus.
+  `widget_context` : `home` → `G_home` ; `project/<id>` → `H_project_<nom>` ; `sandbox/<id>` → `H_sandbox_<owner>_<sandbox>`, `<owner>` lié à l'appelant et
+    `<sandbox>` = le paramètre `sandbox`, vérifié comme sandbox de ce projet. Impossible ⇒ refus.
+  Monter les deux routeurs de la crate à la racine (`../main.sdd`), avec le service de widgets existant.
+  Le front appelle les nouvelles routes et ses types viennent de l'export de la crate.
+
+Must not:
+  Accepter un nom d'utilisateur ou un contexte de la requête ; écrire en base.
+
+Raises:
+  Ceux de la crate : 400 `MRD-DASHBOARDS-030`, 422 `031`, 404 `016` (remplacent `VNL-APP-DSH-010`, `VNL-APP-WDG-001`/`002`).
+
+Tasks:
+  [ ] 0.2.0 : tests d'abord (reprendre les Scenario de `./resolve.sdd` et `../widgets/run.sdd` contre les routes montées), puis `host.rs`, le montage, le
+    retrait des anciens handlers et de leurs specs, et le front.
+
+Scenario: les écrans de l'appelant seulement
+  Given un projet et une sandbox de l'appelant, puis ceux d'un autre
+  When ils sont résolus puis un widget scripté y est exécuté
+  Then mêmes résultats qu'avant pour les siens ; 400 ou 422 pour ceux d'autrui, sans révéler leur existence
+
+Scenario: contexte de la vue de sandbox
+  Given un widget d'un tableau `sandbox/<id de web>`
+  When il est exécuté avec `sandbox: "dev"`
+  Then le contexte est `H_sandbox_<owner lié>_dev`
