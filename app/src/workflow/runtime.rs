@@ -1029,6 +1029,11 @@ mod tests {
             widget_max_operations: 0,
             widget_max_result_bytes: 1_048_576,
             metrics_listen: "0.0.0.0:9090".to_string(),
+            prometheus_url: None,
+            prometheus_tenant: None,
+            prometheus_token: None,
+            prometheus_username: None,
+            prometheus_password: None,
         }
     }
 

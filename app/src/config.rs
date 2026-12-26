@@ -69,6 +69,78 @@ pub struct Config {
     /// distinct du port utilisateur, hors du routeur principal. `String` brut, aucune
     /// validation de parse ici (même contrat que `listen_addr`).
     pub metrics_listen: String,
+    /// URL de base de l'API de requête Prometheus/Mimir (`VNL_PROMETHEUS_URL`, posée par
+    /// le reconciler Application — `prometheus.sdd`, `dsd/workspaces/observability.md#FR-13`)
+    /// — `None` ⇒ client Prometheus désactivé (aucune requête sortante). Optionnelle
+    /// « vide = absente » (Scenario `configuration_prometheus`, `config.sdd`).
+    pub prometheus_url: Option<String>,
+    /// Tenant Mimir (`VNL_PROMETHEUS_TENANT`) — posé en en-tête `X-Scope-OrgID` des
+    /// requêtes (`prometheus.sdd` §Handles). Optionnelle « vide = absente ».
+    pub prometheus_tenant: Option<String>,
+    /// Jeton bearer (`VNL_PROMETHEUS_TOKEN`) — a priorité sur l'authentification basic
+    /// (`prometheus.sdd` §Handles). Secret : jamais montré par le `Debug`. Optionnelle
+    /// « vide = absente ».
+    pub prometheus_token: Option<String>,
+    /// Utilisateur de l'authentification basic (`VNL_PROMETHEUS_USERNAME`), si aucun jeton
+    /// (`prometheus.sdd` §Handles). Optionnelle « vide = absente ».
+    pub prometheus_username: Option<String>,
+    /// Mot de passe de l'authentification basic (`VNL_PROMETHEUS_PASSWORD`), si aucun jeton
+    /// (`prometheus.sdd` §Handles). Secret : jamais montré par le `Debug`. Optionnelle
+    /// « vide = absente ».
+    pub prometheus_password: Option<String>,
+}
+
+/// `Debug` manuel : les secrets sont remplacés par `<redacted>` — Scenario
+/// `configuration_prometheus` (`config.sdd`) : ni le jeton ni le mot de passe Prometheus
+/// n'apparaissent dans le `Debug`. Par cohérence, les autres secrets déjà portés
+/// (client OIDC, secret du cookie) sont rougeactés au même titre ; l'URL Prometheus, le
+/// tenant et l'utilisateur restent diagnostiquables.
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("oidc_issuer_url", &self.oidc_issuer_url)
+            .field("oidc_client_id", &self.oidc_client_id)
+            .field("oidc_client_secret", &"<redacted>")
+            .field("oidc_redirect_url", &self.oidc_redirect_url)
+            .field("oidc_scopes", &self.oidc_scopes)
+            .field("oidc_ca_cert", &self.oidc_ca_cert)
+            .field("oidc_connect_timeout", &self.oidc_connect_timeout)
+            .field("oidc_timeout", &self.oidc_timeout)
+            .field("cookie_secret", &"<redacted>")
+            .field("database_url", &self.database_url)
+            .field("listen_addr", &self.listen_addr)
+            .field("static_dir", &self.static_dir)
+            .field("k8s_namespace", &self.k8s_namespace)
+            .field("application_name", &self.application_name)
+            .field(
+                "default_home_storage_class",
+                &self.default_home_storage_class,
+            )
+            .field("default_home_access_mode", &self.default_home_access_mode)
+            .field(
+                "default_project_storage_class",
+                &self.default_project_storage_class,
+            )
+            .field(
+                "default_project_access_mode",
+                &self.default_project_access_mode,
+            )
+            .field("restate_admin_url", &self.restate_admin_url)
+            .field("restate_ingress_url", &self.restate_ingress_url)
+            .field("workflow_listen", &self.workflow_listen)
+            .field("workflow_deployment_url", &self.workflow_deployment_url)
+            .field("subagent_max_secs", &self.subagent_max_secs)
+            .field("widget_max_duration", &self.widget_max_duration)
+            .field("widget_max_operations", &self.widget_max_operations)
+            .field("widget_max_result_bytes", &self.widget_max_result_bytes)
+            .field("metrics_listen", &self.metrics_listen)
+            .field("prometheus_url", &self.prometheus_url)
+            .field("prometheus_tenant", &self.prometheus_tenant)
+            .field("prometheus_token", &"<redacted>")
+            .field("prometheus_username", &self.prometheus_username)
+            .field("prometheus_password", &"<redacted>")
+            .finish()
+    }
 }
 
 impl Config {
@@ -85,6 +157,10 @@ impl Config {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(default)
         };
+        // Optionnelle « vide = absente » (famille `VNL_PROMETHEUS_*`, Scenario
+        // `configuration_prometheus`) : posée vide ⇒ `None`, comme si la variable
+        // avait été omise.
+        let optionnelle_non_vide = |key: &str| read(key).ok().filter(|valeur| !valeur.is_empty());
         Ok(Self {
             oidc_issuer_url: read("OIDC_ISSUER_URL")
                 .map_err(|_| "VNL-CFG-001: OIDC_ISSUER_URL is required".to_string())?,
@@ -137,6 +213,15 @@ impl Config {
                 .unwrap_or(1_048_576),
             metrics_listen: read("VNL_METRICS_LISTEN")
                 .unwrap_or_else(|_| "0.0.0.0:9090".to_string()),
+            // Optionnelles « vide = absente » — Scenario `configuration_prometheus`
+            // (`config.sdd`) : une variable posée vide vaut comme absente pour les cinq
+            // `VNL_PROMETHEUS_*` (contrat PROPRE à cette famille ; les autres
+            // optionnelles gardent `Some("")`, figé par `from_env_optionnel_vide_some_vide`).
+            prometheus_url: optionnelle_non_vide("VNL_PROMETHEUS_URL"),
+            prometheus_tenant: optionnelle_non_vide("VNL_PROMETHEUS_TENANT"),
+            prometheus_token: optionnelle_non_vide("VNL_PROMETHEUS_TOKEN"),
+            prometheus_username: optionnelle_non_vide("VNL_PROMETHEUS_USERNAME"),
+            prometheus_password: optionnelle_non_vide("VNL_PROMETHEUS_PASSWORD"),
         })
     }
 
@@ -221,6 +306,11 @@ mod tests {
             widget_max_operations: 0,
             widget_max_result_bytes: 1_048_576,
             metrics_listen: "0.0.0.0:9090".to_string(),
+            prometheus_url: None,
+            prometheus_tenant: None,
+            prometheus_token: None,
+            prometheus_username: None,
+            prometheus_password: None,
         }
     }
 
@@ -726,5 +816,109 @@ mod tests {
         let config = Config::from_env_with(env_read(env)).unwrap();
 
         assert_eq!(config.oidc_ca_cert.as_deref(), Some(""));
+    }
+
+    /// Scenario: `configuration_prometheus` (amendement `config.sdd`, `prometheus.sdd`,
+    /// `dsd/workspaces/observability.md#FR-13`) — les cinq variables `VNL_PROMETHEUS_*`
+    /// sont des optionnelles « vide = absente » (contrat PROPRE aux cinq : une variable
+    /// posée vide vaut comme absente, contrairement aux autres optionnelles figées par
+    /// `from_env_optionnel_vide_some_vide`) ; aucune n'est requise.
+    #[test]
+    fn configuration_prometheus() {
+        // Aucune variable `VNL_PROMETHEUS_*` : les cinq sont absentes, aucune ne bloque.
+        let config = Config::from_env_with(env_read(required_env())).unwrap();
+        assert_eq!(config.prometheus_url, None);
+        assert_eq!(config.prometheus_tenant, None);
+        assert_eq!(config.prometheus_token, None);
+        assert_eq!(config.prometheus_username, None);
+        assert_eq!(config.prometheus_password, None);
+
+        // Les cinq posées : reprises telles quelles.
+        let mut env = required_env();
+        env.insert(
+            "VNL_PROMETHEUS_URL",
+            "https://prom.example.com/prometheus".to_string(),
+        );
+        env.insert("VNL_PROMETHEUS_TENANT", "acme".to_string());
+        env.insert("VNL_PROMETHEUS_TOKEN", "jeton-prometheus".to_string());
+        env.insert("VNL_PROMETHEUS_USERNAME", "operateur".to_string());
+        env.insert(
+            "VNL_PROMETHEUS_PASSWORD",
+            "mot-de-passe-prometheus".to_string(),
+        );
+        let config = Config::from_env_with(env_read(env)).unwrap();
+        assert_eq!(
+            config.prometheus_url.as_deref(),
+            Some("https://prom.example.com/prometheus")
+        );
+        assert_eq!(config.prometheus_tenant.as_deref(), Some("acme"));
+        assert_eq!(config.prometheus_token.as_deref(), Some("jeton-prometheus"));
+        assert_eq!(config.prometheus_username.as_deref(), Some("operateur"));
+        assert_eq!(
+            config.prometheus_password.as_deref(),
+            Some("mot-de-passe-prometheus")
+        );
+
+        // Vide = absente : les cinq posées vides valent comme absentes.
+        let mut env = required_env();
+        for cle in [
+            "VNL_PROMETHEUS_URL",
+            "VNL_PROMETHEUS_TENANT",
+            "VNL_PROMETHEUS_TOKEN",
+            "VNL_PROMETHEUS_USERNAME",
+            "VNL_PROMETHEUS_PASSWORD",
+        ] {
+            env.insert(cle, String::new());
+        }
+        let config = Config::from_env_with(env_read(env)).unwrap();
+        assert_eq!(config.prometheus_url, None);
+        assert_eq!(config.prometheus_tenant, None);
+        assert_eq!(config.prometheus_token, None);
+        assert_eq!(config.prometheus_username, None);
+        assert_eq!(config.prometheus_password, None);
+    }
+
+    /// Scenario: `configuration_prometheus` — le `Debug` de `Config` ne montre ni le
+    /// jeton ni le mot de passe Prometheus (et pas plus les autres secrets déjà portés :
+    /// client OIDC, secret du cookie) ; l'URL, le tenant et l'utilisateur restent
+    /// diagnostiquables.
+    #[test]
+    fn debug_config_ne_fuite_pas_les_secrets_prometheus() {
+        let mut env = required_env();
+        env.insert(
+            "VNL_PROMETHEUS_URL",
+            "https://prom.example.com/prometheus".to_string(),
+        );
+        env.insert("VNL_PROMETHEUS_TENANT", "acme".to_string());
+        env.insert("VNL_PROMETHEUS_TOKEN", "jeton-a-ne-jamais-fuir".to_string());
+        env.insert("VNL_PROMETHEUS_USERNAME", "operateur".to_string());
+        env.insert(
+            "VNL_PROMETHEUS_PASSWORD",
+            "mdp-a-ne-jamais-fuir".to_string(),
+        );
+        let config = Config::from_env_with(env_read(env)).unwrap();
+
+        let affiche = format!("{config:?}");
+        assert!(
+            !affiche.contains("jeton-a-ne-jamais-fuir"),
+            "le jeton Prometheus fuit dans le Debug : {affiche}"
+        );
+        assert!(
+            !affiche.contains("mdp-a-ne-jamais-fuir"),
+            "le mot de passe Prometheus fuit dans le Debug : {affiche}"
+        );
+        assert!(
+            !affiche.contains("client-secret"),
+            "le client secret OIDC fuit dans le Debug : {affiche}"
+        );
+        let zeros = "0".repeat(64);
+        assert!(
+            !affiche.contains(&zeros),
+            "le secret du cookie fuit dans le Debug : {affiche}"
+        );
+        // Le diagnostic reste possible.
+        assert!(affiche.contains("https://prom.example.com/prometheus"));
+        assert!(affiche.contains("acme"));
+        assert!(affiche.contains("operateur"));
     }
 }
