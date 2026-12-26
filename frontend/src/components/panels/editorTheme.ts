@@ -1,4 +1,4 @@
-import { EditorView } from '@codemirror/view';
+import { EditorView, highlightTrailingWhitespace } from '@codemirror/view';
 import { syntaxHighlighting } from '@codemirror/language';
 import { oneDarkHighlightStyle } from '@codemirror/theme-one-dark';
 import type { Extension } from '@codemirror/state';
@@ -77,6 +77,11 @@ export const editorTheme: readonly Extension[] = [
         backgroundColor: 'color-mix(in srgb, var(--accent) 45%, transparent)',
       },
 
+      // Espaces de fin de ligne (ide.sdd) : fond rouge.
+      '.cm-trailingSpace': {
+        backgroundColor: 'color-mix(in srgb, var(--err) 45%, transparent)',
+      },
+
       // Pli de bloc : même famille de surfaces.
       '.cm-foldPlaceholder': {
         backgroundColor: 'var(--surface-2)',
@@ -87,4 +92,5 @@ export const editorTheme: readonly Extension[] = [
     { dark: true },
   ),
   syntaxHighlighting(oneDarkHighlightStyle),
+  highlightTrailingWhitespace(),
 ];

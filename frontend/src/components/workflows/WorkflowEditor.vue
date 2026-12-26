@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, type Directive } from 'vue';
 import { EditorView, basicSetup } from 'codemirror';
-import { oneDark } from '@codemirror/theme-one-dark';
+import { editorTheme } from '../panels/editorTheme';
 import { StreamLanguage } from '@codemirror/language';
 import type { Extension } from '@codemirror/state';
 import type {
@@ -247,7 +247,7 @@ const vCodeEditor: Directive<HTMLElement, CodeBinding> = {
   mounted(el, binding) {
     const extensions: Extension[] = [
       basicSetup,
-      oneDark,
+      editorTheme,
       EditorView.lineWrapping,
       binding.value.lang === 'rhai' ? rhaiLanguage : handlebarsLanguage,
       EditorView.updateListener.of((update) => {

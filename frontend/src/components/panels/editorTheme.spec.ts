@@ -180,3 +180,15 @@ describe('editorTheme.ts — Scenario « éditeur fondu dans le thème »', () =
     }
   });
 });
+
+describe('editorTheme — espaces de fin de ligne visibles', () => {
+  it('les espaces et tabulations de fin de ligne sont marqués, les autres non', () => {
+    const view = new EditorView({
+      state: EditorState.create({ doc: 'a b  \nc\t\nd e', extensions: [...editorTheme] }),
+      parent: document.body,
+    });
+    const marked = [...view.dom.querySelectorAll('.cm-trailingSpace')].map((el) => el.textContent);
+    expect(marked).toEqual(['  ', '\t']);
+    view.destroy();
+  });
+});
