@@ -54,6 +54,9 @@ async fn read_ssh_key(state: &AppState, owner_name: &str) -> Result<SshKeyRespon
 /// `GET /api/me/ssh-key` — lecture pure : ne provisionne JAMAIS (aucun
 /// `ensure_owner`, aucun appel Kubernetes quand l'appelant n'a pas d'Owner —
 /// la clé est alors `null`, état normal pendant l'initialisation du home).
+/// Un lien désignant un Owner absent du cluster (404 de l'apiserver) rend
+/// également `null` (me.sdd Scenario « lien Owner périmé ») ; toute autre
+/// panne Kubernetes reste une erreur.
 pub async fn handler_me_ssh_key(
     State(state): State<AppState>,
     user: AuthPrincipal,
@@ -64,7 +67,11 @@ pub async fn handler_me_ssh_key(
     let Some(owner_name) = owners::resolve_owner_name(&state, principal_user.id).await? else {
         return Ok(Json(SshKeyResponse { public_key: None }));
     };
-    Ok(Json(read_ssh_key(&state, &owner_name).await?))
+    match read_ssh_key(&state, &owner_name).await {
+        Ok(reponse) => Ok(Json(reponse)),
+        Err(AppError::K8sNotFound(_)) => Ok(Json(SshKeyResponse { public_key: None })),
+        Err(e) => Err(e),
+    }
 }
 
 /// `POST /api/me/ssh-key` — garantit l'Owner de l'appelant (même chemin que la
@@ -392,6 +399,54 @@ mod tests {
     /// `null` sans Owner (GET ne provisionne RIEN), `null` après `POST`
     /// (Owner garanti, home pas encore initialisé), puis SA clé publique une
     /// fois le home initialisé — jamais celle d'un autre.
+    /// Scenario: « lien Owner périmé » (me.sdd) — le lien de l'appelante désigne
+    /// un Owner absent du cluster (404 de l'apiserver) : `GET /api/me/ssh-key`
+    /// rend `200 { "publicKey": null }`, un lien périmé est un état normal du
+    /// GET, pas une erreur.
+    #[tokio::test]
+    async fn lien_owner_perime_rend_public_key_null() {
+        use sea_orm::ActiveModelTrait;
+        use sea_orm::ActiveValue::{NotSet, Set};
+
+        let db = crate::db::test_support::real_db().await;
+        let alice = miryad_core::users::resolve_user(&db, "alice", Some("alice@example.com"))
+            .await
+            .expect("alice est résolue");
+        let jeton_alice = miryad_core::auth::issue_token(
+            &db,
+            "alice",
+            "test",
+            None,
+            crate::auth::test_support::TEST_TOKEN_PEPPER,
+        )
+        .await
+        .expect("jeton alice émis")
+        .token;
+
+        // Lien vers un Owner que l'apiserver ne connaît pas (supprimé côté cluster).
+        crate::db::entities::owner_links::ActiveModel {
+            id: NotSet,
+            user_id: Set(alice.id),
+            k8s_owner_name: Set(Some("fantome".to_string())),
+        }
+        .insert(&db)
+        .await
+        .expect("lien Owner périmé semé");
+
+        // Apiserver vidé : `GET …/owners/fantome` répond 404 (NotFound).
+        let (_serveur, client) = ApiserverSimule::demarrer();
+        let k8s = vanyline_lib::k8s::VnlK8sClient::from_client(client, APP_NS.to_string());
+        let app = ssh_key_router(ssh_key_state(db, Some(k8s)));
+
+        let resp = requete_ssh_key(app, Method::GET, &jeton_alice).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "un lien Owner périmé n'est pas une erreur"
+        );
+        assert_eq!(corps_json(resp).await, json!({ "publicKey": null }));
+    }
+
     #[tokio::test]
     async fn cle_publique_de_utilisateur() {
         let db = crate::db::test_support::real_db().await;
