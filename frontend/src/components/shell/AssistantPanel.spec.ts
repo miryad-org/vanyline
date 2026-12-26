@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mount } from '@vue/test-utils';
 import { defineComponent, h, inject, isRef, nextTick, Teleport } from 'vue';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatHeaderTarget } from '@vanyline/ui';
 import AssistantPanel from './AssistantPanel.vue';
 
@@ -315,5 +315,29 @@ describe("AssistantPanel — emplacement d'en-tête de l'assistant", () => {
     expect(resolved, 'la clé reçoit l\'emplacement').toBe(slot);
     // L'indicateur du chat y apparaît.
     expect((slot as HTMLElement).querySelector('.chat-stats-probe')).not.toBeNull();
+  });
+});
+
+describe('AssistantPanel — fermer_en_plein_largeur', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('masqué, le panneau n’est plus plein largeur et le contenu reste visible ; ré-affiché, il le redevient', async () => {
+    localStorage.setItem('vanyline.assistant.full', 'true');
+    const wrapper = mount(AssistantPanel, {
+      props: { open: true, shown: true, title: 'Assistant' },
+      slots: { default: '<p>chat</p>' },
+    });
+    const aside = () => wrapper.get('aside');
+    expect(aside().classes()).toContain('assistant-panel--full');
+
+    await wrapper.setProps({ shown: false });
+    expect(aside().classes()).not.toContain('assistant-panel--full');
+    expect(aside().attributes('style')).toContain('display: none');
+    expect(wrapper.text()).toContain('chat');
+
+    await wrapper.setProps({ shown: true });
+    expect(aside().classes()).toContain('assistant-panel--full');
+    expect(localStorage.getItem('vanyline.assistant.full')).toBe('true');
+    wrapper.unmount();
   });
 });

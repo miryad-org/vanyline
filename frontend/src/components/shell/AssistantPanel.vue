@@ -3,7 +3,10 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue';
 import { chatHeaderTarget } from '@vanyline/ui';
 
-defineProps<{ open: boolean; title: string }>();
+// `shown` : masquage qui garde le slot monté (le chat n'est pas détruit). Le panneau le porte
+// lui-même : masqué, il ne doit plus se déclarer plein largeur, sinon la règle `:has` du bloc
+// global cache aussi le contenu de l'écran (shell.sdd, Scenario fermer_en_plein_largeur).
+withDefaults(defineProps<{ open: boolean; title: string; shown?: boolean }>(), { shown: true });
 const emit = defineEmits<{ close: [] }>();
 
 /** Emplacement d'en-tête du chat (`shell.sdd`, Scenario
@@ -159,8 +162,9 @@ const panelStyle = computed((): Record<string, string> => {
 <template>
   <aside
     v-if="open"
+    v-show="shown"
     class="assistant-panel"
-    :class="{ 'assistant-panel--full': full }"
+    :class="{ 'assistant-panel--full': full && shown }"
     :style="panelStyle"
     role="complementary"
     :aria-label="title"

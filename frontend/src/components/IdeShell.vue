@@ -1205,11 +1205,11 @@ defineExpose({ closeFile: closeByPath, openDiff });
 
       <!-- Colonne d'assistant (shell.sdd « Montage dans les écrans ») : le
            panneau ne reçoit JAMAIS `open=false` — il rendrait rien et
-           détruirait la session ; on le masque par `v-show`, le chat reste
+           détruirait la session ; on le masque par `shown`, le chat reste
            monté une seule fois. -->
       <AssistantPanel
         :open="true"
-        v-show="assistantOpen"
+        :shown="assistantOpen"
         title="Assistant"
         @close="setAssistantOpen(false)"
       >

@@ -213,6 +213,13 @@ Scenario: panneau_plein_largeur
   When « Plein largeur » est cliqué, puis « Largeur réduite »
   Then le panneau occupe toute la région de contenu (`aria-pressed` vrai, contenu de l'écran masqué mais monté) puis retrouve sa largeur ; l'état est mémorisé
 
+Scenario: fermer_en_plein_largeur
+  Given un panneau en plein largeur, masqué par son appelant (`shown=false` : le chat reste monté)
+  When l'écran s'affiche
+  Then le contenu de l'écran est visible (le panneau masqué n'est plus « plein largeur ») ; ré-affiché,
+    il revient en plein largeur. Les écrans qui gardent le chat monté masquent le panneau par la
+    propriété `shown`, jamais par un `v-show` de leur côté
+
 Scenario: panneau_feuille_sous_md
   Given le source de AssistantPanel.vue
   When le test de garde le lit

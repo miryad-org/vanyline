@@ -469,12 +469,12 @@ const bodyStyle = computed(() => ({
       </section>
       <!-- Colonne d'assistant (shell.sdd « Montage dans les écrans ») : le panneau ne
            reçoit JAMAIS `open=false` — il ne rend rien quand fermé et détruirait la
-           session ; on le masque plutôt par `v-show`, pour que le chat reste monté une
+           session ; on le masque plutôt par `shown`, pour que le chat reste monté une
            seule fois (fermé : il masque le contenu, il ne le détruit pas). -->
       <AssistantPanel
         v-if="screenChat !== null && view !== null"
-        v-show="assistantOpen"
         :open="true"
+        :shown="assistantOpen"
         title="Assistant"
         @close="setAssistantOpen(false)"
       >
