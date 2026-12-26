@@ -29,7 +29,6 @@ Exposes:
 Returns:
   `vanyline_app_users{state="known"|"active"}` (jauge) ; `vanyline_app_llm_turns_active` (jauge) ;
   `vanyline_app_workflow_runs_finished_total{outcome}` ;
-  `vanyline_app_workflow_run_duration_seconds{outcome}` ;
   `vanyline_app_workflow_runs{status}` (jauge, runs lancés depuis 24 h).
 
 Handles:
@@ -52,8 +51,6 @@ Raises:
 
 Tasks:
   [ ] Tests des Scenario, puis `metrics.rs` et les montages (./main.sdd, ./sessions/mod.sdd).
-  [?] Vérifier que la charge utile de `workflow.run.finished` porte une issue et une durée ; sans
-    durée, retirer l'histogramme et amender `dsd/workspaces/observability.md#FR-2`.
   [?] Un consommateur d'événements est servi au moins une fois : un rejeu compte double. Acceptable
     pour une métrique, à confirmer.
 

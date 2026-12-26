@@ -49,7 +49,8 @@ Source: user instruction, 2026-12-25
     - **Source:** user instruction, 2026-12-25
     - **Verified by:** `AC-1`
 - **FR-2 - MUST:** `app` exporte, sur un port d'exploitation distinct du port servi aux utilisateurs : les utilisateurs
-  connus et actifs, les sessions LLM en cours, les runs de workflow (en cours, terminés par issue, durée).
+  connus et actifs, les sessions LLM en cours, les runs de workflow (en cours, terminés par issue). La durée des runs n'est pas exportée : l'événement de
+  fin de run de miryad-core 0.9 ne la porte pas.
     - **Source:** user instruction, 2026-12-25
     - **Verified by:** `AC-2`
 - **FR-3 - MUST:** Un utilisateur est actif s'il a fait au moins une requête authentifiée dans les dernières 24 heures. La
