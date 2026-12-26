@@ -64,6 +64,11 @@ pub struct Config {
     /// usize en octets, défaut `1048576` = 1 Mio — `dsd/app/widgets.md#OI-6`) ; même contrat
     /// de parse et de repli.
     pub widget_max_result_bytes: usize,
+    /// Adresse d'écoute du port des métriques (`VNL_METRICS_LISTEN`, défaut
+    /// `"0.0.0.0:9090"` — `metrics.sdd`, `dsd/workspaces/observability.md#FR-2`) : port
+    /// distinct du port utilisateur, hors du routeur principal. `String` brut, aucune
+    /// validation de parse ici (même contrat que `listen_addr`).
+    pub metrics_listen: String,
 }
 
 impl Config {
@@ -130,6 +135,8 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(1_048_576),
+            metrics_listen: read("VNL_METRICS_LISTEN")
+                .unwrap_or_else(|_| "0.0.0.0:9090".to_string()),
         })
     }
 
@@ -213,7 +220,25 @@ mod tests {
             widget_max_duration: std::time::Duration::from_secs(300),
             widget_max_operations: 0,
             widget_max_result_bytes: 1_048_576,
+            metrics_listen: "0.0.0.0:9090".to_string(),
         }
+    }
+
+    /// Scenario: `ecoute_des_metriques` (amendement `config.sdd`, `metrics.sdd`,
+    /// `dsd/workspaces/observability.md#FR-2`) — `VNL_METRICS_LISTEN` n'est PAS requise :
+    /// absente ⇒ défaut `"0.0.0.0:9090"`, posée ⇒ recopiée telle quelle (même contrat
+    /// « jamais d'échec » que `LISTEN_ADDR` / `VNL_WORKFLOW_LISTEN`).
+    #[test]
+    fn ecoute_des_metriques() {
+        // Variable absente : le défaut.
+        let config = Config::from_env_with(env_read(required_env())).unwrap();
+        assert_eq!(config.metrics_listen, "0.0.0.0:9090");
+
+        // Variable posée : recopiée telle quelle.
+        let mut env = required_env();
+        env.insert("VNL_METRICS_LISTEN", "127.0.0.1:9999".to_string());
+        let config = Config::from_env_with(env_read(env)).unwrap();
+        assert_eq!(config.metrics_listen, "127.0.0.1:9999");
     }
 
     /// Scenario: `from_env_subagent_max_secs_defaut` (amendement `config.sdd` 2026-11-12,

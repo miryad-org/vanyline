@@ -119,6 +119,15 @@ pub enum AppError {
     /// `./error.sdd` ratifié.
     #[error("VNL-APP-PRB-005: probe target not found")]
     ProbeResourceNotFound,
+    /// Recorder de métriques impossible à installer (fatalité de démarrage, `Raises` de
+    /// `./metrics.sdd`) : l'installation est unique par processus, une seconde tentative
+    /// est refusée. Payload = message du recorder, jamais une donnée.
+    #[error("VNL-APP-MET-001: metrics recorder cannot be installed: {0}")]
+    MetricsRecorder(String),
+    /// Port de métriques impossible à ouvrir (fatalité de démarrage, `Raises` de
+    /// `./metrics.sdd`) : l'app ne démarre pas. Payload = adresse et message d'ouverture.
+    #[error("VNL-APP-MET-002: metrics endpoint cannot be opened: {0}")]
+    MetricsListen(String),
 }
 
 /// Tout `DbErr` devient une `InternalError` au marqueur `VNL-DB-006` (un seul seau, voir
@@ -162,9 +171,10 @@ impl IntoResponse for AppError {
                 (StatusCode::UNPROCESSABLE_ENTITY, self.to_string())
             }
             Self::ProbeTimedOut => (StatusCode::GATEWAY_TIMEOUT, self.to_string()),
-            Self::InternalError(_) | Self::K8sApiError(_) => {
-                (StatusCode::INTERNAL_SERVER_ERROR, self.to_string())
-            }
+            Self::InternalError(_)
+            | Self::K8sApiError(_)
+            | Self::MetricsRecorder(_)
+            | Self::MetricsListen(_) => (StatusCode::INTERNAL_SERVER_ERROR, self.to_string()),
             Self::SandboxNotExposed
             | Self::WorkflowNameTaken(_)
             | Self::WorkflowSandboxForeignProject(_)
@@ -441,13 +451,23 @@ mod tests {
                 "VNL-APP-WDG-002: widget context not supported".into(),
                 StatusCode::UNPROCESSABLE_ENTITY,
             ),
+            (
+                AppError::MetricsRecorder("x".into()),
+                "VNL-APP-MET-001: metrics recorder cannot be installed: x".into(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                AppError::MetricsListen("x".into()),
+                "VNL-APP-MET-002: metrics endpoint cannot be opened: x".into(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
         ]
     }
 
-    /// Garde : une variante ajoutée à `AppError` impose sa ligne de fixture (33 variantes).
+    /// Garde : une variante ajoutée à `AppError` impose sa ligne de fixture (35 variantes).
     #[test]
     fn une_fixture_par_variante() {
-        assert_eq!(fixtures().len(), 33);
+        assert_eq!(fixtures().len(), 35);
     }
 
     #[test]
@@ -562,7 +582,7 @@ mod tests {
             .split("#[cfg(test)]")
             .next()
             .expect("production part precedes tests");
-        let expected: [(&str, usize); 31] = [
+        let expected: [(&str, usize); 33] = [
             ("VNL-AUTH-004", 1),
             ("VNL-MCP-001", 1),
             ("VNL-REQ-001", 1),
@@ -594,6 +614,8 @@ mod tests {
             ("VNL-APP-PRB-003", 1),
             ("VNL-APP-PRB-004", 1),
             ("VNL-APP-PRB-005", 1),
+            ("VNL-APP-MET-001", 1),
+            ("VNL-APP-MET-002", 1),
         ];
         for (marker, count) in expected {
             assert_eq!(

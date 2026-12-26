@@ -98,6 +98,11 @@ sea-orm-migration = { version = "2", features = ["sqlx-postgres", "runtime-tokio
 # réinterpréter. (`handlebars` retiré en C1, chantier lymaille : seul `agent.sdd` le
 # consommait ; le gabarit `task` du step `subagent` est rendu par miryad-core.)
 rhai = "1.26"
+# Métriques d'`app` (`app/src/metrics.sdd`, Can modify) : recorder global et exporteur
+# Prometheus. Versions et features IDENTIQUES à `controller/Cargo.toml` (et
+# `sandbox/Cargo.toml`) : une seule identité de chaque crate dans le graphe résolu.
+metrics = "0.24"
+metrics-exporter-prometheus = { version = "0.18", default-features = false, features = ["http-listener"] }
 vanyline-health = { path = "../health" }
 # B8 `app/src/sessions/events.rs` (events.sdd, Depends on) : export TypeScript de @HostEvent vers
 # `packages/protocol/src/generated/`. Version et features IDENTIQUES à `lib/Cargo.toml` (résolu

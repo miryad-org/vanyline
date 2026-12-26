@@ -21,6 +21,7 @@ mod feeds;
 mod identity;
 mod k8s;
 mod mcp_domain;
+mod metrics;
 mod migration;
 mod notifications;
 mod provisioning;
@@ -301,6 +302,38 @@ async fn main() {
         }
     }
 
+    // Métriques (`metrics.sdd`, scénario `metriques_hors_du_port_utilisateur` de `main.sdd`) :
+    // recorder global et port DISTINCT du port utilisateur, hors du routeur principal. Une
+    // panne d'installation ou d'ouverture est une fatalité de démarrage (`Raises`,
+    // `VNL-APP-MET-001` / `VNL-APP-MET-002`) : l'app ne démarre pas. Le serveur est
+    // détaché : il vit avec le processus, comme le routeur principal.
+    let metrics_handle = metrics::init_metrics().unwrap_or_else(|e| {
+        tracing::error!("{}", e);
+        std::process::exit(1);
+    });
+    let metrics_listen: SocketAddr = state.config.metrics_listen.parse().unwrap_or_else(|e| {
+        tracing::error!(
+            "VNL-APP-MET-002: invalid metrics listen {}: {}",
+            state.config.metrics_listen,
+            e
+        );
+        std::process::exit(1);
+    });
+    let metrics_runtime: Option<Arc<dyn crate::workflow::status::RestateAdmin>> = state
+        .workflow
+        .clone()
+        .map(|runtime| Arc::new(runtime) as Arc<dyn crate::workflow::status::RestateAdmin>);
+    let metrics_db = state.auth.db.clone();
+    tokio::spawn(async move {
+        if let Err(e) =
+            metrics::serve_metrics(metrics_listen, metrics_handle, metrics_db, metrics_runtime)
+                .await
+        {
+            tracing::error!("{}", e);
+            std::process::exit(1);
+        }
+    });
+
     // Backend de tableaux de bord de miryad-core (`dashboards/mod.sdd`, montée 2026-12-10) :
     // registre, défauts et bornes posés UNE fois AVANT le montage des routes et du MCP — une
     // écriture avant configuration est refusée par la crate (`MRD-DASHBOARDS-012`). Panne =
@@ -390,10 +423,46 @@ fn build_router(state: AppState, static_dir: &str) -> Result<Router, AppError> {
         // les segments littéraux priment sur le nest `/api` (jurisprudence matchit,
         // `main.sdd`).
         .merge(user_secrets::router())
+        // Estampille d'activité (`main.sdd`, scénario `metriques_hors_du_port_utilisateur`) :
+        // sur TOUTES les routes du routeur utilisateur, une requête authentifiée avance sa
+        // ligne `vanyline_user_activity` ; une requête non authentifiée passe telle quelle
+        // (la route décide de son 401).
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            touch_activite,
+        ))
         .with_state(state)
         .fallback_service(
             ServeDir::new(static_dir).fallback(ServeFile::new(format!("{static_dir}/index.html"))),
         ))
+}
+
+/// Estampille d'activité (`main.sdd`, scénario `metriques_hors_du_port_utilisateur`,
+/// `../db/entities/user_activity.sdd`) : pour chaque requête AUTHENTIFIÉE, avance la ligne
+/// `vanyline_user_activity` du sujet — au plus une écriture par utilisateur et par heure
+/// (`Must` de l'entité). Une écriture en échec est journalisée et ne fait JAMAIS échouer la
+/// requête (`Scenario`). L'extraction de l'identité est celle du chemin session de
+/// miryad-core (`AuthUser`) : sans session, la requête passe sans estampille.
+async fn touch_activite(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::extract::FromRequestParts;
+    // `http::Request` n'expose pas ses parties en mutable : on les sépare, on extrait
+    // l'identité, puis on recompose la requête telle quelle pour `next`.
+    let (mut parts, body) = request.into_parts();
+    if let Ok(user) = miryad_core::auth::AuthUser::from_request_parts(&mut parts, &state).await {
+        let db = state.auth.db.clone();
+        if let Err(erreur) =
+            db::entities::user_activity::touch(&db, &user.subject, chrono::Utc::now()).await
+        {
+            // Jamais la requête à cause de la métrique d'activité (`Scenario`).
+            tracing::debug!(error = %erreur, "user activity not recorded");
+        }
+    }
+    next.run(axum::extract::Request::from_parts(parts, body))
+        .await
 }
 
 /// Les ressources CRUD `resource_router` de miryad-core, montées en chemins complets
@@ -1125,6 +1194,7 @@ mod tests {
                 widget_max_duration: std::time::Duration::from_secs(300),
                 widget_max_operations: 0,
                 widget_max_result_bytes: 1_048_576,
+                metrics_listen: "0.0.0.0:9090".to_string(),
             },
             cookie_key: cookie::Key::from(&[0u8; 64]),
             k8s: Arc::new(tokio::sync::Mutex::new(None)),
@@ -1474,5 +1544,98 @@ mod tests {
                 "{methode} {uri} : aucune route de conversation lymaille ne doit être servie hors de /api/v1/lymaille"
             );
         }
+    }
+
+    /// Scenario: `metriques_hors_du_port_utilisateur` (`main.sdd`, montage `metrics.sdd`) —
+    /// `/metrics` n'est PAS monté sur le port utilisateur (aucune série `vanyline_app_*`
+    /// dans le corps) ; une requête authentifiée sur `/api` met à jour
+    /// `vanyline_user_activity` (`../db/entities/user_activity.sdd`) et une écriture en
+    /// échec ne fait pas échouer la requête. Le rendu sur `@Config::metrics_listen` est
+    /// verrouillé par les Scenario de `metrics.rs` (serveur réel, port distinct).
+    #[tokio::test]
+    async fn metriques_hors_du_port_utilisateur() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+        use tower::ServiceExt;
+
+        let state = test_state().await;
+        let app = build_router(state.clone(), "./static").expect("le routeur complet s'assemble");
+
+        // Port utilisateur : /metrics n'est pas monté — le corps ne rend aucune série.
+        let metrics = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur répond");
+        let corps = axum::body::to_bytes(metrics.into_body(), usize::MAX)
+            .await
+            .expect("corps lisible");
+        let texte = String::from_utf8_lossy(&corps);
+        assert!(
+            !texte.contains("vanyline_app_"),
+            "le port utilisateur ne doit rendre aucune métrique : {texte}"
+        );
+
+        // Requête authentifiée sur /api : la ligne `vanyline_user_activity` est posée.
+        let cookie = session_cookie(&state, "alice", false).await;
+        let repond = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/me")
+                    .header("Cookie", cookie.as_str())
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur répond");
+        assert_eq!(
+            repond.status(),
+            StatusCode::OK,
+            "la requête authentifiée sur /api répond"
+        );
+        let activite = crate::db::entities::user_activity::Entity::find()
+            .filter(crate::db::entities::user_activity::Column::Subject.eq("alice"))
+            .one(&state.auth.db)
+            .await
+            .expect("la table d'activité est lisible")
+            .expect("la requête authentifiée a laissé une ligne d'activité");
+        assert!(
+            chrono::Utc::now()
+                .signed_duration_since(activite.last_seen_at)
+                .num_seconds()
+                < 60,
+            "activité estampillée à l'instant"
+        );
+
+        // Écriture en échec (table supprimée) : la requête ne échoue pas — le middleware
+        // journalise la panne sans jamais la propager.
+        sea_orm::ConnectionTrait::execute_unprepared(
+            &state.auth.db,
+            "DROP TABLE vanyline_user_activity",
+        )
+        .await
+        .expect("la table est supprimée");
+        let repond = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/me")
+                    .header("Cookie", cookie.as_str())
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur répond");
+        assert_eq!(
+            repond.status(),
+            StatusCode::OK,
+            "une écriture d'activité en échec ne doit pas faire échouer la requête"
+        );
     }
 }

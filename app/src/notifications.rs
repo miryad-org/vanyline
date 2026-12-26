@@ -3,11 +3,13 @@
 //! Contrat : `./notifications.sdd`. Ce fichier est le seul endroit qui connaît ces câblages.
 //!
 //! En v1, seul le type `workflow.run.finished` est NOTIFIABLE (`dsd/app/notifications.md#DEC-1`) ;
-//! le consommateur est celui de la crate (`NotificationsConsumer`). Le type
-//! `feeds.entry.created` voyage dans la même configuration — la cellule `events` ne se pose
-//! qu'une fois par processus — déclaré par `./feeds/mod.sdd` SANS consommateur de
-//! notification (`dsd/app/feeds.md#DEC-4`). Aucune table ni route de notification n'est
-//! portée par l'app (`Must not`) : tout vient de la crate.
+//! le consommateur de notification est celui de la crate (`NotificationsConsumer`). S'y joint
+//! un second consommateur, [`crate::metrics::RunMetricsConsumer`] (`../metrics.sdd`), qui
+//! compte le même type sans notifier — la cellule `events` ne se pose qu'une fois par
+//! processus, les deux consommateurs y voyagent ensemble. Le type
+//! `feeds.entry.created` voyage dans la même configuration — déclaré par `./feeds/mod.sdd`
+//! SANS consommateur de notification (`dsd/app/feeds.md#DEC-4`). Aucune table ni route de
+//! notification n'est portée par l'app (`Must not`) : tout vient de la crate.
 
 use std::sync::Arc;
 
@@ -24,9 +26,12 @@ use miryad_core::notifications::NotificationsLimits;
 /// retient aussi la connexion pour l'émetteur de fin de run) ET `feeds.entry.created` (déclaré
 /// par `./feeds/mod.sdd`, SANS consommateur de notification — `dsd/app/feeds.md#DEC-4` ; la
 /// cellule `events` ne se pose qu'une fois par processus, les deux types y voyagent ensemble) ;
-/// consommateur `NotificationsConsumer`. À appeler UNE fois au démarrage, APRÈS les migrations
-/// (les tables `miryad_events*` existent) et AVANT le montage des routes et du MCP — une
-/// seconde configuration est refusée par la crate (`MRD-EVENTS-006`) et propagée.
+/// consommateurs `NotificationsConsumer` (de la crate) ET `crate::metrics::RunMetricsConsumer`
+/// (`../metrics.sdd` — compte les fins de run, ne notifie pas : le comportement des
+/// notifications est laissé tel quel, `Must not` de `../metrics.sdd`). À appeler UNE fois au
+/// démarrage, APRÈS les migrations (les tables `miryad_events*` existent) et AVANT le montage
+/// des routes et du MCP — une seconde configuration est refusée par la crate (`MRD-EVENTS-006`)
+/// et propagée.
 ///
 /// # Errors
 ///
@@ -37,6 +42,9 @@ pub fn configurer_notifications(db: sea_orm::DatabaseConnection) -> Result<(), A
     crate::feeds::declarer_evenement_nouvelle_entree(&mut kinds)?;
     let configuration = EventsConfig::new(kinds)
         .with_consumer(Arc::new(NotificationsConsumer::new()))
+        .and_then(|config| {
+            config.with_consumer(Arc::new(crate::metrics::RunMetricsConsumer::new()))
+        })
         .and_then(|config| config.with_run_events(db))
         .map_err(|erreur| erreur_configuration(&erreur))?;
     configure(configuration).map_err(|erreur| erreur_configuration(&erreur))
@@ -252,6 +260,7 @@ mod tests {
                 widget_max_duration: std::time::Duration::from_secs(300),
                 widget_max_operations: 0,
                 widget_max_result_bytes: 1_048_576,
+                metrics_listen: "0.0.0.0:9090".to_string(),
             },
             cookie_key: cookie::Key::from(&[0u8; 64]),
             k8s: Arc::new(tokio::sync::Mutex::new(None)),

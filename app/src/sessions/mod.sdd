@@ -59,8 +59,9 @@ Must:
     bloquait l'usage normal du web (un écran = une session ; sebt3/miryad-core#126, #127). Le déchargement après 30 min
     d'inactivité (`idle_ttl` par défaut) reste.
   Ne fonctionner qu'en une réplique d'`app` : le montage ne câble aucune porte de tour partagée
-    (`ManagerDeps::turn_lock` absent, hub d'événements sans journal ni relais ; la feature
-    `lymaille-pg` n'est pas activée) et n'affiche aucun avertissement multiréplique — la contrainte est portée par le déploiement
+    (hub d'événements sans journal ni relais ; la feature `lymaille-pg` n'est pas activée).
+    `ManagerDeps::turn_lock` porte uniquement le compteur de tours (`CountingTurnLock` de ../metrics.sdd
+    sur un verrou qui accorde toujours) : il ne refuse jamais, la porte locale reste seule juge et n'affiche aucun avertissement multiréplique — la contrainte est portée par le déploiement
     (`DEC-1`, cf. ../../../controller/src/application.sdd).
 
 Must not:
@@ -131,3 +132,9 @@ Tasks:
     `les_deps_d_assemblage_portent_les_modules_des_ecrans`).
   [x] Artefacts : enregistrer @ArtifactsModule (./artifacts_module.sdd) dans les `host_modules` — FAIT 2026-12-17
     (même verrou, validateur Sonnet PASS).
+
+Scenario: les_tours_sont_comptes
+  Given les dépendances du `SessionManager` montées par l'app
+  When elles sont inspectées
+  Then `turn_lock` est présent ; deux demandes successives pour une même session à travers ce verrou
+    réussissent toutes deux (il n'exclut rien)

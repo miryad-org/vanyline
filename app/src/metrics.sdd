@@ -35,6 +35,8 @@ Handles:
   Les jauges issues de la base et de Restate sont calculées à la demande, avec un cache de 30 s ;
   une source en échec omet ses séries, journalise sans donnée et n'empêche pas les autres.
   `active` = lignes de `vanyline_user_activity` vues depuis moins de 24 h.
+  La jauge des runs porte les huit statuts, à `0` quand aucun run ne l'a ; `llm_turns_active` vaut `0`
+  dès le démarrage. Après un premier succès, une source en échec garde sa dernière valeur.
   Le décorateur incrémente à l'obtention d'un permis et décrémente à sa destruction, y compris sur
   annulation ou erreur ; il laisse passer tel quel le résultat du verrou décoré.
 
@@ -68,6 +70,11 @@ Scenario: restate_injoignable
   Given un Restate injoignable
   When `GET /metrics`
   Then `200`, les séries d'utilisateurs présentes, `vanyline_app_workflow_runs` absente
+
+Scenario: statut_retombe_a_zero
+  Given un run `running` lors d'un premier calcul, puis `succeeded` lors du suivant
+  When les jauges sont recalculées
+  Then `vanyline_app_workflow_runs{status="running"}` vaut 0 et `{status="succeeded"}` vaut 1
 
 Scenario: aucune_identite_en_label
   Given des utilisateurs, des sessions et des runs

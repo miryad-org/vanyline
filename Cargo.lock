@@ -9390,6 +9390,8 @@ dependencies = [
  "cookie",
  "futures",
  "lymaille",
+ "metrics",
+ "metrics-exporter-prometheus",
  "miryad-core",
  "openidconnect",
  "parking_lot",

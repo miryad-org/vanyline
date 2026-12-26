@@ -12,10 +12,8 @@ const SEUIL_ECRITURE_SECONDS: i64 = 3_600;
 /// utilisateurs actifs au-delà des redémarrages (`dsd/workspaces/observability.md#FR-3`).
 /// Ni route, ni adresse, ni historique (`Must not`) : uniquement le subject et la date.
 /// Schéma : `../../migration/m20261226_000001_create_vanyline_user_activity.sdd`.
-// Consommateurs de production à venir : appel depuis l'authentification et métriques
-// d'activité (`./user_activity.sdd`, lots ultérieurs) — permis temporaire documenté
-// (tooling.sdd).
-#[allow(dead_code)]
+/// Consommateurs de production : `../main.rs` (middleware `touch_activite` — requêtes
+/// authentifiées) et `../metrics.rs` (jauge `vanyline_app_users{state="active"}`).
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
 #[sea_orm(table_name = "vanyline_user_activity")]
 pub struct Model {
@@ -27,9 +25,6 @@ pub struct Model {
 }
 
 /// Aucune relation `SeaORM` déclarée : les accès sont des filtres explicites.
-// Consommateurs de production à venir : voir `Model` — permis temporaire documenté
-// (tooling.sdd).
-#[allow(dead_code)]
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {}
 
@@ -42,9 +37,8 @@ impl ActiveModelBehavior for ActiveModel {}
 /// # Errors
 ///
 /// [`DbErr`] propagé de la requête (connexion ou schéma en erreur).
-// Consommateurs de production à venir : appel depuis l'authentification
-// (`./user_activity.sdd`, lot ultérieur) — permis temporaire documenté (tooling.sdd).
-#[allow(dead_code)]
+// Consommateur de production : le middleware `touch_activite` de `../main.rs` (requêtes
+// authentifiées — `./user_activity.sdd`, montage `../metrics.sdd`).
 pub async fn touch(db: &DatabaseConnection, subject: &str, now: DateTimeUtc) -> Result<(), DbErr> {
     let existante = Entity::find()
         .filter(Column::Subject.eq(subject))
@@ -84,9 +78,8 @@ pub async fn touch(db: &DatabaseConnection, subject: &str, now: DateTimeUtc) -> 
 /// # Errors
 ///
 /// [`DbErr`] propagé de la requête (connexion ou schéma en erreur).
-// Consommateurs de production à venir : métriques d'activité (`./user_activity.sdd`,
-// lot ultérieur) — permis temporaire documenté (tooling.sdd).
-#[allow(dead_code)]
+// Consommateur de production : la jauge `vanyline_app_users{state="active"}` de
+// `../metrics.rs` (montage `./metrics.sdd`).
 pub async fn active_since(db: &DatabaseConnection, instant: DateTimeUtc) -> Result<u64, DbErr> {
     use sea_orm::PaginatorTrait;
     Entity::find()

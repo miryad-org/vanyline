@@ -21,12 +21,19 @@ mod workflows_module;
 /// Formes des identifiants de contexte `H_…` (`./host.sdd`), consommées par `widgets/run.rs`.
 pub(crate) use host::{h_project_id, h_sandbox_id};
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::Router;
 use sea_orm::DatabaseConnection;
 
+use lymaille::CancelHandle;
+use lymaille::SessionId;
+use lymaille::SessionResult;
 use lymaille::TurnGate;
+use lymaille::TurnLock;
+use lymaille::TurnPermit;
 use miryad_core::lymaille::EventHub;
 use miryad_core::lymaille::LymailleError;
 use miryad_core::lymaille::SharedHost;
@@ -156,16 +163,63 @@ pub(crate) fn lymaille_session_manager(
     db: DatabaseConnection,
     state: Option<AppState>,
 ) -> Result<SessionManager, AppError> {
-    Ok(SessionManager::new(ManagerDeps {
+    Ok(SessionManager::new(deps_du_session_manager(
+        host, db, state,
+    )?))
+}
+
+/// Porte de tour qui n'exclut RIEN (`mod.sdd` `Must`, mono-réplique) : chaque demande rend un
+/// permis, deux demandes successives pour une même session réussissent toutes deux. Le montage
+/// ne câble aucune porte de tour partagée entre répliques (`DEC-1`) — la contrainte est portée
+/// par le déploiement — et la porte locale (`ManagerDeps::gate`) reste seule juge. Ce verrou ne
+/// fait donc que rendre des permis, pour que le compteur de tours (`CountingTurnLock` de
+/// ../metrics.rs) les compte.
+#[derive(Debug)]
+struct VerrouSansExclusion;
+
+impl TurnLock for VerrouSansExclusion {
+    fn try_begin(
+        &self,
+        session: SessionId,
+    ) -> Pin<Box<dyn Future<Output = SessionResult<TurnPermit>> + Send>> {
+        Box::pin(std::future::ready(Ok(TurnPermit::new(
+            session,
+            // Rien à relâcher : la porte n'exclut rien.
+            || {},
+            // Aucun bail à perdre : la porte locale reste seule juge (`DEC-1`).
+            CancelHandle::new(),
+        ))))
+    }
+}
+
+/// Les dépendances du `SessionManager` montées par l'app (`mod.sdd`) : le montage même que
+/// `lymailaille_session_manager`, exposé pour INSPECTION — le Scenario
+/// `les_tours_sont_comptes` lit `turn_lock` sans construire de `SessionManager` (miryad-core
+/// ne l'expose pas). Séam `pub(crate)`, comme `deps_assemblage_des_sessions`.
+///
+/// # Errors
+///
+/// [`AppError::InternalError`] citant `VNL-APP-SES-109` quand un module d'hôte est refusé
+/// au registre — fatalité de montage, comme la publication du catalogue.
+pub(crate) fn deps_du_session_manager(
+    host: Option<SharedHost>,
+    db: DatabaseConnection,
+    state: Option<AppState>,
+) -> Result<ManagerDeps, AppError> {
+    Ok(ManagerDeps {
         assemble: deps_assemblage_des_sessions(host, db, state)?,
         gate: TurnGate::new(),
-        turn_lock: None,
+        // Uniquement le compteur de tours (`mod.sdd` `Must`) : `CountingTurnLock` de
+        // ../metrics.rs sur un verrou qui accorde toujours — il ne refuse jamais.
+        turn_lock: Some(Arc::new(crate::metrics::CountingTurnLock::new(Arc::new(
+            VerrouSansExclusion,
+        )))),
         // Aucun plafond de sessions ouvertes par utilisateur (`mod.sdd` `Must`,
         // décision du 2026-12-11) : miryad-core 0.6.0 l'a retiré de la crate
         // (sebt3/miryad-core#126, #127 livrés) — `Limits` ne porte plus que
         // `idle_ttl`. Le déchargement après 30 min d'inactivité reste.
         limits: Limits::default(),
-    }))
+    })
 }
 
 /// Les modules d'hôte des écrans (`ui`, `artifacts`) enregistrés dans les `host_modules`
@@ -345,6 +399,33 @@ mod tests {
                 .await
                 .unwrap_or_else(|erreur| panic!("ouverture {rang} : {erreur}"));
         }
+    }
+
+    /// Scenario : « les tours sont comptés » (`mod.sdd`) — les dépendances du
+    /// `SessionManager` montées par l'app portent un verrou de tour : `turn_lock` est
+    /// présent, et deux demandes successives pour une MÊME session à travers ce verrou
+    /// réussissent toutes deux — il n'exclut rien (mono-réplique, `DEC-1`) ; c'est le
+    /// compteur de tours de `../metrics.rs` (`CountingTurnLock`) sur un verrou qui accorde
+    /// toujours.
+    #[tokio::test]
+    async fn les_tours_sont_comptes() {
+        let db = real_db().await;
+        let deps = deps_du_session_manager(None, db, None).expect("dépendances montées");
+        let verrou = deps
+            .turn_lock
+            .expect("`turn_lock` est présent au montage des dépendances");
+        let session = lymaille::SessionId::new("session-une").expect("identifiant de session");
+
+        let premier = verrou
+            .try_begin(session.clone())
+            .await
+            .expect("première demande");
+        let second = verrou
+            .try_begin(session.clone())
+            .await
+            .expect("seconde demande pour la même session");
+        drop(premier);
+        drop(second);
     }
 
     /// Scenario : « montage refusé sans hôte » (`mod.sdd`) — aucun hôte fourni au montage
@@ -1144,6 +1225,7 @@ mod tests {
                 widget_max_duration: std::time::Duration::from_secs(300),
                 widget_max_operations: 0,
                 widget_max_result_bytes: 1_048_576,
+                metrics_listen: "0.0.0.0:9090".to_string(),
             },
             cookie_key: cookie::Key::from(&[0u8; 64]),
             k8s: Arc::new(tokio::sync::Mutex::new(None)),

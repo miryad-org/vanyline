@@ -498,6 +498,7 @@ mod tests {
             widget_max_duration: Duration::from_secs(300),
             widget_max_operations: 0,
             widget_max_result_bytes: 1_048_576,
+            metrics_listen: "0.0.0.0:9090".to_string(),
         }
     }
 
