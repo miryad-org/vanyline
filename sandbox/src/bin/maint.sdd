@@ -152,7 +152,7 @@ Handles:
     vidés normalement à la fin de `main`.
 
 Tasks:
-  [ ] 0.2.0 sous-commande `home-init --home <dir> [--comment <texte>]` : appelle `run_home_init` et écrit la clé publique (ou rien) dans `/dev/termination-log`, chemin remplaçable par `--result-file` pour les tests.
+  [x] 0.2.0 sous-commande `home-init --home <dir> [--comment <texte>]` : appelle `run_home_init` et écrit la clé publique (ou rien) dans `/dev/termination-log`, chemin remplaçable par `--result-file` pour les tests.
   [ ] Relecture par Sébastien — spec produite en reverse-engineering ; le comportement accidentel
     ne devient contrat qu'après cette relecture (`../../../.specdd/bootstrap.project.md`).
   [ ] Couverture existante : AUCUN test ne vise le binaire lui-même aujourd'hui — les tests

@@ -33,7 +33,7 @@ Must not:
   Demander, afficher ou journaliser la clé privée.
 
 Tasks:
-  [ ] 0.2.0 section « Clé SSH » (Scenarios ci-dessous).
+  [x] 0.2.0 section « Clé SSH » (Scenarios ci-dessous).
 
 Scenario: sans clé, puis préparation, puis clé
   Given un utilisateur sans clé
