@@ -408,7 +408,7 @@ Scenario: cli_drapeau_inconnu_exit_2
 Scenario: cli_aide_liste_les_dix_neuf_drapeaux
   Given le binaire `vanyline-controller`
   When il est invoqué avec `--help`
-  Then le code de sortie est 0 et stdout énumère les dix-sept flags longs (`--crds`,
+  Then le code de sortie est 0 et stdout énumère les dix-neuf flags longs (`--metrics-listen`, `--monitoring`, `--crds`,
     `--sandbox-image-tag`, `--sandbox-image-repo`, les quatre `--toolchain-image-*`, les
     quatre `--lsp-image-*`, `--vscode-image`, `--app-image-tag`, `--app-image-repo`, `--restate-image`, `--sa-issuer`, `--ops-allowed-namespaces`) sous le
     nom de commande `vanyline-controller`

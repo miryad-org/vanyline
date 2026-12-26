@@ -101,3 +101,9 @@ Scenario: port_lu_avant_de_calculer
   Given une requête sur une autre route que `/metrics`, ou une connexion muette
   When le port la traite
   Then aucune requête à la base ni à Restate ; la connexion muette est fermée après 5 s
+
+Scenario: entetes_bornes
+  Given un client qui envoie `GET /metrics HTTP/1.1` puis se tait, ou plus de 8 Kio de requête
+  When le port la traite
+  Then la connexion est fermée après 5 s au plus, ou dès les 8 Kio lus (même borne que
+    /controller/src/metrics.sdd, `lecture_de_requete_bornee`)
