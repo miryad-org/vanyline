@@ -273,3 +273,17 @@ describe('ProfileForm', () => {
     expect('reasoning_effort' in (extra as object)).toBe(false);
   });
 });
+
+describe('ProfileForm — décimales libres', () => {
+  it('température et top p acceptent toute décimale', async () => {
+    const wrapper = monter(fakeRepo());
+    await flushPromises();
+    for (const id of ['#profile-temperature', '#profile-top-p']) {
+      for (const value of ['0.95', '0.125']) {
+        const input = wrapper.get(id);
+        await input.setValue(value);
+        expect((input.element as HTMLInputElement).validity.valid, `${id} ${value}`).toBe(true);
+      }
+    }
+  });
+});

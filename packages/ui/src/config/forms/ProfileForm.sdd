@@ -47,6 +47,11 @@ Scenario: vider la température
   When l'administrateur la vide
   Then le patch porte `temperature: null` (clé présente)
 
+Scenario: décimales libres
+  Given la température et le « Top p »
+  When on saisit `0.95` ou `0.125`
+  Then le navigateur accepte la valeur (aucun pas imposé) et elle est enregistrée telle quelle
+
 Scenario: taille de contexte absente
   Given un profil sans `context_size`
   When le formulaire s'affiche

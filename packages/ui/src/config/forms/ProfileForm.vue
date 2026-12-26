@@ -239,11 +239,11 @@ async function save(): Promise<void> {
     </Field>
 
     <Field label="Température">
-      <input id="profile-temperature" v-model="temperature" class="field-input" type="number" step="0.1" />
+      <input id="profile-temperature" v-model="temperature" class="field-input" type="number" step="any" />
     </Field>
 
     <Field label="Top p">
-      <input id="profile-top-p" v-model="topP" class="field-input" type="number" step="0.1" />
+      <input id="profile-top-p" v-model="topP" class="field-input" type="number" step="any" />
     </Field>
 
     <Field label="Top k">
