@@ -143,7 +143,9 @@ impl PrometheusClient {
     /// Authentification : bearer si un jeton est configuré, sinon basic si utilisateur et
     /// mot de passe, sinon aucune (§Handles) ; le tenant est posé en `X-Scope-OrgID`.
     /// Aucune redirection n'est suivie et aucun en-tête d'authentification n'est journalisé
-    /// (§Must not). Un en-tête invalide (tenant ou jeton) rend `None`.
+    /// (§Must not). Un en-tête invalide (tenant ou jeton) rend `None`, avec un
+    /// avertissement qui ne montre ni la valeur ni l'URL (Scenario
+    /// `entete_invalide_journalise`).
     pub fn from_config(config: &Config) -> Option<Self> {
         let base = config
             .prometheus_url
@@ -159,7 +161,7 @@ impl PrometheusClient {
 
         let mut entetes = reqwest::header::HeaderMap::new();
         if let Some(jeton) = jeton {
-            let valeur = reqwest::header::HeaderValue::from_str(&format!("Bearer {jeton}")).ok()?;
+            let valeur = entete_ou_avertissement(&format!("Bearer {jeton}"), "jeton")?;
             entetes.insert(reqwest::header::AUTHORIZATION, valeur);
         } else if let (Some(utilisateur), Some(mot_de_passe)) = (utilisateur, mot_de_passe) {
             // Basic précalculé : `basic_auth` de reqwest vit sur la requête, pas sur le
@@ -167,11 +169,11 @@ impl PrometheusClient {
             // jeton, basic si utilisateur et mot de passe).
             let code = base64::engine::general_purpose::STANDARD
                 .encode(format!("{utilisateur}:{mot_de_passe}"));
-            let valeur = reqwest::header::HeaderValue::from_str(&format!("Basic {code}")).ok()?;
+            let valeur = entete_ou_avertissement(&format!("Basic {code}"), "identification")?;
             entetes.insert(reqwest::header::AUTHORIZATION, valeur);
         }
         if let Some(tenant) = texte_optionnel(config.prometheus_tenant.as_deref()) {
-            let valeur = reqwest::header::HeaderValue::from_str(tenant).ok()?;
+            let valeur = entete_ou_avertissement(tenant, "tenant")?;
             entetes.insert(
                 reqwest::header::HeaderName::from_static("x-scope-orgid"),
                 valeur,
@@ -296,6 +298,20 @@ impl PrometheusClient {
 /// `VNL_PROMETHEUS_*` (`config.sdd`, Scenario `configuration_prometheus`).
 fn texte_optionnel(valeur: Option<&str>) -> Option<&str> {
     valeur.map(str::trim).filter(|texte| !texte.is_empty())
+}
+
+/// Valeur d'en-tête issue de la config : une valeur qui ne peut pas être un en-tête
+/// HTTP ⇒ un avertissement — qui ne montre ni la valeur ni l'URL — et `None`
+/// (`prometheus.sdd` §Handles, Scenario `entete_invalide_journalise` ; §Must not :
+/// aucun en-tête d'authentification n'est journalisé).
+fn entete_ou_avertissement(valeur: &str, champ: &str) -> Option<reqwest::header::HeaderValue> {
+    if let Ok(entete) = reqwest::header::HeaderValue::from_str(valeur) {
+        return Some(entete);
+    }
+    tracing::warn!(
+        "valeur de configuration Prometheus invalide ({champ}) : en-tête impossible, client désactivé"
+    );
+    None
 }
 
 /// Encodage d'un champ de formulaire : tout sauf les lettres et chiffres ASCII passe
@@ -705,6 +721,86 @@ mod tests {
                 None
             ))
             .is_none()
+        );
+    }
+
+    /// Writer de capture pour le journal du test (même patron que
+    /// `provisioning::tests::CaptureJournal`).
+    #[derive(Clone)]
+    struct CaptureJournal(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for CaptureJournal {
+        fn write(&mut self, octets: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend_from_slice(octets);
+            Ok(octets.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl tracing_subscriber::fmt::MakeWriter<'_> for CaptureJournal {
+        type Writer = CaptureJournal;
+
+        fn make_writer(&self) -> Self::Writer {
+            CaptureJournal(std::sync::Arc::clone(&self.0))
+        }
+    }
+
+    /// Scenario: `entete_invalide_journalise` — un tenant ou un jeton qui ne peut pas
+    /// être un en-tête HTTP (retour de ligne) : `None`, avec un avertissement qui ne
+    /// montre ni la valeur ni l'URL.
+    #[test]
+    fn entete_invalide_journalise() {
+        use tracing_subscriber::prelude::__tracing_subscriber_SubscriberExt as _;
+
+        let url = "http://prom.example.test/prometheus";
+        let journal = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(CaptureJournal(std::sync::Arc::clone(&journal))),
+        );
+        let rendu = tracing::subscriber::with_default(subscriber, || {
+            let tenant_invalide =
+                config_avec_prometheus(Some(url), Some("SECRE-T\ninjecte"), None, None, None);
+            let jeton_invalide =
+                config_avec_prometheus(Some(url), None, Some("TKN-T\ninjecte"), None, None);
+            (
+                PrometheusClient::from_config(&tenant_invalide),
+                PrometheusClient::from_config(&jeton_invalide),
+            )
+        });
+
+        assert!(rendu.0.is_none(), "tenant invalide ⇒ None");
+        assert!(rendu.1.is_none(), "jeton invalide ⇒ None");
+
+        let texte = String::from_utf8(
+            journal
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        )
+        .expect("journal en UTF-8");
+        assert!(
+            !texte.trim().is_empty(),
+            "un avertissement est journalisé pour l'en-tête invalide"
+        );
+        assert!(
+            !texte.contains("SECRE-T"),
+            "la valeur du tenant ne fuit pas : {texte}"
+        );
+        assert!(
+            !texte.contains("TKN-T"),
+            "la valeur du jeton ne fuit pas : {texte}"
+        );
+        assert!(
+            !texte.contains("prom.example.test"),
+            "l'URL ne fuit pas : {texte}"
         );
     }
 

@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 use miryad_core::auth::AuthUser;
 use miryad_core::users::resolve_user;
-use vanyline_crds::{OwnerStatus, owner_namespace_name};
+use vanyline_crds::{OwnerStatus, Sandbox, owner_namespace_name};
 
 use crate::AppState;
 use crate::api::{owners, sandboxes};
@@ -34,10 +34,10 @@ const PLAGES: [(&str, i64, i64); 3] = [
     ("7d", SECONDES_7J, PAS_7J),
 ];
 
-/// Durée de la plage `7d` et du rebours « dernière valeur sur 7 jours » (secondes).
+/// Durée (secondes) de la plage `7d` — `usage.sdd` §Handles.
 const SECONDES_7J: i64 = 604_800;
 
-/// Pas de la plage `7d` et du rebours (secondes) — `usage.sdd` §Handles.
+/// Pas (secondes) de la plage `7d` — `usage.sdd` §Handles.
 const PAS_7J: i64 = 3_600;
 
 /// Capacité par défaut du workspace projet quand la CR ne demande rien — défaut du
@@ -186,6 +186,21 @@ fn expr_horodatage_namespace(namespace: &str) -> String {
         .to_string()
 }
 
+/// `PromQL` du repli 7 jours : dernière valeur de chaque série de zones dans la
+/// fenêtre — requête INSTANTANÉE, jamais de requête de plage (`usage.sdd` §Handles).
+fn expr_repli(namespace: &str) -> String {
+    format!("last_over_time({}[7d])", expr_zones_namespace(namespace))
+}
+
+/// `PromQL` du repli 7 jours : dernière valeur de chaque horodatage de mesure dans
+/// la fenêtre (requête instantanée, `usage.sdd` §Handles).
+fn expr_repli_horodatage(namespace: &str) -> String {
+    format!(
+        "last_over_time({}[7d])",
+        expr_horodatage_namespace(namespace)
+    )
+}
+
 /// Maximum des valeurs non trous d'une requête instantanée (NaN/infini : trous).
 fn valeur_max(samples: &[Sample]) -> Option<f64> {
     let mut maximum: Option<f64> = None;
@@ -244,68 +259,6 @@ fn projet_courant(par_pod: &[BTreeMap<String, f64>]) -> Option<f64> {
     .flatten()
     .collect();
     (!morceaux.is_empty()).then(|| morceaux.iter().sum())
-}
-
-/// Dernière valeur d'une série (timestamp maximal), trous exclus.
-fn derniere_valeur(serie: &Series) -> Option<(i64, f64)> {
-    serie
-        .points
-        .iter()
-        .filter_map(|point| point.v.map(|valeur| (point.t, valeur)))
-        .reduce(
-            |gauche, droite| {
-                if droite.0 >= gauche.0 { droite } else { gauche }
-            },
-        )
-}
-
-/// Volume projet sur une plage (rebours 7 jours) : dernière valeur par série,
-/// `worktree` sommés, `repository` et `cache` maximisés — `usage.sdd` §Handles.
-fn projet_sur_plage(series: &[Series]) -> Option<f64> {
-    let mut par_pod: BTreeMap<&str, BTreeMap<&str, f64>> = BTreeMap::new();
-    for serie in series {
-        let (Some(pod), Some(area), Some((_, valeur))) = (
-            serie.labels.get("pod"),
-            serie.labels.get("area"),
-            derniere_valeur(serie),
-        ) else {
-            continue;
-        };
-        par_pod.entry(pod).or_default().insert(area, valeur);
-    }
-    let cartes: Vec<BTreeMap<String, f64>> = par_pod
-        .into_values()
-        .map(|zones| {
-            zones
-                .into_iter()
-                .map(|(area, valeur)| (area.to_string(), valeur))
-                .collect()
-        })
-        .collect();
-    projet_courant(&cartes)
-}
-
-/// Volume home sur une plage (rebours 7 jours) : dernière valeur des séries
-/// `area="home"` — `usage.sdd` §Handles.
-fn home_sur_plage(series: &[Series]) -> Option<f64> {
-    let dernieres: Vec<f64> = series
-        .iter()
-        .filter(|serie| serie.labels.get("area").is_some_and(|area| area == "home"))
-        .filter_map(derniere_valeur)
-        .map(|(_, valeur)| valeur)
-        .collect();
-    dernieres.into_iter().reduce(f64::max)
-}
-
-/// `measured_at` du rebours : dernier horodatage de la métrique de mesure, en rfc3339
-/// — `usage.sdd` §Handles.
-fn mesure_7j(series_horodatages: &[Series]) -> Option<String> {
-    let instants: Vec<i64> = series_horodatages
-        .iter()
-        .filter_map(derniere_valeur)
-        .map(|(instant, _)| instant)
-        .collect();
-    instants.into_iter().max().map(rfc3339)
 }
 
 /// Points d'une série agrégée (`sum` : une seule série), trous exclus — `usage.sdd`
@@ -370,6 +323,29 @@ fn capacite(demande: Option<&str>, defaut: &str) -> Option<u64> {
     octets_de_quantite(demande.unwrap_or(defaut))
 }
 
+/// Capacité demandée d'un projet : `Project.spec.storageSize`, sinon
+/// `Owner.spec.projectDefaults.storageSize`, sinon le défaut du controller — même
+/// résolution que le controller (`build_workspace_pvc`), `usage.sdd` §Handles. Une
+/// quantité posée mais illisible vaut `null` (les défauts ne la remplacent pas).
+fn capacite_projet(
+    demande: Option<&str>,
+    defauts_owner: Option<&str>,
+    defaut: &str,
+) -> Option<u64> {
+    octets_de_quantite(demande.or(defauts_owner).unwrap_or(defaut))
+}
+
+/// Pod du controller depuis la CR Sandbox (`controller/src/sandbox.rs`,
+/// `pod_name`) : le nom porté par la CR (`metadata.name`), jamais la requête HTTP
+/// (`usage.sdd` §Must). CR sans nom : `None` (pas de pod composable).
+fn pod_de_cr(sandbox: &Sandbox) -> Option<String> {
+    sandbox
+        .metadata
+        .name
+        .as_deref()
+        .map(|nom| format!("sandbox-{nom}"))
+}
+
 /// Namespace de l'Owner — du CR (`OwnerStatus.namespace`, §Must), sinon calculé depuis
 /// le namespace d'application (`owner_namespace_name`). Non résoluble ⇒ `VNL-INT-001`.
 fn namespace_owner(
@@ -407,8 +383,8 @@ fn maintenant() -> i64 {
 
 /// Valeurs kubelet d'un PVC (requête instantanée) : `(utilisé, capacité)` si la série
 /// `used` est présente, `None` sinon — l'appelant replie sur les métriques sandbox.
-/// La capacité vient de la série kubelet si elle existe, sinon `None` (l'appelant
-/// retombe sur la demande de la CR) — `usage.sdd` §Handles.
+/// La capacité vient de la série kubelet si elle existe, sinon `None` ; la demande de
+/// la CR ne la remplace pas quand kubelet est la source (`usage.sdd` §Handles).
 async fn kubelet(
     prom: &PrometheusClient,
     namespace: &str,
@@ -431,28 +407,139 @@ async fn kubelet(
     Ok(Some((utilise, valeur_max(&capacity))))
 }
 
-/// Rebour « dernière valeur sur 7 jours » : requêtes de plage namespace-wide des
-/// zones d'usage et des horodatages de mesure — `usage.sdd` §Handles.
+/// Repli 7 jours : deux requêtes INSTANTANÉES `last_over_time(…[7d])` des métriques
+/// de zones et d'horodatages de mesure — jamais de requête de plage
+/// (`usage.sdd` §Handles).
 async fn rebours_7j(
     prom: &PrometheusClient,
     namespace: &str,
-    maintenant: i64,
-) -> Result<(Vec<Series>, Vec<Series>), AppError> {
-    let debut = maintenant.saturating_sub(SECONDES_7J);
+) -> Result<(Vec<Sample>, Vec<Sample>), AppError> {
     let used = prom
-        .range(&expr_zones_namespace(namespace), debut, maintenant, PAS_7J)
+        .instant(&expr_repli(namespace))
         .await
         .map_err(|erreur| panne_prom(&erreur))?;
     let horodatages = prom
-        .range(
-            &expr_horodatage_namespace(namespace),
-            debut,
-            maintenant,
-            PAS_7J,
-        )
+        .instant(&expr_repli_horodatage(namespace))
         .await
         .map_err(|erreur| panne_prom(&erreur))?;
     Ok((used, horodatages))
+}
+
+/// Séries retenues du repli 7 jours, clé `(pod, zone)` — valeur : (octets utilisés,
+/// horodatage de mesure ou `None`).
+type Retenues7j = BTreeMap<(String, String), (f64, Option<f64>)>;
+
+/// Clé d'appariement du repli 7 jours — labels `pod`, `area`, `instance`
+/// (`usage.sdd` §Handles).
+fn cle_7j(labels: &BTreeMap<String, String>) -> (String, String, String) {
+    (
+        labels.get("pod").cloned().unwrap_or_default(),
+        labels.get("area").cloned().unwrap_or_default(),
+        labels.get("instance").cloned().unwrap_or_default(),
+    )
+}
+
+/// Séries retenues du repli 7 jours : une série utilisée est appariée à son
+/// horodatage de mesure par ses labels (`pod`, `area`, `instance`) ; un redémarrage
+/// donne plusieurs séries — pour chaque (pod, zone), celle dont la VALEUR
+/// d'horodatage est la plus grande est retenue (`usage.sdd` §Handles). Une série
+/// sans horodatage apparié perd contre une série appariée ; les trous (NaN) ne sont
+/// jamais retenus.
+fn retenues_7j(used: &[Sample], horodatages: &[Sample]) -> Retenues7j {
+    let mut utilises: BTreeMap<(String, String, String), f64> = BTreeMap::new();
+    for sample in used {
+        if let Some(valeur) = sample.value {
+            utilises.insert(cle_7j(&sample.labels), valeur);
+        }
+    }
+    let mut mesures: BTreeMap<(String, String, String), f64> = BTreeMap::new();
+    for sample in horodatages {
+        if let Some(valeur) = sample.value {
+            mesures.insert(cle_7j(&sample.labels), valeur);
+        }
+    }
+    let mut retenues: Retenues7j = BTreeMap::new();
+    for (cle, valeur) in utilises {
+        let horodatage = mesures.get(&cle).copied();
+        retenues
+            .entry((cle.0, cle.1))
+            .and_modify(|repetee: &mut (f64, Option<f64>)| {
+                if horodatage > repetee.1 {
+                    *repetee = (valeur, horodatage);
+                }
+            })
+            .or_insert((valeur, horodatage));
+    }
+    retenues
+}
+
+/// Volume projet du repli 7 jours : les pods des sandboxes du projet seulement
+/// (jamais mélangés entre projets), avec les mêmes somme et maxima qu'au courant
+/// (`usage.sdd` §Handles).
+fn projet_repli(retenues: &Retenues7j, pods: &[String]) -> Option<f64> {
+    let mut par_pod: BTreeMap<String, BTreeMap<String, f64>> = BTreeMap::new();
+    for ((pod, zone), (valeur, _)) in retenues {
+        if !pods.iter().any(|attendu| attendu == pod) {
+            continue;
+        }
+        par_pod
+            .entry(pod.clone())
+            .or_default()
+            .insert(zone.clone(), *valeur);
+    }
+    let cartes: Vec<BTreeMap<String, f64>> = par_pod.into_values().collect();
+    projet_courant(&cartes)
+}
+
+/// Volume home du repli 7 jours : la mesure la plus récente des pods du namespace
+/// (`usage.sdd` §Handles). Si aucune série retenue n'a d'horodatage, maximum (le
+/// comportement précédent au repli instantané).
+fn home_repli(retenues: &Retenues7j) -> Option<f64> {
+    let mut plus_recente: Option<(f64, f64)> = None;
+    let mut maximum: Option<f64> = None;
+    for ((_pod, zone), (valeur, horodatage)) in retenues {
+        if zone != "home" {
+            continue;
+        }
+        maximum = Some(maximum.map_or(*valeur, |max: f64| max.max(*valeur)));
+        if let Some(instant) = horodatage
+            && plus_recente.is_none_or(|(precedent, _)| *instant > precedent)
+        {
+            plus_recente = Some((*instant, *valeur));
+        }
+    }
+    plus_recente.map(|(_, valeur)| valeur).or(maximum)
+}
+
+/// `measured_at` du repli 7 jours : la plus récente VALEUR de
+/// `…_measured_timestamp_seconds` parmi les séries retenues par ce volume
+/// (`usage.sdd` §Handles), en rfc3339. `pods` restreint à ces pods (projet) ;
+/// `zone` restreint à cette zone (home).
+fn mesure_repli(
+    retenues: &Retenues7j,
+    pods: Option<&[String]>,
+    zone: Option<&str>,
+) -> Option<String> {
+    retenues
+        .iter()
+        .filter(|((pod, _zone), _)| match pods {
+            Some(pods) => pods.iter().any(|attendu| attendu == pod),
+            None => true,
+        })
+        .filter(|((_pod, zone_retenue), _)| zone.is_none_or(|attendue| zone_retenue == attendue))
+        .filter_map(|(_, (_, horodatage))| *horodatage)
+        .fold(None, |maximum, horodatage| {
+            Some(maximum.map_or(horodatage, |max: f64| max.max(horodatage)))
+        })
+        .map(horodatage_en_i64)
+        .map(rfc3339)
+}
+
+/// Valeur d'horodatage de mesure → secondes epoch pour [`rfc3339`] : l'horodatage
+/// est une valeur de métrique en secondes (entières à la seconde près).
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // usage.sdd : secondes epoch entières.
+fn horodatage_en_i64(valeur: f64) -> i64 {
+    valeur as i64
 }
 
 /// CPU et mémoire d'une sandbox depuis Prometheus (deux requêtes de plage, points
@@ -478,13 +565,12 @@ async fn contenus_sandbox(
 }
 
 /// Volumes projet et home depuis Prometheus — `usage.sdd` §Handles : kubelet d'abord
-/// (noms de PVC lus dans le statut des CR), sinon métriques sandbox ; aucune sandbox
-/// active ⇒ dernière valeur sur 7 jours avec `measured_at` ; rien ⇒ `used_bytes: null`,
-/// jamais 0.
+/// (noms de PVC lus dans le statut des CR), sinon métriques sandbox ; repli 7 jours
+/// (requêtes instantanées) pour tout volume replié sans série courante, avec
+/// `measured_at` ; rien ⇒ `used_bytes: null`, jamais 0.
 async fn volumes(
     prom: &PrometheusClient,
     entrees: &VolumesEntrees,
-    maintenant: i64,
 ) -> Result<(Volume, Volume), AppError> {
     // 1. Kubelet (source prioritaire) : séries `used`/`capacity` des PVC du statut.
     let mut projet = match kubelet(prom, &entrees.namespace, entrees.pvc_projet.as_deref()).await? {
@@ -555,30 +641,32 @@ async fn volumes(
         };
     }
 
-    // 3. Rebours « dernière valeur sur 7 jours » pour tout volume replié sans série
-    // courante ; `measured_at` uniquement sur ce chemin.
+    // 3. Repli 7 jours pour tout volume replié sans série courante ; `measured_at`
+    // uniquement sur ce chemin. Deux requêtes instantanées `last_over_time(…[7d])`,
+    // jamais de requête de plage (§Handles) ; le projet ne retient que les pods de
+    // ses sandboxes, le home la mesure la plus récente du namespace.
     if projet.used_bytes.is_none() || home.used_bytes.is_none() {
-        let (used, horodatages) = rebours_7j(prom, &entrees.namespace, maintenant).await?;
-        let mesuree = mesure_7j(&horodatages);
+        let (used, horodatages) = rebours_7j(prom, &entrees.namespace).await?;
+        let retenues = retenues_7j(&used, &horodatages);
         if projet.used_bytes.is_none()
-            && let Some(utilise) = projet_sur_plage(&used)
+            && let Some(utilise) = projet_repli(&retenues, &entrees.pods)
         {
             projet = Volume {
                 used_bytes: Some(utilise),
                 capacity_bytes: projet.capacity_bytes,
                 source: Some(SANDBOX),
-                measured_at: mesuree.clone(),
+                measured_at: mesure_repli(&retenues, Some(&entrees.pods), None),
                 partial: projet.partial,
             };
         }
         if home.used_bytes.is_none()
-            && let Some(utilise) = home_sur_plage(&used)
+            && let Some(utilise) = home_repli(&retenues)
         {
             home = Volume {
                 used_bytes: Some(utilise),
                 capacity_bytes: home.capacity_bytes,
                 source: Some(SANDBOX),
-                measured_at: mesuree,
+                measured_at: mesure_repli(&retenues, None, Some("home")),
                 partial: false,
             };
         }
@@ -631,8 +719,14 @@ pub async fn sandbox_usage(
         sandboxes::scope_owned_sandbox(&state, &user.subject, user.email.as_deref(), &name).await?;
     let owner_cr = client.get_owner(&owner).await?;
     let namespace = namespace_owner(&state.config, owner_cr.status.as_ref(), &owner)?;
-    // Pod du controller : `sandbox-<nom>` (`controller/src/sandbox.rs`, `pod_name`).
-    let pod = format!("sandbox-{name}");
+    // Pod du controller : `sandbox-<nom>` (`controller/src/sandbox.rs`, `pod_name`),
+    // nom porté par la CR — jamais la requête HTTP (`usage.sdd` §Must).
+    let cr_sandbox = client.get_sandbox(&owner, &name).await?;
+    let Some(pod) = pod_de_cr(&cr_sandbox) else {
+        return Err(AppError::InternalError(
+            "sandbox sans metadata.name : pod non composable".to_string(),
+        ));
+    };
     let (cpu, memoire) =
         contenus_sandbox(&prom, &namespace, &pod, maintenant(), duree, pas).await?;
     Ok(Json(json!({
@@ -691,7 +785,15 @@ pub async fn project_usage(
             .status
             .as_ref()
             .and_then(|statut| statut.pvc_name.clone()),
-        capacite_projet: capacite(cr_projet.spec.storage_size.as_deref(), DEFAUT_PROJET),
+        capacite_projet: capacite_projet(
+            cr_projet.spec.storage_size.as_deref(),
+            owner_cr
+                .spec
+                .project_defaults
+                .as_ref()
+                .and_then(|defauts| defauts.storage_size.as_deref()),
+            DEFAUT_PROJET,
+        ),
         pvc_home: owner_cr
             .status
             .as_ref()
@@ -699,7 +801,7 @@ pub async fn project_usage(
         capacite_home: capacite(owner_cr.spec.home_size.as_deref(), DEFAUT_HOME),
         pods,
     };
-    let (projet, home) = volumes(&prom, &entrees, maintenant()).await?;
+    let (projet, home) = volumes(&prom, &entrees).await?;
     Ok(Json(json!({
         "enabled": true,
         "project": volume_vers_json(&projet),
@@ -951,6 +1053,37 @@ mod tests {
             .collect()
     }
 
+    /// Échantillon instantané (valeurs de test du repli 7 jours).
+    fn sample(labels: &[(&str, &str)], valeur: Option<f64>) -> Sample {
+        Sample {
+            labels: labels_paires(labels),
+            value: valeur,
+        }
+    }
+
+    /// Clé `(pod, zone)` des séries retenues du repli.
+    fn cle(pod: &str, zone: &str) -> (String, String) {
+        (pod.to_string(), zone.to_string())
+    }
+
+    /// Noms de pods (entrées du repli).
+    fn pods(noms: &[&str]) -> Vec<String> {
+        noms.iter().map(ToString::to_string).collect()
+    }
+
+    /// CR Sandbox désérialisée : le nom porté par la CR (`metadata.name`) est le seul
+    /// qui compose le pod (`usage.sdd` §Must).
+    fn sandbox_cr(nom: Option<&str>) -> Sandbox {
+        let metadata = match nom {
+            Some(nom) => format!(r#"{{"name":"{nom}"}}"#),
+            None => "{}".to_string(),
+        };
+        serde_json::from_str(&format!(
+            r#"{{"metadata":{metadata},"spec":{{"project":"p1","branch":"main"}}}}"#
+        ))
+        .expect("CR Sandbox désérialisée")
+    }
+
     // ── Plage et expressions ──
 
     /// `usage.sdd` §Handles : pas 30 s / 5 min / 1 h selon la plage ; §Raises : plage
@@ -1018,6 +1151,16 @@ mod tests {
             expr_horodatage_namespace("vnl-alice"),
             "vanyline_sandbox_volume_measured_timestamp_seconds{namespace=\"vnl-alice\"}"
         );
+        // Repli 7 jours : requêtes INSTANTANÉES `last_over_time(…[7d])` des deux
+        // métriques, jamais de requête de plage (`usage.sdd` §Handles).
+        assert_eq!(
+            expr_repli("vnl-alice"),
+            "last_over_time(vanyline_sandbox_volume_used_bytes{namespace=\"vnl-alice\"}[7d])"
+        );
+        assert_eq!(
+            expr_repli_horodatage("vnl-alice"),
+            "last_over_time(vanyline_sandbox_volume_measured_timestamp_seconds{namespace=\"vnl-alice\"}[7d])"
+        );
     }
 
     // ── Quantités, dates, agrégats purs ──
@@ -1048,6 +1191,229 @@ mod tests {
         assert_eq!(capacite(Some("8Gi"), "10Gi"), Some(8_589_934_592));
         assert_eq!(capacite(None, "10Gi"), Some(10_737_418_240));
         assert_eq!(capacite(Some("illisible"), "1Gi"), None);
+    }
+
+    /// Scenario: `capacite_depuis_les_defauts_de_l_owner` — capacité projet =
+    /// `Project.spec.storageSize`, sinon `Owner.spec.projectDefaults.storageSize`,
+    /// sinon `10Gi` (même résolution que le controller, `build_workspace_pvc`).
+    #[test]
+    fn capacite_depuis_les_defauts_de_l_owner() {
+        assert_eq!(
+            capacite_projet(None, Some("20Gi"), DEFAUT_PROJET),
+            Some(21_474_836_480),
+            "projet sans storageSize : défauts de l'Owner (20 Gio)"
+        );
+        assert_eq!(
+            capacite_projet(Some("5Gi"), Some("20Gi"), DEFAUT_PROJET),
+            Some(5_368_709_120),
+            "la demande du projet l'emporte sur les défauts de l'Owner"
+        );
+        assert_eq!(
+            capacite_projet(None, None, DEFAUT_PROJET),
+            Some(10_737_418_240),
+            "sans défauts d'Owner : défaut du controller"
+        );
+        assert_eq!(
+            capacite_projet(Some("illisible"), Some("20Gi"), DEFAUT_PROJET),
+            None,
+            "quantité posée mais illisible : null (les défauts ne la remplacent pas)"
+        );
+    }
+
+    /// `usage.sdd` §Must : le nom du pod se compose depuis le nom porté par la CR
+    /// (`metadata.name`), jamais depuis la requête HTTP ; CR sans nom : pas de pod.
+    #[test]
+    fn pod_depuis_la_cr_jamais_de_la_route() {
+        assert_eq!(
+            pod_de_cr(&sandbox_cr(Some("sb-a"))).as_deref(),
+            Some("sandbox-sb-a"),
+            "nom porté par la CR"
+        );
+        assert_eq!(
+            pod_de_cr(&sandbox_cr(None)),
+            None,
+            "CR sans metadata.name : pas de pod composable"
+        );
+    }
+
+    /// `usage.sdd` §Handles (repli 7 jours) : appariement used ↔ horodatage par
+    /// labels (`pod`, `area`, `instance`) ; pour chaque (pod, zone), la série dont
+    /// la VALEUR d'horodatage est la plus grande ; un trou n'est jamais retenu.
+    #[test]
+    fn retenues_7j_apparie_par_labels_et_garde_la_plus_recente() {
+        let used = vec![
+            sample(
+                &[
+                    ("pod", "sandbox-sb-a"),
+                    ("area", "worktree"),
+                    ("instance", "i1"),
+                ],
+                Some(999.0),
+            ),
+            sample(
+                &[
+                    ("pod", "sandbox-sb-a"),
+                    ("area", "worktree"),
+                    ("instance", "i2"),
+                ],
+                Some(200.0),
+            ),
+            sample(
+                &[
+                    ("pod", "sandbox-sb-a"),
+                    ("area", "repository"),
+                    ("instance", "i1"),
+                ],
+                Some(50.0),
+            ),
+            sample(
+                &[
+                    ("pod", "sandbox-autre"),
+                    ("area", "worktree"),
+                    ("instance", "i1"),
+                ],
+                Some(7.0),
+            ),
+            sample(
+                &[
+                    ("pod", "sandbox-sb-a"),
+                    ("area", "cache"),
+                    ("instance", "i1"),
+                ],
+                None, // trou : jamais retenu
+            ),
+        ];
+        let horodatages = vec![
+            sample(
+                &[
+                    ("pod", "sandbox-sb-a"),
+                    ("area", "worktree"),
+                    ("instance", "i1"),
+                ],
+                Some(1000.0),
+            ),
+            sample(
+                &[
+                    ("pod", "sandbox-sb-a"),
+                    ("area", "worktree"),
+                    ("instance", "i2"),
+                ],
+                Some(2000.0),
+            ),
+            sample(
+                &[
+                    ("pod", "sandbox-sb-a"),
+                    ("area", "repository"),
+                    ("instance", "i1"),
+                ],
+                Some(1000.0),
+            ),
+            // sandbox-autre : aucune série d'horodatage appariée.
+        ];
+
+        let retenues = retenues_7j(&used, &horodatages);
+
+        assert_eq!(
+            retenues.get(&cle("sandbox-sb-a", "worktree")),
+            Some(&(200.0, Some(2000.0))),
+            "T2 > T1 : la valeur 200 l'emporte sur 999"
+        );
+        assert_eq!(
+            retenues.get(&cle("sandbox-sb-a", "repository")),
+            Some(&(50.0, Some(1000.0)))
+        );
+        assert_eq!(
+            retenues.get(&cle("sandbox-autre", "worktree")),
+            Some(&(7.0, None)),
+            "sans horodatage apparié : retenue ; la filtration par pod du projet est à l'appelant"
+        );
+        assert_eq!(retenues.len(), 3, "le trou n'est pas retenu");
+    }
+
+    /// `usage.sdd` §Handles (repli 7 jours) : projet = pods des sandboxes du projet
+    /// seulement (pas de mélange entre projets), mêmes somme et maxima qu'au courant.
+    #[test]
+    fn projet_repli_filtre_les_pods_du_projet() {
+        let retenues = BTreeMap::from([
+            (cle("sandbox-sb-a", "worktree"), (1.0, Some(10.0))),
+            (cle("sandbox-sb-a", "repository"), (5.0, Some(10.0))),
+            (cle("sandbox-sb-b", "worktree"), (2.0, Some(10.0))),
+            (cle("sandbox-autre", "worktree"), (99.0, Some(10.0))),
+        ]);
+        assert_eq!(
+            projet_repli(&retenues, &pods(&["sandbox-sb-a", "sandbox-sb-b"])),
+            Some(8.0),
+            "1 + 2 worktree, 5 repository ; sandbox-autre exclue"
+        );
+        assert_eq!(
+            projet_repli(&retenues, &[]),
+            None,
+            "projet sans sandbox : jamais de mélange"
+        );
+        assert_eq!(projet_repli(&retenues, &pods(&["sandbox-inconnue"])), None);
+    }
+
+    /// `usage.sdd` §Handles (repli 7 jours) : home = la mesure la plus récente des
+    /// pods du namespace ; sans horodatage, maximum (comportement précédent).
+    #[test]
+    fn home_repli_prend_la_mesure_la_plus_recente() {
+        let retenues = BTreeMap::from([
+            (cle("sandbox-sb-a", "home"), (100.0, Some(1000.0))),
+            (cle("sandbox-sb-b", "home"), (200.0, Some(2000.0))),
+            (cle("sandbox-sb-a", "worktree"), (300.0, Some(3000.0))),
+        ]);
+        assert_eq!(
+            home_repli(&retenues),
+            Some(200.0),
+            "mesure la plus récente (2000 > 1000), hors zones autres que home"
+        );
+
+        let sans_horodatage = BTreeMap::from([
+            (cle("sandbox-sb-a", "home"), (100.0, None)),
+            (cle("sandbox-sb-b", "home"), (250.0, None)),
+        ]);
+        assert_eq!(
+            home_repli(&sans_horodatage),
+            Some(250.0),
+            "sans horodatage : maximum"
+        );
+        assert_eq!(home_repli(&BTreeMap::new()), None);
+    }
+
+    /// `usage.sdd` §Handles (repli 7 jours) : `measured_at` = la plus récente
+    /// VALEUR de `…_measured_timestamp_seconds` parmi les séries retenues par ce
+    /// volume, en rfc3339.
+    #[test]
+    fn mesure_repli_plus_recente_valeur_dhorodatage() {
+        let retenues = BTreeMap::from([
+            (cle("sandbox-sb-a", "home"), (100.0, Some(1_599_999_000.0))),
+            (cle("sandbox-sb-b", "home"), (200.0, Some(1_600_000_000.0))),
+            (
+                cle("sandbox-sb-a", "worktree"),
+                (300.0, Some(1_600_000_500.0)),
+            ),
+        ]);
+        assert_eq!(
+            mesure_repli(&retenues, Some(&pods(&["sandbox-sb-a"])), None).as_deref(),
+            Some("2020-09-13T12:35:00+00:00"),
+            "projet : max parmi les séries des pods du projet (1600000500 > 1599999000)"
+        );
+        assert_eq!(
+            mesure_repli(&retenues, None, Some("home")).as_deref(),
+            Some("2020-09-13T12:26:40+00:00"),
+            "home : max des séries home (1600000000 > 1599999000)"
+        );
+        assert_eq!(
+            mesure_repli(&retenues, Some(&pods(&["sandbox-inconnue"])), None),
+            None
+        );
+
+        let sans_horodatage = BTreeMap::from([(cle("sandbox-sb-a", "home"), (100.0, None))]);
+        assert_eq!(
+            mesure_repli(&sans_horodatage, None, Some("home")),
+            None,
+            "aucune valeur d'horodatage : pas de measured_at"
+        );
     }
 
     /// `usage.sdd` §Returns : `measured_at` en rfc3339.
@@ -1156,48 +1522,6 @@ mod tests {
     }
 
     #[test]
-    fn derniere_valeur_prend_le_dernier_point_non_trou() {
-        let avec_trou = serie(&[], &[(10, Some(1.0)), (20, None), (30, Some(3.0))]);
-        assert_eq!(derniere_valeur(&avec_trou), Some((30, 3.0)));
-        let tout_trou = serie(&[], &[(1, None)]);
-        assert_eq!(derniere_valeur(&tout_trou), None);
-    }
-
-    /// `usage.sdd` §Handles : rebours 7 jours — dernière valeur par série (trou exclu),
-    /// `worktree` sommés, `repository`/`cache` maximisés, `measured_at` rfc3339.
-    #[test]
-    fn agregats_sur_plage_7j() {
-        let used = vec![
-            serie(&[("area", "home")], &[(10, Some(7.0)), (20, None)]),
-            serie(
-                &[("area", "worktree"), ("pod", "sandbox-sb-a")],
-                &[(10, Some(1.0))],
-            ),
-            serie(
-                &[("area", "repository"), ("pod", "sandbox-sb-a")],
-                &[(10, Some(5.0))],
-            ),
-            serie(
-                &[("area", "cache"), ("pod", "sandbox-sb-a")],
-                &[(10, Some(3.0))],
-            ),
-        ];
-        assert_eq!(home_sur_plage(&used), Some(7.0), "dernière valeur non trou");
-        assert_eq!(projet_sur_plage(&used), Some(9.0), "1 + 5 + 3");
-        let horodatages = vec![serie(
-            &[("area", "home")],
-            &[(1_600_000_000, Some(1_600_000_000.0))],
-        )];
-        assert_eq!(
-            mesure_7j(&horodatages).as_deref(),
-            Some("2020-09-13T12:26:40+00:00")
-        );
-        assert_eq!(home_sur_plage(&[]), None);
-        assert_eq!(projet_sur_plage(&[]), None);
-        assert_eq!(mesure_7j(&[]), None);
-    }
-
-    #[test]
     fn points_de_prend_la_premiere_serie_sans_trous() {
         let series = vec![serie(&[], &[(1, Some(1.5)), (2, None), (3, Some(3.5))])];
         assert_eq!(points_de(&series), vec![(1, 1.5), (3, 3.5)]);
@@ -1281,7 +1605,7 @@ mod tests {
         let client = PrometheusClient::from_config(&config_test(Some(&serveur.url), None))
             .expect("une URL posée rend un client");
 
-        let (projet, home) = volumes(&client, &entrees_test(&["sandbox-sb-a"]), 1_600_000_000)
+        let (projet, home) = volumes(&client, &entrees_test(&["sandbox-sb-a"]))
             .await
             .expect("les requêtes aboutissent");
 
@@ -1332,13 +1656,9 @@ mod tests {
         let client = PrometheusClient::from_config(&config_test(Some(&serveur.url), None))
             .expect("une URL posée rend un client");
 
-        let (projet, home) = volumes(
-            &client,
-            &entrees_test(&["sandbox-sb-a", "sandbox-sb-b"]),
-            1_600_000_000,
-        )
-        .await
-        .expect("les requêtes aboutissent");
+        let (projet, home) = volumes(&client, &entrees_test(&["sandbox-sb-a", "sandbox-sb-b"]))
+            .await
+            .expect("les requêtes aboutissent");
 
         // somme des worktree (1 Gi — sb-b sans série) + max repository (2 Gi) + max cache (512 Mio)
         assert_eq!(projet.used_bytes, Some(3_758_096_384.0));
@@ -1376,61 +1696,70 @@ mod tests {
         );
     }
 
-    /// `usage.sdd` §Handles : aucune sandbox active — dernière valeur sur 7 jours avec
-    /// `measured_at` tiré de `vanyline_sandbox_volume_measured_timestamp_seconds`.
+    /// `usage.sdd` §Handles : aucune sandbox active — le repli 7 jours sont des
+    /// requêtes INSTANTANÉES `last_over_time(…[7d])` des deux métriques ; les points
+    /// portent l'horodatage de requête (ici `maintenant`), différent des valeurs de
+    /// mesure portées par `…_measured_timestamp_seconds` ; `measured_at` = la plus
+    /// récente VALEUR d'horodatage parmi les séries retenues.
     #[tokio::test]
     async fn aucune_sandbox_active_derniere_valeur_sur_7_jours() {
         let ns = "vnl-alice";
         let maintenant = 1_600_604_800;
+        // Repli 7 jours : requêtes instantanées `last_over_time(…[7d])` des deux
+        // métriques, jamais de requête de plage (§Handles).
+        let repli_zones = expr_repli(ns);
+        let repli_horodatages = expr_repli_horodatage(ns);
+        let labels = |instance: &str, area: &str| {
+            format!(
+                "\"namespace\":\"vnl-alice\",\"area\":\"{area}\",\"pod\":\"sandbox-sb-a\",\"instance\":\"{instance}\""
+            )
+        };
         let serveur = demarrer_prometheus(vec![
             (expr_kubelet_used(ns, "workspace-p1"), vector(&[])),
             (expr_kubelet_used(ns, "home-alice"), vector(&[])),
             (expr_pod(ns, "sandbox-sb-a"), vector(&[])),
             (expr_zone(ns, "home"), vector(&[])),
             (
-                expr_zones_namespace(ns),
-                matrix(&[
-                    (
-                        r#""area":"home""#,
-                        &[(1_599_999_000, "7516192768"), (1_600_000_000, "NaN")],
-                    ),
-                    (
-                        r#""area":"worktree","pod":"sandbox-sb-a""#,
-                        &[(1_599_999_000, "1073741824")],
-                    ),
-                    (
-                        r#""area":"repository","pod":"sandbox-sb-a""#,
-                        &[(1_599_999_000, "2147483648")],
-                    ),
-                    (
-                        r#""area":"cache","pod":"sandbox-sb-a""#,
-                        &[(1_599_999_000, "536870912")],
-                    ),
+                repli_zones.clone(),
+                vector(&[
+                    // Redémarrage : l'ancienne instance ne publishait plus que du NaN
+                    // (trou) au dernier relevé ; la nouvelle porte la valeur.
+                    (&labels("ancienne", "home"), maintenant, "NaN"),
+                    (&labels("nouvelle", "home"), maintenant, "7516192768"),
+                    (&labels("nouvelle", "worktree"), maintenant, "1073741824"),
+                    (&labels("nouvelle", "repository"), maintenant, "2147483648"),
+                    (&labels("nouvelle", "cache"), maintenant, "536870912"),
                 ]),
             ),
             (
-                expr_horodatage_namespace(ns),
-                matrix(&[(r#""area":"home""#, &[(1_600_000_000, "1600000000")])]),
+                repli_horodatages.clone(),
+                vector(&[
+                    (&labels("ancienne", "home"), maintenant, "1599998000"),
+                    (&labels("nouvelle", "home"), maintenant, "1600000000"),
+                    (&labels("nouvelle", "worktree"), maintenant, "1599999000"),
+                    (&labels("nouvelle", "repository"), maintenant, "1599999000"),
+                    (&labels("nouvelle", "cache"), maintenant, "1599999000"),
+                ]),
             ),
         ])
         .await;
         let client = PrometheusClient::from_config(&config_test(Some(&serveur.url), None))
             .expect("une URL posée rend un client");
 
-        let (projet, home) = volumes(&client, &entrees_test(&["sandbox-sb-a"]), maintenant)
+        let (projet, home) = volumes(&client, &entrees_test(&["sandbox-sb-a"]))
             .await
             .expect("les requêtes aboutissent");
 
         assert_eq!(
             home.used_bytes,
             Some(7_516_192_768.0),
-            "dernière valeur sur 7 jours, trou exclu"
+            "dernière valeur sur 7 jours, trou NaN exclu"
         );
         assert_eq!(home.source, Some("sandbox"));
         assert_eq!(
             home.measured_at.as_deref(),
             Some("2020-09-13T12:26:40+00:00"),
-            "measured_at tiré de la métrique d'horodatage"
+            "measured_at = plus récente VALEUR d'horodatage (1600000000), pas l'horodatage de requête"
         );
         assert_eq!(projet.used_bytes, Some(3_758_096_384.0));
         assert!(projet.partial, "sandbox sans série courante");
@@ -1441,18 +1770,157 @@ mod tests {
 
         let requetes = serveur.requetes();
         assert!(
-            requetes.iter().any(
-                |(chemin, q)| chemin == "/api/v1/query_range" && q == &expr_zones_namespace(ns)
-            ),
-            "rebours : requête de plage des zones : {requetes:?}"
+            requetes.iter().all(|(chemin, _)| chemin == "/api/v1/query"),
+            "le repli est instantané, jamais de requête de plage : {requetes:?}"
         );
         assert!(
             requetes
                 .iter()
-                .any(|(chemin, q)| chemin == "/api/v1/query_range"
-                    && q == &expr_horodatage_namespace(ns)),
-            "rebours : requête de plage des horodatages"
+                .any(|(chemin, q)| chemin == "/api/v1/query" && *q == repli_zones),
+            "rebours : requête instantanée des zones : {requetes:?}"
         );
+        assert!(
+            requetes
+                .iter()
+                .any(|(chemin, q)| chemin == "/api/v1/query" && *q == repli_horodatages),
+            "rebours : requête instantanée des horodatages"
+        );
+    }
+
+    /// Scenario: `repli_sans_melange_de_projets` — un namespace dont seuls les pods
+    /// d'un AUTRE projet ont des séries sur 7 jours : l'usage d'un projet sans sandbox
+    /// active reste `used_bytes: null` (les séries d'un autre projet ne se mélange
+    /// jamais).
+    #[tokio::test]
+    async fn repli_sans_melange_de_projets() {
+        let ns = "vnl-alice";
+        let maintenant = 1_600_604_800;
+        let repli_zones = expr_repli(ns);
+        let repli_horodatages = expr_repli_horodatage(ns);
+        let labels = |area: &str| {
+            format!(
+                "\"namespace\":\"vnl-alice\",\"area\":\"{area}\",\"pod\":\"sandbox-autre\",\"instance\":\"i-autre\""
+            )
+        };
+        let serveur = demarrer_prometheus(vec![
+            (expr_kubelet_used(ns, "workspace-p1"), vector(&[])),
+            (expr_kubelet_used(ns, "home-alice"), vector(&[])),
+            (expr_zone(ns, "home"), vector(&[])),
+            (
+                repli_zones.clone(),
+                vector(&[
+                    (&labels("worktree"), maintenant, "5000"),
+                    (&labels("repository"), maintenant, "6000"),
+                    (&labels("cache"), maintenant, "7000"),
+                ]),
+            ),
+            (
+                repli_horodatages.clone(),
+                vector(&[
+                    (&labels("worktree"), maintenant, "1599000000"),
+                    (&labels("repository"), maintenant, "1599000000"),
+                    (&labels("cache"), maintenant, "1599000000"),
+                ]),
+            ),
+            // Piège : si le repli revenait à une requête de plage, ces séries
+            // (d'un autre projet) seraient vues sans filtrage par pod du projet.
+            (
+                expr_zones_namespace(ns),
+                matrix(&[
+                    (&labels("worktree"), &[(1_599_000_000, "5000")]),
+                    (&labels("repository"), &[(1_599_000_000, "6000")]),
+                    (&labels("cache"), &[(1_599_000_000, "7000")]),
+                ]),
+            ),
+        ])
+        .await;
+        let client = PrometheusClient::from_config(&config_test(Some(&serveur.url), None))
+            .expect("une URL posée rend un client");
+
+        // Projet SANS sandbox active : aucun pod du projet dans les entrées.
+        let (projet, home) = volumes(&client, &entrees_test(&[]))
+            .await
+            .expect("les requêtes aboutissent");
+
+        assert_eq!(
+            projet.used_bytes, None,
+            "seuls les pods d'un autre projet ont des séries : jamais mélangés"
+        );
+        assert_eq!(projet.measured_at, None);
+        assert!(
+            !projet.partial,
+            "aucune sandbox du projet : rien à reprocher"
+        );
+        assert_eq!(home.used_bytes, None, "aucune série home dans le namespace");
+
+        let requetes = serveur.requetes();
+        assert!(
+            requetes.iter().all(|(chemin, _)| chemin == "/api/v1/query"),
+            "le repli est instantané : {requetes:?}"
+        );
+        assert!(
+            requetes
+                .iter()
+                .any(|(chemin, q)| chemin == "/api/v1/query" && *q == repli_zones),
+            "le repli interroge tout le namespace, le filtrage est côté app : {requetes:?}"
+        );
+    }
+
+    /// Scenario: `repli_derniere_mesure` — deux séries (deux `instance`) d'un même
+    /// pod : 999 mesuré à T1, 200 mesuré à T2 > T1 ; les points portent un
+    /// horodatage de requête différent des valeurs de mesure. Pour chaque
+    /// (pod, zone), on garde la série dont la VALEUR d'horodatage est la plus
+    /// grande : 200, et `measured_at` = T2 en rfc3339.
+    #[tokio::test]
+    async fn repli_derniere_mesure() {
+        let ns = "vnl-alice";
+        let maintenant = 1_600_604_800;
+        let repli_zones = expr_repli(ns);
+        let repli_horodatages = expr_repli_horodatage(ns);
+        let labels = |instance: &str| {
+            format!(
+                "\"namespace\":\"vnl-alice\",\"area\":\"worktree\",\"pod\":\"sandbox-sb-a\",\"instance\":\"{instance}\""
+            )
+        };
+        let serveur = demarrer_prometheus(vec![
+            (expr_kubelet_used(ns, "workspace-p1"), vector(&[])),
+            (expr_kubelet_used(ns, "home-alice"), vector(&[])),
+            (expr_pod(ns, "sandbox-sb-a"), vector(&[])),
+            (expr_zone(ns, "home"), vector(&[])),
+            (
+                repli_zones.clone(),
+                vector(&[
+                    (&labels("ancienne"), maintenant, "999"),
+                    (&labels("nouvelle"), maintenant, "200"),
+                ]),
+            ),
+            (
+                repli_horodatages.clone(),
+                vector(&[
+                    (&labels("ancienne"), maintenant, "1590000000"),
+                    (&labels("nouvelle"), maintenant, "1600000000"),
+                ]),
+            ),
+        ])
+        .await;
+        let client = PrometheusClient::from_config(&config_test(Some(&serveur.url), None))
+            .expect("une URL posée rend un client");
+
+        let (projet, home) = volumes(&client, &entrees_test(&["sandbox-sb-a"]))
+            .await
+            .expect("les requêtes aboutissent");
+
+        assert_eq!(
+            projet.used_bytes,
+            Some(200.0),
+            "la série dont la VALEUR d'horodatage est la plus grande (200 à T2), pas la plus grande valeur (999)"
+        );
+        assert_eq!(
+            projet.measured_at.as_deref(),
+            Some("2020-09-13T12:26:40+00:00"),
+            "measured_at = T2 = 1600000000 en rfc3339"
+        );
+        assert_eq!(home.used_bytes, None, "aucune série home");
     }
 
     /// `usage.sdd` §Handles : aucune série — `used_bytes: null`, JAMAIS 0.
@@ -1471,7 +1939,7 @@ mod tests {
             pods: vec![],
         };
 
-        let (projet, home) = volumes(&client, &entrees, 1_600_000_000)
+        let (projet, home) = volumes(&client, &entrees)
             .await
             .expect("les requêtes aboutissent");
 
@@ -1499,7 +1967,7 @@ mod tests {
             "{err:?}"
         );
 
-        let err = volumes(&client, &entrees_test(&["sandbox-sb-a"]), 1_000)
+        let err = volumes(&client, &entrees_test(&["sandbox-sb-a"]))
             .await
             .expect_err("500 ⇒ erreur");
         assert!(
