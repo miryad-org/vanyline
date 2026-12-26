@@ -425,6 +425,7 @@ Depends on:
     exemptée en une ligne au profit du harnais.
 
 Tasks:
+  [ ] 0.2.0 `run_home_init(home: &Path, comment: &str) -> Result<Option<String>, MaintError>` : (1) copie `/etc/skel` (chemin passé en paramètre interne pour les tests) dans `home`, récursivement, SANS jamais écraser un fichier existant ; (2) crée `home/.ssh` (0700) et, si `id_ed25519` est absente, `ssh-keygen -t ed25519 -N "" -C <comment>` ; (3) rend la clé publique — relue du `.pub`, sinon dérivée de la clé privée, `None` si c'est impossible (clé protégée). Jamais la clé privée dans une sortie ou un journal. Tests d'abord.
   [x] Planification (`dsd/app/planning.md#P-3`) : `detect` ajoute le « langage » `specdd` quand le
     dépôt suit au moins un fichier `*.sdd` (consommé par /health/src/checks.sdd) — FAIT 2026-12-17
     (validateur Sonnet PASS ; Scenario `detect_ajoute_specdd`).
@@ -1078,3 +1079,8 @@ Scenario: detect_ajoute_ansible
     seulement `ci/build.yml` et `roles/README.md`
   When @detect_languages
   Then `ansible`, en dernière position, pour les deux premiers ; absent pour le troisième
+
+Scenario: home neuf puis home déjà habité
+  Given un `home` vide, puis le même après que l'utilisateur a modifié `.bashrc` et posé sa propre clé
+  When `run_home_init` est appelée à chaque fois
+  Then les fichiers de `skel` et une clé ed25519 sont créés et la clé publique rendue ; puis rien n'est écrasé et c'est la clé publique de l'utilisateur qui est rendue

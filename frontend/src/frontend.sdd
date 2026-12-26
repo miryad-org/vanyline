@@ -79,6 +79,7 @@ Scenario: service worker sans cache
     est vue au prochain chargement ; un échec d'enregistrement est journalisé et n'empêche rien
 
 Tasks:
+  [ ] 0.2.0 écran « Mon compte » : section « Clé SSH » (Scenario « clé SSH au compte »), après les routes de /app/src/api/me.sdd ; test d'abord.
   [x] 0.1.1 PWA installable et icône A1 (2026-12-24) : tests d'abord (manifeste et fichiers, `sw.js` sans `caches`, enregistrement). Pas de mode hors ligne.
   [ ] REFONTE UI 2026-10-21 (maquette validée par le développeur principal, canvas « Vanyline —
     refonte UI ») en deux phases. PHASE 1 (specs à jour) : shell commun (./components/shell/shell.sdd :
@@ -132,3 +133,9 @@ Scenario: aucun_appel_direct_a_la_sandbox
   Given les clients de `./api/`
   When les URL qu'ils appellent sont examinées
   Then aucune ne cible l'hôte d'une sandbox en HTTP (les WebSocket d'éditeur sont hors cette règle)
+
+Scenario: clé SSH au compte
+  Given l'écran « Mon compte » d'un utilisateur sans clé, puis avec
+  When il s'affiche
+  Then section « Clé SSH » : un bouton « Créer ma clé », puis « en préparation » (relu jusqu'à l'obtenir), puis la clé publique avec « Copier » et une phrase
+    disant de l'ajouter à sa forge ; la clé privée n'apparaît nulle part

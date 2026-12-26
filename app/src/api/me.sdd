@@ -188,6 +188,7 @@ Depends on:
     (harnais lints — aucune sortie stdout/stderr).
 
 Tasks:
+  [ ] 0.2.0 `GET /api/v1/me/ssh-key` → `{ publicKey: string | null }`, lu au statut de l'Owner de l'utilisateur (`null` sans Owner ou pendant l'initialisation) ; `POST /api/v1/me/ssh-key` garantit l'Owner (même chemin que la création d'un projet) puis rend la même forme — la clé peut ainsi être enregistrée sur la forge AVANT de cloner un dépôt privé. Tests d'abord.
   [?] @resolve_user : sémantique exacte inconnue — source miryad-core 0.1 hors
     dépôt (crates.io, inaccessible à la relecture). Crée-t-il la ligne
     `miryad_users` au premier passage (upsert) ? Backfill-il l'email sur une
@@ -292,3 +293,8 @@ Scenario: Échec de la lecture du lien Owner retourne 500 avec VNL-DB-006
   Then la réponse a le statut @StatusCode::INTERNAL_SERVER_ERROR et son corps
     `{"error": …}` contient `VNL-DB-006` et `VNL-INT-001` — aucune fuite de la
     chaîne interne au-delà du message, aucun statut inventé
+
+Scenario: clé publique de l'utilisateur
+  Given un utilisateur sans Owner, puis après `POST`, puis une fois le home initialisé
+  When il lit `GET /api/v1/me/ssh-key`
+  Then `null`, puis `null`, puis SA clé publique — jamais celle d'un autre

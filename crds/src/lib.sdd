@@ -317,6 +317,7 @@ Scenario: application_spec_provisioning_token_secret_ref
   Then le champ vaut `None` puis `Some(..)` (nom d'un Secret du namespace de l'Application, clé `token`), facultatif dans le schéma : les CR existantes restent acceptées
 
 Tasks:
+  [ ] 0.2.0 `OwnerStatus.ssh_public_key: Option<String>` (`sshPublicKey`), additif : les CR existantes restent acceptées ; CRD régénérée.
   [x] 0.1.1 champ `provisioningTokenSecretRef` de l'Application (#72) et CRD régénéré ; test d'abord.
   [x] alpha.21 : ajouter @EffectiveToolchain et `SandboxStatus.toolchains` (rétrocompatible : un status sans le champ se désérialise) ; le CRD généré porte le champ ; tests d'abord (aller-retour serde, absence).
   [x] Planification (`dsd/app/planning.md#P-3`) : `specdd` rejoint les valeurs possibles de
@@ -710,3 +711,8 @@ Scenario: application_avec_prometheus
   Then le champ absent reste absent ; présent, `url` est requis, `tenant` et `authSecretRef`
     facultatifs (`dsd/workspaces/observability.md#FR-13`) ; `authSecretRef` nomme un Secret du
     namespace portant `token`, ou `username` et `password`
+
+Scenario: statut d'Owner sans clé
+  Given un statut `{}`
+  When il est désérialisé
+  Then `ssh_public_key` est absent

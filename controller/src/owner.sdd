@@ -300,6 +300,7 @@ Handles:
     part d'ici.
 
 Tasks:
+  [ ] 0.2.0 initialisation du home : tant que `status.sshPublicKey` est absent, le reconciler garantit le Job `owner-<name>-home-init` dans le namespace de l'Owner (image sandbox, argv `vanyline-maint home-init --home /home/vanyline --comment <owner>@vanyline`, même gabarit de pod et contexte de sécurité que les Jobs git, PVC home monté) ; Job réussi → le message de terminaison de son Pod devient `status.sshPublicKey`. Les Owner existants sont initialisés à la mise à jour ; un échec du Job ne bloque ni `Ready` ni les Sandboxes. Tests d'abord sur les constructeurs purs et la lecture du message.
   [ ] ALIGNEMENT « UN OWNER = UN NAMESPACE » (2026-10-04, ./namespace.sdd) : PVC home et SA
     créés dans `<app-ns>-<owner>` sans ownerReference ; finalizer et namespace via
     ./namespace.rs ; `OwnerStatus.namespace` ; les Scenario d'intégration (`reconcile_*`,
@@ -563,3 +564,8 @@ Scenario: sa_owner_sans_aucun_droit_rbac
   When on cherche un Role, ClusterRole, RoleBinding ou ClusterRoleBinding dont un sujet est un SA
     `owner-<nom>`
   Then aucun n'existe : le SA de l'Owner est une pure identité (son jeton est la clé de la sandbox)
+
+Scenario: initialisation du home une seule fois
+  Given un Owner sans clé au statut, puis le même après un Job réussi
+  When il est réconcilié
+  Then le Job est créé avec `command: ["vanyline-maint", …]` sans shell ; puis la clé est au statut et aucun Job n'est recréé
