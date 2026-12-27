@@ -40,7 +40,7 @@ url = "2"
 parking_lot = "0.12"
 bytes = "1"
 percent-encoding = "2"
-miryad-core = { version = "0.9.0", default-features = false, features = [
+miryad-core = { version = "0.10.0", default-features = false, features = [
     "swagger-ui",
     "workflow",
     "mcp",
@@ -64,6 +64,10 @@ miryad-core = { version = "0.9.0", default-features = false, features = [
     "feeds",
     "triggers",
     "lymaille-feeds",
+    # `app/src/embedding.sdd` (dsd/app/semantic.md) : recherche sémantique — le service
+    # d'embedding de la crate, sa réconciliation par le step `embedding_reconcile` et les
+    # helpers de schéma vectoriel. Emporte `triggers` (déjà actif) et `lymaille?/embedder`.
+    "embedding",
 ] }
 # `app/src/sessions/host.sdd` — @ToolsetContext construit par @VnlLymailleHost::resolve_context
 # (lymaille 0.7.2, version déclarée par miryad-core 0.6.0 : le graphe résolu est

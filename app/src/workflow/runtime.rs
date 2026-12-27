@@ -581,6 +581,11 @@ pub(crate) fn sous_agent_step(
         // Aucun client amont (`prometheus`, `loki`, `feeds`) : `Default` ne charge rien
         // (miryad-core 0.5.0, `src/lymaille/upstream.sdd` — runtime.sdd, montée 0.5.0).
         upstream: Arc::default(),
+        // Pas de service d'embedding branché : la recherche sémantique des `Memory`/skills
+        // reste désactivée (`None` = comportement inchangé). Le câblage au sous-agent est la
+        // tâche 0.2.0 de `../sessions/mod.sdd` ; le service viendra de `../embedding.sdd`
+        // (miryad-core 0.10.0, feature `embedding`).
+        embedding: None,
     })
     .with_max_secs_ceiling(ceiling)
     .map_err(|e| {
