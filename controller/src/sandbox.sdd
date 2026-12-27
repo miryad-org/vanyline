@@ -358,6 +358,10 @@ Must:
   Laisser le token du SA monté dans le pod (pas d'`automountServiceAccountToken: false`) : la
     sandbox en a besoin pour lire le JWKS ; ce SA ne porte aucun droit RBAC (./owner.sdd).
 
+  **Co-localisation (0.2.0, `./project.sdd`)** : le Pod porte le label `vanyline.solidite.fr/workspace: <project>` et, si le PVC workspace est `ReadWriteOnce`,
+    la même `podAffinity` requise que les jobs. Un Pod existant sans ce label le reçoit par patch (les labels se changent sans redémarrage), pour que les jobs
+    le rejoignent après une mise à jour ; son affinité n'est pas modifiable et arrive à sa prochaine création. Ni le label ni l'affinité n'entrent dans `spec-hash`.
+
 Must not:
   Modifier un Pod, un Job, un Service ou une NetworkPolicy existants par autre chose que
     le server-side apply de leur manifeste reconstruit — et jamais recréer/patcher un Pod
@@ -503,6 +507,7 @@ Handles:
     (suppression de la CR jamais bloquée éternellement par un prérequis manquant).
 
 Tasks:
+  [ ] 0.2.0 co-localisation sur le volume du workspace, label posé sur les Pods existants ; test d'abord.
   [ ] 0.2.0 LSP SpecDD : `specdd` détecté et toolchain node montée ⇒ `VNL_LSP_TOOLCHAINS` porte, après `node`, `{name: "specdd", bin: "/toolchains/node-lsp/usr/local/bin/vnl-specdd-lsp", args: []}` (procédé d'`ansible` : ni volume ni toolchain de plus).
   [x] alpha.21 (`dsd/workspaces/sandboxes.md#FR-15`) : `compute_status` (ou son appelant) pose `status.toolchains` depuis `effective_toolchains` : `derived = sandbox.spec.toolchains.is_empty()` ; ordre de `effective_toolchains` conservé ; aucune incidence sur le hash de spec ni sur `RestartPending`. Tests d'abord :
     Scenario `status_toolchains_explicites` (spec non vide → `derived: false`), `status_toolchains_derivees` (langages rust+vue → `rust`,`node` avec `derived: true`, un seul `node`), `status_toolchains_vide`, `status_toolchains_sans_restart` (changer les langages ne change pas le hash).
@@ -1564,3 +1569,13 @@ Scenario: entrée LSP specdd
   Given `languages` avec puis sans `specdd`
   When le pod est construit
   Then l'entrée `specdd` est présente puis absente
+
+Scenario: le Pod de sandbox rejoint le volume
+  Given un PVC workspace `ReadWriteOnce`, puis `ReadWriteMany`
+  When le Pod est construit
+  Then il porte le label du workspace ; l'affinité requise seulement en `ReadWriteOnce`
+
+Scenario: un Pod antérieur reçoit le label sans redémarrer
+  Given un Pod de sandbox existant sans le label du workspace
+  When la sandbox est réconciliée
+  Then le label est patché ; le Pod n'est ni supprimé ni recréé

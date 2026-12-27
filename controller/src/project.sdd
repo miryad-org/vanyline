@@ -181,6 +181,12 @@ Must:
   Logger exclusivement via `tracing` (`warn!` sur erreur de reconcile, `info!` sur purge
     en attente, `warn!` sur owner manquant en cleanup) — harnais /tooling.sdd.
 
+  **Co-localisation sur le volume du workspace (0.2.0).** Un volume `ReadWriteOnce` n'est monté que par un nœud : un job placé ailleurs que la sandbox reste
+    indéfiniment en attente. Quand le mode d'accès effectif du PVC workspace (`spec.accessModes` du PVC) est `ReadWriteOnce`, TOUT pod qui monte ce PVC (les
+    jobs de `git_pod_template` — init, fetch du CronJob, purge, checkout, retrait de worktree — et le Pod de sandbox, `./sandbox.sdd`) porte le label
+    `vanyline.solidite.fr/workspace: <project>` et une `podAffinity` REQUISE sur ce label, `topologyKey: kubernetes.io/hostname`, même namespace. Le premier
+    pod se satisfait de lui-même (règle du scheduler). Pour tout autre mode d'accès : ni affinité, mais le label reste posé. Les Jobs déjà créés ne sont pas modifiés.
+
 Must not:
   Interpoler `spec.repoUrl`, un nom de cache, un nom de Project/Sandbox ou une quelconque
     valeur de CR dans une commande shell : les builders ne produisent QUE des `Vec<String>`
@@ -347,6 +353,7 @@ Handles:
     erreur ⇒ requeue 30 s, le bump est repris au tour suivant (idempotent, juste re-horodaté).
 
 Tasks:
+  [ ] 0.2.0 co-localisation des pods sur le volume du workspace ; test d'abord.
   [x] 0.2.0 `lastFetch` ; test d'abord.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [ ] RETRAIT DE `existing_pvc` (décision 2026-10-04) : supprimer `existingPvc`/`PvcRef` de
@@ -889,3 +896,8 @@ Scenario: la date du dernier fetch
   Given un projet cloné dont le CronJob n'a jamais réussi, puis a réussi à T, puis dont le CronJob est recréé sans historique
   When le reconciler passe à chaque étape
   Then `lastFetch` est absent, puis T, puis toujours T
+
+Scenario: les jobs suivent le volume ReadWriteOnce
+  Given un projet dont le PVC workspace est `ReadWriteOnce`, puis `ReadWriteMany`
+  When les jobs d'initialisation, de fetch (CronJob), de purge, de checkout et de retrait sont construits
+  Then chacun porte le label du workspace ; l'affinité requise sur ce label par nœud seulement en `ReadWriteOnce`
