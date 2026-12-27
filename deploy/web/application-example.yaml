@@ -17,6 +17,7 @@ spec:
   oidcSecretRef: vanyline-oidc
   # Secret de base de données : clé `uri` (chaîne de connexion complète).
   databaseSecretRef: vanyline-db
+  # Recherche sémantique (facultative) : installer `pgvector`, voir ./pgvector-example.yaml.
   # cookieSecretRef absent : le controller génère lui-même le cookie secret
   # (Secret `vanyline-cookie`, clé `cookieSecret`) et ne le régénère jamais.
   #

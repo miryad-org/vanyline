@@ -9,6 +9,7 @@ Purpose:
 
 Owns:
   ./web/application-example.yaml
+  ./web/pgvector-example.yaml
 
 Can read:
   ./controller/crds.yaml

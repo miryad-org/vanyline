@@ -1,0 +1,21 @@
+# Facultatif : installe `pgvector` dans la base de l'application (CloudNativePG >= 1.26).
+# Le rôle de l'application n'a pas le droit de créer l'extension : c'est à l'administrateur.
+# Sans elle, l'application fonctionne mais la recherche des flux se fait par mot-clé et la
+# recherche sémantique des mémoires et des skills est indisponible.
+# L'image PostgreSQL du cluster doit embarquer pgvector (images CNPG « standard »).
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: vanyline
+  namespace: vanyline
+spec:
+  # Cluster CNPG et base existants : ceux que désigne la clé `uri` du Secret `vanyline-db`.
+  name: vanyline
+  owner: vanyline
+  cluster:
+    name: vanyline-db
+  # Retirer la ressource ne supprime pas la base.
+  databaseReclaimPolicy: retain
+  extensions:
+    - name: vector
+      ensure: present
