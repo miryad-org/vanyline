@@ -232,6 +232,11 @@ Hors périmètre :
     - **Source:** ASSUMPTION : worktrees d'un même dépôt, proposition de Claude, 2026-12-26
     - **Verified by:** `AC-18`
 
+- **FR-28 - MUST:** Chaque projet porte UNE liste des sous-agents disponibles, commune à ses conversations de projet et de sandbox. Réglée,
+  elle remplace la liste des sous-agents de la définition de l'agent ; vide, aucune délégation ; sans réglage, celle de l'agent s'applique.
+    - **Source:** user instruction, 2026-12-27
+    - **Verified by:** `AC-21`
+
 ## Sécurité
 
 - **Autorité.** L'hôte tranche « cet utilisateur peut-il agir sur cet Owner ? » à chaque appel d'outil, sous le principal
@@ -444,6 +449,14 @@ Hors périmètre :
     - **Consequences:** les rôles liés s'exercent avec les droits de l'utilisateur sur ses serveurs MCP. Les types privés viennent de `miryad-core` 0.11.0.
     - **Source:** user instruction, 2026-12-27
 
+- **DEC-21 - Une liste de sous-agents par projet** (2026-12-27)
+    - **Context:** aucune conversation ne délègue (`AssembleDeps::delegation` non câblée) et la liste vient de la seule définition de l'agent.
+    - **Decision:** ressource `project-subagents`, une ligne par projet, réglée comme les attributions de contexte (`FR-27`). La délégation des
+      sessions est câblée ; `miryad-core` laisse l'hôte remplacer la liste de la définition.
+    - **Alternatives:** une liste par écran (écartée par le développeur principal).
+    - **Consequences:** l'étendue de la délégation (simple, ou avec désignation d'une sandbox, `FR-23`) reste à arbitrer avant le code.
+    - **Source:** user instruction, 2026-12-27
+
 ## Réalisation SpecDD
 
 Montée 0.5.0 (2026-12-10) : `app/src/sessions/toolsets.sdd` (neuve), `lib/src/sandbox_toolset.sdd` (neuve),
@@ -497,6 +510,7 @@ Specs du chantier initial :
 - **AC-19:** Un utilisateur non administrateur demande à l'agent de configuration un type, un contexte liant un serveur MCP, puis son attribution au projet
   `p` : la conversation de `p` appelle un outil de ce serveur, celle d'un autre projet et celle d'un autre utilisateur ne le voient pas.
 - **AC-20:** Ouvrir la conversation de `p` ne pose aucune question ; sans attribution, elle s'ouvre comme avant.
+- **AC-21:** Un projet dont la liste est `[relecteur]` ne propose que `relecteur` à la délégation, sur ses deux écrans.
 
 ## Open Issues
 

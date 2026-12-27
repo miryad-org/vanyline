@@ -1,0 +1,44 @@
+Spec: Project subagents — sous-agents disponibles d'un projet
+
+Platform: Rust/vanyline-app/SeaORM — ressource miryad-core
+
+Purpose:
+  La liste des sous-agents qu'un utilisateur rend disponibles dans les conversations d'un de ses projets, écran projet comme sandbox
+  (`dsd/app/sessions.md#FR-28`, `DEC-21`). Ressource générique, écrite par l'agent de configuration comme `./project_contexts.sdd`. Fichier neuf.
+
+Owns:
+  ./project_subagents.rs
+
+Can read:
+  ./project_contexts.sdd
+  ./agent_choices.sdd
+
+Exposes:
+  Ressource `project-subagents`, table `vanyline_project_subagents` : `id`, `owner_id`, `project: String`, `agents: liste de String`, `created_at`.
+  Lecture et écriture `OwnerOnly`.
+
+Must:
+  `project` non vide ; au plus une ligne par (`owner_id`, `project`).
+  Chaque nom désigne à l'écriture un sous-agent lisible par l'auteur (privé à lui ou du catalogue) ; les doublons sont retirés.
+  Une liste vide est permise : aucune délégation dans ce projet. Sans ligne, la liste de la définition de l'agent s'applique.
+  Un sous-agent supprimé depuis est ignoré à l'ouverture, jamais effacé de la ligne.
+
+Must not:
+  Confirmer l'existence de l'agent privé d'un autre utilisateur.
+
+Raises:
+  422, message fixe et identifié `VNL-APP-PSA-001` (projet), `VNL-APP-PSA-002` (agent inutilisable), `VNL-APP-PSA-003` (contrôle impossible).
+
+Tasks:
+  [ ] Attend l'approbation des specs ; tests d'abord. Migration, montage et branchement dans la session à spécifier une fois l'étendue de la
+      délégation arbitrée (`dsd/app/sessions.md#DEC-21`).
+
+Scenario: régler la liste d'un projet
+  Given un utilisateur et ses sous-agents `relecteur` et `testeur`
+  When il crée `{project: "p", agents: ["relecteur"]}`
+  Then la ligne est écrite à son nom ; une seconde pour `p` est refusée
+
+Scenario: agent inutilisable
+  Given un agent principal, puis le sous-agent privé d'un autre utilisateur
+  When chacun est mis dans la liste
+  Then refus `VNL-APP-PSA-002`, sans distinguer l'inexistant de l'interdit
