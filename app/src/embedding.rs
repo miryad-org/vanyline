@@ -93,7 +93,10 @@ pub(crate) struct Montage {
     /// Les colonnes vectorielles sont-elles posées (`ensure_vector_schema`) ?
     extension: bool,
     /// Le service d'embedding, construit seulement sous PostgreSQL avec l'extension.
-    service: Option<EmbeddingService>,
+    /// `pub(crate)` : le montage voyage jusqu'aux dépendances d'assemblage des sessions et
+    /// au sous-agent de workflow (`Must` « Recherche », `../main.rs` et
+    /// `../workflow/runtime.rs`).
+    pub(crate) service: Option<EmbeddingService>,
 }
 
 /// Erreur rendue par les routes (`Raises` de `./embedding.sdd`) — même motif que
@@ -1337,6 +1340,107 @@ mod tests {
             "la tâche de fond vectorise l'existant : `pending` doit tomber à 0 sans \
              redémarrage ni Restate"
         );
+    }
+
+    /// Scenario « les agents cherchent par le sens » (`./embedding.sdd`, `Must`
+    /// « Recherche ») : le service monté est passé à l'assemblage des sessions, au
+    /// sous-agent de workflow et à l'hôte des flux — chacune de ces dépendances le
+    /// porte ; sans `pgvector`, aucune ne le porte. Le service « avec `pgvector` » est
+    /// construit EXACTEMENT comme au montage (`monter` : cibles des entrées de flux et
+    /// des `Memory` enregistrées) sur une connexion PostgreSQL fictive —
+    /// `EmbeddingService` est PostgreSQL uniquement, et ni la construction ni
+    /// l'enregistrement des cibles n'émettent de requête (témoin mock de miryad-core,
+    /// `feeds/host.rs`). La moitié « sans `pgvector` » tourne sur la base réelle :
+    /// `monter` n'y construit aucun service.
+    #[tokio::test]
+    async fn scenario_les_agents_cherchent_par_le_sens() {
+        // ── Sans pgvector (sqlite) : `monter` ne construit aucun service, donc
+        //    AUCUNE des trois dépendances n'en porte. ─────────────────────────────
+        let db = real_db().await;
+        let montage = super::monter(db.clone(), &AppSecretResolver).await;
+        assert!(
+            montage.service.is_none(),
+            "sqlite : pas de service d'embedding"
+        );
+        let sans_service = montage.service.clone();
+
+        let deps = crate::sessions::deps_assemblage_des_sessions(
+            None,
+            db.clone(),
+            None,
+            sans_service.clone(),
+        )
+        .expect("les dépendances d'assemblage se montent");
+        assert!(
+            deps.embedding.is_none(),
+            "sans `pgvector`, l'assemblage des sessions ne porte aucun service"
+        );
+        let sous_agent =
+            crate::workflow::runtime::sous_agent_deps(db.clone(), None, sans_service.clone());
+        assert!(
+            sous_agent.embedding.is_none(),
+            "sans `pgvector`, le sous-agent de workflow ne porte aucun service"
+        );
+        let hote = crate::feeds::hote_des_flux(service_flux(&db), sans_service.clone());
+        assert!(
+            arites_de_recherche(&hote).is_empty(),
+            "sans `pgvector`, l'hôte des flux n'expose aucune recherche"
+        );
+
+        // ── Avec le service monté : chacune des trois dépendances le porte. ──────
+        let fictif = sea_orm::MockDatabase::new(sea_orm::DbBackend::Postgres).into_connection();
+        let service = miryad_core::embedding::EmbeddingService::new(fictif)
+            .and_then(miryad_core::feeds::register_feed_entries)
+            .and_then(miryad_core::lymaille::store::register_lymaille_memories)
+            .expect("le service se construit comme au montage (`monter`)");
+
+        let deps = crate::sessions::deps_assemblage_des_sessions(
+            None,
+            db.clone(),
+            None,
+            Some(service.clone()),
+        )
+        .expect("les dépendances d'assemblage se montent");
+        assert!(
+            deps.embedding.is_some(),
+            "l'assemblage des sessions porte le service d'embedding"
+        );
+        let sous_agent =
+            crate::workflow::runtime::sous_agent_deps(db.clone(), None, Some(service.clone()));
+        assert!(
+            sous_agent.embedding.is_some(),
+            "le sous-agent de workflow porte le service d'embedding"
+        );
+        let hote = crate::feeds::hote_des_flux(service_flux(&db), Some(service));
+        assert_eq!(
+            arites_de_recherche(&hote),
+            vec![1, 2],
+            "l'hôte des flux expose `search` sous ses deux arités"
+        );
+    }
+
+    /// Service de flux de fixture — `FeedsService::new` ne lance AUCUNE requête à la
+    /// construction (contrat de miryad-core `feeds/config.sdd`) ; la base n'est jamais
+    /// interrogée par ce Scenario.
+    fn service_flux(db: &DatabaseConnection) -> miryad_core::feeds::FeedsService {
+        miryad_core::feeds::FeedsService::new(
+            db.clone(),
+            miryad_core::feeds::FeedsNetPolicy::default(),
+            miryad_core::feeds::FeedsLimits::default(),
+        )
+        .expect("le service de flux se construit")
+    }
+
+    /// Arités des fonctions `search` exposées par l'hôte des flux — vides quand aucun
+    /// service d'embedding n'y est passé (`FeedsHostModule` n'expose la recherche que
+    /// sous `with_search`, amendement 2026-11-29 de miryad-core `feeds/host.sdd`).
+    fn arites_de_recherche(hote: &miryad_core::feeds::FeedsHostModule) -> Vec<usize> {
+        use miryad_core::lymaille::host_module::HostModule as _;
+        hote.functions(&miryad_core::lymaille::host_module::HostCall::new("sujet"))
+            .into_iter()
+            .filter(|fonction| fonction.name == "search")
+            .map(|fonction| fonction.params)
+            .collect()
     }
 
     /// `VNL-SET-001` (`Purpose` de `./embedding.sdd`) : la ressource générique

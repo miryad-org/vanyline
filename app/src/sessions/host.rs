@@ -1932,9 +1932,13 @@ mod tests {
             db.clone(),
             Arc::new(FakeGateway(Arc::new(Mutex::new(etat_gateway)))),
         ));
-        let manager =
-            crate::sessions::lymaille_session_manager(Some(Arc::clone(&hote)), db.clone(), None)
-                .expect("le montage construit le SessionManager");
+        let manager = crate::sessions::lymaille_session_manager(
+            Some(Arc::clone(&hote)),
+            db.clone(),
+            None,
+            None,
+        )
+        .expect("le montage construit le SessionManager");
         let id_projet = h_project_id("mon-projet");
         let session = manager
             .open(

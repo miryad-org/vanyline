@@ -3573,7 +3573,7 @@ mod tests {
         sauvegarde_doit_etre_refusee(&db, "sub-ana", &brouillon).await;
         activation_doit_etre_refusee(&db, ana.id, &ana_appelante, &brouillon).await;
         poser_contexte_personnel(&db, ana.id, "contexte_ana").await;
-        let manager = crate::sessions::lymaille_session_manager(None, db.clone(), None)
+        let manager = crate::sessions::lymaille_session_manager(None, db.clone(), None, None)
             .expect("le montage construit le SessionManager");
         let assemble = couture_assemblage(&db);
         let (session, assemblage) = ouvrir_et_assembler(

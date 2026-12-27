@@ -959,7 +959,7 @@ mod tests {
         let rendu = recorder.handle();
         let _local = metrics::set_default_local_recorder(&recorder);
         let db = real_db().await;
-        let deps = crate::sessions::deps_du_session_manager(None, db, None)
+        let deps = crate::sessions::deps_du_session_manager(None, db, None, None)
             .expect("les dépendances du SessionManager se montent");
         let verrou = deps
             .turn_lock

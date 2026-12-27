@@ -198,7 +198,10 @@ async fn main() {
     // Modèle d'embedding (`embedding.sdd`) : service d'embedding de miryad-core monté APRÈS
     // les migrations et AVANT de servir. Infaillible (`Must`) : sans `pgvector`, le reste de
     // l'application tourne sans lui et la raison se voit dans l'état `GET` des routes
-    // d'administration. Le montage voyage ensuite jusqu'au routeur (`build_router`).
+    // d'administration. Le montage voyage ensuite jusqu'au routeur (`build_router`) et —
+    // `Must` « Recherche » — son service est passé aux dépendances d'assemblage des
+    // sessions (`lymaille_router`) et au sous-agent de workflow (`start_runtime`) ;
+    // l'hôte des flux le reçoit par `feeds::hote_des_flux`.
     let montage = embedding::monter(db.clone(), &crate::secrets::AppSecretResolver).await;
     // Tâche de fond de réconciliation (`embedding.sdd`, `Must` « Réconciliation ») : à
     // intervalle fixe, elle vectorise l'existant sans intervention — pas de step de workflow,
@@ -300,7 +303,7 @@ async fn main() {
         None => {}
         Some(wf_config) => {
             state.workflow = Some(
-                workflow::runtime::start_runtime(&state, &wf_config)
+                workflow::runtime::start_runtime(&state, &wf_config, montage.service.clone())
                     .await
                     .unwrap_or_else(|e| {
                         tracing::error!(
@@ -403,9 +406,15 @@ fn build_router(
 ) -> Result<Router, AppError> {
     let hote: miryad_core::lymaille::SharedHost = sessions::lymaille_shared_host(&state);
     // L'état est fourni aux dépendances d'assemblage : le module d'hôte `domain`
-    // (`./domain_module.sdd`) ne se monte que sur ce chemin de production.
-    let lymaille =
-        sessions::lymaille_router(Some(hote), state.auth.db.clone(), Some(state.clone()))?;
+    // (`./domain_module.sdd`) ne se monte que sur ce chemin de production. Le service
+    // d'embedding du montage voyage jusqu'aux dépendances d'assemblage (`Must`
+    // « Recherche » de `embedding.sdd`) ; `None` sans `pgvector` — comportement inchangé.
+    let lymaille = sessions::lymaille_router(
+        Some(hote),
+        state.auth.db.clone(),
+        Some(state.clone()),
+        montage.service.clone(),
+    )?;
     // Flux de veille (`feeds/mod.sdd`, lot 18) : les routes d'abonnement de la crate sous
     // `/api/v1/feeds`, montées SEULEMENT si le service est posé (moteur configuré au
     // démarrage) — sinon aucune route de flux (`VNL-APP-FDS-002` : flux éteints, démarrage

@@ -294,10 +294,13 @@ impl RestateAdmin for WorkflowRuntime {
 /// vanyline, et y enregistre le step `subagent` de miryad-core avec le plafond d'application
 /// explicite `Config::subagent_max_secs` (amendement DEC-29, `runtime.sdd` — jamais le défaut
 /// implicite de la crate ; le kind `agent` de vanyline reste en place, son retrait est une
-/// tâche ultérieure) et, flux activés (`AppState::feeds` posé), le step `feeds_poll` de la
-/// crate (`../../feeds/mod.sdd` `Exposes` @`enregistrer_interrogation` — sans lui aucune
-/// entrée n'est jamais tirée). Délègue ensuite la passe « planification » (enregistrement de
-/// la tâche récurrente + armement) au séam [`brancher_planification`], qui démarre l'endpoint.
+/// tâche ultérieure) et — `Must` « Recherche » de `../embedding.sdd` — le service
+/// d'embedding monté par `../embedding.rs` (la mémoire et l'outil `skill` du run se cherchent
+/// par le sens ; `None` = comportement inchangé) — et, flux activés (`AppState::feeds` posé),
+/// le step `feeds_poll` de la crate (`../../feeds/mod.sdd` `Exposes` @`enregistrer_interrogation`
+/// — sans lui aucune entrée n'est jamais tirée). Délègue ensuite la passe « planification »
+/// (enregistrement de la tâche récurrente + armement) au séam [`brancher_planification`], qui
+/// démarre l'endpoint.
 ///
 /// # Errors
 ///
@@ -307,6 +310,7 @@ impl RestateAdmin for WorkflowRuntime {
 pub async fn start_runtime(
     state: &AppState,
     config: &WorkflowConfigApp,
+    embedding: Option<miryad_core::embedding::EmbeddingService>,
 ) -> Result<WorkflowRuntime, AppError> {
     let k8s = VnlK8sClient::discover(state.config.k8s_namespace.clone())
         .await
@@ -328,6 +332,7 @@ pub async fn start_runtime(
             state.auth.db.clone(),
             Some(hote),
             state.config.subagent_max_secs,
+            embedding,
         )?)
         .map_err(|e| {
             AppError::InternalError(format!(
@@ -552,14 +557,39 @@ pub(crate) fn enregistrer_step_interrogation(
     }
 }
 
+/// Les dépendances `SubagentDeps` du sous-agent de workflow : secrets par le résolveur de
+/// l'app (`AppSecretResolver`, `../secrets.sdd`), registre de ressources vide (les modules
+/// d'hôte ne sont pas montés dans cette tranche), hôte lymaille fourni (`sessions/mod.sdd`
+/// `FR-1` — les rôles MCP des contextes `H_` d'un run sous-agent sont tranchés par sa
+/// décision, sous le principal du déclencheur) et — `Must` « Recherche » de
+/// `../embedding.sdd` — le service d'embedding monté par `../embedding.rs` : la mémoire et
+/// l'outil `skill` du run se cherchent par le sens ; `None` (pas de `pgvector`) laisse le
+/// comportement inchangé. Séam `pub(crate)` (jurisprudence
+/// `start_with`/`sous_agent_step`) : le Scenario « les agents cherchent par le sens » de
+/// `../embedding.sdd` l'inspecte sans exécuter de run.
+pub(crate) fn sous_agent_deps(
+    db: sea_orm::DatabaseConnection,
+    host: Option<SharedHost>,
+    embedding: Option<miryad_core::embedding::EmbeddingService>,
+) -> SubagentDeps {
+    SubagentDeps {
+        db,
+        secrets: Arc::new(crate::secrets::AppSecretResolver),
+        registry: Arc::new(ResourceRegistry::new()),
+        host,
+        // Aucun client amont (`prometheus`, `loki`, `feeds`) : `Default` ne charge rien
+        // (miryad-core 0.5.0, `src/lymaille/upstream.sdd` — runtime.sdd, montée 0.5.0).
+        upstream: Arc::default(),
+        embedding,
+    }
+}
+
 /// Assemble le step `subagent` de miryad-core (kind `"subagent"`) avec un plafond d'application
 /// EXPLICITE (`runtime.sdd` amendé 2026-11-12 — DEC-29 ; `dsd/app/sessions.md#FR-11`, `AC-8`) :
 /// `with_max_secs_ceiling(ceiling)`, jamais le défaut implicite de la crate. Deps de production
-/// : secrets par le résolveur de l'app (`AppSecretResolver`, `../secrets.sdd`), registre de
-/// ressources vide
-/// (les modules d'hôte ne sont pas montés dans cette tranche) et hôte lymaille fourni
-/// (`sessions/mod.sdd` `FR-1` — les rôles MCP des contextes `H_` d'un run sous-agent sont
-/// tranchés par sa décision, sous le principal du déclencheur). Séam `pub(crate)`
+/// : [`sous_agent_deps`] — secrets par le résolveur de l'app, registre vide, hôte lymaille fourni
+/// et service d'embedding (`Must` « Recherche » de `../embedding.sdd` ; `None` = comportement
+/// inchangé). Séam `pub(crate)`
 /// (jurisprudence `start_with`/`assemble_registry`) : le plafond est observable par la
 /// validation de `run` du step, sans cluster ; `start_runtime` le branche sur
 /// `Config::subagent_max_secs`.
@@ -572,27 +602,15 @@ pub(crate) fn sous_agent_step(
     db: sea_orm::DatabaseConnection,
     host: Option<SharedHost>,
     ceiling: u64,
+    embedding: Option<miryad_core::embedding::EmbeddingService>,
 ) -> Result<SubagentStep, AppError> {
-    SubagentStep::new(SubagentDeps {
-        db,
-        secrets: Arc::new(crate::secrets::AppSecretResolver),
-        registry: Arc::new(ResourceRegistry::new()),
-        host,
-        // Aucun client amont (`prometheus`, `loki`, `feeds`) : `Default` ne charge rien
-        // (miryad-core 0.5.0, `src/lymaille/upstream.sdd` — runtime.sdd, montée 0.5.0).
-        upstream: Arc::default(),
-        // Pas de service d'embedding branché : la recherche sémantique des `Memory`/skills
-        // reste désactivée (`None` = comportement inchangé). Le câblage au sous-agent est la
-        // tâche 0.2.0 de `../sessions/mod.sdd` ; le service viendra de `../embedding.sdd`
-        // (miryad-core 0.10.0, feature `embedding`).
-        embedding: None,
-    })
-    .with_max_secs_ceiling(ceiling)
-    .map_err(|e| {
-        AppError::InternalError(format!(
-            "VNL-APP-SES-109: plafond subagent refusé au montage: {e}"
-        ))
-    })
+    SubagentStep::new(sous_agent_deps(db, host, embedding))
+        .with_max_secs_ceiling(ceiling)
+        .map_err(|e| {
+            AppError::InternalError(format!(
+                "VNL-APP-SES-109: plafond subagent refusé au montage: {e}"
+            ))
+        })
 }
 
 /// Cœur de la séquence contractuelle de `runtime.sdd` — séam `pub(crate)` (jurisprudence
@@ -1535,7 +1553,7 @@ mod tests {
     #[tokio::test]
     async fn plafond_sous_agent_explicite() {
         let db = crate::db::test_support::real_db().await;
-        let step = sous_agent_step(db, None, 2700).expect("un plafond de 2700 s est accepté");
+        let step = sous_agent_step(db, None, 2700, None).expect("un plafond de 2700 s est accepté");
         let run = miryad_core::workflow::RunInfo {
             run_key: "vanyline:plafond".to_string(),
             step_id: "sous-agent".to_string(),
@@ -1580,7 +1598,7 @@ mod tests {
     #[tokio::test]
     async fn plafond_sous_agent_hors_plage_refuse_au_montage() {
         let db = crate::db::test_support::real_db().await;
-        let Err(err) = sous_agent_step(db, None, 0) else {
+        let Err(err) = sous_agent_step(db, None, 0, None) else {
             panic!("un plafond de 0 s doit être refusé au montage");
         };
         assert!(

@@ -87,7 +87,7 @@ pub(crate) fn lymaille_shared_host_des(
 /// l'hôte fourni (`AssembleDeps::host` est le SEUL point où miryad-core 0.4.0 accepte
 /// l'hôte — `MiryadAuthState` ne porte aucun champ hôte), le registre des ressources de
 /// configuration (`registre_des_sessions`, `dsd/app/sessions.md#DEC-15`), secrets par le
-/// résolveur de l'app (`AppSecretResolver`, `../secrets.sdd`) et modules d'hôte des écrans
+/// résolveur de l'app (`AppSecretResolver`, `../secrets.sdd`), modules d'hôte des écrans
 /// (`ui`, `artifacts`) plus — quand l'`AppState` de l'app est fourni — les modules d'hôte
 /// `domain` (`./domain_module.sdd`, tâche « Domaine » de `mod.sdd`), `workflows`
 /// (`./workflows_module.sdd`, tâche « Montage ») et `project_feeds`
@@ -96,7 +96,10 @@ pub(crate) fn lymaille_shared_host_des(
 /// `H_` nomment (`host.sdd`), `G_domain`, que `G_home` nomme
 /// (`catalog.sdd`), et `G_workflows`, que les contextes `H_` nomment
 /// (`host.sdd`). `state` vaut `None` chez les appelants sans domaine (registre vide
-/// exigé par leurs `Must not`). Séam `pub(crate)`
+/// exigé par leurs `Must not`). `embedding` est le service d'embedding de
+/// `../embedding.rs` (`Must` « Recherche » de `../embedding.sdd`) : passé à la mémoire
+/// et à l'outil `skill` de la session pour la recherche sémantique ; `None` (pas de
+/// `pgvector`) laisse le comportement inchangé. Séam `pub(crate)`
 /// (jurisprudence `start_with`) : `lymaille_session_manager` en est le SEUL consommateur
 /// en production et le test de verrou du montage l'exerce sans servir de HTTP.
 ///
@@ -108,6 +111,7 @@ pub(crate) fn deps_assemblage_des_sessions(
     host: Option<SharedHost>,
     db: DatabaseConnection,
     state: Option<AppState>,
+    embedding: Option<miryad_core::embedding::EmbeddingService>,
 ) -> Result<AssembleDeps, AppError> {
     let mut assemble = AssembleDeps::new(
         db,
@@ -117,6 +121,7 @@ pub(crate) fn deps_assemblage_des_sessions(
     );
     assemble.host = host;
     assemble.host_modules = modules_hote_des_ecrans(&assemble.db, state)?;
+    assemble.embedding = embedding;
     Ok(assemble)
 }
 
@@ -150,7 +155,9 @@ fn registre_des_sessions() -> ResourceRegistry {
 
 /// Le `SessionManager` de l'app : les dépendances d'assemblage sont montées par
 /// `deps_assemblage_des_sessions` — le SEUL constructeur des deps en production (test de
-/// verrou du montage : `les_deps_d_assemblage_portent_les_modules_des_ecrans`). Séam
+/// verrou du montage : `les_deps_d_assemblage_portent_les_modules_des_ecrans`). `embedding`
+/// est le service d'embedding de `../embedding.rs` (`Must` « Recherche » de
+/// `../embedding.sdd`) ; `None` laisse la recherche sémantique désactivée. Séam
 /// `pub(crate)` (jurisprudence `start_with`) : les Scenario d'ouverture par écran
 /// l'exercent sans servir de HTTP.
 ///
@@ -162,9 +169,10 @@ pub(crate) fn lymaille_session_manager(
     host: Option<SharedHost>,
     db: DatabaseConnection,
     state: Option<AppState>,
+    embedding: Option<miryad_core::embedding::EmbeddingService>,
 ) -> Result<SessionManager, AppError> {
     Ok(SessionManager::new(deps_du_session_manager(
-        host, db, state,
+        host, db, state, embedding,
     )?))
 }
 
@@ -205,9 +213,10 @@ pub(crate) fn deps_du_session_manager(
     host: Option<SharedHost>,
     db: DatabaseConnection,
     state: Option<AppState>,
+    embedding: Option<miryad_core::embedding::EmbeddingService>,
 ) -> Result<ManagerDeps, AppError> {
     Ok(ManagerDeps {
-        assemble: deps_assemblage_des_sessions(host, db, state)?,
+        assemble: deps_assemblage_des_sessions(host, db, state, embedding)?,
         gate: TurnGate::new(),
         // Uniquement le compteur de tours (`mod.sdd` `Must`) : `CountingTurnLock` de
         // ../metrics.rs sur un verrou qui accorde toujours — il ne refuse jamais.
@@ -282,6 +291,7 @@ pub(crate) fn lymaille_router(
     host: Option<SharedHost>,
     db: DatabaseConnection,
     state: Option<AppState>,
+    embedding: Option<miryad_core::embedding::EmbeddingService>,
 ) -> Result<Router<AppState>, AppError> {
     let Some(host) = host else {
         return Err(AppError::InternalError(
@@ -292,6 +302,7 @@ pub(crate) fn lymaille_router(
         Some(host),
         db,
         state,
+        embedding,
     )?))
 }
 
@@ -390,7 +401,7 @@ mod tests {
             .await
             .expect("utilisateur miryad résolu");
 
-        let manager = lymaille_session_manager(None, db.clone(), None)
+        let manager = lymaille_session_manager(None, db.clone(), None, None)
             .expect("le montage construit le SessionManager");
 
         for rang in 1..=9 {
@@ -410,7 +421,7 @@ mod tests {
     #[tokio::test]
     async fn les_tours_sont_comptes() {
         let db = real_db().await;
-        let deps = deps_du_session_manager(None, db, None).expect("dépendances montées");
+        let deps = deps_du_session_manager(None, db, None, None).expect("dépendances montées");
         let verrou = deps
             .turn_lock
             .expect("`turn_lock` est présent au montage des dépendances");
@@ -436,7 +447,7 @@ mod tests {
     async fn montage_refuse_sans_hote() {
         let db = real_db().await;
 
-        let Err(err) = lymaille_router(None, db, None) else {
+        let Err(err) = lymaille_router(None, db, None, None) else {
             panic!("un montage sans hôte doit être refusé, jamais servir des routes");
         };
         let rendu = err.to_string();
@@ -459,7 +470,7 @@ mod tests {
         ));
 
         drop(
-            lymaille_router(Some(hote), db, None)
+            lymaille_router(Some(hote), db, None, None)
                 .expect("avec l'hôte, le montage construit le routeur"),
         );
     }
@@ -490,7 +501,7 @@ mod tests {
             db.clone(),
             Arc::new(PorteurFactice::avec_project("ana", "mon-projet")),
         ));
-        let manager = lymaille_session_manager(Some(hote), db.clone(), None)
+        let manager = lymaille_session_manager(Some(hote), db.clone(), None, None)
             .expect("le montage construit le SessionManager");
 
         // Accueil (`DEC-7`) : nature et agent viennent du type, l'appelant ne nomme rien.
@@ -742,7 +753,7 @@ mod tests {
     #[tokio::test]
     async fn les_deps_d_assemblage_portent_les_modules_des_ecrans() {
         let db = real_db().await;
-        let deps = deps_assemblage_des_sessions(None, db, None)
+        let deps = deps_assemblage_des_sessions(None, db, None, None)
             .expect("les dépendances d'assemblage se montent");
         let noms = deps.host_modules.names();
         assert!(
@@ -767,8 +778,9 @@ mod tests {
         let db = real_db().await;
 
         // Avec un AppState : les modules d'hôte `domain`, `workflows` et `project_feeds`.
-        let deps = deps_assemblage_des_sessions(None, db.clone(), Some(etat_de_test(db.clone())))
-            .expect("les dépendances d'assemblage se montent");
+        let deps =
+            deps_assemblage_des_sessions(None, db.clone(), Some(etat_de_test(db.clone())), None)
+                .expect("les dépendances d'assemblage se montent");
         let noms = deps.host_modules.names();
         assert!(
             noms.contains(&"domain"),
@@ -789,7 +801,7 @@ mod tests {
 
         // Sans AppState : `ui` et `artifacts` seulement — ni le domaine, ni les
         // workflows, ni les sources de veille ne sont montés.
-        let deps = deps_assemblage_des_sessions(None, db, None)
+        let deps = deps_assemblage_des_sessions(None, db, None, None)
             .expect("les dépendances d'assemblage se montent");
         let noms = deps.host_modules.names();
         assert!(
@@ -964,9 +976,13 @@ mod tests {
         // L'`AppState` est fourni au montage comme en production (`../main.rs`) : le
         // module d'hôte `domain` se monte à côté de `ui` et `artifacts`.
         let state = etat_de_test(db.clone());
-        let manager =
-            lymaille_session_manager(Some(Arc::clone(&hote)), db.clone(), Some(state.clone()))
-                .expect("le montage construit le SessionManager");
+        let manager = lymaille_session_manager(
+            Some(Arc::clone(&hote)),
+            db.clone(),
+            Some(state.clone()),
+            None,
+        )
+        .expect("le montage construit le SessionManager");
 
         // Les quatre sessions, ouvertes par écran — les `H_` avec l'agent de la table
         // compilée (`DEC-6`), les stockés sans agent nommé (`DEC-7`).
@@ -1001,7 +1017,7 @@ mod tests {
         // l'`AppState` — sans les modules d'hôte des écrans, `G_ui` et
         // `G_artifacts` nommés par les contextes `H_` seraient omis à
         // l'assemblage, comme `G_domain` que `G_home` nomme (`catalog.sdd`).
-        let assemble = deps_assemblage_des_sessions(Some(hote), db.clone(), Some(state))
+        let assemble = deps_assemblage_des_sessions(Some(hote), db.clone(), Some(state), None)
             .expect("les dépendances d'assemblage se montent");
 
         let caller: CallerPrincipal = Identity::new(db.clone())
@@ -1054,7 +1070,7 @@ mod tests {
             db.clone(),
             Arc::new(PorteurFactice::avec_project("ana", "mon-projet")),
         ));
-        let manager = lymaille_session_manager(Some(Arc::clone(&hote)), db.clone(), None)
+        let manager = lymaille_session_manager(Some(Arc::clone(&hote)), db.clone(), None, None)
             .expect("le montage construit le SessionManager");
         let id_projet = h_project_id("mon-projet");
         let projet = manager
@@ -1071,9 +1087,13 @@ mod tests {
         // recevoir l'événement publié par `open`. L'`AppState` est fourni comme en
         // production : le contexte `H_` du projet nomme `G_workflows`, dont le
         // module d'hôte se monte avec l'état (`./workflows_module.sdd`).
-        let assemble =
-            deps_assemblage_des_sessions(Some(hote), db.clone(), Some(etat_de_test(db.clone())))
-                .expect("les dépendances d'assemblage se montent");
+        let assemble = deps_assemblage_des_sessions(
+            Some(hote),
+            db.clone(),
+            Some(etat_de_test(db.clone())),
+            None,
+        )
+        .expect("les dépendances d'assemblage se montent");
         assemble.hub.register(&projet.id, "sub-ana");
         let mut abonné = assemble.hub.subscribe("sub-ana", &projet.id);
 
