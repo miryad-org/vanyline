@@ -147,19 +147,20 @@ describe('SettingsView — SettingsView.sdd (lot C)', () => {
     }
   });
 
-  // Écran « Mes agents » (AgentChoicesScreen.sdd : écran de `/settings` pour TOUT
-  // utilisateur) : le groupe « Compte » de ConfigShell porte l'entrée « Mes agents »
-  // (slot `agent-choices`) et monte le VRAI AgentChoicesScreen ; le fil d'Ariane
-  // donne « Compte › Mes agents ».
-  it('mes_agents : entrée « Mes agents » visible de tous, AgentChoicesScreen monté, fil d\'Ariane Compte › Mes agents', async () => {
+  // Écran « Projets » (AgentChoicesScreen.sdd, Page « Projets » : écran de `/settings`
+  // pour TOUT utilisateur) : le groupe « Compte » de ConfigShell porte l'entrée
+  // « Projets » (slot `agent-choices`) et monte le VRAI AgentChoicesScreen ; le fil
+  // d'Ariane donne « Compte › Projets ».
+  it('projets : entrée « Projets » visible de tous, AgentChoicesScreen monté, fil d\'Ariane Compte › Projets', async () => {
     setWidth(1280);
 
     // Administrateur, puis utilisateur ordinaire : les deux voient l'écran.
     for (const groups of [['admin'], []]) {
       mockServer(
         commonRoutes(groups, {
-          // Routes de l'écran « Mes agents » (AgentChoicesScreen.sdd) : les choix,
-          // les projets, puis les agents proposés (privés + catalogue, par nature).
+          // Routes de l'écran « Projets » (AgentChoicesScreen.sdd) : les choix, les
+          // projets, les agents proposés (privés + catalogue, par nature), puis les
+          // contextes (lignes attribuées vides, contextes personnels et catalogue).
           'GET /api/agent-choices': () =>
             json({ defaults: { config: null, home: null, project: null, sandbox: null }, projects: {} }),
           'GET /api/projects': () => json([]),
@@ -167,17 +168,20 @@ describe('SettingsView — SettingsView.sdd (lot C)', () => {
             json(paged([{ id: 1, agent_id: 'mes_agents', kind: 'work', profile: 'qwen' }])),
           'GET /api/v1/lymaille_catalog_agents': () =>
             json(paged([{ id: 2, agent_id: 'G_home', kind: 'work', profile: 'qwen' }])),
+          'GET /api/v1/project-contexts': () => json(paged([])),
+          'GET /api/v1/lymaille_contexts': () => json(paged([])),
+          'GET /api/v1/lymaille_catalog_contexts': () => json(paged([])),
         }),
       );
       const wrapper = mount(SettingsView, { global: { stubs: { ContextChat: ContextChatStub } } });
       await flush();
 
-      // Le groupe « Compte » liste le compte, « Mémoire », puis « Mes agents ».
+      // Le groupe « Compte » liste le compte, « Mémoire », puis « Projets ».
       const items = wrapper.get('[data-group="account"]').findAll('.nav-item');
       expect(items[0].attributes('data-screen')).toBe('account');
       expect(items[1].attributes('data-screen')).toBe('memory');
       expect(items[2].attributes('data-screen')).toBe('agent-choices');
-      expect(items[2].text()).toBe('Mes agents');
+      expect(items[2].text()).toBe('Projets');
 
       // Clic : le VRAI AgentChoicesScreen est monté (seul `fetch` est mocké) et
       // propose les agents de la nature attendue.
@@ -191,7 +195,7 @@ describe('SettingsView — SettingsView.sdd (lot C)', () => {
       expect(configSelect.findAll('option').map((o) => o.attributes('value'))).not.toContain('mes_agents');
 
       // Fil d'Ariane : `nav-change` porté par ConfigShell, écrit dans `activeNav`.
-      expect(activeNav.value).toEqual({ groupLabel: 'Compte', screenLabel: 'Mes agents' });
+      expect(activeNav.value).toEqual({ groupLabel: 'Compte', screenLabel: 'Projets' });
       wrapper.unmount();
       vi.restoreAllMocks();
     }

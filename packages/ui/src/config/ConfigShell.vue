@@ -16,10 +16,10 @@ import ContextTypeForm from './forms/ContextTypeForm.vue';
  *  (Compte, Configuration, Administration) et zone d'écran. Elle choisit l'écran
  *  d'après `resources.ts` : liste (`ResourceListScreen`) puis formulaire de la
  *  ressource (le champ `form` de la table), l'écran du compte, l'écran « Mémoire »
- *  (slot `memory`, il suit le compte dans le groupe `account`), l'écran « Mes
- *  agents » (slot `agent-choices`, il suit « Mémoire », visible de tous) et
- *  l'écran « Global » (slots fournis par le frontend). Elle ne contient aucune
- *  logique de ressource. */
+ *  (slot `memory`, il suit le compte dans le groupe `account`), l'écran « Projets »
+ *  (slot `agent-choices`, il suit « Mémoire », visible de tous —
+ *  `AgentChoicesScreen.sdd`) et l'écran « Global » (slots fournis par le frontend).
+ *  Elle ne contient aucune logique de ressource. */
 
 const props = defineProps<{ isAdmin: boolean }>();
 
@@ -50,8 +50,8 @@ interface ScreenRef {
   entry?: ResourceEntry;
 }
 
-/** Écrans construits depuis la table : le compte, « Mémoire » et « Mes agents »
- *  (slots — hors ressource, « Mémoire » et « Mes agents » suivent le compte dans le
+/** Écrans construits depuis la table : le compte, « Mémoire » et « Projets »
+ *  (slots — hors ressource, « Mémoire » et « Projets » suivent le compte dans le
  *  MÊME groupe `account`, visibles de tous), les ressources de chaque groupe visible
  *  (listes) et « Global » (slot — ressource sans formulaire). Le groupe
  *  Administration et ses ressources n'existent que pour l'administrateur. */
@@ -61,7 +61,7 @@ const screens = computed<ScreenRef[]>(() => {
     if (group.id === 'account') {
       result.push({ id: 'account', label: group.label, group: group.id, kind: 'account' });
       result.push({ id: 'memory', label: 'Mémoire', group: group.id, kind: 'memory' });
-      result.push({ id: 'agent-choices', label: 'Mes agents', group: group.id, kind: 'agent-choices' });
+      result.push({ id: 'agent-choices', label: 'Projets', group: group.id, kind: 'agent-choices' });
       continue;
     }
     for (const entry of RESOURCES) {

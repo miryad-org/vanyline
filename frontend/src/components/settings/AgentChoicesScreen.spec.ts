@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import AgentChoicesScreen from './AgentChoicesScreen.vue';
 
-// Scenarios de AgentChoicesScreen.sdd (« Mes agents »). Le mock imite le VRAI serveur :
+// Scenarios de AgentChoicesScreen.sdd (« Projets »). Le mock imite le VRAI serveur :
 // listes paginées {items, page, per_page, total_items, total_pages} pour les ressources
 // miryad-core, corps d'erreur JSON {error} pour l'app, et toute route inconnue rend une
 // page HTML en 200 (fallback SPA de l'app).
@@ -48,6 +48,42 @@ const CHOIX_VIDE = {
   projects: {},
 };
 
+/** Contexte personnel (`lymaille_contexts`) rendu par miryad-core. */
+const CTX_PERSONNEL = (name: string): Record<string, unknown> => ({
+  id: 1,
+  name,
+  context: { name },
+  context_type: null,
+  created_at: '2026-12-01T00:00:00Z',
+});
+
+/** Contexte du catalogue (`lymaille_catalog_contexts`) — nom porté avec le préfixe `G_`. */
+const CTX_CATALOGUE = (name: string): Record<string, unknown> => ({
+  id: 2,
+  name,
+  context: { name },
+  context_type: null,
+  created_at: '2026-12-01T00:00:00Z',
+});
+
+/** Ligne `project-contexts` (au plus une par propriétaire, projet, emplacement). */
+const LIGNE_CTX = (id: number, project: string, slot: string, context: string): Record<string, unknown> => ({
+  id,
+  owner_id: 1,
+  project,
+  slot,
+  context,
+  created_at: '2026-12-01T00:00:00Z',
+});
+
+/** Routes de lecture des contextes (Page « Projets » : lignes attribuées vides, contexte
+ *  personnel et du catalogue vides) — à étaler dans chaque mock. */
+const CTX_ROUTES: Record<string, () => Response> = {
+  'GET /api/v1/project-contexts': () => json(paged([])),
+  'GET /api/v1/lymaille_contexts': () => json(paged([])),
+  'GET /api/v1/lymaille_catalog_contexts': () => json(paged([])),
+};
+
 function optionsOf(wrapper: ReturnType<typeof mount>, label: string): string[] {
   return wrapper
     .get(`select[aria-label="Agent — ${label}"]`)
@@ -63,6 +99,7 @@ describe('AgentChoicesScreen — listes', () => {
   // Scenario: listes filtrées par nature
   it('listes filtrées par nature : « Configuration » propose l\'agent Config, les autres l\'agent Work, aucune le sous-agent', async () => {
     mockServer({
+      ...CTX_ROUTES,
       'GET /api/agent-choices': () => json(CHOIX_VIDE),
       'GET /api/projects': () => json([]),
       'GET /api/v1/lymaille_agents': () =>
@@ -87,6 +124,7 @@ describe('AgentChoicesScreen — listes', () => {
 
   it('dit que le changement vaut pour les nouvelles conversations', async () => {
     mockServer({
+      ...CTX_ROUTES,
       'GET /api/agent-choices': () => json(CHOIX_VIDE),
       'GET /api/projects': () => json([]),
       'GET /api/v1/lymaille_agents': () => json(paged([])),
@@ -106,6 +144,7 @@ describe('AgentChoicesScreen — enregistrer', () => {
   // Scenario: enregistrer un choix de projet
   it('enregistrer un choix de projet : PUT /api/agent-choices avec { slot: "project", project: "p", agent }', async () => {
     const spy = mockServer({
+      ...CTX_ROUTES,
       'GET /api/agent-choices': () => json(CHOIX_VIDE),
       'GET /api/projects': () => json([{ metadata: { name: 'p' } }]),
       'GET /api/v1/lymaille_agents': () => json(paged([AGENT('a-work', 'work')])),
@@ -132,6 +171,7 @@ describe('AgentChoicesScreen — enregistrer', () => {
   // Scenario: revenir à l'héritage
   it('revenir à l\'héritage : PUT /api/agent-choices avec agent: null', async () => {
     const spy = mockServer({
+      ...CTX_ROUTES,
       'GET /api/agent-choices': () =>
         json({
           defaults: { config: null, home: 'a-work', project: null, sandbox: null },
@@ -164,6 +204,7 @@ describe('AgentChoicesScreen — enregistrer', () => {
 
   it('un refus est affiché tel quel et la liste revient à la valeur enregistrée', async () => {
     mockServer({
+      ...CTX_ROUTES,
       'GET /api/agent-choices': () =>
         json({
           defaults: { config: null, home: 'a-work', project: null, sandbox: null },
@@ -188,6 +229,7 @@ describe('AgentChoicesScreen — enregistrer', () => {
 
   it('signale un choix dont l\'agent n\'existe plus, avec ce qui s\'applique à sa place', async () => {
     mockServer({
+      ...CTX_ROUTES,
       'GET /api/agent-choices': () =>
         json({
           defaults: { config: null, home: 'fantome', project: null, sandbox: null },
@@ -214,6 +256,7 @@ describe('AgentChoicesScreen — regroupement par défaut / par projet', () => {
   // Scenario: groupés par projet
   it('groupés par projet : « Par défaut » porte quatre listes ; « Par projet » a une ligne p et une ligne q, chacune deux listes', async () => {
     mockServer({
+      ...CTX_ROUTES,
       'GET /api/agent-choices': () => json(CHOIX_VIDE),
       'GET /api/projects': () => json([{ metadata: { name: 'p' } }, { metadata: { name: 'q' } }]),
       'GET /api/v1/lymaille_agents': () => json(paged([AGENT('a-work', 'work')])),
@@ -249,16 +292,24 @@ describe('AgentChoicesScreen — regroupement par défaut / par projet', () => {
     const noms = ['p', 'q'];
     lignes.forEach((ligne, i) => {
       expect(ligne.get('th').text(), `ligne ${noms[i]}`).toBe(noms[i]);
+      // Deux listes d'agents par emplacement (le Scenario « groupés par projet »), plus —
+      // Page « Projets » — une liste « Contexte » par emplacement.
+      const labels = ligne.findAll('select').map((s) => s.attributes('aria-label'));
       expect(
-        ligne.findAll('select').map((s) => s.attributes('aria-label')),
-        `listes de ${noms[i]}`,
+        labels.filter((l) => l?.startsWith('Agent —')),
+        `listes d'agents de ${noms[i]}`,
       ).toEqual([`Agent — Projet de ${noms[i]}`, `Agent — Sandbox de ${noms[i]}`]);
+      expect(
+        labels.filter((l) => l?.startsWith('Contexte —')),
+        `listes de contexte de ${noms[i]}`,
+      ).toEqual([`Contexte — Projet de ${noms[i]}`, `Contexte — Sandbox de ${noms[i]}`]);
     });
   });
 
   // Scenario: aucun projet
   it('aucun projet : seul « Par défaut » est affiché', async () => {
     mockServer({
+      ...CTX_ROUTES,
       'GET /api/agent-choices': () => json(CHOIX_VIDE),
       'GET /api/projects': () => json([]),
       'GET /api/v1/lymaille_agents': () => json(paged([AGENT('a-work', 'work')])),
@@ -271,5 +322,165 @@ describe('AgentChoicesScreen — regroupement par défaut / par projet', () => {
     expect(wrapper.find('[data-testid="groupe-projet"]').exists()).toBe(false);
     expect(wrapper.find('table').exists()).toBe(false);
     expect(wrapper.findAll('select')).toHaveLength(4);
+  });
+});
+
+// Page « Projets » (AgentChoicesScreen.sdd, `FR-27`) : l'écran s'intitule « Projets » ;
+// chaque ligne de projet porte, par emplacement, une liste « Contexte » (aucun, les
+// contextes personnels, ceux du catalogue) lue et écrite par la ressource
+// `project-contexts`.
+describe('AgentChoicesScreen — Page « Projets »', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Routes d'un écran portant le projet p (contextes vides par défaut). */
+  function routesProjet(extra: Record<string, () => Response> = {}): Record<string, () => Response> {
+    return {
+      ...CTX_ROUTES,
+      'GET /api/agent-choices': () => json(CHOIX_VIDE),
+      'GET /api/projects': () => json([{ metadata: { name: 'p' } }]),
+      'GET /api/v1/lymaille_agents': () => json(paged([])),
+      'GET /api/v1/lymaille_catalog_agents': () => json(paged([])),
+      ...extra,
+    };
+  }
+
+  /** Valeur affichée d'une liste (le contrat lie la liste à la valeur enregistrée). */
+  function valeurDe(wrapper: ReturnType<typeof mount>, ariaLabel: string): string {
+    return (wrapper.get(`select[aria-label="${ariaLabel}"]`).element as HTMLSelectElement).value;
+  }
+
+  // Page « Projets » : l'écran s'intitule « Projets ».
+  it("l'écran s'intitule « Projets »", async () => {
+    mockServer(routesProjet());
+    const wrapper = mount(AgentChoicesScreen);
+    await flush();
+    expect(wrapper.get('h2').text()).toBe('Projets');
+  });
+
+  // Chaque ligne de projet porte, par emplacement, une liste « Contexte ».
+  it('chaque emplacement d\'un projet porte une liste « Contexte » : « Aucun » d\'abord, puis les contextes personnels et ceux du catalogue', async () => {
+    mockServer(
+      routesProjet({
+        'GET /api/v1/lymaille_contexts': () => json(paged([CTX_PERSONNEL('forge')])),
+        'GET /api/v1/lymaille_catalog_contexts': () => json(paged([CTX_CATALOGUE('G_partage')])),
+      }),
+    );
+    const wrapper = mount(AgentChoicesScreen);
+    await flush();
+
+    for (const emplacement of ['Projet de p', 'Sandbox de p']) {
+      const options = wrapper
+        .get(`select[aria-label="Contexte — ${emplacement}"]`)
+        .findAll('option')
+        .map((o) => (o.element as HTMLOptionElement).value);
+      expect(options, `liste « ${emplacement} »`).toEqual(['', 'G_partage', 'forge']);
+    }
+    // Les listes du groupe « Par défaut » ne portent pas de contexte.
+    expect(wrapper.find('select[aria-label^="Contexte — Configuration"]').exists()).toBe(false);
+  });
+
+  // La liste est LUE par la ressource `project-contexts` : la ligne enregistrée est
+  // pré-sélectionnée.
+  it('la ligne project-contexts enregistrée pré-sélectionne la liste de son emplacement', async () => {
+    mockServer(
+      routesProjet({
+        'GET /api/v1/project-contexts': () => json(paged([LIGNE_CTX(7, 'p', 'project', 'forge')])),
+        'GET /api/v1/lymaille_contexts': () => json(paged([CTX_PERSONNEL('forge')])),
+      }),
+    );
+    const wrapper = mount(AgentChoicesScreen);
+    await flush();
+
+    expect(valeurDe(wrapper, 'Contexte — Projet de p')).toBe('forge');
+    expect(valeurDe(wrapper, 'Contexte — Sandbox de p')).toBe('');
+  });
+
+  // Scenario: attribuer et retirer un contexte
+  it('attribuer et retirer un contexte : la ligne project-contexts est créée puis supprimée', async () => {
+    const spy = mockServer(
+      routesProjet({
+        'GET /api/v1/lymaille_contexts': () => json(paged([CTX_PERSONNEL('forge')])),
+        'POST /api/v1/project-contexts': () => json(LIGNE_CTX(7, 'p', 'project', 'forge')),
+        'DELETE /api/v1/project-contexts/7': () => new Response(null, { status: 204 }),
+      }),
+    );
+    const wrapper = mount(AgentChoicesScreen);
+    await flush();
+
+    // Attribution : « forge » pour les conversations de projet de p.
+    await wrapper.get('select[aria-label="Contexte — Projet de p"]').setValue('forge');
+    await flush();
+
+    const post = spy.mock.calls.find(
+      ([u, i]) => u === '/api/v1/project-contexts' && i?.method === 'POST',
+    );
+    expect(post).toBeDefined();
+    expect(JSON.parse(String(post![1]?.body))).toMatchObject({
+      project: 'p',
+      slot: 'project',
+      context: 'forge',
+    });
+    expect(valeurDe(wrapper, 'Contexte — Projet de p')).toBe('forge');
+
+    // Retrait : « aucun » supprime la ligne.
+    await wrapper.get('select[aria-label="Contexte — Projet de p"]').setValue('');
+    await flush();
+
+    const del = spy.mock.calls.find(
+      ([u, i]) => u === '/api/v1/project-contexts/7' && i?.method === 'DELETE',
+    );
+    expect(del).toBeDefined();
+    expect(valeurDe(wrapper, 'Contexte — Projet de p')).toBe('');
+  });
+
+  // Changer le contexte d'une ligne enregistrée : `PUT` de la ligne (au plus une ligne par
+  // emplacement — jamais une seconde création).
+  it('changer le contexte d\'une ligne enregistrée : PUT de la ligne avec le nouveau contexte', async () => {
+    const spy = mockServer(
+      routesProjet({
+        'GET /api/v1/project-contexts': () => json(paged([LIGNE_CTX(7, 'p', 'project', 'forge')])),
+        'GET /api/v1/lymaille_contexts': () =>
+          json(paged([CTX_PERSONNEL('forge'), CTX_PERSONNEL('autre')])),
+        'GET /api/v1/project-contexts/7': () => json(LIGNE_CTX(7, 'p', 'project', 'forge')),
+        'PUT /api/v1/project-contexts/7': () => json(LIGNE_CTX(7, 'p', 'project', 'autre')),
+      }),
+    );
+    const wrapper = mount(AgentChoicesScreen);
+    await flush();
+
+    await wrapper.get('select[aria-label="Contexte — Projet de p"]').setValue('autre');
+    await flush();
+
+    const put = spy.mock.calls.find(
+      ([u, i]) => u === '/api/v1/project-contexts/7' && i?.method === 'PUT',
+    );
+    expect(put).toBeDefined();
+    expect(JSON.parse(String(put![1]?.body))).toMatchObject({
+      project: 'p',
+      slot: 'project',
+      context: 'autre',
+    });
+    expect(valeurDe(wrapper, 'Contexte — Projet de p')).toBe('autre');
+  });
+
+  // Un refus est affiché tel quel et la liste revient à la valeur enregistrée.
+  it('un refus de project-contexts est affiché tel quel et la liste revient à la valeur enregistrée', async () => {
+    mockServer(
+      routesProjet({
+        'GET /api/v1/lymaille_contexts': () => json(paged([CTX_PERSONNEL('forge')])),
+        'POST /api/v1/project-contexts': () =>
+          json({ error: 'VNL-APP-PCX-002: contexte inutilisable' }, 422),
+      }),
+    );
+    const wrapper = mount(AgentChoicesScreen);
+    await flush();
+
+    await wrapper.get('select[aria-label="Contexte — Projet de p"]').setValue('forge');
+    await flush();
+
+    expect(wrapper.text()).toContain('VNL-APP-PCX-002');
+    expect(valeurDe(wrapper, 'Contexte — Projet de p')).toBe('');
   });
 });

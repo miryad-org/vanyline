@@ -15,7 +15,7 @@ import { MD_MIN_WIDTH, useViewportWidth } from './dashboards/viewport';
 // Contrat : ./SettingsView.sdd. La coque de configuration est `ConfigShell`
 // (`@vanyline/ui`) monté sur la table `resources.ts` : le frontend ne fournit que le
 // dépôt (`resourceClient`), le compte, l'écran « Mémoire » (slot `memory`, visible de
-// tous, SettingsView.sdd `Exposes`), l'écran « Mes agents » (slot `agent-choices`,
+// tous, SettingsView.sdd `Exposes`), l'écran « Projets » (slot `agent-choices`,
 // visible de tous, `./settings/AgentChoicesScreen.sdd`) et l'écran « Global ».
 // L'assistant est un `ContextChat` de contexte `settings` — aucun choix d'agent ni
 // de modèle n'est proposé.

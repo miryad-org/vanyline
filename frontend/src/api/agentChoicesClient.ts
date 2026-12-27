@@ -87,3 +87,72 @@ export async function listProjectNames(client: ApiClient = createApiClient()): P
     .map((p) => p.metadata?.name)
     .filter((name): name is string => typeof name === 'string');
 }
+
+/** Emplacement portant un contexte attribué (`app/src/db/entities/project_contexts.sdd`
+ *  `Must` : `slot` vaut `project` ou `sandbox`). */
+export type ProjectContextSlot = 'project' | 'sandbox';
+
+/** Ligne de la ressource `project-contexts` : au plus une ligne par propriétaire, projet et
+ *  emplacement ; `context` est le nom d'un contexte personnel de l'auteur ou du catalogue
+ *  (`G_…`). */
+export interface ProjectContextRow {
+  id: number;
+  project: string;
+  slot: string;
+  context: string;
+}
+
+/** Contextes attribuables à un projet (`AgentChoicesScreen.sdd`, Page « Projets » : les
+ *  contextes personnels — `lymaille_contexts` — et ceux du catalogue —
+ *  `lymaille_catalog_contexts`, noms `G_…`), triés et dédupliqués. La création des types et
+ *  des contextes reste la voie de l'agent de configuration : l'écran ne les édite pas. */
+export async function listContextOptions(client: ApiClient = createApiClient()): Promise<string[]> {
+  const resources = createResourceClient(client);
+  const [prives, catalogues] = await Promise.all([
+    resources.list<Record<string, unknown>>('lymaille_contexts', { all: true }),
+    resources.list<Record<string, unknown>>('lymaille_catalog_contexts', { all: true }),
+  ]);
+  const names = [...prives.items, ...catalogues.items]
+    .map((row) => row.name)
+    .filter((name): name is string => typeof name === 'string');
+  return [...new Set(names)].sort();
+}
+
+/** Les lignes `project-contexts` de l'appelant (`GET /api/v1/project-contexts`). */
+export async function listProjectContexts(
+  client: ApiClient = createApiClient(),
+): Promise<ProjectContextRow[]> {
+  const resources = createResourceClient(client);
+  const { items } = await resources.list<ProjectContextRow>('project-contexts', { all: true });
+  return items;
+}
+
+/** Attribue un contexte (`POST /api/v1/project-contexts`) ; rend la ligne écrite. Un refus
+ *  (`VNL-APP-PCX-…`) se propage tel quel (`ResourceError`). */
+export async function createProjectContext(
+  project: string,
+  slot: ProjectContextSlot,
+  context: string,
+  client: ApiClient = createApiClient(),
+): Promise<ProjectContextRow> {
+  const resources = createResourceClient(client);
+  return resources.create<ProjectContextRow>('project-contexts', { project, slot, context });
+}
+
+/** Change le contexte d'une ligne existante (`PUT` de la ligne complète, fusion — au plus
+ *  une ligne par emplacement, jamais une seconde création). */
+export async function updateProjectContext(
+  id: number,
+  context: string,
+  client: ApiClient = createApiClient(),
+): Promise<ProjectContextRow> {
+  const resources = createResourceClient(client);
+  return resources.update<ProjectContextRow>('project-contexts', id, { context });
+}
+
+/** Supprime la ligne (`DELETE /api/v1/project-contexts/<id>`, 204) : le contexte attribué
+ *  est retiré (« aucun »). */
+export async function removeProjectContext(id: number, client: ApiClient = createApiClient()): Promise<void> {
+  const resources = createResourceClient(client);
+  await resources.remove('project-contexts', id);
+}

@@ -47,7 +47,7 @@ function monter(repo: ResourceRepo, props: Record<string, unknown> = {}) {
     slots: {
       account: '<div data-testid="account-slot">Mon compte</div>',
       memory: '<div data-testid="memory-slot">Mémoire</div>',
-      'agent-choices': '<div data-testid="agent-choices-slot">Mes agents</div>',
+      'agent-choices': '<div data-testid="agent-choices-slot">Projets</div>',
       global: '<div data-testid="global-slot">Réglages globaux</div>',
     },
     attachTo: document.body,
@@ -120,22 +120,22 @@ describe('ConfigShell', () => {
     ]);
   });
 
-  // Écran « Mes agents » (AgentChoicesScreen.sdd : écran de `/settings` pour TOUT
-  // utilisateur) : le groupe `account` liste le compte, « Mémoire », puis « Mes
-  // agents » (slot `agent-choices`), visible pour tous — même montage que le
-  // compte et « Mémoire ».
-  it('écran « Mes agents » : suit « Mémoire » dans le groupe account, slot agent-choices rendu, visible pour tous', async () => {
+  // Écran « Projets » (AgentChoicesScreen.sdd, Page « Projets » : écran de `/settings`
+  // pour TOUT utilisateur) : le groupe `account` liste le compte, « Mémoire », puis
+  // « Projets » (slot `agent-choices`), visible pour tous — même montage que le compte
+  // et « Mémoire ».
+  it('écran « Projets » : suit « Mémoire » dans le groupe account, slot agent-choices rendu, visible pour tous', async () => {
     for (const isAdmin of [false, true]) {
       const wrapper = monter(fakeRepo(), { isAdmin });
       await flushPromises();
 
-      // Le groupe account liste le compte, « Mémoire », puis « Mes agents », juste après.
+      // Le groupe account liste le compte, « Mémoire », puis « Projets », juste après.
       const accountGroup = wrapper.get('[data-group="account"]');
       const items = accountGroup.findAll('.nav-item');
       expect(items[0].attributes('data-screen')).toBe('account');
       expect(items[1].attributes('data-screen')).toBe('memory');
       expect(items[2].attributes('data-screen')).toBe('agent-choices');
-      expect(items[2].text()).toBe('Mes agents');
+      expect(items[2].text()).toBe('Projets');
 
       // Clic : le slot `agent-choices` est rendu, un écran à la fois.
       await wrapper.get('[data-screen="agent-choices"]').trigger('click');
@@ -145,7 +145,7 @@ describe('ConfigShell', () => {
     }
   });
 
-  it('fil d\'Ariane : le choix de « Mes agents » annonce Compte › Mes agents', async () => {
+  it('fil d\'Ariane : le choix de « Projets » annonce Compte › Projets', async () => {
     const wrapper = monter(fakeRepo(), { isAdmin: false });
     await flushPromises();
     // Au montage : l'écran du compte (groupe « Compte », libellé « Compte »).
@@ -154,7 +154,7 @@ describe('ConfigShell', () => {
     await wrapper.get('[data-screen="agent-choices"]').trigger('click');
     expect(wrapper.emitted('nav-change')).toHaveLength(2);
     expect(wrapper.emitted('nav-change')?.[1]).toEqual([
-      { groupLabel: 'Compte', screenLabel: 'Mes agents' },
+      { groupLabel: 'Compte', screenLabel: 'Projets' },
     ]);
   });
 

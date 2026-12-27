@@ -1,19 +1,27 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { ApiError } from '../../api/client';
 import {
+  createProjectContext,
   getAgentChoices,
   listAgentOptions,
+  listContextOptions,
+  listProjectContexts,
   listProjectNames,
   putAgentChoice,
+  removeProjectContext,
+  updateProjectContext,
   type AgentChoices,
   type AgentSlot,
+  type ProjectContextRow,
+  type ProjectContextSlot,
 } from '../../api/agentChoicesClient';
 
-/** Contrat : ./AgentChoicesScreen.sdd — écran « Mes agents » de `/settings` : l'agent de
+/** Contrat : ./AgentChoicesScreen.sdd — écran « Projets » de `/settings` : l'agent de
  *  chaque type de session (emplacements `config`, `home`, `project`, `sandbox`), redéfinissable
- *  par projet. Chaque changement est enregistré (`PUT /api/agent-choices`) ; un refus est
- *  affiché tel quel et la liste revient à la valeur enregistrée. */
+ *  par projet ; chaque ligne de projet porte aussi, par emplacement, une liste « Contexte »
+ *  (Page « Projets », `FR-27`) lue et écrite par la ressource `project-contexts`. Chaque
+ *  changement est enregistré (`PUT /api/agent-choices`) ; un refus est affiché tel quel et
+ *  la liste revient à la valeur enregistrée. */
 
 /** Agent du catalogue par emplacement (`agent_choices.sdd` `Exposes`). */
 const DEFAULT_AGENT: Record<AgentSlot, string> = {
@@ -39,6 +47,10 @@ const selections = ref<Record<string, string>>({});
 const saved = ref<Record<string, string>>({});
 /** Agents proposés par nature (privés + catalogue, sous-agents exclus). */
 const agents = ref<{ config: string[]; work: string[] }>({ config: [], work: [] });
+/** Contextes attribuables (personnels + catalogue, `AgentChoicesScreen.sdd` Page « Projets »). */
+const optionsContextes = ref<string[]>([]);
+/** Lignes `project-contexts` de l'appelant, par clé `<projet>:<emplacement>` (Page « Projets »). */
+const contextes = ref<Record<string, ProjectContextRow>>({});
 const loadError = ref<string | null>(null);
 const error = ref<string | null>(null);
 
@@ -60,8 +72,10 @@ const lignesProjet = computed(() => {
   return [...parNom].map(([nom, defs]) => ({ nom, defs }));
 });
 
+/** Message d'un refus : verbatim serveur (`ApiError` de l'app comme `ResourceError` des
+ *  ressources miryad-core portent le message dans `message`). */
 function describe(err: unknown): string {
-  return err instanceof ApiError ? err.message : String(err);
+  return err instanceof Error ? err.message : String(err);
 }
 
 /** Nature attendue d'un emplacement (`agent_choices.sdd` `Exposes` : `Config` pour `config`,
@@ -110,13 +124,17 @@ function savedFor(def: ListDef, choices: AgentChoices): string {
 
 async function charger() {
   try {
-    const [choix, projets, configAgents, workAgents] = await Promise.all([
-      getAgentChoices(),
-      listProjectNames(),
-      listAgentOptions('config'),
-      listAgentOptions('work'),
-    ]);
+    const [choix, projets, configAgents, workAgents, contextesProposes, lignesContextes] =
+      await Promise.all([
+        getAgentChoices(),
+        listProjectNames(),
+        listAgentOptions('config'),
+        listAgentOptions('work'),
+        listContextOptions(),
+        listProjectContexts(),
+      ]);
     agents.value = { config: configAgents, work: workAgents };
+    optionsContextes.value = contextesProposes;
 
     const defs: ListDef[] = (['config', 'home', 'project', 'sandbox'] as AgentSlot[]).map((slot) => ({
       key: `global:${slot}`,
@@ -141,6 +159,12 @@ async function charger() {
     }
     selections.value = sel;
     saved.value = sauve;
+
+    const ctx: Record<string, ProjectContextRow> = {};
+    for (const ligne of lignesContextes) {
+      ctx[`${ligne.project}:${ligne.slot}`] = ligne;
+    }
+    contextes.value = ctx;
   } catch (err) {
     loadError.value = describe(err);
   }
@@ -168,12 +192,55 @@ async function choisir(def: ListDef, event: Event) {
   await enregistrer(def);
 }
 
+/** Clé d'une ligne `project-contexts` : `<projet>:<emplacement>`. */
+function contexteKey(project: string | null, slot: AgentSlot): string {
+  return `${project ?? ''}:${slot}`;
+}
+
+/** Contexte affiché par la liste « Contexte » d'un emplacement : celui de la ligne
+ *  `project-contexts` enregistrée, sinon `''` (« aucun »). */
+function contextePour(project: string | null, slot: AgentSlot): string {
+  return contextes.value[contexteKey(project, slot)]?.context ?? '';
+}
+
+/** Écrit le contexte d'un emplacement d'un projet (Page « Projets », ressource
+ *  `project-contexts`) : une attribution crée la ligne, un changement la `PUT` (au plus une
+ *  ligne par emplacement), « aucun » la supprime. Un refus est affiché tel quel et la liste
+ *  revient à la valeur enregistrée — la liste y est liée. */
+async function choisirContexte(def: ListDef, event: Event) {
+  const projet = def.project;
+  // Seuls les emplacements `project` et `sandbox` portent un contexte attribué
+  // (`app/src/db/entities/project_contexts.sdd` `Must`).
+  if (projet === null || (def.slot !== 'project' && def.slot !== 'sandbox')) return;
+  const slot: ProjectContextSlot = def.slot;
+  const valeur = (event.target as HTMLSelectElement).value;
+  const cle = contexteKey(projet, slot);
+  error.value = null;
+  const existant = contextes.value[cle];
+  try {
+    if (valeur === '') {
+      if (existant !== undefined) {
+        await removeProjectContext(existant.id);
+        const restant = { ...contextes.value };
+        delete restant[cle];
+        contextes.value = restant;
+      }
+    } else if (existant !== undefined) {
+      contextes.value = { ...contextes.value, [cle]: await updateProjectContext(existant.id, valeur) };
+    } else {
+      contextes.value = { ...contextes.value, [cle]: await createProjectContext(projet, slot, valeur) };
+    }
+  } catch (err) {
+    error.value = describe(err);
+  }
+}
+
 onMounted(charger);
 </script>
 
 <template>
   <section class="agent-choices">
-    <h2>Mes agents</h2>
+    <h2>Projets</h2>
     <p class="agent-choices__hint">
       Agent de chaque type de conversation. Le changement vaut pour les nouvelles conversations.
     </p>
@@ -261,6 +328,23 @@ onMounted(charger);
                   L'agent «&nbsp;{{ selections[def.key] }}&nbsp;» n'existe plus —
                   {{ fallbackFor(def) }} s'applique à sa place.
                 </p>
+                <label class="agent-choices__ctx-label" :for="`context-choice-${def.project}-${def.slot}`">
+                  Contexte
+                </label>
+                <select
+                  :id="`context-choice-${def.project}-${def.slot}`"
+                  class="agent-choices__select"
+                  :aria-label="`Contexte — ${def.label}`"
+                  :value="contextePour(def.project, def.slot)"
+                  @change="choisirContexte(def, $event)"
+                >
+                  <option value="">Aucun</option>
+                  <option
+                    v-for="nom in optionsContextes"
+                    :key="nom"
+                    :value="nom"
+                  >{{ nom }}</option>
+                </select>
               </td>
             </tr>
           </tbody>
@@ -336,6 +420,15 @@ onMounted(charger);
   color: var(--muted);
   font-size: 12px;
   margin: 0;
+}
+
+/* Liste « Contexte » d'un emplacement de projet (Page « Projets ») : sous la liste d'agent
+   de la même cellule, avec son libellé. */
+.agent-choices__ctx-label {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin: 6px 0 2px;
 }
 
 /* « Par projet » : tableau, une ligne par projet. */
