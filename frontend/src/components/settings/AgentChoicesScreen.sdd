@@ -13,8 +13,8 @@ Can read:
   ../SettingsView.sdd
 
 Exposes:
-  Quatre listes « Configuration », « Accueil », « Projet », « Sandbox » ; puis, projet par projet (liste des projets de l'utilisateur), deux listes
-    « Projet » et « Sandbox ».
+  Deux groupes. « Par défaut » : quatre listes « Configuration », « Accueil », « Projet », « Sandbox ». « Par projet » : un tableau, une ligne par projet
+    de l'utilisateur, colonnes « Conversation de projet » et « Conversation de sandbox » ; sans projet, le groupe n'est pas affiché.
   Première option : l'héritage, nommé (« Par défaut (G_home) », « Mon choix général (a) »). Les autres : les agents privés et du catalogue de la nature
     attendue, sous-agents exclus.
 
@@ -23,8 +23,12 @@ Must:
   Signaler un choix dont l'agent n'existe plus, avec ce qui s'applique à sa place.
   Dire que le changement vaut pour les nouvelles conversations.
   Listes au style des autres écrans de réglages (jetons de thème, `--ctl-h`), utilisables à 360 px.
+  Présentation : dans « Par défaut », les libellés sont alignés en colonne et les listes ont toutes la même largeur. Les listes ont bordure, fond
+    (`--surface-2`) et retrait : elles se distinguent du texte. Sous 560 px, chaque projet devient un bloc (nom en titre, les deux listes empilées avec leur
+    libellé). Chaque liste garde un nom accessible qui dit le projet et l'emplacement.
 
 Tasks:
+  [ ] 0.2.0 regroupement par défaut / par projet (retour d'usage alpha.4) ; test d'abord.
   [x] Tests d'abord (un par `Scenario`), puis l'écran, son entrée de navigation (tous les utilisateurs) et le client d'API.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
 
@@ -42,3 +46,13 @@ Scenario: revenir à l'héritage
   Given un choix enregistré
   When l'utilisateur sélectionne la première option
   Then `PUT` avec `agent: null`
+
+Scenario: groupés par projet
+  Given deux projets p et q
+  When l'écran s'affiche
+  Then le groupe « Par défaut » porte quatre listes ; le groupe « Par projet » a une ligne p et une ligne q, chacune deux listes
+
+Scenario: aucun projet
+  Given un utilisateur sans projet
+  When l'écran s'affiche
+  Then seul « Par défaut » est affiché
