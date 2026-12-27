@@ -174,7 +174,9 @@ mod tests {
         use tower::ServiceExt;
 
         let db = real_db().await;
-        let app = crate::build_router(etat(db.clone()), "./static")
+        let montage =
+            crate::embedding::monter(db.clone(), &crate::secrets::AppSecretResolver).await;
+        let app = crate::build_router(etat(db.clone()), "./static", montage)
             .expect("le routeur de production s'assemble");
 
         // Sans cookie : 401 — la route est montée, l'identité est exigée (jamais 404).

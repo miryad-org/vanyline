@@ -74,7 +74,11 @@ miryad-core = { version = "0.10.0", default-features = false, features = [
 # le même, une seule et même identité du type dans le trait) et @Zeroizing du jeton MCP
 # (`McpGrant.token`). Aucune dépendance nouvelle au graphe : les deux crates venaient déjà
 # via miryad-core.
-lymaille = "0.7.6"
+# `app/src/embedding.sdd` : le port d'embedding (`RigEmbedder`, `EmbeddingProfile`) vient de
+# cette crate sous sa feature `embedder` — déclarée ici en usage direct (la feature miryad-core
+# `embedding` l'active déjà transitivement par `lymaille?/embedder`, mais l'app l'emploie
+# directement).
+lymaille = { version = "0.7.6", features = ["embedder"] }
 zeroize = "1"
 # Jetons personnels (`app/src/user_secrets.sdd`, tâche 0.1.1) : AES-256-GCM + HKDF +
 # nonce aléatoire — le provider crypto déjà dans le graphe résolu (rustls `ring`),

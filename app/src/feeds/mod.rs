@@ -334,7 +334,9 @@ mod tests {
         // Le routeur de flux n'est pas monté : sans service, la route de production ne rend
         // pas le 401 d'une route de flux montée (chemin absent — `./static` inexistant en
         // test, le repli statique rend autre chose que 401).
-        let app = crate::build_router(etat(db, None), "./static")
+        let montage =
+            crate::embedding::monter(db.clone(), &crate::secrets::AppSecretResolver).await;
+        let app = crate::build_router(etat(db, None), "./static", montage)
             .expect("le routeur de production s'assemble");
         let reponse = app
             .oneshot(
@@ -367,7 +369,9 @@ mod tests {
         let service = configurer_feeds(db.clone(), Some(acces_restate()), reqwest::Client::new())
             .expect("la configuration réussit")
             .expect("moteur configuré : le service est rendu");
-        let app = crate::build_router(etat(db.clone(), Some(service)), "./static")
+        let montage =
+            crate::embedding::monter(db.clone(), &crate::secrets::AppSecretResolver).await;
+        let app = crate::build_router(etat(db.clone(), Some(service)), "./static", montage)
             .expect("le routeur de production s'assemble");
 
         // Sans cookie : 401 — la route est montée, l'identité est exigée (jamais 404).

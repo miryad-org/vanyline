@@ -16,6 +16,7 @@ mod auth;
 mod config;
 mod dashboards;
 mod db;
+mod embedding;
 mod error;
 mod feeds;
 mod identity;
@@ -194,6 +195,12 @@ async fn main() {
         std::process::exit(1);
     });
 
+    // Modèle d'embedding (`embedding.sdd`) : service d'embedding de miryad-core monté APRÈS
+    // les migrations et AVANT de servir. Infaillible (`Must`) : sans `pgvector`, le reste de
+    // l'application tourne sans lui et la raison se voit dans l'état `GET` des routes
+    // d'administration. Le montage voyage ensuite jusqu'au routeur (`build_router`).
+    let montage = embedding::monter(db.clone(), &crate::secrets::AppSecretResolver).await;
+
     let miryad_oidc_client = OidcClient::new(&config.oidc_config())
         .await
         .unwrap_or_else(|e| {
@@ -359,7 +366,7 @@ async fn main() {
     // aucune fatalité : flux éteints (moteur absent), les passages sont écartés.
     let _feeds_reconciler = feeds::sources::spawn_reconcileur(&state);
 
-    let app = build_router(state, &static_dir).unwrap_or_else(|e| {
+    let app = build_router(state, &static_dir, montage).unwrap_or_else(|e| {
         tracing::error!("VNL-APP-SES-109: assemblage du routeur refusé: {e}");
         std::process::exit(1);
     });
@@ -384,7 +391,11 @@ async fn main() {
 /// aucune route de conversation n'est servie (`sessions/mod.sdd`, `VNL-APP-SES-109`) ; l'état
 /// de l'app fournit toujours son hôte (`sessions::lymaille_shared_host`), le chemin `None`
 /// est l'oracle du refus, verrouillé par le test `montage_refuse_sans_hote`.
-fn build_router(state: AppState, static_dir: &str) -> Result<Router, AppError> {
+fn build_router(
+    state: AppState,
+    static_dir: &str,
+    montage: Arc<embedding::Montage>,
+) -> Result<Router, AppError> {
     let hote: miryad_core::lymaille::SharedHost = sessions::lymaille_shared_host(&state);
     // L'état est fourni aux dépendances d'assemblage : le module d'hôte `domain`
     // (`./domain_module.sdd`) ne se monte que sur ce chemin de production.
@@ -415,6 +426,12 @@ fn build_router(state: AppState, static_dir: &str) -> Result<Router, AppError> {
         // les segments littéraux priment sur le wildcard du nest (jurisprudence matchit,
         // `main.sdd`, `sessions/mod.sdd`) — hors de ce préfixe, AUCUNE route de conversation.
         .merge(lymaille)
+        // Modèle d'embedding (`embedding.sdd`) : chemins COMPLETS
+        // `/api/v1/admin/embedding` montés À LA RACINE, comme les routes lymaille ci-dessus —
+        // les segments littéraux priment sur le nest `/api` (jurisprudence matchit,
+        // `main.sdd`). Le montage (extension + service) voyage dans les extensions de la
+        // requête ; l'état du routeur reste `AppState`.
+        .merge(embedding::router(montage))
         .nest("/api", api::api_router())
         .route(
             "/api/ws/sandbox-state",
@@ -1222,6 +1239,13 @@ mod tests {
         state_sur(db)
     }
 
+    /// Montage d'embedding de test (`embedding.sdd`) : construit sur la base de l'état —
+    /// sqlite, donc sans extension ni service ; les routes d'administration répondent alors
+    /// `extension: false` / `VNL-EMB-004`, jamais 404.
+    async fn montage_de(state: &AppState) -> Arc<embedding::Montage> {
+        embedding::monter(state.auth.db.clone(), &crate::secrets::AppSecretResolver).await
+    }
+
     /// Crée l'utilisateur `subject` (et l'ajoute au groupe `admin` si demandé) puis rend
     /// son cookie de session (même clé que `test_state`).
     async fn session_cookie(state: &AppState, subject: &str, admin: bool) -> String {
@@ -1335,7 +1359,8 @@ mod tests {
         use tower::ServiceExt;
 
         let state = test_state().await;
-        let app = build_router(state, "./static").expect("le routeur complet s'assemble");
+        let montage = montage_de(&state).await;
+        let app = build_router(state, "./static", montage).expect("le routeur complet s'assemble");
 
         for (method, uri) in [
             ("GET", "/api/v1/me"),
@@ -1381,7 +1406,8 @@ mod tests {
         let state = test_state().await;
         let user_cookie = session_cookie(&state, "alice", false).await;
         let admin_cookie = session_cookie(&state, "admin-user", true).await;
-        let app = build_router(state, "./static").expect("le routeur complet s'assemble");
+        let montage = montage_de(&state).await;
+        let app = build_router(state, "./static", montage).expect("le routeur complet s'assemble");
 
         for (cookie, expect_admin) in [(user_cookie.as_str(), false), (admin_cookie.as_str(), true)]
         {
@@ -1438,7 +1464,8 @@ mod tests {
 
         let state = test_state().await;
         let cookie = session_cookie(&state, "alice", false).await;
-        let app = build_router(state, "./static").expect("le routeur complet s'assemble");
+        let montage = montage_de(&state).await;
+        let app = build_router(state, "./static", montage).expect("le routeur complet s'assemble");
 
         let anonyme = app
             .clone()
@@ -1486,7 +1513,8 @@ mod tests {
 
         let state = test_state().await;
         let cookie = session_cookie(&state, "alice", false).await;
-        let app = build_router(state, "./static").expect("le routeur complet s'assemble");
+        let montage = montage_de(&state).await;
+        let app = build_router(state, "./static", montage).expect("le routeur complet s'assemble");
 
         for (methode, uri) in [
             ("GET", "/api/v1/lymaille/conversations"),
@@ -1570,7 +1598,9 @@ mod tests {
         use tower::ServiceExt;
 
         let state = test_state().await;
-        let app = build_router(state.clone(), "./static").expect("le routeur complet s'assemble");
+        let montage = montage_de(&state).await;
+        let app = build_router(state.clone(), "./static", montage)
+            .expect("le routeur complet s'assemble");
 
         // Port utilisateur : /metrics n'est pas monté — le corps ne rend aucune série.
         let metrics = app
@@ -1676,7 +1706,9 @@ mod tests {
         .await
         .expect("jeton API émis")
         .token;
-        let app = build_router(state.clone(), "./static").expect("le routeur complet s'assemble");
+        let montage = montage_de(&state).await;
+        let app = build_router(state.clone(), "./static", montage)
+            .expect("le routeur complet s'assemble");
 
         // Requête SANS cookie, authentifiée par le jeton API : servie.
         let repond = app

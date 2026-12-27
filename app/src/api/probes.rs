@@ -1456,7 +1456,11 @@ mod tests {
     async fn les_routes_repondent_sur_l_application_assemblee() {
         let state = test_state().await;
         let cookie = session_cookie(&state, "sub-ordinaire", false).await;
-        let app = crate::build_router(state, "./static").expect("le routeur complet s'assemble");
+        let montage =
+            crate::embedding::monter(state.auth.db.clone(), &crate::secrets::AppSecretResolver)
+                .await;
+        let app =
+            crate::build_router(state, "./static", montage).expect("le routeur complet s'assemble");
 
         for uri in [
             "/api/v1/probes/providers/1/models",
