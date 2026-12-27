@@ -86,6 +86,15 @@ impl FromRef<AppState> for MiryadAuthState {
     }
 }
 
+/// Filtre `RUST_LOG` appliqué en l'absence de la variable d'environnement
+/// (`main.sdd`) : `warn` global — les avertissements et erreurs des
+/// bibliothèques (`miryad-core`, `lymaille`) sont journalisés — plus le crate
+/// applicatif en `debug`. Aucune directive `tower_http` : aucune couche
+/// `TraceLayer` n'est posée (`main.sdd`).
+fn filtre_par_defaut() -> tracing_subscriber::EnvFilter {
+    tracing_subscriber::EnvFilter::new("warn,vanyline_app=debug")
+}
+
 // tooling.sdd D5 — main.sdd §Séquence de démarrage : l'ordre contractuel des étapes
 // (rustls → tracing → config → cookie → DB → migrations → OIDC → routeur → bind/serve)
 // est LE contrat de cette fonction ; toute extraction en sous-fonctions fragmenterait
@@ -107,7 +116,7 @@ async fn main() {
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "vanyline_app=debug,tower_http=debug".into()),
+                .unwrap_or_else(|_| filtre_par_defaut()),
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
@@ -639,6 +648,74 @@ fn openapi_spec() -> utoipa::openapi::OpenApi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Writer de capture pour le journal du test (patron `feeds/mod.rs`).
+    #[derive(Clone)]
+    struct CaptureJournal(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for CaptureJournal {
+        fn write(&mut self, octets: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend_from_slice(octets);
+            Ok(octets.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl tracing_subscriber::fmt::MakeWriter<'_> for CaptureJournal {
+        type Writer = CaptureJournal;
+
+        fn make_writer(&self) -> Self::Writer {
+            CaptureJournal(Arc::clone(&self.0))
+        }
+    }
+
+    /// Scenario: `les avertissements des bibliothèques sortent` (`main.sdd`) —
+    /// Given aucune variable `RUST_LOG`, When le filtre par défaut est construit,
+    /// Then un `warn` de `miryad_core` passe, un `info` de `miryad_core` est écarté,
+    /// un `debug` de `vanyline_app` passe.
+    #[test]
+    fn filtre_par_defaut_laisse_sortir_les_avertissements_des_bibliotheques() {
+        use tracing_subscriber::prelude::__tracing_subscriber_SubscriberExt as _;
+
+        let journal: Arc<std::sync::Mutex<Vec<u8>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry()
+            .with(filtre_par_defaut())
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_ansi(false)
+                    .with_writer(CaptureJournal(Arc::clone(&journal))),
+            );
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!(target: "miryad_core", "avertissement-bibliotheque");
+            tracing::info!(target: "miryad_core", "information-bibliotheque");
+            tracing::debug!(target: "vanyline_app", "debug-applicatif");
+        });
+        let texte = String::from_utf8(
+            journal
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        )
+        .expect("journal en UTF-8");
+        assert!(
+            texte.contains("avertissement-bibliotheque"),
+            "un warn de miryad_core doit passer le filtre par défaut : {texte}"
+        );
+        assert!(
+            !texte.contains("information-bibliotheque"),
+            "un info de miryad_core doit être écarté par le filtre par défaut : {texte}"
+        );
+        assert!(
+            texte.contains("debug-applicatif"),
+            "un debug de vanyline_app doit passer le filtre par défaut : {texte}"
+        );
+    }
 
     /// Scenario: `openapi_spec fusionne quatorze ressources avec un seul schéma de sécurité`
     /// (`main.sdd`, nom historique « douze » — treize ressources depuis la passe artefacts,
