@@ -149,6 +149,11 @@ const fournisseursError = ref<string | null>(null);
 const modelOptions = ref<string[]>([]);
 /** Raison de l'échec de la sonde (affichée telle quelle). */
 const modelProbeError = ref<string | null>(null);
+/** Compteur de génération des sondes : seule la dernière sonde lancée peut écrire
+ *  (`Scenario: une sonde tardive ne remplace rien`). */
+let generationSonde = 0;
+/** La sonde du fournisseur choisi est-elle en cours (pas encore répondue) ? */
+const modelProbeEnCours = ref(false);
 
 /** Le modèle se choisit dans la liste tant qu'elle est remplie ; sinon il se saisit
  *  au clavier (sonde en échec ou liste vide). */
@@ -233,12 +238,26 @@ async function chargerModeles(): Promise<void> {
   modelProbeError.value = null;
   modelOptions.value = [];
   const fournisseur = fournisseurs.value.find((item) => item.name === formEmbedding.provider);
-  if (fournisseur === undefined) return;
+  // Compteur de génération : si le fournisseur est CHOISI à nouveau pendant que la
+  // sonde court, seules les réponses de la dernière sonde lancée sont appliquées —
+  // résultat ET erreur d'une sonde périmée sont ignorés (`Scenario: une sonde
+  // tardive ne remplace rien`).
+  const generation = ++generationSonde;
+  if (fournisseur === undefined) {
+    modelProbeEnCours.value = false;
+    return;
+  }
+  modelProbeEnCours.value = true;
   try {
-    modelOptions.value = await resources.probeProviderModels(fournisseur.id);
+    const modeles = await resources.probeProviderModels(fournisseur.id);
+    if (generation !== generationSonde) return;
+    modelOptions.value = modeles;
   } catch (err) {
+    if (generation !== generationSonde) return;
     modelOptions.value = [];
     modelProbeError.value = describe(err);
+  } finally {
+    if (generation === generationSonde) modelProbeEnCours.value = false;
   }
 }
 
@@ -421,10 +440,21 @@ onBeforeUnmount(arreteVectorisation);
             />
           </label>
 
+          <!-- Tant que la sonde n'a pas répondu : les modèles se chargent, on
+               n'affirme pas qu'il n'y en a aucun (`Scenario: une sonde tardive ne
+               remplace rien`). -->
+          <p
+            v-if="formEmbedding.provider !== '' && modelProbeEnCours"
+            class="global-settings__hint"
+            data-testid="semantic-model-loading"
+            role="status"
+          >
+            Les modèles se chargent…
+          </p>
           <!-- Sonde en échec ou liste vide : le modèle se saisit au clavier, et le
                pourquoi est dit. -->
           <p
-            v-if="formEmbedding.provider !== '' && !modelIsChoice"
+            v-else-if="formEmbedding.provider !== '' && !modelIsChoice"
             class="global-settings__hint"
             data-testid="semantic-model-fallback"
           >

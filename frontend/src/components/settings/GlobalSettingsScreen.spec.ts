@@ -381,6 +381,109 @@ describe('GlobalSettingsScreen — recherche sémantique (fournisseur et modèle
   });
 });
 
+// Scenario: une sonde tardive ne remplace rien — deux sondes dont on contrôle
+// l'ordre de réponse : la sonde d'un premier fournisseur est encore sans réponse
+// quand l'administrateur choisit un second, qui répond ; la réponse de la
+// première arrive ensuite, en succès ou en échec.
+describe('GlobalSettingsScreen — recherche sémantique (sonde tardive)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Promesse contrôlée par le test : l'ordre de réponse des sondes est imposé. */
+  function differe(): { reponse: Promise<Response>; resoudre: (r: Response) => void } {
+    let resoudre!: (r: Response) => void;
+    const reponse = new Promise<Response>((resolve) => {
+      resoudre = resolve;
+    });
+    return { reponse, resoudre };
+  }
+
+  /** Monte l'écran avec deux sondes de modèles contrôlées par le test (une par
+   *  fournisseur) ; `GET /api/v1/admin/embedding` rend un état sain sans réglage. */
+  async function monterAvecSondesControlees() {
+    const sondeMono = differe();
+    const sondeAutre = differe();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const url = typeof input === 'string' ? input : String(input);
+      const chemin = url.split('?')[0];
+      if (chemin === '/api/v1/lymaille_profiles') return json(paged([QWEN]));
+      if (chemin === '/api/v1/app-settings') return json(paged([]));
+      if (chemin === ROUTE_PROVIDERS) return json(paged(FOURNISSEURS));
+      if (chemin === ROUTE_EMBEDDING && method === 'GET') return json(etat());
+      if (chemin === '/api/v1/probes/providers/11/models') return sondeMono.reponse;
+      if (chemin === '/api/v1/probes/providers/12/models') return sondeAutre.reponse;
+      return new Response('<!doctype html><html></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      });
+    });
+    const wrapper = mount(GlobalSettingsScreen);
+    await flush();
+    return { wrapper, sondeMono, sondeAutre };
+  }
+
+  it('tant que la sonde n\'a pas répondu : les modèles se chargent, on n\'affirme pas qu\'il n\'y en a aucun', async () => {
+    const { wrapper } = await monterAvecSondesControlees();
+
+    // Premier fournisseur choisi : sa sonde est encore sans réponse.
+    await wrapper.get(`select[aria-label="Fournisseur d'embedding"]`).setValue('mono');
+    await flush();
+
+    // L'écran dit que les modèles se chargent…
+    const chargement = wrapper.get('[data-testid="semantic-model-loading"]');
+    expect(chargement.text().toLowerCase()).toContain('se chargent');
+    // …et n'affirme pas qu'il n'y en a aucun.
+    expect(wrapper.find('[data-testid="semantic-model-fallback"]').exists()).toBe(false);
+    expect(wrapper.text().toLowerCase()).not.toContain('aucun modèle rendu');
+  });
+
+  it('réponse tardive en échec : la liste reste celle du second et aucun refus n\'est affiché', async () => {
+    const raison = 'MRD-LYMAILLE-011: provider not reachable';
+    const { wrapper, sondeMono, sondeAutre } = await monterAvecSondesControlees();
+
+    // La sonde du premier fournisseur est encore sans réponse ; on choisit un
+    // second, qui répond.
+    await wrapper.get(`select[aria-label="Fournisseur d'embedding"]`).setValue('mono');
+    await flush();
+    await wrapper.get(`select[aria-label="Fournisseur d'embedding"]`).setValue('autre');
+    await flush();
+    sondeAutre.resoudre(json(sonde(['modele-du-second'])));
+    await flush();
+    expect(options(wrapper.get(`select[aria-label="Modèle d'embedding"]`))).toEqual(['modele-du-second']);
+
+    // La réponse de la première sonde arrive tardivement, en échec.
+    sondeMono.resoudre(refus(raison));
+    await flush();
+
+    // La liste reste celle du second…
+    expect(options(wrapper.get(`select[aria-label="Modèle d'embedding"]`))).toEqual(['modele-du-second']);
+    // …et aucun refus n'est affiché.
+    expect(wrapper.find('[data-testid="semantic-model-fallback"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('MRD-LYMAILLE-011');
+  });
+
+  it('réponse tardive en succès : la liste reste celle du second', async () => {
+    const { wrapper, sondeMono, sondeAutre } = await monterAvecSondesControlees();
+
+    await wrapper.get(`select[aria-label="Fournisseur d'embedding"]`).setValue('mono');
+    await flush();
+    await wrapper.get(`select[aria-label="Fournisseur d'embedding"]`).setValue('autre');
+    await flush();
+    sondeAutre.resoudre(json(sonde(['modele-du-second'])));
+    await flush();
+
+    // La réponse de la première sonde arrive tardivement, en succès : elle ne
+    // remplace rien.
+    sondeMono.resoudre(json(sonde(['modele-du-premier'])));
+    await flush();
+
+    expect(options(wrapper.get(`select[aria-label="Modèle d'embedding"]`))).toEqual(['modele-du-second']);
+    expect(wrapper.find('[data-testid="semantic-model-fallback"]').exists()).toBe(false);
+  });
+});
+
 describe('GlobalSettingsScreen — recherche sémantique (enregistrement)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
