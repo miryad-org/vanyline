@@ -23,6 +23,9 @@ spécification en amont.
 
 Source: user instruction, 2026-12-25
 
+**Étendu le 2026-12-27 (`DEC-4`)** : en second temps, un agent dont les outils natifs sont coupés sert aussi les écrans de configuration, d'accueil et de
+projet, depuis un pod propre à l'utilisateur. « ACP ailleurs que sur les écrans de sandbox » ne vaut plus que pour le premier temps.
+
 ## Contexte applicable du domaine
 
 - `app#DEC-9` : les agents externes sont l'exception au harnais lymaille.
@@ -83,6 +86,16 @@ Source: user instruction, 2026-12-25
   lisible et une nouvelle session s'ouvre.
     - **Source:** ASSUMPTION : capacité facultative du protocole
 
+- **FR-11 - MUST:** Une déclaration d'agent dit s'il garde ses outils natifs ou ne voit que les outils de vanyline. Les outils natifs sont le défaut sur
+  un écran de sandbox.
+    - **Source:** user instruction, 2026-12-27 ; ASSUMPTION : défaut proposé par Claude
+    - **Verified by:** `AC-9`
+- **FR-12 - SHOULD:** Un agent sans outils natifs, dont la coupure a été vérifiée, est proposé sur les écrans de configuration, d'accueil et de projet ;
+  il tourne dans un pod de l'utilisateur qui porte son home et aucun workspace, et reçoit le `rhai_pad` du contexte de l'écran. L'agent de vanyline
+  reste le défaut partout.
+    - **Source:** user instruction, 2026-12-27
+    - **Verified by:** `AC-10`
+
 ## Sécurité
 
 - L'agent a, dans le pod, les accès du terminal de l'utilisateur : workspace, home, clé SSH. `FR-7` n'ajoute aucune borne ;
@@ -111,6 +124,28 @@ Source: user instruction, 2026-12-25
 - **DEC-3 - Les clients sont à la charge de l'utilisateur**
     - **Source:** user instruction, 2026-12-25
 
+- **DEC-4 - L'agent externe sans outils natifs devient un second moteur de conversation** (2026-12-27)
+    - **Context:** l'essai du 2026-12-27 montre que l'adaptateur de Claude accepte `_meta.claudeCode.options.tools: []` : le modèle ne voit alors que les
+      outils du serveur MCP fourni.
+    - **Decision:** deux temps. D'abord les sessions de sandbox avec le choix de `FR-11`, puis le pod d'agent par utilisateur (`FR-12`) sur le même
+      relais. Les droits restent appliqués par `app` derrière le MCP, jamais par le harnais de l'agent.
+    - **Consequences:** la coupure est propre à chaque agent et se vérifie agent par agent ; compaction et mémoire de conversation sont celles de l'agent ;
+      la délégation de lymaille ne s'applique pas. La documentation présente la clé d'API comme voie normale et ne propose pas la connexion par
+      abonnement : l'utilisateur authentifie lui-même son client (`DEC-3`).
+    - **Source:** user instruction, 2026-12-27
+
+## Essai réalisé
+
+2026-12-27, sandbox de l'instance de test, `@agentclientprotocol/claude-agent-acp` 0.120.1, ACP version 1 :
+
+- Un serveur MCP en stdio passé à `session/new` est appelé par l'agent (`DEC-2` vérifié pour Claude).
+- La session démarre en mode `auto` ; aucune `session/request_permission` pour une écriture et deux commandes.
+- L'agent annonce `loadSession`, les images dans les invites et remonte l'usage en jetons.
+- Il envoie des notifications propres à l'adaptateur (`_auth/status_update`, `quota/status_update`) : le client les ignore sans répondre.
+- Avec `tools: []`, le modèle ne déclare que l'outil MCP. Le prompt système reste celui de Claude Code et mentionne encore des outils absents ; son
+  remplacement n'est pas essayé. `strictMcpConfig`, `settingSources: []` et `skills: []` écartent les réglages personnels et ceux du projet.
+- Vibe, opencode et codex ne sont pas essayés.
+
 ## Réalisation SpecDD
 
 Specs à écrire après le spike : sandbox (lancement du processus, route du relais, pont MCP), `app` (client ACP, stockage de
@@ -134,6 +169,8 @@ Source: user instruction, 2026-12-25 (dernier lot) ; ASSUMPTION : spike anticip�
 - **AC-6:** Une écriture de fichier par l'agent ne demande rien et apparaît dans la transcription.
 - **AC-7:** La session externe est retrouvée par le filtre de sa sandbox, puis supprimée.
 - **AC-8:** Après rechargement de la page pendant un tour, la suite de la réponse arrive.
+- **AC-9:** Un agent réglé sans outils natifs ne déclare que les outils de vanyline.
+- **AC-10:** Sur l'écran d'un projet, un tel agent appelle une fonction du contexte du projet et n'a ni fichier ni commande.
 
 ## Open Issues
 
@@ -142,6 +179,7 @@ Source: user instruction, 2026-12-25 (dernier lot) ; ASSUMPTION : spike anticip�
 - **OI-2:** Stocker la transcription d'une session que lymaille ne conduit pas : table propre à `app`, ou extension du
   magasin de miryad-core ? (`docs/chantier-0.2.0-miryad-core.md`). **TBD.**
 - **OI-3:** Exposer un `rhai_pad` hors d'une session lymaille : même amendement. **TBD.**
+- **OI-5:** Exposer les skills par le pont et remplacer le prompt système par celui de l'agent de vanyline : à essayer avant `FR-12`. **TBD.**
 - **OI-4:** Une sandbox sans toolchain node ou python ne peut pas exécuter la plupart des clients : avertir, ou tirer la
   toolchain ? **TBD.**
 
