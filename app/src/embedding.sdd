@@ -30,6 +30,12 @@ Must:
   Vérifier avant d'enregistrer, par un appel réel, que le modèle répond un vecteur de la dimension annoncée.
   Appliquer un changement sans redémarrage (`set_provider`).
 
+  **Réconciliation** (FR-2, AC-2) : quand le service existe, une tâche de fond appelle `miryad_core::embedding::reconcile` à intervalle fixe (30 s ; injectable
+    pour les tests). Un échec est journalisé sans texte ni secret et la boucle continue. Sans fournisseur, un passage ne fait rien. Pas de step de workflow :
+    la recherche ne dépend pas de Restate (les baux de la crate supportent plusieurs répliques).
+  **Recherche** (FR-3) : le service monté est passé à l'assemblage des sessions, au sous-agent de workflow et à l'hôte des flux (`./feeds/mod.sdd`), et les
+    `Memory` y sont enregistrées (`register_lymaille_memories`). Sans service, comportement inchangé.
+
 Must not:
   Journaliser ou rendre la clé du fournisseur, l'adresse complète ou le texte vectorisé. Créer l'extension ou demander des droits pour le faire.
 
@@ -38,7 +44,8 @@ Raises:
   différente de celle rendue (la dimension rendue est dite) ; `VNL-EMB-004` (409) extension `vector` absente.
 
 Tasks:
-  [ ] Attend miryad-core 0.10.0 (`ensure_vector_schema`, `set_provider`, `pending`). Tests d'abord, un par `Scenario`, puis `embedding.rs` et son montage.
+  [ ] Tests d'abord, un par `Scenario`, puis `embedding.rs` et son montage.
+  [ ] Validation alpha.4 (B1) : réconciliation périodique et recherche branchée ; test d'abord.
 
 Scenario: démarrer sans pgvector
   Given une base sans l'extension
@@ -64,3 +71,13 @@ Scenario: réservé aux administrateurs
   Given un utilisateur ordinaire
   When il appelle l'une des trois routes
   Then 403
+
+Scenario: l'existant est vectorisé sans intervention
+  Given `pgvector` installée, un modèle enregistré et des entrées de flux sans vecteur
+  When la tâche de fond passe
+  Then `pending` vaut 0, sans redémarrage ni Restate
+
+Scenario: les agents cherchent par le sens
+  Given une application montée avec `pgvector`
+  When les dépendances d'une session, du sous-agent de workflow et de l'hôte des flux sont construites
+  Then chacune porte le service d'embedding ; sans `pgvector`, aucune

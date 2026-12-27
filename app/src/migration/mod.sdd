@@ -158,7 +158,7 @@ Done when:
     `Scenario` au préalable.
   [x] 0.2.0 : `m20261226_000001_create_vanyline_user_activity` inscrite en dernière position, additive
     (./m20261226_000001_create_vanyline_user_activity.sdd). Les comptes « onze » de cette spec datent
-    d'avant les flux et les jetons : la chaîne en compte treize, à réaligner avec les Scenario.
+    d'avant les flux et les jetons : la chaîne en compte quatorze, à réaligner avec les Scenario.
 
 Scenario: les onze migrations s'appliquent dans l'ordre exact enregistré
   # Redimensionné « dix »→« douze » le 2026-10-10 (W0 : deux migrations ajoutées en

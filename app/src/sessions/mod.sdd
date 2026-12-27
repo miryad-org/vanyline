@@ -29,7 +29,7 @@ Must:
     propre et ne proxy pas le SSE.
   Dépendre de `miryad-core >= 0.6.0` avec les features `lymaille`, `matrix` et `dashboards` activées
     (`CON-1`, 2026-12-10 ; montée 0.6.0 le 2026-12-17), de `lymaille` 0.7.2 et de `vynil-core` >= 0.10.3. La délégation interactive
-    (`AssembleDeps::delegation`) et la recherche sémantique (feature `embedding`) ne sont pas câblées.
+    (`AssembleDeps::delegation`) n'est pas câblée ; la recherche sémantique reçoit le service de `../embedding.sdd`.
     La feature `matrix` n'est montée nulle part :
     ses migrations seules sont appliquées, aucun pont Matrix configuré (`DEC-10`).
   Appliquer les migrations par la paire existante de ./../main.rs (`miryad_core::migration::Migrator::up`
