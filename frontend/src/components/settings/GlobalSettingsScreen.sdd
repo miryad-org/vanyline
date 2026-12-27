@@ -75,7 +75,8 @@ Scenario: un profil choisi et non enregistré se déclare
   Then le déclarant répond vrai tant que le choix diffère du réglage enregistré, puis il est retiré ; il l'est aussi au démontage
 
 Tasks:
-  [ ] 0.2.0 listes fournisseur / modèle, plus de dimension, champs visibles ; test d'abord.
+  [x] 0.2.0 listes fournisseur / modèle, plus de dimension, champs visibles ; test d'abord.
+      Validé 2026-12-27 : validator Sonnet (dont la sonde tardive).
   [x] 0.2.0 section « Recherche sémantique » (Scenarios ci-dessous), après les routes d'`app/src/embedding.sdd` ; test d'abord.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] 0.1.1 l'écran déclare sa saisie et la retire à l'enregistrement ; test d'abord.
