@@ -12,6 +12,7 @@ Owns:
 
 Can read:
   ../../api/appSettingsClient.sdd
+  ../../api/resourceClient.sdd
   ../SettingsView.sdd
 
 Exposes:
@@ -23,6 +24,11 @@ Handles:
   Un 422 `VNL-SET-001`/`002` du serveur est présenté tel quel (clé inconnue, valeur mal formée).
 
 Must:
+  Recherche sémantique : le fournisseur et le modèle se CHOISISSENT dans des listes. Fournisseurs : les lignes de `lymaille_providers` ; modèles : ceux que
+    rend la sonde du fournisseur choisi (`probeProviderModels`), chargés au choix du fournisseur, sans bouton. Sonde en échec ou liste vide : le refus est
+    affiché et le modèle redevient un champ de texte. Aucune saisie de dimension : la `PUT` envoie `{provider, model}` et l'état relu affiche la dimension
+    mesurée. Le réglage enregistré est présélectionné.
+  Tous les champs de l'écran portent le style de contrôle partagé (`field-input`, bordure visible au repos).
   Ne contenir aucun secret ; n'être atteignable que par un administrateur (autorité : le serveur).
 
 Scenario: état de la recherche sémantique
@@ -32,10 +38,15 @@ Scenario: état de la recherche sémantique
     le nombre d'éléments restants, rafraîchi jusqu'à zéro
 
 Scenario: choisir un modèle prévient du coût
-  Given un fournisseur, un nom de modèle et une dimension saisis
+  Given un fournisseur et un modèle choisis
   When l'administrateur enregistre
   Then une confirmation dit que tout sera revectorisé, que cela peut être long et que la recherche sera incomplète entre-temps ; refuser n'envoie rien ;
     accepter envoie `PUT /api/v1/admin/embedding` et un refus du serveur est affiché tel quel
+
+Scenario: les modèles viennent du fournisseur choisi
+  Given deux fournisseurs déclarés
+  When l'administrateur en choisit un, puis un autre dont la sonde échoue
+  Then la liste des modèles est celle du premier ; puis le refus est affiché et le modèle se saisit au clavier
 
 Scenario: enregistrer le profil par défaut
   Given deux profils et aucun réglage
@@ -58,6 +69,7 @@ Scenario: un profil choisi et non enregistré se déclare
   Then le déclarant répond vrai tant que le choix diffère du réglage enregistré, puis il est retiré ; il l'est aussi au démontage
 
 Tasks:
+  [ ] 0.2.0 listes fournisseur / modèle, plus de dimension, champs visibles ; test d'abord.
   [x] 0.2.0 section « Recherche sémantique » (Scenarios ci-dessous), après les routes d'`app/src/embedding.sdd` ; test d'abord.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] 0.1.1 l'écran déclare sa saisie et la retire à l'enregistrement ; test d'abord.

@@ -20,7 +20,7 @@ Exposes:
   @mount(db, secrets) — après les migrations : pose les colonnes vectorielles manquantes (`ensure_vector_schema`), construit le service, enregistre les
     cibles (flux, `Memory`) et pose le fournisseur du réglage s'il existe. Rend le service, ou rien quand `vector` est indisponible.
   `GET /api/v1/admin/embedding` — état : `{ extension: bool, setting: {provider, model, dimensions} | null, error: string | null, pending: number }`.
-  `PUT /api/v1/admin/embedding` — corps `{provider, model, dimensions}` : essaie le modèle, enregistre le réglage, remplace le fournisseur en cours.
+  `PUT /api/v1/admin/embedding` — corps `{provider, model, dimensions?}` : essaie le modèle, enregistre le réglage, remplace le fournisseur en cours.
   `DELETE /api/v1/admin/embedding` — retire le réglage et le fournisseur ; les vecteurs restent en base.
 
 Must:
@@ -29,6 +29,10 @@ Must:
     recherche dégradée et la raison dans `error`.
   Vérifier avant d'enregistrer, par un appel réel, que le modèle répond un vecteur de la dimension annoncée.
   Appliquer un changement sans redémarrage (`set_provider`).
+  Sans `dimensions`, la mesurer : `POST <adresse du fournisseur>/embeddings` avec le modèle et un texte fixe, SANS paramètre `dimensions`, avec la clé
+    du fournisseur ; la dimension est la longueur du premier vecteur. Mêmes gardes que la sonde de `./api/probes.sdd` (aucune redirection suivie, délai et
+    taille de réponse bornés — borne propre à un vecteur de 16 000 nombres). La dimension mesurée suit ensuite l'essai et l'écriture comme une dimension
+    annoncée ; une réponse sans vecteur, vide ou hors bornes donne `VNL-EMB-002`.
 
   **Réconciliation** (FR-2, AC-2) : quand le service existe, une tâche de fond appelle `miryad_core::embedding::reconcile` à intervalle fixe (30 s ; injectable
     pour les tests). Un échec est journalisé sans texte ni secret et la boucle continue. Sans fournisseur, un passage ne fait rien. Pas de step de workflow :
@@ -44,6 +48,7 @@ Raises:
   différente de celle rendue (la dimension rendue est dite) ; `VNL-EMB-004` (409) extension `vector` absente.
 
 Tasks:
+  [ ] 0.2.0 dimension mesurée quand elle n'est pas annoncée (Scenario « dimension mesurée ») ; test d'abord.
   [x] Tests d'abord, un par `Scenario`, puis `embedding.rs` et son montage.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] Validation alpha.4 (B1) : réconciliation périodique et recherche branchée ; test d'abord.
@@ -58,6 +63,11 @@ Scenario: enregistrer un modèle
   Given un fournisseur qui sert un modèle de dimension 768
   When `PUT` avec 768
   Then le réglage est écrit et le fournisseur remplacé sans redémarrage ; `pending` compte le travail restant
+
+Scenario: dimension mesurée
+  Given un fournisseur qui sert un modèle de dimension 768
+  When `PUT` sans `dimensions`
+  Then le réglage enregistré porte 768 ; le premier appel au fournisseur ne portait pas de paramètre `dimensions`
 
 Scenario: refus à l'essai
   Given un modèle inconnu, puis une dimension annoncée de 512 pour un modèle qui rend 768
