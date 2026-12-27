@@ -1,6 +1,7 @@
 //! Tableaux par défaut livrés avec l'application (`FR-2`, `DEC-2`) — contrat :
 //! `./defaults.sdd`. Versions CODÉES de l'app, jamais en base : la base ne porte que
-//! personnalisations et tableaux complémentaires. Consommateur unique : `./resolve.sdd`.
+//! personnalisations et tableaux complémentaires. Consommateur unique : la résolution de
+//! miryad-core (crochet vanyline : `./host.sdd`).
 
 use serde_json::json;
 use std::sync::OnceLock;
@@ -314,7 +315,7 @@ mod trait_tests {
     /// sous lui, puis `runs` et `chat` en pleine largeur. Ce Scenario remplace, pour
     /// l'écran sandbox, les placements décrits plus haut ; les hauteurs que le Scenario ne
     /// fixe pas sont conservées (aucun chevauchement). « Un dashboard personnalisé par un
-    /// utilisateur n'est pas touché » relève de `./resolve.sdd`, hors de ce fichier.
+    /// utilisateur n'est pas touché » relève de la résolution de miryad-core, hors de ce fichier.
     #[test]
     fn defaut_sandbox_sante_du_code_en_pleine_largeur() {
         let def = DefaultDashboards::new(true)

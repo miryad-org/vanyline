@@ -18,7 +18,7 @@ mod toolsets;
 mod ui_module;
 mod workflows_module;
 
-/// Formes des identifiants de contexte `H_…` (`./host.sdd`), consommées par `widgets/run.rs`.
+/// Formes des identifiants de contexte `H_…` (`./host.sdd`), consommées par `../dashboards/host.rs`.
 pub(crate) use host::{h_project_id, h_sandbox_id};
 
 use std::future::Future;

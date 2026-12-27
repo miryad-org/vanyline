@@ -22,7 +22,7 @@ use miryad_core::lymaille::script_runner::{ScriptDeps, ScriptLimits, ScriptRunne
 
 /// Contexte de script d'un appel (`./runtime.sdd`) : la crate demande l'écran du tableau, la
 /// réponse est celle d'un appel — un service par requête porte le contexte calculé par
-/// `./run.sdd`, quel que soit l'écran.
+/// `../dashboards/host.sdd`, quel que soit l'écran.
 struct ContexteFixe(Option<String>);
 
 impl ScreenContext for ContexteFixe {
@@ -96,7 +96,7 @@ impl WidgetRuntime {
     }
 
     /// Runtime sur un exécuteur et un cache fournis (couture des tests de `./runtime.sdd` et
-    /// `./run.sdd`).
+    /// `../dashboards/host.sdd`).
     #[must_use]
     pub fn with_executor(executor: Arc<dyn ScriptExecutor>, cache: Arc<dyn WidgetCache>) -> Self {
         let clock: Clock = Arc::new(Utc::now);

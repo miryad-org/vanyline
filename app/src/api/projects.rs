@@ -1050,7 +1050,7 @@ mod suppression_flux_tests {
     /// Scenario: `suppression_retire_les_sources_de_flux` (clause finale) — un échec de
     /// désabonnement est journalisé (SANS l'URL complète) et ne bloque pas la suppression.
     /// Test synchrone à runtime injecté pour capturer les traces (`with_default`
-    /// synchrone, motif de `../../dashboards/resolve.rs`).
+    /// synchrone, motif de `../../dashboards/host.rs`).
     #[test]
     fn echec_de_desabonnement_journalise_sans_url_et_non_bloquant() {
         const URL_SOURCE: &str = "https://example.org/a.atom?jeton=jeton-secret-42";
@@ -1128,7 +1128,7 @@ mod suppression_flux_tests {
     }
 
     /// Support : capture des messages `tracing` émis pendant une fermeture (motif de
-    /// `../../dashboards/resolve.rs` et `../sessions/events.rs`).
+    /// `../../dashboards/host.rs` et `../sessions/events.rs`).
     fn capture_logs<T>(f: impl FnOnce() -> T) -> (Vec<String>, T) {
         #[derive(Clone, Default)]
         struct Buf(Arc<Mutex<Vec<u8>>>);
