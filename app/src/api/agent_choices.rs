@@ -28,8 +28,10 @@ use serde_json::json;
 
 use lymaille::AgentKind;
 use lymaille::AgentStore;
+use lymaille::ContextType;
 use miryad_core::auth::AuthUser;
 use miryad_core::lymaille::LymailleStores;
+use miryad_core::lymaille::definitions;
 
 use crate::AppState;
 use crate::db::entities;
@@ -324,15 +326,118 @@ async fn projet_de_sandbox(
         .map(|projet| projet.name))
 }
 
+/// La référence de type (`context_type`) du contexte `context` — contexte personnel de
+/// `user_id` d'abord, puis contexte du catalogue ; `None` quand le contexte est absent des
+/// deux tables ou ne référence aucun type. Les noms personnels ne portent jamais le préfixe
+/// `G_` du catalogue et inversement (`../db/entities/project_contexts.sdd` `Must`) : l'ordre
+/// de la recherche est sans incidence.
+async fn reference_du_contexte(
+    db: &DatabaseConnection,
+    user_id: i32,
+    context: &str,
+) -> Result<Option<String>, AppError> {
+    if let Some(personnel) = definitions::user_context::Entity::find()
+        .filter(definitions::user_context::Column::OwnerId.eq(user_id))
+        .filter(definitions::user_context::Column::Name.eq(context))
+        .one(db)
+        .await?
+    {
+        return Ok(personnel.context_type);
+    }
+    if let Some(catalogue) = definitions::catalog_context::Entity::find()
+        .filter(definitions::catalog_context::Column::Name.eq(context))
+        .one(db)
+        .await?
+    {
+        return Ok(catalogue.context_type);
+    }
+    Ok(None)
+}
+
+/// Lectures de [`agent_du_type_contexte`] — erreurs de base propagées, l'appelant les rend
+/// « aucune proposition » (échec fermé).
+async fn lire_agent_du_type_contexte(
+    db: &DatabaseConnection,
+    subject: &str,
+    projet: &str,
+    slot: &str,
+) -> Result<Option<String>, AppError> {
+    let utilisateur = miryad_core::users::resolve_user(db, subject, None).await?;
+    let attribue = entities::project_contexts::Entity::find()
+        .filter(entities::project_contexts::Column::OwnerId.eq(utilisateur.id))
+        .filter(entities::project_contexts::Column::Project.eq(projet))
+        .filter(entities::project_contexts::Column::Slot.eq(slot))
+        .one(db)
+        .await?;
+    let Some(attribue) = attribue else {
+        return Ok(None);
+    };
+    let Some(reference) = reference_du_contexte(db, utilisateur.id, &attribue.context).await?
+    else {
+        return Ok(None);
+    };
+    let ligne = definitions::context_type::Entity::find()
+        .filter(definitions::context_type::Column::Name.eq(&reference))
+        .one(db)
+        .await?;
+    let Some(active) = ligne
+        .and_then(|ligne| ligne.active)
+        .filter(|valeur| !valeur.is_null())
+    else {
+        return Ok(None);
+    };
+    match serde_json::from_value::<ContextType>(active) {
+        Ok(typed) => Ok(typed.default_agent().map(str::to_string)),
+        Err(cause) => {
+            // Version active illisible (schéma, grammaire) : le type ne propose rien — la
+            // cause est journalisée, jamais rendue.
+            tracing::warn!(
+                "la version active du type de contexte {reference} est illisible : {cause}"
+            );
+            Ok(None)
+        }
+    }
+}
+
+/// L'agent par défaut du type du contexte attribué au projet `projet` pour l'emplacement
+/// `slot` (`Must`, `../db/entities/project_contexts.sdd`, `dsd/app/sessions.md#DEC-20`) : la
+/// ligne (`owner_id`, `projet`, `slot`) de `vanyline_project_contexts` nomme un contexte
+/// personnel de l'appelant ou du catalogue ; son `context_type` référence un type du catalogue
+/// dont la version active (un `lymaille::ContextType`) porte l'agent par défaut. La liste
+/// `allowed_agents` du type ne restreint pas ces écrans (`DEC-20`) : seul l'agent par défaut
+/// est retenu, jugé ensuite par la même porte d'utilisabilité ([`utilisable`]). `None` quand
+/// aucun contexte n'est attribué, que le contexte est absent des deux tables ou ne référence
+/// aucun type, que le type est absent ou sans version active lisible, ou que le type ne porte
+/// pas d'agent par défaut — le type ne fait que proposer : l'absence n'est jamais une erreur.
+///
+/// Échec fermé (même motif que [`utilisable`]) : toute lecture en échec — table
+/// `vanyline_project_contexts` absente tant que sa migration n'est pas posée, panne de base —
+/// compte « aucune proposition » et est journalisée ; la résolution continue vers le défaut.
+async fn agent_du_type_contexte(
+    db: &DatabaseConnection,
+    subject: &str,
+    projet: &str,
+    slot: &str,
+) -> Option<String> {
+    match lire_agent_du_type_contexte(db, subject, projet, slot).await {
+        Ok(agent) => agent,
+        Err(erreur) => {
+            tracing::warn!("contexte attribué au projet {projet} illisible : {erreur}");
+            None
+        }
+    }
+}
+
 /// L'agent effectif d'une session du contexte `context` et les choix écartés parce que
 /// l'agent est inutilisable (`Exposes` — réutilisable par l'hôte pour `allows_agent`,
 /// `../sessions/host.sdd`).
 ///
 /// Résolution (`Must`) : choix du projet du contexte (`H_project_<p>` ;
-/// `H_sandbox_<owner>_<s>` → projet de la sandbox), puis défaut de l'utilisateur, puis agent
-/// du catalogue de l'emplacement. Un choix inutilisable est ignoré (cité dans `fallback`),
-/// jamais effacé. Un changement ne vaut que pour les sessions ouvertes ensuite : la
-/// résolution se fait à l'ouverture, ici.
+/// `H_sandbox_<owner>_<s>` → projet de la sandbox), puis agent par défaut du type du contexte
+/// attribué au projet (`../db/entities/project_contexts.sdd`, `dsd/app/sessions.md#DEC-20`),
+/// puis défaut de l'utilisateur, puis agent du catalogue de l'emplacement. Un choix
+/// inutilisable est ignoré (cité dans `fallback`), jamais effacé. Un changement ne vaut que
+/// pour les sessions ouvertes ensuite : la résolution se fait à l'ouverture, ici.
 ///
 /// # Errors
 ///
@@ -393,7 +498,22 @@ pub async fn effective(
         }
         ecartes.push(agent);
     }
-    // 2. Le défaut de l'utilisateur.
+    // 2. L'agent par défaut du type du contexte attribué au projet (`Must`, `DEC-20` :
+    //    « choix du projet, sinon agent par défaut du type du contexte attribué, sinon
+    //    défaut de l'utilisateur, sinon catalogue »). Un agent inutilisable est ignoré
+    //    (cité dans `fallback`), jamais effacé.
+    if let Some(projet) = projet.as_deref()
+        && let Some(agent) = agent_du_type_contexte(db, subject, projet, slot).await
+    {
+        if utilisable(db, subject, &agent, slot).await {
+            return Ok(Effective {
+                agent,
+                fallback: ecartes,
+            });
+        }
+        ecartes.push(agent);
+    }
+    // 3. Le défaut de l'utilisateur.
     if let Some(agent) = choix(db, subject, "", slot).await? {
         if utilisable(db, subject, &agent, slot).await {
             return Ok(Effective {
@@ -403,7 +523,7 @@ pub async fn effective(
         }
         ecartes.push(agent);
     }
-    // 3. L'agent du catalogue de l'emplacement — le défaut contractuel.
+    // 4. L'agent du catalogue de l'emplacement — le défaut contractuel.
     let defaut = agent_par_defaut(slot);
     if !utilisable(db, subject, defaut, slot).await {
         // État impossible : le catalogue garantit l'agent par défaut. Il est rendu quand
@@ -805,6 +925,81 @@ mod tests {
         .expect("le choix se pose");
     }
 
+    /// Pose un type de contexte du catalogue (`miryad_lymaille_catalog_context_types`) dont la
+    /// version active porte l'agent par défaut `defaut` — la forme publiée par
+    /// `../sessions/catalog.rs` : `default_agent` est un champ du `lymaille::ContextType`
+    /// sérialisé dans `active` (miryad-core 0.10.0, `definitions/context_type.rs` — la colonne
+    /// miryad `allowed_agents` ne restreint pas ces écrans, `dsd/app/sessions.md#DEC-20`).
+    /// L'insertion directe contourne les hooks miryad-core (comme partout dans ce module).
+    async fn type_contexte(db: &DatabaseConnection, nom: &str, defaut: &str) {
+        use miryad_core::lymaille::definitions::context_type;
+        let active = serde_json::json!({
+            "name": nom,
+            "version": "1.0.0",
+            "schema": { "type": "object" },
+            "roles": [],
+            "includes": [],
+            "default_agent": defaut,
+            "session_kind": "work",
+        });
+        context_type::ActiveModel {
+            id: NotSet,
+            name: Set(nom.to_string()),
+            version: Set("1.0.0".to_string()),
+            allowed_agents: Set(serde_json::json!([defaut])),
+            script_grants: Set(serde_json::json!({"toolsets": [], "modules": []})),
+            active: Set(Some(active)),
+            draft: Set(None),
+            created_at: Set(chrono::Utc::now()),
+            managed_by: Set(None),
+            managed_version: Set(None),
+            managed_digest: Set(None),
+        }
+        .insert(db)
+        .await
+        .expect("le type de contexte se pose");
+    }
+
+    /// Pose un contexte personnel (`miryad_lymaille_user_contexts`) référencant le type de
+    /// contexte `reference` — le hook ne lit que `name` et `context_type` : le JSON `context`
+    /// est un placeholder (même fixture que les tests de `../db/entities/project_contexts.rs`).
+    async fn contexte_personnel(db: &DatabaseConnection, owner: i32, nom: &str, reference: &str) {
+        use miryad_core::lymaille::definitions::user_context;
+        user_context::ActiveModel {
+            id: NotSet,
+            owner_id: Set(owner),
+            name: Set(nom.to_string()),
+            context: Set(serde_json::json!({"name": nom})),
+            context_type: Set(Some(reference.to_string())),
+            created_at: Set(chrono::Utc::now()),
+        }
+        .insert(db)
+        .await
+        .expect("le contexte personnel se pose");
+    }
+
+    /// Attribue le contexte `contexte` au projet `projet` pour l'emplacement `slot`
+    /// (`vanyline_project_contexts`, `../db/entities/project_contexts.rs`).
+    async fn contexte_attribue(
+        db: &DatabaseConnection,
+        owner: i32,
+        projet: &str,
+        slot: &str,
+        contexte: &str,
+    ) {
+        entities::project_contexts::Entity::insert(entities::project_contexts::ActiveModel {
+            id: NotSet,
+            owner_id: Set(owner),
+            project: Set(projet.to_string()),
+            slot: Set(slot.to_string()),
+            context: Set(contexte.to_string()),
+            created_at: NotSet,
+        })
+        .exec(db)
+        .await
+        .expect("le contexte attribué se pose");
+    }
+
     /// Corps rendu d'une `ErreurAgentChoices` (même motif que les tests de `./feeds.rs`).
     async fn render(err: ErreurAgentChoices) -> (StatusCode, serde_json::Value) {
         let (parts, body) = err.into_response().into_parts();
@@ -1091,6 +1286,116 @@ mod tests {
             .await
             .expect("la liste se rend");
         assert_eq!(vue.defaults.home, None, "le choix est retiré");
+    }
+
+    /// Scenario: `le type du contexte attribué propose l'agent` (`./agent_choices.sdd`) — un
+    /// défaut `project` = a, un contexte attribué à p dont le type a pour agent par défaut b ;
+    /// `effective` pour p, puis après un choix de projet c : b puis c
+    /// (`dsd/app/sessions.md#DEC-20` : choix du projet, sinon agent par défaut du type du
+    /// contexte attribué, sinon défaut de l'utilisateur, sinon catalogue).
+    #[tokio::test]
+    async fn le_type_du_contexte_attribue_propose_l_agent() {
+        let db = real_db().await;
+        let alice = utilisateur(&db, "alice").await;
+        agent_prive(&db, alice, "a", AgentKind::Work).await;
+        agent_prive(&db, alice, "b", AgentKind::Work).await;
+        agent_prive(&db, alice, "c", AgentKind::Work).await;
+        projet(&db, alice, "p").await;
+        // Le défaut `project` de l'utilisateur : a.
+        choix(&db, "alice", "", "project", "a").await;
+        // Le contexte attribué à p : personnel `forge`, de type `G_forge` dont l'agent par
+        // défaut est b.
+        type_contexte(&db, "G_forge", "b").await;
+        contexte_personnel(&db, alice, "forge", "G_forge").await;
+        contexte_attribue(&db, alice, "p", "project", "forge").await;
+
+        let sans_choix = effective(&db, "alice", "H_project_p")
+            .await
+            .expect("la résolution réussit");
+        assert_eq!(
+            sans_choix.agent, "b",
+            "l'agent par défaut du type du contexte attribué prime sur le défaut de l'utilisateur"
+        );
+        assert!(
+            sans_choix.fallback.is_empty(),
+            "aucun choix écarté sans agent inutilisable"
+        );
+
+        // Un choix de projet c prime sur le type (`FR-18`).
+        choix(&db, "alice", "p", "project", "c").await;
+        let avec_choix = effective(&db, "alice", "H_project_p")
+            .await
+            .expect("la résolution réussit");
+        assert_eq!(
+            avec_choix.agent, "c",
+            "le choix du projet prime sur le type du contexte attribué"
+        );
+    }
+
+    /// Dérivé du `Must` (pas de `Scenario` dédié) — l'agent par défaut du type du contexte
+    /// attribué est inutilisable (mauvaise nature ici) : ignoré, cité dans `fallback`, et la
+    /// résolution continue vers le défaut de l'utilisateur.
+    #[tokio::test]
+    async fn agent_par_defaut_du_type_inutilisable() {
+        let db = real_db().await;
+        let alice = utilisateur(&db, "alice").await;
+        agent_prive(&db, alice, "a", AgentKind::Work).await;
+        // Agent de nature Config — mauvaise nature pour l'emplacement `project` (Work).
+        agent_prive(&db, alice, "b", AgentKind::Config).await;
+        projet(&db, alice, "p").await;
+        choix(&db, "alice", "", "project", "a").await;
+        type_contexte(&db, "G_forge", "b").await;
+        contexte_personnel(&db, alice, "forge", "G_forge").await;
+        contexte_attribue(&db, alice, "p", "project", "forge").await;
+
+        let effectif = effective(&db, "alice", "H_project_p")
+            .await
+            .expect("la résolution réussit");
+        assert_eq!(
+            effectif.agent, "a",
+            "l'agent inutilisable du type cède au défaut de l'utilisateur"
+        );
+        assert_eq!(
+            effectif.fallback,
+            vec!["b".to_string()],
+            "l'agent inutilisable est cité dans fallback, jamais effacé"
+        );
+    }
+
+    /// Dérivé du `Must` (pas de `Scenario` dédié) — le contexte attribué à l'emplacement
+    /// `sandbox` d'un projet propose son agent par défaut sur les sandboxes du projet, et
+    /// l'attribution d'un emplacement ne déborde pas sur l'autre.
+    #[tokio::test]
+    async fn le_type_du_contexte_attribue_vaut_pour_sa_sandbox() {
+        let db = real_db().await;
+        let alice = utilisateur(&db, "alice").await;
+        agent_prive(&db, alice, "b", AgentKind::Work).await;
+        agent_prive(&db, alice, "d", AgentKind::Work).await;
+        lien_owner(&db, alice, "alice").await;
+        let p = projet(&db, alice, "p").await;
+        sandbox(&db, alice, p, "sb", "p-sb").await;
+        // Emplacements séparés : `project` → type dont le défaut est b, `sandbox` → défaut d.
+        type_contexte(&db, "G_projet", "b").await;
+        type_contexte(&db, "G_sandbox_type", "d").await;
+        contexte_personnel(&db, alice, "ctx-projet", "G_projet").await;
+        contexte_personnel(&db, alice, "ctx-sandbox", "G_sandbox_type").await;
+        contexte_attribue(&db, alice, "p", "project", "ctx-projet").await;
+        contexte_attribue(&db, alice, "p", "sandbox", "ctx-sandbox").await;
+
+        let sur_sandbox = effective(&db, "alice", "H_sandbox_alice_p-sb")
+            .await
+            .expect("la résolution réussit");
+        assert_eq!(
+            sur_sandbox.agent, "d",
+            "l'attribution sandbox propose son propre agent par défaut"
+        );
+        let sur_projet = effective(&db, "alice", "H_project_p")
+            .await
+            .expect("la résolution réussit");
+        assert_eq!(
+            sur_projet.agent, "b",
+            "l'attribution project propose son propre agent par défaut"
+        );
     }
 
     /// Dérivé de `Exposes` (pas de `Scenario` dédié) — `GET /agent-choices` rend le shape
