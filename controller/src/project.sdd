@@ -353,7 +353,8 @@ Handles:
     erreur ⇒ requeue 30 s, le bump est repris au tour suivant (idempotent, juste re-horodaté).
 
 Tasks:
-  [ ] 0.2.0 co-localisation des pods sur le volume du workspace ; test d'abord.
+  [x] 0.2.0 co-localisation des pods sur le volume du workspace ; test d'abord.
+      Validé 2026-12-27 : validator Sonnet.
   [x] 0.2.0 `lastFetch` ; test d'abord.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [ ] RETRAIT DE `existing_pvc` (décision 2026-10-04) : supprimer `existingPvc`/`PvcRef` de

@@ -508,7 +508,8 @@ Handles:
     (suppression de la CR jamais bloquée éternellement par un prérequis manquant).
 
 Tasks:
-  [ ] 0.2.0 co-localisation sur le volume du workspace, label posé sur les Pods existants ; test d'abord.
+  [x] 0.2.0 co-localisation sur le volume du workspace, label posé sur les Pods existants ; test d'abord.
+      Validé 2026-12-27 : validator Sonnet.
   [ ] 0.2.0 LSP SpecDD : `specdd` détecté et toolchain node montée ⇒ `VNL_LSP_TOOLCHAINS` porte, après `node`, `{name: "specdd", bin: "/toolchains/node-lsp/usr/local/bin/vnl-specdd-lsp", args: []}` (procédé d'`ansible` : ni volume ni toolchain de plus).
   [x] alpha.21 (`dsd/workspaces/sandboxes.md#FR-15`) : `compute_status` (ou son appelant) pose `status.toolchains` depuis `effective_toolchains` : `derived = sandbox.spec.toolchains.is_empty()` ; ordre de `effective_toolchains` conservé ; aucune incidence sur le hash de spec ni sur `RestartPending`. Tests d'abord :
     Scenario `status_toolchains_explicites` (spec non vide → `derived: false`), `status_toolchains_derivees` (langages rust+vue → `rust`,`node` avec `derived: true`, un seul `node`), `status_toolchains_vide`, `status_toolchains_sans_restart` (changer les langages ne change pas le hash).

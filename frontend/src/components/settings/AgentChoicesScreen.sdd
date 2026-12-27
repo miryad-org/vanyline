@@ -33,7 +33,8 @@ Must:
 
 Tasks:
   [ ] Listes de contexte par projet ; attend l'approbation des specs ; test d'abord.
-  [ ] 0.2.0 regroupement par défaut / par projet (retour d'usage alpha.4) ; test d'abord.
+  [x] 0.2.0 regroupement par défaut / par projet (retour d'usage alpha.4) ; test d'abord.
+      Validé 2026-12-27 : validator Sonnet.
   [x] Tests d'abord (un par `Scenario`), puis l'écran, son entrée de navigation (tous les utilisateurs) et le client d'API.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
 

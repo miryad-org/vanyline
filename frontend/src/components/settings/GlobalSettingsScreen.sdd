@@ -48,6 +48,12 @@ Scenario: les modèles viennent du fournisseur choisi
   When l'administrateur en choisit un, puis un autre dont la sonde échoue
   Then la liste des modèles est celle du premier ; puis le refus est affiché et le modèle se saisit au clavier
 
+Scenario: une sonde tardive ne remplace rien
+  Given la sonde d'un premier fournisseur encore sans réponse
+  When l'administrateur en choisit un second, qui répond, puis que la première réponse arrive, en succès ou en échec
+  Then la liste reste celle du second et aucun refus n'est affiché ; tant qu'une sonde n'a pas répondu, l'écran dit que les modèles se chargent et
+    n'affirme pas qu'il n'y en a aucun
+
 Scenario: enregistrer le profil par défaut
   Given deux profils et aucun réglage
   When l'administrateur choisit « qwen » et enregistre
