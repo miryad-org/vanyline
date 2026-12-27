@@ -60,9 +60,19 @@ const LIMITE_CARACTERES: NonZeroUsize = match NonZeroUsize::new(8192) {
 /// vectorisé d'utilisateur (`Must not`).
 const ESSAI: &str = "vanyline";
 
-/// La valeur du réglage : `{ "provider": <nom d'un fournisseur lymaille>, "model": <nom>,
-/// "dimensions": <n> }` (`Purpose`). Corps de la `PUT` et forme de `setting` dans l'état
-/// `GET` (`Exposes`).
+/// Délai borné de l'appel de mesure (`Must` « dimension mesurée » : mêmes gardes que la
+/// sonde de `./api/probes.sdd` — dix secondes).
+const MESURE_DELAI: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Borne de taille de la réponse de mesure (`Must` « dimension mesurée ») : propre à un
+/// vecteur de 16 000 nombres — la plus longue sérialisation JSON d'un `f64` tient dans
+/// 24 octets, plus la virgule : 16 000 × 25 = 400 000, plus l'enveloppe ; 512 Kio
+/// couvrent tout vecteur légitime et bornent la lecture.
+const MESURE_OCTETS_MAX: usize = 512 * 1024;
+
+/// La valeur du réglage stocké : `{ "provider": <nom d'un fournisseur lymaille>, "model":
+/// <nom>, "dimensions": <n> }` (`Purpose`). Forme de `setting` dans l'état `GET`
+/// (`Exposes`) — elle porte toujours la dimension, annoncée ou mesurée.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Reglage {
     /// Nom du fournisseur lymaille qui sert le modèle.
@@ -71,6 +81,19 @@ struct Reglage {
     model: String,
     /// Dimension des vecteurs du modèle.
     dimensions: u64,
+}
+
+/// Corps de la `PUT` : `{provider, model, dimensions?}` (`Exposes`) — `dimensions` est
+/// optionnelle : sans elle, la dimension est mesurée (`Must` « dimension mesurée ») ; le
+/// réglage écrit porte toujours la dimension, annoncée ou mesurée.
+#[derive(Deserialize)]
+struct Corps {
+    /// Nom du fournisseur lymaille qui sert le modèle.
+    provider: String,
+    /// Nom du modèle d'embedding.
+    model: String,
+    /// Dimension annoncée des vecteurs du modèle ; `None` quand elle doit être mesurée.
+    dimensions: Option<u64>,
 }
 
 /// L'état rendu par `GET /api/v1/admin/embedding` (`Exposes`).
@@ -362,15 +385,17 @@ async fn obtenir(
     }))
 }
 
-/// `PUT /api/v1/admin/embedding` (`Exposes`) : corps `{provider, model, dimensions}` — essai
-/// réel du modèle (`Must`), puis écriture du réglage et pose du fournisseur sans redémarrage
-/// (`Must` : `set_provider`). Un essai refusé ne laisse RIEN derrière lui (`Scenario` refus à
+/// `PUT /api/v1/admin/embedding` (`Exposes`) : corps `{provider, model, dimensions?}` —
+/// essai réel du modèle (`Must`), puis écriture du réglage et pose du fournisseur sans
+/// redémarrage (`Must` : `set_provider`). Sans `dimensions`, la dimension est d'abord
+/// mesurée (`Must` « dimension mesurée ») : elle suit ensuite l'essai et l'écriture comme
+/// une dimension annoncée. Un essai refusé ne laisse RIEN derrière lui (`Scenario` refus à
 /// l'essai) : le réglage et le fournisseur précédents restent.
 async fn enregistrer(
     user: AuthUser,
     State(state): State<AppState>,
     Extension(montage): Extension<Arc<Montage>>,
-    Json(corps): Json<Reglage>,
+    Json(corps): Json<Corps>,
 ) -> Result<StatusCode, Erreur> {
     exiger_admin(&state, &user).await?;
     if !montage.extension {
@@ -381,19 +406,37 @@ async fn enregistrer(
         // l'infrastructure vectorielle indisponible, la cause est journalisée au montage.
         return Err(Erreur::ExtensionIndisponible);
     };
+    // Dimension annoncée, ou mesurée quand absente (`Must` « dimension mesurée »).
+    let dimensions = match corps.dimensions {
+        Some(dimensions) => dimensions,
+        None => {
+            mesurer_dimension(
+                &state.auth.db,
+                &AppSecretResolver,
+                &corps.provider,
+                &corps.model,
+            )
+            .await?
+        }
+    };
     let embedder = construire_embedder(
         &state.auth.db,
         &AppSecretResolver,
         &corps.provider,
         &corps.model,
-        corps.dimensions,
+        dimensions,
     )
     .await?;
     essayer(&embedder).await?;
     // Écriture PUIS pose : un crash entre les deux relit le réglage au prochain démarrage et
     // reproduit la pose (`monter`) ; la pose ne peut plus échouer après la validation de
     // `construire_embedder` (mêmes bornes que `verifier_fournisseur`).
-    ecrire_reglage(&state.auth.db, &corps).await?;
+    let reglage = Reglage {
+        provider: corps.provider,
+        model: corps.model,
+        dimensions,
+    };
+    ecrire_reglage(&state.auth.db, &reglage).await?;
     service
         .set_provider(Some(Arc::new(LymailleProvider::new(embedder))))
         .map_err(|cause| {
@@ -663,6 +706,133 @@ async fn essayer(embedder: &lymaille::RigEmbedder) -> Result<(), Erreur> {
         })
 }
 
+/// Mesure la dimension du modèle `modele` du fournisseur `fournisseur` (`Must`
+/// « dimension mesurée ») : `POST {adresse du fournisseur}/embeddings` avec le modèle et
+/// le texte fixe [`ESSAI`], SANS paramètre `dimensions`, avec la clé du fournisseur ; la
+/// dimension est la longueur du premier vecteur. Mêmes gardes que la sonde de
+/// `./api/probes.sdd` : aucune redirection n'est suivie, le délai est borné
+/// ([`MESURE_DELAI`]), la lecture de la réponse est bornée ([`MESURE_OCTETS_MAX`], propre
+/// à un vecteur de 16 000 nombres). La dimension mesurée suit ensuite l'essai et
+/// l'écriture comme une dimension annoncée.
+///
+/// # Errors
+///
+/// [`Erreur::FournisseurInconnu`] si le fournisseur ne nomme aucun fournisseur déclaré ;
+/// [`Erreur::EssaiRefuse`] (`VNL-EMB-002`) si la cible est injoignable ou lente, la
+/// réponse est sans vecteur, vide, hors bornes ou trop grande — la raison ne porte ni la
+/// clé, ni l'adresse complète (`Must not`).
+async fn mesurer_dimension(
+    db: &DatabaseConnection,
+    secrets: &AppSecretResolver,
+    fournisseur: &str,
+    modele: &str,
+) -> Result<u64, Erreur> {
+    let Some(moteur) = lire_fournisseur(db, fournisseur).await? else {
+        return Err(Erreur::FournisseurInconnu(fournisseur.to_string()));
+    };
+    let api_key = cle_fournisseur(secrets, &moteur)?;
+    // Aucune redirection n'est suivie (même garde que la sonde de `./api/probes.sdd`).
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_cause| {
+            tracing::warn!("embedding : client HTTP de mesure indisponible");
+            Erreur::EssaiRefuse("the embedding measurement HTTP client is unavailable".to_string())
+        })?;
+    // Le texte fixe [`ESSAI`], le modèle, AUCUN paramètre `dimensions` : c'est le
+    // fournisseur qui choisit la dimension — c'est ce que mesure la sonde.
+    let mut requete = client
+        .post(format!(
+            "{}/embeddings",
+            moteur.address().trim_end_matches('/')
+        ))
+        .json(&serde_json::json!({"model": modele, "input": [ESSAI]}));
+    if let Some(api_key) = &api_key {
+        requete = requete.bearer_auth(api_key);
+    }
+    let corps = match tokio::time::timeout(MESURE_DELAI, lire_reponse_bornee(requete)).await {
+        Ok(corps) => corps?,
+        Err(_elapsed) => {
+            // L'erreur du délai ne porte pas la cible : phrase fixe.
+            tracing::warn!("embedding : mesure au-delà du délai borné");
+            return Err(Erreur::EssaiRefuse(
+                "the embedding provider did not answer in time".to_string(),
+            ));
+        }
+    };
+    let valeur: serde_json::Value = serde_json::from_slice(&corps).map_err(|_cause| {
+        tracing::warn!("embedding : réponse de mesure illisible");
+        Erreur::EssaiRefuse("the embedding provider measurement response is unreadable".to_string())
+    })?;
+    // `{"data":[{"embedding":[…]}]}` : la dimension est la longueur du PREMIER vecteur ;
+    // toute autre forme est une réponse sans vecteur (`Must` : `VNL-EMB-002`).
+    let Some(vecteur) = valeur
+        .get("data")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|data| data.first())
+        .and_then(|entree| entree.get("embedding"))
+        .and_then(serde_json::Value::as_array)
+    else {
+        tracing::warn!("embedding : réponse de mesure sans vecteur");
+        return Err(Erreur::EssaiRefuse(
+            "the embedding provider measurement response carries no vector".to_string(),
+        ));
+    };
+    let dimension = vecteur.len();
+    if dimension == 0 || dimension > 16_000 {
+        // Les mêmes bornes que `construire_embedder` applique à la dimension annoncée :
+        // la dimension mesurée suit l'essai et l'écriture comme une dimension annoncée.
+        tracing::warn!("embedding : dimension mesurée hors bornes");
+        return Err(Erreur::EssaiRefuse(
+            "the measured embedding dimensions are out of bounds".to_string(),
+        ));
+    }
+    let Some(dimensions) = u64::try_from(dimension).ok() else {
+        // Hors de portée : la borne ci-dessus l'a déjà écarté — garde typée, sans `unwrap`.
+        return Err(Erreur::EssaiRefuse(
+            "the measured embedding dimensions are out of bounds".to_string(),
+        ));
+    };
+    Ok(dimensions)
+}
+
+/// Envoie la requête de mesure et lit la réponse bornée par [`MESURE_OCTETS_MAX`] — même
+/// motif que la sonde de `./api/probes.sdd` : au-delà de la borne, la lecture cesse et
+/// rien n'est accumulé. L'appel entier est borné par [`MESURE_DELAI`] à l'appelant.
+///
+/// # Errors
+///
+/// [`Erreur::EssaiRefuse`] (`VNL-EMB-002`) si la cible est injoignable, répond hors 2xx,
+/// interrompt la lecture ou rend une réponse trop grande — les raisons sont fixes
+/// (`Must not` : ni clé, ni adresse complète).
+async fn lire_reponse_bornee(requete: reqwest::RequestBuilder) -> Result<Vec<u8>, Erreur> {
+    let mut reponse = requete.send().await.map_err(|_cause| {
+        // L'erreur reqwest porte l'URL de la cible : cause abandonnée, phrase fixe.
+        tracing::warn!("embedding : cible de mesure injoignable");
+        Erreur::EssaiRefuse("the embedding provider is unreachable".to_string())
+    })?;
+    if !reponse.status().is_success() {
+        tracing::warn!("embedding : la cible de mesure a répondu hors 2xx");
+        return Err(Erreur::EssaiRefuse(
+            "the embedding provider refused the measurement".to_string(),
+        ));
+    }
+    let mut corps = Vec::new();
+    while let Some(morceau) = reponse.chunk().await.map_err(|_cause| {
+        tracing::warn!("embedding : lecture de la réponse de mesure interrompue");
+        Erreur::EssaiRefuse("the embedding provider response was interrupted".to_string())
+    })? {
+        if corps.len().saturating_add(morceau.len()) > MESURE_OCTETS_MAX {
+            tracing::warn!("embedding : réponse de mesure trop grande");
+            return Err(Erreur::EssaiRefuse(
+                "the embedding provider measurement response is too large".to_string(),
+            ));
+        }
+        corps.extend_from_slice(&morceau);
+    }
+    Ok(corps)
+}
+
 #[cfg(test)]
 mod tests {
     // Tests des Scenarios de `./embedding.sdd` : chaque test porte en commentaire doc le
@@ -868,7 +1038,7 @@ mod tests {
     // ── Faux serveur d'embeddings (OpenAI-compatible, `POST <base>/embeddings`) ─────
 
     /// Comportement du faux serveur : sert un modèle de la dimension donnée (un vecteur
-    /// par entrée), ou refuse toute requête (400 — modèle inconnu).
+    /// par entrée), répond sans vecteur, ou refuse toute requête (400 — modèle inconnu).
     #[derive(Clone)]
     enum ModeEmbeddings {
         /// Sert un modèle de la dimension donnée.
@@ -876,8 +1046,24 @@ mod tests {
             /// Dimension des vecteurs rendus.
             dimensions: usize,
         },
+        /// Répond une entrée `data` SANS champ `embedding` (`Must` « dimension mesurée » :
+        /// réponse sans vecteur → `VNL-EMB-002`).
+        SansVecteur,
+        /// Répond un corps trop grand (au-delà de la borne de taille de la mesure).
+        Geant,
         /// Refuse toute requête (400).
         Refus,
+    }
+
+    /// État partagé du faux serveur : comportement courant et journal des corps reçus
+    /// (le Scenario « dimension mesurée » vérifie que le PREMIER appel ne portait pas de
+    /// paramètre `dimensions`).
+    #[derive(Clone)]
+    struct FauxEtat {
+        /// Comportement courant du serveur.
+        mode: Arc<Mutex<ModeEmbeddings>>,
+        /// Corps JSON de chaque requête reçue, dans l'ordre.
+        corps: Arc<Mutex<Vec<serde_json::Value>>>,
     }
 
     /// Serveur local compatible `OpenAI` — même pattern que le faux fournisseur de
@@ -885,7 +1071,7 @@ mod tests {
     /// `usage` exigée par le dialecte) est celui des tests de lymaille.
     struct FauxEmbeddings {
         adresse: String,
-        mode: Arc<Mutex<ModeEmbeddings>>,
+        etat: FauxEtat,
     }
 
     impl FauxEmbeddings {
@@ -896,16 +1082,37 @@ mod tests {
 
         /// Bascule le comportement du serveur.
         fn definir(&self, mode: ModeEmbeddings) {
-            *self.mode.lock().unwrap_or_else(PoisonError::into_inner) = mode;
+            *self
+                .etat
+                .mode
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = mode;
+        }
+
+        /// Les corps reçus, dans l'ordre.
+        fn corps_recus(&self) -> Vec<serde_json::Value> {
+            self.etat
+                .corps
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
         }
     }
 
-    /// Répond une requête d'embeddings selon le mode courant.
+    /// Répond une requête d'embeddings selon le mode courant, en notant le corps reçu.
     async fn servir_embeddings(
-        AxumState(mode): AxumState<Arc<Mutex<ModeEmbeddings>>>,
+        AxumState(etat): AxumState<FauxEtat>,
         Json(corps): Json<serde_json::Value>,
     ) -> Response {
-        let mode = mode.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        etat.corps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(corps.clone());
+        let mode = etat
+            .mode
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         match mode {
             ModeEmbeddings::Modele { dimensions } => {
                 let entrees = corps
@@ -929,6 +1136,20 @@ mod tests {
                 }))
                 .into_response()
             }
+            ModeEmbeddings::SansVecteur => Json(json!({
+                "object": "list",
+                "model": "faux-modele",
+                "data": [{"object": "embedding", "index": 0}],
+                "usage": {"prompt_tokens": 1, "total_tokens": 1},
+            }))
+            .into_response(),
+            ModeEmbeddings::Geant => (
+                StatusCode::OK,
+                // Au-delà de la borne de taille de la mesure (`MESURE_OCTETS_MAX`) : la
+                // sonde de mesure doit cesser de lire et refuser (`Must` « dimension mesurée »).
+                vec![b'x'; MESURE_OCTETS_MAX + 1],
+            )
+                .into_response(),
             ModeEmbeddings::Refus => (
                 StatusCode::BAD_REQUEST,
                 Json(json!({
@@ -950,10 +1171,13 @@ mod tests {
         let adresse = ecouteur
             .local_addr()
             .expect("un listener lié a une adresse");
-        let mode = Arc::new(Mutex::new(mode));
+        let etat = FauxEtat {
+            mode: Arc::new(Mutex::new(mode)),
+            corps: Arc::new(Mutex::new(Vec::new())),
+        };
         let app = Router::new()
             .route("/v1/embeddings", post(servir_embeddings))
-            .with_state(Arc::clone(&mode));
+            .with_state(etat.clone());
         tokio::spawn(async move {
             axum::serve(ecouteur, app)
                 .await
@@ -961,7 +1185,7 @@ mod tests {
         });
         FauxEmbeddings {
             adresse: format!("http://{adresse}/v1"),
-            mode,
+            etat,
         }
     }
 
@@ -1158,6 +1382,65 @@ mod tests {
             corps["pending"],
             json!(1),
             "une entrée de flux à vectoriser"
+        );
+    }
+
+    /// Scenario « dimension mesurée » — banc PostgreSQL (`#[ignore]`) : un fournisseur
+    /// qui sert un modèle de dimension 768 ; `PUT` SANS `dimensions` → le réglage
+    /// enregistré porte 768 ; le premier appel au fournisseur ne portait pas de paramètre
+    /// `dimensions`. La mesure est un appel direct (`Must` « dimension mesurée ») : le
+    /// premier appel est le sien, l'essai suivant (`essayer`, via le profil rig) porte la
+    /// dimension mesurée comme une dimension annoncée.
+    #[tokio::test]
+    #[ignore = "exige PostgreSQL réel (MIRYAD_TEST_PG_URL) portant l'extension vector : le \
+                service d'embedding est PostgreSQL uniquement ; banc : MIRYAD_TEST_PG_URL=postgres://… \
+                cargo test -p vanyline-app --bin vanyline-app -- --ignored"]
+    async fn scenario_dimension_mesuree() {
+        let Some(banc) = banc_embedding(ModeEmbeddings::Modele { dimensions: 768 }).await else {
+            saut_trace("dimension mesurée");
+            return;
+        };
+        let db = &banc.db;
+        let state = etat_sur(db.clone());
+        let admin = cookie_session(&state, "admin-mesuree", true).await;
+        let app = super::router(Arc::clone(&banc.montage)).with_state(state);
+
+        // When `PUT` sans `dimensions` …
+        let corps = json!({"provider": "fournisseur-essai", "model": "modele-768"}).to_string();
+        let (statut, _corps) = requeter(
+            &app,
+            "PUT",
+            "/api/v1/admin/embedding",
+            Some(&admin),
+            Some(&corps),
+        )
+        .await;
+        assert_eq!(
+            statut,
+            StatusCode::NO_CONTENT,
+            "l'enregistrement réussit après la mesure et l'essai"
+        );
+
+        // … then le réglage enregistré porte 768 — la dimension mesurée suit l'écriture
+        // comme une dimension annoncée.
+        let reglage = lire_ligne_reglage(db).await.expect("la ligne est écrite");
+        assert_eq!(reglage["provider"], json!("fournisseur-essai"));
+        assert_eq!(reglage["model"], json!("modele-768"));
+        assert_eq!(
+            reglage["dimensions"],
+            json!(768),
+            "la dimension mesurée est écrite dans le réglage"
+        );
+
+        // … et le premier appel au fournisseur ne portait pas de paramètre `dimensions`.
+        let recus = banc.faux.corps_recus();
+        assert!(!recus.is_empty(), "le fournisseur a bien été appelé");
+        assert!(
+            !recus[0]
+                .as_object()
+                .is_some_and(|objet| objet.contains_key("dimensions")),
+            "le premier appel ne portait pas de paramètre `dimensions` : {}",
+            recus[0]
         );
     }
 
@@ -1583,6 +1866,149 @@ mod tests {
         assert!(
             corps.contains("VNL-EMB-003") && corps.contains("768"),
             "la dimension rendue est dite : {corps}"
+        );
+    }
+
+    /// Scenario « dimension mesurée » — la partie vérifiable sans PostgreSQL : la mesure
+    /// (`Must` « dimension mesurée ») appelle `POST {adresse}/embeddings` avec le modèle et
+    /// le texte fixe [`ESSAI`], SANS paramètre `dimensions` ; la dimension mesurée est la
+    /// longueur du premier vecteur. Le Scenario entier (`PUT` → réglage écrit, fournisseur
+    /// remplacé) est le test de banc `#[ignore]` [`scenario_dimension_mesuree`] ci-dessus.
+    #[tokio::test]
+    async fn dimension_mesuree_sans_le_parametre_dimensions() {
+        let db = real_db().await;
+        let faux = demarrer_faux_embeddings(ModeEmbeddings::Modele { dimensions: 768 }).await;
+        semer_fournisseur(&db, "fournisseur-mesure", faux.adresse()).await;
+
+        let dimension =
+            super::mesurer_dimension(&db, &AppSecretResolver, "fournisseur-mesure", "modele-768")
+                .await
+                .expect("la mesure réussit sur un modèle qui répond");
+        assert_eq!(dimension, 768, "la dimension mesurée est celle du modèle");
+
+        let recus = faux.corps_recus();
+        assert_eq!(recus.len(), 1, "un seul appel au fournisseur");
+        assert!(
+            !recus[0]
+                .as_object()
+                .is_some_and(|objet| objet.contains_key("dimensions")),
+            "le premier appel ne portait pas de paramètre `dimensions` : {}",
+            recus[0]
+        );
+        assert_eq!(
+            recus[0].get("model").and_then(serde_json::Value::as_str),
+            Some("modele-768"),
+            "le corps porte le modèle"
+        );
+    }
+
+    /// `Must` « dimension mesurée » : une réponse SANS vecteur (entrée `data` sans champ
+    /// `embedding`) ou avec un vecteur VIDE donne `VNL-EMB-002` — et la cible a bien été
+    /// appelée (la mesure est un appel réel, pas un refus de principe).
+    #[tokio::test]
+    async fn dimension_mesuree_reponse_sans_vecteur_ou_vide() {
+        let db = real_db().await;
+        let faux = demarrer_faux_embeddings(ModeEmbeddings::SansVecteur).await;
+        semer_fournisseur(&db, "fournisseur-sans-vecteur", faux.adresse()).await;
+
+        for (nom, mode) in [
+            ("sans-vecteur", ModeEmbeddings::SansVecteur),
+            ("vide", ModeEmbeddings::Modele { dimensions: 0 }),
+        ] {
+            faux.definir(mode);
+            let erreur = super::mesurer_dimension(
+                &db,
+                &AppSecretResolver,
+                "fournisseur-sans-vecteur",
+                "modele",
+            )
+            .await
+            .expect_err("réponse sans vecteur ou vide : refus");
+            let reponse = erreur.into_response();
+            assert_eq!(
+                reponse.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "cas {nom} : 422"
+            );
+            let corps = axum::body::to_bytes(reponse.into_body(), usize::MAX)
+                .await
+                .expect("corps lisible");
+            let corps = String::from_utf8_lossy(&corps).into_owned();
+            assert!(
+                corps.contains("VNL-EMB-002"),
+                "cas {nom} : le marqueur est rendu : {corps}"
+            );
+            assert!(
+                !corps.contains("127.0.0.1"),
+                "cas {nom} : l'adresse ne doit pas paraître : {corps}"
+            );
+        }
+        assert_eq!(
+            faux.corps_recus().len(),
+            2,
+            "la cible a bien été appelée dans les deux cas"
+        );
+    }
+
+    /// `Must` « dimension mesurée » : une dimension mesurée HORS BORNES (au-delà des
+    /// 16 000 nombres que porte la borne de taille) donne `VNL-EMB-002` — la même garde
+    /// que `construire_embedder` applique à la dimension mesurée comme à l'annoncée.
+    #[tokio::test]
+    async fn dimension_mesuree_hors_bornes() {
+        let db = real_db().await;
+        let faux = demarrer_faux_embeddings(ModeEmbeddings::Modele { dimensions: 20_000 }).await;
+        semer_fournisseur(&db, "fournisseur-hors-bornes", faux.adresse()).await;
+
+        let erreur =
+            super::mesurer_dimension(&db, &AppSecretResolver, "fournisseur-hors-bornes", "modele")
+                .await
+                .expect_err("dimension au-delà des 16 000 nombres : refus");
+        let reponse = erreur.into_response();
+        assert_eq!(reponse.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let corps = axum::body::to_bytes(reponse.into_body(), usize::MAX)
+            .await
+            .expect("corps lisible");
+        let corps = String::from_utf8_lossy(&corps).into_owned();
+        assert!(
+            corps.contains("VNL-EMB-002"),
+            "le marqueur est rendu : {corps}"
+        );
+        assert!(
+            !faux.corps_recus().is_empty(),
+            "la cible a bien été appelée"
+        );
+    }
+
+    /// `Must` « dimension mesurée » : mêmes gardes que la sonde de `./api/probes.sdd` —
+    /// une réponse au-delà de la borne de taille ([`MESURE_OCTETS_MAX`], propre à un
+    /// vecteur de 16 000 nombres) donne `VNL-EMB-002` sans être lue en entier.
+    #[tokio::test]
+    async fn dimension_mesuree_reponse_trop_grande() {
+        let db = real_db().await;
+        let faux = demarrer_faux_embeddings(ModeEmbeddings::Geant).await;
+        semer_fournisseur(&db, "fournisseur-geant", faux.adresse()).await;
+
+        let erreur =
+            super::mesurer_dimension(&db, &AppSecretResolver, "fournisseur-geant", "modele")
+                .await
+                .expect_err("réponse au-delà de la borne de taille : refus");
+        let reponse = erreur.into_response();
+        assert_eq!(reponse.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let corps = axum::body::to_bytes(reponse.into_body(), usize::MAX)
+            .await
+            .expect("corps lisible");
+        let corps = String::from_utf8_lossy(&corps).into_owned();
+        assert!(
+            corps.contains("VNL-EMB-002"),
+            "le marqueur est rendu : {corps}"
+        );
+        assert!(
+            !corps.contains('x'),
+            "le corps de la cible ne sort pas : {corps}"
+        );
+        assert!(
+            !faux.corps_recus().is_empty(),
+            "la cible a bien été appelée"
         );
     }
 
