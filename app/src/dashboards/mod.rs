@@ -6,8 +6,8 @@
 //! capture de connection, de config ou de registre mutable (`DEC-1`).
 
 pub mod defaults;
+pub mod host;
 pub mod registry;
-pub mod resolve;
 pub mod screen;
 
 use std::sync::Arc;

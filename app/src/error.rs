@@ -86,17 +86,6 @@ pub enum AppError {
     /// `./api/workflows.sdd`) — payload = l'erreur miryad-core (`MRD-WORKFLOW-*`).
     #[error("VNL-WFA-017: workflow engine unavailable: {0}")]
     WorkflowEngineUnavailable(String),
-    /// Écran de tableau de bord inconnu ou impossible (400, `./dashboards/resolve.sdd`) — message
-    /// fixe, sans valeur de la requête.
-    #[error("VNL-APP-DSH-010: unknown or impossible dashboard screen")]
-    DashboardScreenInvalid,
-    /// Widget scripté introuvable (404, `./widgets/run.sdd`) — aucune distinction entre absent,
-    /// d'un autre utilisateur, ou non scripté.
-    #[error("VNL-APP-WDG-001: widget not found")]
-    WidgetNotFound,
-    /// Contexte de widget non supporté (422, première version de `app/widgets`).
-    #[error("VNL-APP-WDG-002: widget context not supported")]
-    WidgetContextUnsupported,
     /// Cible d'une sonde injoignable ou réponse invalide (502, `./api/probes.sdd`) —
     /// message fixe, SANS URL de la cible, SANS corps de la cible et SANS valeur de
     /// secret ; la panne complète est consignée par l'appelant en phrase fixe.
@@ -170,12 +159,10 @@ impl IntoResponse for AppError {
             Self::K8sNotFound(_)
             | Self::WorkflowSandboxNotFound
             | Self::WorkflowRunNotFound
-            | Self::WidgetNotFound
             | Self::ProbeResourceNotFound
             | Self::WorkflowNotFound => (StatusCode::NOT_FOUND, self.to_string()),
             Self::SandboxBranchEmpty
             | Self::WorkflowKindForbidden(_)
-            | Self::WidgetContextUnsupported
             | Self::ProbeKindUnsupported(_)
             | Self::ProbeSecretUnresolved(_) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, self.to_string())
@@ -195,8 +182,7 @@ impl IntoResponse for AppError {
             | Self::WorkflowDagInvalid(_)
             | Self::WorkflowUnknownScope(_)
             | Self::WorkflowSandboxNotAllowed
-            | Self::WorkflowScopeNotEditable
-            | Self::DashboardScreenInvalid => (StatusCode::BAD_REQUEST, self.to_string()),
+            | Self::WorkflowScopeNotEditable => (StatusCode::BAD_REQUEST, self.to_string()),
             Self::WorkflowEngineNotConfigured | Self::WorkflowEngineUnavailable(_) => {
                 (StatusCode::SERVICE_UNAVAILABLE, self.to_string())
             }
@@ -449,21 +435,6 @@ mod tests {
                 StatusCode::SERVICE_UNAVAILABLE,
             ),
             (
-                AppError::DashboardScreenInvalid,
-                "VNL-APP-DSH-010: unknown or impossible dashboard screen".into(),
-                StatusCode::BAD_REQUEST,
-            ),
-            (
-                AppError::WidgetNotFound,
-                "VNL-APP-WDG-001: widget not found".into(),
-                StatusCode::NOT_FOUND,
-            ),
-            (
-                AppError::WidgetContextUnsupported,
-                "VNL-APP-WDG-002: widget context not supported".into(),
-                StatusCode::UNPROCESSABLE_ENTITY,
-            ),
-            (
                 AppError::MetricsRecorder("x".into()),
                 "VNL-APP-MET-001: metrics recorder cannot be installed: x".into(),
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -493,10 +464,12 @@ mod tests {
         ]
     }
 
-    /// Garde : une variante ajoutée à `AppError` impose sa ligne de fixture (37 variantes).
+    /// Garde : une variante ajoutée à `AppError` impose sa ligne de fixture (34 variantes —
+    /// `VNL-APP-DSH-010` et `VNL-APP-WDG-001`/`002` retirées avec les routes de tableaux
+    /// passées à la crate, `../dashboards/host.sdd`).
     #[test]
     fn une_fixture_par_variante() {
-        assert_eq!(fixtures().len(), 37);
+        assert_eq!(fixtures().len(), 34);
     }
 
     #[test]

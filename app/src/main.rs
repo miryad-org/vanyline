@@ -409,6 +409,16 @@ fn build_router(
         .feeds
         .clone()
         .map_or_else(Router::new, feeds::feeds_router);
+    // Routes de tableaux de miryad-core (`../dashboards/host.sdd`) : chemins COMPLETS
+    // `/api/v1/dashboards/resolve` et `/api/v1/dashboards/widgets/run` montés À LA RACINE,
+    // comme les routes lymaille ci-dessus — les segments littéraux priment sur le nest `/api`
+    // (jurisprudence matchit, `main.sdd`). Le crochet vérifie que les projets et sandboxes
+    // nommés appartiennent à l'appelant ; le service de widgets est celui de l'app
+    // (`state.widgets`) — sa propre résolution d'écran n'est jamais consultée : le crochet rend
+    // toujours un contexte (`WidgetService::execute_in`).
+    let hote_tableaux: Arc<dyn miryad_core::dashboards::DashboardRouteHost> = Arc::new(
+        dashboards::host::VnlDashboardHost::new(state.auth.db.clone()),
+    );
     Ok(Router::new()
         .route("/health", get(health))
         .merge(miryad_core::auth::auth_router())
@@ -432,6 +442,17 @@ fn build_router(
         // `main.sdd`). Le montage (extension + service) voyage dans les extensions de la
         // requête ; l'état du routeur reste `AppState`.
         .merge(embedding::router(montage))
+        // Tableaux de miryad-core (`../dashboards/host.sdd`) : résolution et exécution d'un
+        // widget scripté, montées À LA RACINE comme les routes ci-dessus.
+        .merge(miryad_core::dashboards::dashboard_routes::<AppState>(
+            Arc::clone(&hote_tableaux),
+        ))
+        .merge(
+            miryad_core::dashboards::dashboard_widget_routes::<AppState>(
+                hote_tableaux,
+                state.widgets.service_for(String::new()),
+            ),
+        )
         .nest("/api", api::api_router())
         .route(
             "/api/ws/sandbox-state",
@@ -1369,6 +1390,8 @@ mod tests {
             ("POST", "/mcp"),
             ("POST", "/mcp/domain"),
             ("GET", "/api/me/secrets"),
+            ("GET", "/api/v1/dashboards/resolve"),
+            ("POST", "/api/v1/dashboards/widgets/run"),
         ] {
             let resp = app
                 .clone()

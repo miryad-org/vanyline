@@ -110,16 +110,6 @@ pub fn api_router() -> Router<AppState> {
             "/sandboxes/{sandbox}/runs",
             get(workflows::list_sandbox_runs),
         )
-        // Résolution des tableaux de bord (vague G, `dsd/app/dashboards.md` DEC-5) — le
-        // handler vit hors du module `api` (`../dashboards/resolve.sdd`), seule exception à
-        // CE module.
-        .route(
-            "/dashboards/resolve",
-            get(crate::dashboards::resolve::handler_resolve),
-        )
-        // Exécution d'un widget scripté (`dsd/app/widgets.md` FR-2) — le handler vit hors du
-        // module `api` (`../widgets/run.sdd`), même exception que la résolution.
-        .route("/widgets/run", post(crate::widgets::run::handler_run))
         // Sondes de vérification de configuration (./probes.sdd) — chemins complets
         // sous `/api/v1` comme les ressources lymaille mergées dans ../main.rs.
         .route(
@@ -243,30 +233,6 @@ mod tests {
             ask("GET", "/api/me").await,
             StatusCode::NOT_FOUND,
             "GET /api/me doit être monté"
-        );
-    }
-
-    /// Scenario: `api_router expose la route de résolution des tableaux` — route branchée
-    /// (le refus d'auth en aval est le contrat de `../dashboards/resolve.sdd` et de
-    /// l'`@AuthUser`) ; l'enregistrement `GET` cohabite sans conflit matchit avec les
-    /// chemins `/sandboxes/...` du même router.
-    #[tokio::test]
-    async fn api_router_expose_la_route_de_resolution_des_tableaux() {
-        assert_ne!(
-            ask("GET", "/api/dashboards/resolve?scope=home").await,
-            StatusCode::NOT_FOUND,
-            "GET /api/dashboards/resolve doit être monté"
-        );
-    }
-
-    /// Scenario: `api_router expose la route d'exécution des widgets` — route branchée (le refus
-    /// d'authentification en aval est le contrat de `../widgets/run.sdd` et de l'`@AuthUser`).
-    #[tokio::test]
-    async fn api_router_expose_la_route_d_execution_des_widgets() {
-        assert_ne!(
-            ask("POST", "/api/widgets/run").await,
-            StatusCode::NOT_FOUND,
-            "POST /api/widgets/run doit être monté"
         );
     }
 
