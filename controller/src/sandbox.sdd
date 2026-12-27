@@ -365,6 +365,7 @@ Must:
 Must not:
   Modifier un Pod, un Job, un Service ou une NetworkPolicy existants par autre chose que
     le server-side apply de leur manifeste reconstruit — et jamais recréer/patcher un Pod
+    Seule exception : le patch du label du workspace sur un Pod qui ne l'a pas (« Co-localisation »).
     existant : un changement de spec (branche, toolchains, image, resources) n'est
     jamais répercuté sur un Pod vivant (cf. `[?]` docs vs code dans les `Tasks`).
   Fusionner `spec.toolchains` explicite avec la dérivation automatique, ni ajouter de

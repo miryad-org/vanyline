@@ -4,13 +4,13 @@ use std::time::Duration;
 
 use k8s_openapi::api::batch::v1::{CronJob, CronJobSpec, Job, JobSpec};
 use k8s_openapi::api::core::v1::{
-    Container, EnvVar, PersistentVolumeClaim, PersistentVolumeClaimSpec,
-    PersistentVolumeClaimVolumeSource, PodSecurityContext, PodSpec, PodTemplateSpec,
-    ServiceAccount, Volume, VolumeMount, VolumeResourceRequirements,
+    Affinity, Container, EnvVar, PersistentVolumeClaim, PersistentVolumeClaimSpec,
+    PersistentVolumeClaimVolumeSource, PodAffinity, PodAffinityTerm, PodSecurityContext, PodSpec,
+    PodTemplateSpec, ServiceAccount, Volume, VolumeMount, VolumeResourceRequirements,
 };
 use k8s_openapi::api::rbac::v1::{PolicyRule, Role, RoleBinding, RoleRef, Subject};
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, ObjectMeta, Time};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, LabelSelector, ObjectMeta, Time};
 use kube::api::{Api, ListParams, Patch, PatchParams, PostParams};
 use kube::runtime::controller::{Action, Controller};
 use kube::runtime::finalizer::{Event, finalizer};
@@ -37,11 +37,67 @@ pub fn project_pvc_name(project_name: &str) -> String {
     format!("project-{project_name}")
 }
 
+/// Label porté par tout pod qui monte le PVC workspace — les jobs git de
+/// `git_pod_template` et le Pod de sandbox (Must project.sdd « Co-localisation
+/// sur le volume du workspace », Must sandbox.sdd « Co-localisation »). Valeur :
+/// le nom du Project. Posé dans tous les modes d'accès ; seule l'affinité
+/// ([`workspace_pod_affinity`]) dépend de `ReadWriteOnce`.
+pub const WORKSPACE_LABEL: &str = "vanyline.solidite.fr/workspace";
+
+/// `topologyKey` de l'affinité de co-localisation — par nœud (Must project.sdd
+/// « Co-localisation sur le volume du workspace »).
+const WORKSPACE_AFFINITY_TOPOLOGY_KEY: &str = "kubernetes.io/hostname";
+
 /// Nom de PVC exposé au status — toujours le PVC créé par le controller
 /// (`existing_pvc` retiré, décision 2026-10-04).
 #[allow(dead_code)]
 pub fn effective_pvc_name(project: &Project) -> String {
     project_pvc_name(&project.name_any())
+}
+
+/// Mode d'accès effectif du PVC workspace : lit `spec.accessModes` du PVC
+/// (`ReadWriteOnce` présent ⇒ co-localisation obligatoire des pods qui le
+/// montent — Must project.sdd « Co-localisation sur le volume du workspace »).
+/// Résolu par l'appelant (les builders restent purs) : PVC absent ⇒ `false` ;
+/// l'erreur de lecture est propagée — le reconciler Project la propage (requeue),
+/// le cleanup loggue et retombe sur `false`.
+pub async fn workspace_read_write_once(
+    client: &Client,
+    ns: &str,
+    project: &Project,
+) -> Result<bool, ControllerError> {
+    let pvcs: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), ns);
+    let pvc = pvcs.get_opt(&project_pvc_name(&project.name_any())).await?;
+    Ok(pvc
+        .and_then(|p| p.spec)
+        .and_then(|s| s.access_modes)
+        .is_some_and(|modes| modes.iter().any(|m| m == DEFAULT_WORKSPACE_ACCESS_MODE)))
+}
+
+/// `podAffinity` REQUISE sur le label du workspace, par nœud
+/// (`topologyKey: kubernetes.io/hostname`), même namespace — la co-localisation
+/// qui garantit qu'un job monte un volume `ReadWriteOnce` déjà monté par le Pod
+/// de sandbox (Must project.sdd « Co-localisation sur le volume du workspace »).
+/// Le premier pod se satisfait de lui-même (règle du scheduler, telle que
+/// contractée par la spec).
+pub fn workspace_pod_affinity(project_name: &str) -> Affinity {
+    Affinity {
+        pod_affinity: Some(PodAffinity {
+            required_during_scheduling_ignored_during_execution: Some(vec![PodAffinityTerm {
+                label_selector: Some(LabelSelector {
+                    match_labels: Some(BTreeMap::from([(
+                        WORKSPACE_LABEL.to_string(),
+                        project_name.to_string(),
+                    )])),
+                    ..Default::default()
+                }),
+                topology_key: WORKSPACE_AFFINITY_TOPOLOGY_KEY.to_string(),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
 }
 
 /// Chemin (relatif à la racine du volume, donc à `WORKSPACE_MOUNT_PATH` une fois
@@ -244,6 +300,12 @@ pub struct ProjectJobContext {
     pub sandbox_image: String,
     /// Nom du PVC home de l'Owner du Project (résolu par l'appelant depuis `owner::effective_pvc_name`).
     pub owner_pvc_name: String,
+    /// Le PVC workspace est en `ReadWriteOnce` : le mode d'accès effectif est lu
+    /// par l'appelant sur `spec.accessModes` du PVC (`workspace_read_write_once`) —
+    /// les builders restent purs. En `ReadWriteOnce`, tout pod qui monte le
+    /// workspace co-localise (affinité requise par nœud) ; sinon, label seul.
+    /// Must project.sdd « Co-localisation sur le volume du workspace ».
+    pub workspace_rwo: bool,
 }
 
 #[allow(dead_code)]
@@ -302,6 +364,11 @@ pub fn sandbox_security_context() -> PodSecurityContext {
 /// actuel, ex: `purge`). `service_account_name` : posé sur `PodSpec` quand le
 /// job appelle l'API K8s (`detect`). Les env (HOME, `GIT_SSH_COMMAND`) et les
 /// volumeMounts sont appliqués aux deux containers (init et principal).
+// Must project.sdd « Co-localisation sur le volume du workspace » : label,
+// affinité, volumes, env et containers des jobs git sont contractés en un seul
+// endroit (tous les jobs partagent ce template) — la scinder diluerait le motif
+// unique du builder (cf. `build_sandbox_pod`, même motif).
+#[allow(clippy::too_many_lines)]
 #[allow(dead_code)]
 pub fn git_pod_template(
     project: &Project,
@@ -362,6 +429,12 @@ pub fn git_pod_template(
         "vanyline.solidite.fr/project".to_string(),
         project.name_any(),
     );
+    // Co-localisation (Must project.sdd « Co-localisation sur le volume du
+    // workspace ») : le label du workspace est posé dans tous les modes
+    // d'accès ; l'affinité REQUISE par nœud n'est ajoutée que lorsque le PVC
+    // workspace est `ReadWriteOnce` (sinon le job monterait un volume que
+    // aucun nœud distant ne peut partager).
+    labels.insert(WORKSPACE_LABEL.to_string(), project.name_any());
 
     let (init_containers, containers) = if let Some(init) = init_command {
         let init_env = env.clone();
@@ -411,6 +484,9 @@ pub fn git_pod_template(
             volumes: Some(volumes),
             security_context: Some(sandbox_security_context()),
             service_account_name: service_account_name.map(str::to_string),
+            affinity: ctx
+                .workspace_rwo
+                .then(|| workspace_pod_affinity(&project.name_any())),
             ..Default::default()
         }),
     }
@@ -692,9 +768,15 @@ async fn apply(project: &Project, ctx: &Context, ns: &str) -> Result<Action, Con
     )
     .await?;
 
+    // Co-localisation (Must project.sdd « Co-localisation sur le volume du
+    // workspace ») : le mode d'accès effectif est lu sur le PVC que l'apply
+    // vient de poser — les builders restent purs, la résolution appartient à
+    // l'appelant.
+    let workspace_rwo = workspace_read_write_once(&ctx.client, ns, project).await?;
     let job_ctx = ProjectJobContext {
         sandbox_image: ctx.sandbox_image.clone(),
         owner_pvc_name,
+        workspace_rwo,
     };
 
     let jobs: Api<Job> = Api::namespaced(ctx.client.clone(), ns);
@@ -788,9 +870,24 @@ async fn cleanup(project: &Project, ctx: &Context, ns: &str) -> Result<Action, C
         return Ok(Action::await_change());
     };
 
+    // Co-localisation (Must project.sdd) : lecture best-effort du mode d'accès
+    // du PVC workspace — en cas d'échec, le job de purge part sans affinité
+    // (le label du workspace, lui, est inconditionnel).
+    let workspace_rwo = match workspace_read_write_once(&ctx.client, ns, project).await {
+        Ok(rwo) => rwo,
+        Err(e) => {
+            tracing::warn!(
+                project = %project.name_any(),
+                %e,
+                "PVC workspace illisible pendant le cleanup — purge sans affinité de co-localisation"
+            );
+            false
+        }
+    };
     let job_ctx = ProjectJobContext {
         sandbox_image: ctx.sandbox_image.clone(),
         owner_pvc_name,
+        workspace_rwo,
     };
     let jobs: Api<Job> = Api::namespaced(ctx.client.clone(), ns);
     let name = purge_job_name(&project.name_any());
@@ -1035,6 +1132,7 @@ mod tests {
         ProjectJobContext {
             sandbox_image: "registry.example/vanyline-sandbox:latest".to_string(),
             owner_pvc_name: "owner-alice-home".to_string(),
+            workspace_rwo: false,
         }
     }
 
@@ -1725,12 +1823,163 @@ mod tests {
         let project = make_project(None);
         let t = git_pod_template(&project, &make_ctx(), None, vec!["x".to_string()], None);
         let labels = t.metadata.as_ref().unwrap().labels.clone().unwrap();
-        assert_eq!(labels.len(), 1);
+        // project + workspace : le label du workspace s'ajoute dans TOUS les
+        // modes d'accès (Must project.sdd « Co-localisation sur le volume du
+        // workspace »), seul le type d'affinité en dépend.
+        assert_eq!(labels.len(), 2);
         assert_eq!(
             labels
                 .get("vanyline.solidite.fr/project")
                 .map(String::as_str),
             Some("demo")
+        );
+        assert_eq!(
+            labels
+                .get("vanyline.solidite.fr/workspace")
+                .map(String::as_str),
+            Some("demo")
+        );
+    }
+
+    // ===== Co-localisation (Must project.sdd « Co-localisation sur le volume du workspace ») =====
+    // Scenario « les jobs suivent le volume ReadWriteOnce » : tout job qui monte
+    // le PVC workspace porte le label `vanyline.solidite.fr/workspace` ;
+    // l'affinité REQUISE par nœud (`topologyKey: kubernetes.io/hostname`, même
+    // namespace) n'est posée que lorsque le mode d'accès effectif est
+    // `ReadWriteOnce`.
+
+    fn make_rwo_ctx() -> ProjectJobContext {
+        ProjectJobContext {
+            workspace_rwo: true,
+            ..make_ctx()
+        }
+    }
+
+    #[test]
+    fn git_pod_template_poses_le_label_workspace_dans_tous_les_modes() {
+        let project = make_project(None);
+        for ctx in [make_ctx(), make_rwo_ctx()] {
+            let t = git_pod_template(&project, &ctx, None, vec!["x".to_string()], None);
+            let labels = t.metadata.as_ref().unwrap().labels.clone().unwrap();
+            assert_eq!(
+                labels
+                    .get("vanyline.solidite.fr/workspace")
+                    .map(String::as_str),
+                Some("demo"),
+                "le label du workspace est posé quel que soit le mode d'accès"
+            );
+        }
+    }
+
+    #[test]
+    fn git_pod_template_affinite_requise_seulement_en_rwo() {
+        let project = make_project(None);
+        // ReadWriteOnce : affinité REQUISE sur le label du workspace, par nœud,
+        // même namespace.
+        let t = git_pod_template(&project, &make_rwo_ctx(), None, vec!["x".to_string()], None);
+        let affinity = pod_spec_of(&t)
+            .affinity
+            .as_ref()
+            .expect("affinité en ReadWriteOnce");
+        let terms = affinity
+            .pod_affinity
+            .as_ref()
+            .expect("podAffinity en ReadWriteOnce")
+            .required_during_scheduling_ignored_during_execution
+            .as_ref()
+            .expect("affinité REQUISE (pas preferred)");
+        assert_eq!(terms.len(), 1);
+        assert_eq!(terms[0].topology_key, "kubernetes.io/hostname");
+        assert_eq!(terms[0].namespaces, None, "même namespace que le pod");
+        let labels = terms[0]
+            .label_selector
+            .as_ref()
+            .expect("sélecteur de labels")
+            .match_labels
+            .as_ref()
+            .expect("matchLabels");
+        assert_eq!(
+            labels
+                .get("vanyline.solidite.fr/workspace")
+                .map(String::as_str),
+            Some("demo")
+        );
+        // ReadWriteMany : le label reste posé (test dédié), aucune affinité.
+        let t = git_pod_template(&project, &make_ctx(), None, vec!["x".to_string()], None);
+        assert_eq!(pod_spec_of(&t).affinity, None);
+    }
+
+    #[test]
+    fn jobs_git_portent_label_workspace_et_affinite_selon_le_mode() {
+        let project = make_project(None);
+        for ctx in [make_ctx(), make_rwo_ctx()] {
+            let templates = [
+                build_init_job(&project, &ctx).spec.unwrap().template,
+                build_fetch_cronjob(&project, &ctx)
+                    .spec
+                    .job_template
+                    .spec
+                    .unwrap()
+                    .template,
+                build_purge_job(&project, &ctx).spec.unwrap().template,
+            ];
+            for t in &templates {
+                let labels = t.metadata.as_ref().unwrap().labels.clone().unwrap();
+                assert_eq!(
+                    labels
+                        .get("vanyline.solidite.fr/workspace")
+                        .map(String::as_str),
+                    Some("demo")
+                );
+                assert_eq!(
+                    pod_spec_of(t).affinity.is_some(),
+                    ctx.workspace_rwo,
+                    "affinité requise sur le label du workspace seulement en ReadWriteOnce"
+                );
+            }
+        }
+    }
+
+    // Mode d'accès effectif du PVC workspace — lu sur `spec.accessModes`
+    // (Must project.sdd « Co-localisation sur le volume du workspace »).
+    // Apiserver simulé, même motif que `fake_project_apiserver`.
+    #[tokio::test]
+    async fn workspace_read_write_once_lit_les_modes_du_pvc() {
+        async fn read_with(access_modes: Option<Vec<String>>) -> bool {
+            let service = tower::service_fn(move |_req: http::Request<kube::client::Body>| {
+                let spec = access_modes
+                    .clone()
+                    .map(|modes| serde_json::json!({ "accessModes": modes }));
+                let body = serde_json::json!({
+                    "apiVersion": "v1",
+                    "kind": "PersistentVolumeClaim",
+                    "metadata": { "name": "project-demo", "namespace": "ns" },
+                    "spec": spec,
+                });
+                let bytes = serde_json::to_vec(&body).expect("JSON sérialisable");
+                async move {
+                    Ok::<_, std::convert::Infallible>(http::Response::new(
+                        kube::client::Body::from(bytes),
+                    ))
+                }
+            });
+            let client = Client::new(service, "ns");
+            workspace_read_write_once(&client, "ns", &make_project(None))
+                .await
+                .expect("lecture du PVC workspace")
+        }
+
+        assert!(
+            read_with(Some(vec!["ReadWriteOnce".to_string()])).await,
+            "ReadWriteOnce ⇒ co-localisation obligatoire"
+        );
+        assert!(
+            !read_with(Some(vec!["ReadWriteMany".to_string()])).await,
+            "ReadWriteMany ⇒ ni affinité"
+        );
+        assert!(
+            !read_with(None).await,
+            "PVC sans spec ⇒ pas d'affinité (mode inconnu)"
         );
     }
 

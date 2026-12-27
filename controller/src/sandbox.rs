@@ -31,8 +31,10 @@ use crate::owner;
 use crate::owner::HOME_MOUNT_PATH;
 use crate::project::{self, ProjectJobContext};
 use crate::project::{
-    WORKSPACE_MOUNT_PATH, cache_dir_name, effective_caches, effective_pvc_name, worktree_path,
+    WORKSPACE_LABEL, WORKSPACE_MOUNT_PATH, cache_dir_name, effective_caches, effective_pvc_name,
+    worktree_path,
 };
+use crate::project::{workspace_pod_affinity, workspace_read_write_once};
 use vanyline_crds::{
     Application, EffectiveToolchain, EgressPort, EgressRule, LspSpec, MCP_PORT, OPS_PORT, Owner,
     Project, Sandbox, SandboxSpec, SandboxStatus, Toolchain, service_name,
@@ -461,6 +463,12 @@ pub struct SandboxPodContext {
     /// `true` (flag `--vscode-image` / env `VSCODE_IMAGE` du controller,
     /// `controller/src/main.sdd`) ; `/dsd/sandbox/vscode.md#FR-2`.
     pub vscode_image: String,
+    /// Le PVC workspace est `ReadWriteOnce` : le Pod co-localise avec les jobs
+    /// git (affinité requise par nœud sur le label du workspace) ; sinon, label
+    /// seul. Mode lu par l'appelant sur `spec.accessModes` du PVC
+    /// (`project::workspace_read_write_once`) — builder pur. Must sandbox.sdd
+    /// « Co-localisation ».
+    pub workspace_rwo: bool,
 }
 
 /// Issuer obligatoire pour réconcilier une Sandbox : sans lui, aucune Sandbox
@@ -798,6 +806,11 @@ pub fn build_sandbox_pod(
         "vanyline.solidite.fr/sandbox".to_string(),
         sandbox.name_any(),
     );
+    // Co-localisation (Must sandbox.sdd « Co-localisation », cf. ./project.sdd) :
+    // le label du workspace est posé dans tous les modes d'accès ; l'affinité
+    // REQUISE par nœud n'est ajoutée que lorsque le PVC workspace est
+    // `ReadWriteOnce` (mode résolu par l'appelant sur `spec.accessModes` du PVC).
+    labels.insert(WORKSPACE_LABEL.to_string(), project.name_any());
 
     let probe = Probe {
         http_get: Some(HTTPGetAction {
@@ -858,6 +871,11 @@ pub fn build_sandbox_pod(
             }],
             volumes: Some(volumes),
             security_context: Some(project::sandbox_security_context()),
+            // Co-localisation (Must sandbox.sdd) : affinité REQUISE par nœud
+            // seulement quand le PVC workspace est `ReadWriteOnce`.
+            affinity: ctx
+                .workspace_rwo
+                .then(|| workspace_pod_affinity(&project.name_any())),
             ..Default::default()
         }),
         status: None,
@@ -1689,6 +1707,15 @@ async fn fetch_application(
     Ok(Some(applications.get(name).await?))
 }
 
+/// Le Pod porte déjà le label du workspace (Must sandbox.sdd « Co-localisation »)
+/// — s'il ne le porte pas, `apply` le lui patche sans le redémarrer.
+fn pod_has_workspace_label(pod: &Pod) -> bool {
+    pod.metadata
+        .labels
+        .as_ref()
+        .is_some_and(|labels| labels.contains_key(WORKSPACE_LABEL))
+}
+
 // tooling.sdd D4 — sandbox.sdd §"Gate d'@apply" et règles de réconciliation :
 // @apply déroule séquentiellement le gate cloned, le Job checkout, la suspension,
 // le Pod, le Service, la netpol egress et l'Ingress (miroir application_ref) —
@@ -1723,9 +1750,15 @@ async fn apply(sandbox: &Sandbox, ctx: &Context, ns: &str) -> Result<Action, Con
             project: sandbox.spec.project.clone(),
         })?;
 
+    // Co-localisation (Must sandbox.sdd « Co-localisation », cf. ./project.sdd) :
+    // le mode d'accès effectif du PVC workspace est lu une fois par l'appelant
+    // (builders purs) — consommé par le contexte des jobs git et par
+    // `build_sandbox_pod`.
+    let workspace_rwo = workspace_read_write_once(&ctx.client, ns, &project).await?;
     let job_ctx = ProjectJobContext {
         sandbox_image: ctx.default_image.clone(),
         owner_pvc_name: owner_pvc_name.clone(),
+        workspace_rwo,
     };
 
     let jobs: Api<Job> = Api::namespaced(ctx.client.clone(), ns);
@@ -1785,7 +1818,29 @@ async fn apply(sandbox: &Sandbox, ctx: &Context, ns: &str) -> Result<Action, Con
         lsp_image_docker: ctx.lsp_image_docker.clone(),
         lsp_image_python: ctx.lsp_image_python.clone(),
         vscode_image: ctx.vscode_image.clone(),
+        workspace_rwo,
     };
+    // Un Pod antérieur sans le label du workspace le reçoit par patch merge
+    // (les labels se changent sans redémarrage), pour que les jobs le
+    // rejoignent après une mise à jour du controller (Must sandbox.sdd «
+    // Co-localisation ») ; son affinité n'est pas modifiable et arrive à sa
+    // prochaine création. Exception contractée au « jamais patcher un Pod
+    // existant » : c'est ce seul label qui est patché, jamais le reste du Pod.
+    if !sandbox.spec.suspended
+        && existing_pod
+            .as_ref()
+            .is_some_and(|pod| !pod_has_workspace_label(pod))
+    {
+        let label_patch = serde_json::json!({
+            "metadata": { "labels": { WORKSPACE_LABEL: project.name_any() } }
+        });
+        pods.patch(
+            &pod_name(&sandbox.name_any()),
+            &PatchParams::default(),
+            &Patch::Merge(&label_patch),
+        )
+        .await?;
+    }
     let phase = if sandbox.spec.suspended {
         if existing_pod.is_some() {
             pods.delete(&pod_name(&sandbox.name_any()), &DeleteParams::default())
@@ -1940,9 +1995,24 @@ async fn cleanup(sandbox: &Sandbox, ctx: &Context, ns: &str) -> Result<Action, C
         return Ok(Action::await_change());
     };
 
+    // Co-localisation (Must sandbox.sdd) : lecture best-effort du mode d'accès
+    // du PVC workspace — en cas d'échec, le job de retrait part sans affinité
+    // (le label du workspace, lui, est inconditionnel).
+    let workspace_rwo = match workspace_read_write_once(&ctx.client, ns, &project).await {
+        Ok(rwo) => rwo,
+        Err(e) => {
+            tracing::warn!(
+                sandbox = %sandbox.name_any(),
+                %e,
+                "PVC workspace illisible pendant le cleanup — retrait de worktree sans affinité de co-localisation"
+            );
+            false
+        }
+    };
     let job_ctx = ProjectJobContext {
         sandbox_image: ctx.default_image.clone(),
         owner_pvc_name,
+        workspace_rwo,
     };
     let jobs: Api<Job> = Api::namespaced(ctx.client.clone(), ns);
     let name = worktree_remove_job_name(&sandbox.name_any());
@@ -2007,6 +2077,7 @@ pub fn build_controller(client: Client) -> Controller<Sandbox> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+    use std::sync::{Mutex, PoisonError};
     use vanyline_crds::{
         ApplicationSpec, IngressControllerRef, ProjectSpec, ProjectStatus, SandboxSpec,
     };
@@ -2027,6 +2098,7 @@ mod tests {
             lsp_image_docker: "IMG-DOCKER-LSP".to_string(),
             lsp_image_python: "IMG-PYTHON-LSP".to_string(),
             vscode_image: VSCODE_IMAGE_TEST.to_string(),
+            workspace_rwo: false,
         }
     }
 
@@ -2100,6 +2172,7 @@ mod tests {
         ProjectJobContext {
             sandbox_image: "registry.example/vanyline-sandbox:latest".to_string(),
             owner_pvc_name: "owner-alice-home".to_string(),
+            workspace_rwo: false,
         }
     }
 
@@ -6030,6 +6103,355 @@ mod tests {
         assert!(
             !entries.iter().any(|e| e["name"] == "ansible"),
             "un `spec.toolchains` explicite ne reçoit jamais l'entrée ansible : {entries:?}"
+        );
+    }
+
+    // ===== Co-localisation (Must sandbox.sdd « Co-localisation », cf. ./project.sdd) =====
+    // Scenario « le Pod de sandbox rejoint le volume » : le Pod porte le label
+    // `vanyline.solidite.fr/workspace` dans tous les modes d'accès ; l'affinité
+    // REQUISE par nœud n'est posée que lorsque le PVC workspace est
+    // `ReadWriteOnce`. Scenario « un Pod antérieur reçoit le label sans
+    // redémarrer » : un Pod existant sans le label le reçoit par patch merge,
+    // sans être supprimé ni recréé.
+
+    fn rwo_pod_ctx() -> SandboxPodContext {
+        SandboxPodContext {
+            workspace_rwo: true,
+            ..make_ctx()
+        }
+    }
+
+    #[test]
+    fn pod_sandbox_rejoint_le_volume_en_rwo() {
+        let sandbox = make_sandbox("sb1", vec![], None);
+        let project = make_project(None);
+        let pod = build_sandbox_pod(&sandbox, &project, &rwo_pod_ctx(), None);
+        let labels = pod.metadata.labels.expect("labels du Pod");
+        assert_eq!(
+            labels
+                .get("vanyline.solidite.fr/workspace")
+                .map(String::as_str),
+            Some("demo")
+        );
+        let affinity = pod
+            .spec
+            .expect("spec du Pod")
+            .affinity
+            .expect("affinité en ReadWriteOnce");
+        let terms = affinity
+            .pod_affinity
+            .expect("podAffinity en ReadWriteOnce")
+            .required_during_scheduling_ignored_during_execution
+            .expect("affinité REQUISE (pas preferred)");
+        assert_eq!(terms.len(), 1);
+        assert_eq!(terms[0].topology_key, "kubernetes.io/hostname");
+        assert_eq!(terms[0].namespaces, None, "même namespace que le pod");
+        let match_labels = terms[0]
+            .label_selector
+            .as_ref()
+            .expect("sélecteur de labels")
+            .match_labels
+            .as_ref()
+            .expect("matchLabels");
+        assert_eq!(
+            match_labels
+                .get("vanyline.solidite.fr/workspace")
+                .map(String::as_str),
+            Some("demo")
+        );
+    }
+
+    #[test]
+    fn pod_sandbox_label_sans_affinite_hors_rwo() {
+        let sandbox = make_sandbox("sb1", vec![], None);
+        let project = make_project(None);
+        let pod = build_sandbox_pod(&sandbox, &project, &make_ctx(), None);
+        let labels = pod.metadata.labels.expect("labels du Pod");
+        assert_eq!(
+            labels
+                .get("vanyline.solidite.fr/workspace")
+                .map(String::as_str),
+            Some("demo"),
+            "le label du workspace reste posé dans tous les modes d'accès"
+        );
+        assert_eq!(
+            pod.spec.expect("spec du Pod").affinity,
+            None,
+            "aucune affinité hors ReadWriteOnce"
+        );
+    }
+
+    #[test]
+    fn checkout_et_remove_portent_label_workspace_et_affinite_selon_le_mode() {
+        // Le Scenario project.sdd « les jobs suivent le volume ReadWriteOnce »
+        // couvre aussi le checkout et le retrait de worktree, construits ici.
+        let sandbox = make_sandbox("sb1", vec![], None);
+        let project = make_project(None);
+        for rwo in [false, true] {
+            let mut job_ctx = make_job_ctx();
+            job_ctx.workspace_rwo = rwo;
+            let templates = [
+                build_checkout_job(&sandbox, &project, &job_ctx)
+                    .spec
+                    .unwrap()
+                    .template,
+                build_worktree_remove_job(&sandbox, &project, &job_ctx)
+                    .spec
+                    .unwrap()
+                    .template,
+            ];
+            for t in &templates {
+                let labels = t.metadata.as_ref().unwrap().labels.clone().unwrap();
+                assert_eq!(
+                    labels
+                        .get("vanyline.solidite.fr/workspace")
+                        .map(String::as_str),
+                    Some("demo")
+                );
+                assert_eq!(
+                    t.spec.as_ref().unwrap().affinity.is_some(),
+                    rwo,
+                    "affinité requise seulement en ReadWriteOnce"
+                );
+            }
+        }
+    }
+
+    /// Apiserver simulé pour `apply` : enregistre chaque requête
+    /// (`METHODE chemin corps`) et répond à tout ce que `apply` lit ou patche —
+    /// Namespace (label `app-namespace` ⇒ `media`), Project cloné, Owner prêt,
+    /// PVC workspace `ReadWriteOnce`, Job checkout réussi, et le Pod de sandbox
+    /// `sb1` (avec le label du workspace seulement si `workspace_label` est
+    /// posé). Même motif que `fake_project_apiserver` de project.rs.
+    fn fake_sandbox_apiserver(
+        requests: Arc<Mutex<Vec<String>>>,
+        workspace_label: Option<&'static str>,
+    ) -> Client {
+        let service = tower::service_fn(move |req: http::Request<kube::client::Body>| {
+            let requests = requests.clone();
+            let workspace_label = workspace_label.map(str::to_string);
+            async move {
+                let (parts, body) = req.into_parts();
+                let bytes = body.collect_bytes().await.unwrap_or_default();
+                let path = parts.uri.path().to_string();
+                requests
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(format!(
+                        "{} {path} {}",
+                        parts.method,
+                        String::from_utf8_lossy(&bytes)
+                    ));
+                Ok::<_, std::convert::Infallible>(fake_sandbox_response(
+                    &path,
+                    workspace_label.as_deref(),
+                ))
+            }
+        });
+        Client::new(service, "ns")
+    }
+
+    /// Réponse 200 au corps JSON adapté au chemin — `kind`/`apiVersion` exacts
+    /// et champs requis selon le type désérialisé par kube.
+    fn fake_sandbox_response(
+        path: &str,
+        workspace_label: Option<&str>,
+    ) -> http::Response<kube::client::Body> {
+        let mut pod_labels = serde_json::json!({
+            "vanyline.solidite.fr/owner": "alice",
+            "vanyline.solidite.fr/project": "demo",
+            "vanyline.solidite.fr/sandbox": "sb1",
+        });
+        if let Some(workspace) = workspace_label {
+            pod_labels["vanyline.solidite.fr/workspace"] = serde_json::json!(workspace);
+        }
+        let body = if path == "/api/v1/namespaces/ns" {
+            serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "Namespace",
+                "metadata": {
+                    "name": "ns",
+                    "labels": { "vanyline.solidite.fr/app-namespace": "media" }
+                }
+            })
+        } else if path.ends_with("/projects/demo") {
+            serde_json::json!({
+                "apiVersion": "vanyline.solidite.fr/v1alpha1",
+                "kind": "Project",
+                "metadata": { "name": "demo", "namespace": "ns" },
+                "spec": {
+                    "owner": "alice",
+                    "repoUrl": "https://github.com/owner/repo",
+                    "egress": []
+                },
+                "status": { "cloned": true }
+            })
+        } else if path.ends_with("/owners/alice") {
+            serde_json::json!({
+                "apiVersion": "vanyline.solidite.fr/v1alpha1",
+                "kind": "Owner",
+                "metadata": { "name": "alice", "namespace": "media" },
+                "spec": {},
+                "status": {
+                    "pvcName": "owner-alice-home",
+                    "serviceAccount": "owner-alice"
+                }
+            })
+        } else if path.ends_with("/persistentvolumeclaims/project-demo") {
+            serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "PersistentVolumeClaim",
+                "metadata": { "name": "project-demo", "namespace": "ns" },
+                "spec": { "accessModes": ["ReadWriteOnce"] }
+            })
+        } else if path.ends_with("/jobs/sandbox-sb1-checkout") {
+            serde_json::json!({
+                "apiVersion": "batch/v1",
+                "kind": "Job",
+                "metadata": { "name": "sandbox-sb1-checkout", "namespace": "ns" },
+                "status": { "succeeded": 1 }
+            })
+        } else if path.ends_with("/pods/sandbox-sb1") {
+            serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "metadata": {
+                    "name": "sandbox-sb1",
+                    "namespace": "ns",
+                    "labels": pod_labels
+                }
+            })
+        } else if path.ends_with("/services/sandbox-sb1") || path.ends_with("/services/sbm-sb1") {
+            serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "Service",
+                "metadata": { "name": "x", "namespace": "ns" }
+            })
+        } else if path.ends_with("/networkpolicies/sandbox-sb1") {
+            serde_json::json!({
+                "apiVersion": "networking.k8s.io/v1",
+                "kind": "NetworkPolicy",
+                "metadata": { "name": "sandbox-sb1", "namespace": "ns" },
+                "spec": {}
+            })
+        } else if path.ends_with("/networkpolicies/sandbox-sb1-egress")
+            || path.ends_with("/ingresses/sandbox-sb1")
+        {
+            // Absents : aucun egress déclaré, aucune Application référencée.
+            return fake_sandbox_not_found(path);
+        } else if path.ends_with("/sandboxes/sb1/status") {
+            serde_json::json!({
+                "apiVersion": "vanyline.solidite.fr/v1alpha1",
+                "kind": "Sandbox",
+                "metadata": { "name": "sb1", "namespace": "ns" },
+                "spec": { "project": "demo", "branch": "main", "toolchains": [] }
+            })
+        } else {
+            serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "Object",
+                "metadata": { "name": "x", "namespace": "ns" }
+            })
+        };
+        let bytes = serde_json::to_vec(&body).expect("JSON sérialisable");
+        http::Response::new(kube::client::Body::from(bytes))
+    }
+
+    /// 404 apiserver — `get_opt` la mappe sur `None` (`Error::Api` 404 de kube).
+    fn fake_sandbox_not_found(path: &str) -> http::Response<kube::client::Body> {
+        let name = path.rsplit('/').next().unwrap_or("x");
+        let kind = if path.contains("/ingresses/") {
+            "Ingress"
+        } else {
+            "NetworkPolicy"
+        };
+        let body = serde_json::json!({
+            "kind": "Status",
+            "apiVersion": "v1",
+            "status": "Failure",
+            "message": format!("{kind} \"{name}\" not found"),
+            "reason": "NotFound",
+            "details": { "name": name, "kind": kind },
+            "code": 404,
+        });
+        let bytes = serde_json::to_vec(&body).expect("JSON sérialisable");
+        http::Response::builder()
+            .status(http::StatusCode::NOT_FOUND)
+            .body(kube::client::Body::from(bytes))
+            .expect("réponse HTTP valide")
+    }
+
+    fn apply_ctx(client: Client) -> Context {
+        Context {
+            client,
+            token_issuer: Some("https://k8s.example".to_string()),
+            ops_allowed_namespaces: Vec::new(),
+            default_image: "img:tag".to_string(),
+            toolchain_image_rust: String::new(),
+            toolchain_image_node: String::new(),
+            toolchain_image_docker: String::new(),
+            toolchain_image_python: String::new(),
+            lsp_image_rust: String::new(),
+            lsp_image_node: String::new(),
+            lsp_image_docker: String::new(),
+            lsp_image_python: String::new(),
+            vscode_image: String::new(),
+        }
+    }
+
+    // Scenario sandbox.sdd « un Pod antérieur reçoit le label sans redémarrer » :
+    // un Pod de sandbox existant sans le label du workspace le reçoit par patch
+    // merge ; le Pod n'est ni supprimé ni recréé.
+    #[tokio::test]
+    async fn un_pod_anterieur_recoit_le_label_sans_redemarrer() {
+        const NEEDLE: &str = "PATCH /api/v1/namespaces/ns/pods/sandbox-sb1 ";
+        let requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let client = fake_sandbox_apiserver(requests.clone(), None);
+        let sandbox = make_sandbox("sb1", vec![], None);
+        apply(&sandbox, &apply_ctx(client), "ns")
+            .await
+            .expect("réconciliation du sandbox");
+
+        let recorded = requests.lock().unwrap_or_else(PoisonError::into_inner);
+        let body = recorded
+            .iter()
+            .find_map(|r| r.strip_prefix(NEEDLE))
+            .expect("le label du workspace doit être patché, enregistré : {recorded:?}");
+        assert!(
+            body.contains("\"vanyline.solidite.fr/workspace\":\"demo\""),
+            "le patch merge porte le label du workspace : {body}"
+        );
+        assert!(
+            !recorded
+                .iter()
+                .any(|r| r.starts_with("DELETE /api/v1/namespaces/ns/pods/")),
+            "le Pod existant n'est pas supprimé : {recorded:?}"
+        );
+        assert!(
+            !recorded
+                .iter()
+                .any(|r| r.starts_with("POST /api/v1/namespaces/ns/pods")),
+            "le Pod existant n'est pas recréé : {recorded:?}"
+        );
+    }
+
+    // Garde d'idempotence du patch : un Pod qui porte déjà le label du
+    // workspace n'est pas re-patché à chaque réconciliation.
+    #[tokio::test]
+    async fn pod_deja_labelise_au_workspace_non_patche() {
+        let requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let client = fake_sandbox_apiserver(requests.clone(), Some("demo"));
+        let sandbox = make_sandbox("sb1", vec![], None);
+        apply(&sandbox, &apply_ctx(client), "ns")
+            .await
+            .expect("réconciliation du sandbox");
+
+        let recorded = requests.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(
+            !recorded
+                .iter()
+                .any(|r| r.starts_with("PATCH /api/v1/namespaces/ns/pods/")),
+            "un Pod déjà labelisé n'est pas re-patché : {recorded:?}"
         );
     }
 }
