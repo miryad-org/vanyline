@@ -9,6 +9,10 @@
 //! illisible, fournisseur supprimé ou secret introuvable laissent l'application démarrer,
 //! la recherche dégradée et la raison rendue par l'état `GET`. Ni la clé du fournisseur, ni
 //! l'adresse complète, ni le texte vectorisé ne sont journalisés ni rendus (`Must not`).
+//!
+//! Une tâche de fond (`Must` « Réconciliation », lancée depuis le montage de `main.rs`)
+//! appelle `miryad_core::embedding::reconcile` à intervalle fixe : l'existant est vectorisé
+//! sans intervention, sans step de workflow — la recherche ne dépend pas de Restate.
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -243,6 +247,39 @@ pub(crate) async fn monter(db: DatabaseConnection, secrets: &AppSecretResolver) 
         }
     }
     Arc::new(Montage { extension, service })
+}
+
+/// Intervalle entre deux passages de la tâche de fond de réconciliation (`Must` : 30 s ;
+/// injectable pour les tests par [`lancer_reconciliation`]).
+pub(crate) const INTERVALLE_RECONCILIATION: std::time::Duration =
+    std::time::Duration::from_secs(30);
+
+/// La tâche de fond de réconciliation (`Must` « Réconciliation », FR-2 AC-2) : quand le
+/// service existe, un passage par `intervalle` appelle `miryad_core::embedding::reconcile`.
+/// Un échec est journalisé sans texte ni secret et la boucle continue ; sans fournisseur,
+/// un passage ne fait rien (contrat de l'amont). Pas de step de workflow : la recherche ne
+/// dépend pas de Restate (les baux de la crate supportent plusieurs répliques). L'intervalle
+/// est injectable pour les tests ; `None` est rendu sans service — aucune tâche n'est lancée.
+pub(crate) fn lancer_reconciliation(
+    montage: &Montage,
+    intervalle: std::time::Duration,
+) -> Option<tokio::task::JoinHandle<()>> {
+    // Sans service (pas de `pgvector`) : aucune tâche n'est lancée (`Must`).
+    let service = montage.service.clone()?;
+    Some(tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(intervalle).await;
+            match miryad_core::embedding::reconcile(&service).await {
+                Ok(_) => {}
+                Err(cause) => {
+                    // La cause est une erreur d'infrastructure (base) — jamais la clé du
+                    // fournisseur, l'adresse complète ni le texte vectorisé (`Must not`).
+                    // La boucle continue : un échec ne tue jamais la tâche.
+                    tracing::warn!("embedding : réconciliation en échec ({cause})");
+                }
+            }
+        }
+    }))
 }
 
 /// Le routeur des trois routes d'administration (`Exposes`) — chemins COMPLETS
@@ -1231,6 +1268,77 @@ mod tests {
         );
     }
 
+    /// Scenario « l'existant est vectorisé sans intervention » — banc PostgreSQL
+    /// (`#[ignore]`) : `pgvector` installée, un modèle enregistré et des entrées de flux
+    /// sans vecteur ; quand la tâche de fond passe, `pending` vaut 0, sans redémarrage ni
+    /// Restate (`Must` « Réconciliation », FR-2 AC-2).
+    #[tokio::test]
+    #[ignore = "exige PostgreSQL réel (MIRYAD_TEST_PG_URL) portant l'extension vector : le \
+                service d'embedding est PostgreSQL uniquement ; banc : MIRYAD_TEST_PG_URL=postgres://… \
+                cargo test -p vanyline-app --bin vanyline-app -- --ignored"]
+    async fn scenario_l_existant_est_vectorise_sans_intervention() {
+        let Some(banc) = banc_embedding(ModeEmbeddings::Modele { dimensions: 768 }).await else {
+            saut_trace("l'existant est vectorisé sans intervention");
+            return;
+        };
+        let db = &banc.db;
+        let state = etat_sur(db.clone());
+        let admin = cookie_session(&state, "admin-reconciliation", true).await;
+        let app = super::router(Arc::clone(&banc.montage)).with_state(state);
+        let service = banc
+            .montage
+            .service
+            .as_ref()
+            .expect("le service est construit sur le banc");
+
+        // Un modèle enregistré : `PUT` avec 768 — le fournisseur est posé sans redémarrage.
+        let corps =
+            json!({"provider": "fournisseur-essai", "model": "modele-768", "dimensions": 768})
+                .to_string();
+        let (statut, _corps) = requeter(
+            &app,
+            "PUT",
+            "/api/v1/admin/embedding",
+            Some(&admin),
+            Some(&corps),
+        )
+        .await;
+        assert_eq!(statut, StatusCode::NO_CONTENT, "le modèle s'enregistre");
+
+        // Des entrées de flux sans vecteur : le travail restant est bien là avant la tâche.
+        inserer_entree_flux(db).await;
+        let compte = service.pending().await.expect("le compte aboutit");
+        let total: u64 = compte
+            .iter()
+            .fold(0u64, |acc, (_, nombre)| acc.saturating_add(*nombre));
+        assert_eq!(total, 1, "une entrée de flux à vectoriser avant la tâche");
+
+        // When la tâche de fond passe — intervalle COURT injecté (`Must` : injectable pour
+        // les tests) ; ni redémarrage, ni Restate n'interviennent entre les deux mesures.
+        let tache =
+            super::lancer_reconciliation(&banc.montage, std::time::Duration::from_millis(50))
+                .expect("avec un service, la tâche de fond est lancée");
+        let rendu = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            loop {
+                let compte = service.pending().await.expect("le compte aboutit");
+                let total: u64 = compte
+                    .iter()
+                    .fold(0u64, |acc, (_, nombre)| acc.saturating_add(*nombre));
+                if total == 0 {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        tache.abort();
+        assert!(
+            rendu.is_ok(),
+            "la tâche de fond vectorise l'existant : `pending` doit tomber à 0 sans \
+             redémarrage ni Restate"
+        );
+    }
+
     /// `VNL-SET-001` (`Purpose` de `./embedding.sdd`) : la ressource générique
     /// `app-settings` refuse la clé `embedding_model` — le réglage n'est écrit que par les
     /// routes de ce fichier, après essai. Verrou de non-régression du comportement
@@ -1352,6 +1460,23 @@ mod tests {
         assert!(
             corps.contains("VNL-EMB-003") && corps.contains("768"),
             "la dimension rendue est dite : {corps}"
+        );
+    }
+
+    /// `Must` « Réconciliation » : la tâche de fond n'est lancée QUE quand le service
+    /// existe — sur sqlite (pas d'extension `vector`), `monter` ne construit pas de service
+    /// et aucune tâche n'est lancée.
+    #[tokio::test]
+    async fn reconciliation_sans_service_ne_lance_rien() {
+        let db = real_db().await;
+        let montage = super::monter(db, &AppSecretResolver).await;
+        assert!(
+            montage.service.is_none(),
+            "sqlite : pas de service d'embedding"
+        );
+        assert!(
+            super::lancer_reconciliation(&montage, std::time::Duration::from_millis(10)).is_none(),
+            "sans service, aucune tâche de fond de réconciliation"
         );
     }
 

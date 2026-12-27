@@ -200,6 +200,11 @@ async fn main() {
     // l'application tourne sans lui et la raison se voit dans l'état `GET` des routes
     // d'administration. Le montage voyage ensuite jusqu'au routeur (`build_router`).
     let montage = embedding::monter(db.clone(), &crate::secrets::AppSecretResolver).await;
+    // Tâche de fond de réconciliation (`embedding.sdd`, `Must` « Réconciliation ») : à
+    // intervalle fixe, elle vectorise l'existant sans intervention — pas de step de workflow,
+    // la recherche ne dépend pas de Restate. Sans service (pas de `pgvector`), rien n'est
+    // lancé.
+    embedding::lancer_reconciliation(&montage, embedding::INTERVALLE_RECONCILIATION);
 
     let miryad_oidc_client = OidcClient::new(&config.oidc_config())
         .await

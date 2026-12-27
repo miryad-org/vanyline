@@ -65,8 +65,10 @@ miryad-core = { version = "0.10.0", default-features = false, features = [
     "triggers",
     "lymaille-feeds",
     # `app/src/embedding.sdd` (dsd/app/semantic.md) : recherche sémantique — le service
-    # d'embedding de la crate, sa réconciliation par le step `embedding_reconcile` et les
-    # helpers de schéma vectoriel. Emporte `triggers` (déjà actif) et `lymaille?/embedder`.
+    # d'embedding de la crate, sa réconciliation périodique par une tâche de fond de l'app
+    # (`miryad_core::embedding::reconcile` ; PAS de step `embedding_reconcile` : la recherche
+    # ne dépend pas de Restate) et les helpers de schéma vectoriel. Emporte `triggers`
+    # (déjà actif) et `lymaille?/embedder`.
     "embedding",
 ] }
 # `app/src/sessions/host.sdd` — @ToolsetContext construit par @VnlLymailleHost::resolve_context
