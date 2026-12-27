@@ -336,7 +336,7 @@ async fn projet_de_sandbox(
 ///
 /// # Errors
 ///
-/// [`AppError`] — `VNL-APP-AGC-011` contexte inconnu ; pannes de base (`../error.rs`).
+/// [`AppError`] — `VNL-APP-AGC-011` contexte projet ou sandbox introuvable ou d'autrui ; pannes de base (`../error.rs`).
 pub async fn effective(
     db: &DatabaseConnection,
     subject: &str,
@@ -347,10 +347,31 @@ pub async fn effective(
             "{CODE_CONTEXTE_INTROUVABLE}: contexte introuvable"
         )));
     };
-    // Contexte sandbox : le projet se résout depuis la sandbox (tables locales).
-    let projet = if slot == "sandbox" {
+    // Le contexte doit exister et appartenir à l'appelant (`Raises` — 404 `VNL-APP-AGC-011`,
+    // sans distinction avec « introuvable ») : projet ou sandbox du contexte, jamais les
+    // défauts en 200.
+    // Contexte projet : le projet doit être le sien.
+    let projet = if let Some(projet) = projet {
+        if !projet_de_l_appelant(db, subject, &projet).await? {
+            return Err(AppError::InternalError(format!(
+                "{CODE_CONTEXTE_INTROUVABLE}: projet ou contexte introuvable ou d'autrui"
+            )));
+        }
+        Some(projet)
+    // Contexte sandbox : le projet se résout depuis la sandbox (tables locales) ; sandbox
+    // inconnue, sans lien, ou d'un autre Owner ⇒ 404, sans distinction.
+    } else if slot == "sandbox" {
         match sandbox_du_contexte(context) {
-            Some((owner, cr_name)) => projet_de_sandbox(db, subject, &owner, &cr_name).await?,
+            Some((owner, cr_name)) => {
+                match projet_de_sandbox(db, subject, &owner, &cr_name).await? {
+                    Some(projet) => Some(projet),
+                    None => {
+                        return Err(AppError::InternalError(format!(
+                            "{CODE_CONTEXTE_INTROUVABLE}: projet ou contexte introuvable ou d'autrui"
+                        )));
+                    }
+                }
+            }
             // Inatteignable : `emplacement` n'a rendu « sandbox » qu'après parsing.
             None => None,
         }
@@ -567,6 +588,7 @@ mod tests {
     use super::put;
     use crate::db::entities;
     use crate::db::test_support::real_db;
+    use crate::error::AppError;
     use crate::sessions::catalog::{G_CONFIG, G_HOME, G_PROJECT, G_SANDBOX};
     use axum::Json;
     use axum::extract::Query;
@@ -1236,5 +1258,89 @@ mod tests {
             .await
             .expect("la liste se rend");
         assert!(vue.projects.is_empty());
+    }
+
+    /// Dérivé de `Raises` (pas de `Scenario` dédié) — `GET /agent-choices/effective` sur un
+    /// contexte projet ou sandbox inexistant ou d'autrui : 404 `VNL-APP-AGC-011`, sans
+    /// distinction (aucune fuite d'existence) — jamais 200 avec les défauts.
+    #[tokio::test]
+    async fn effective_contexte_inconnu_ou_autrui_404() {
+        let db = real_db().await;
+        let alice = utilisateur(&db, "alice").await;
+        let bob = utilisateur(&db, "bob").await;
+        agents_du_catalogue(&db).await;
+        // Alice : lien Owner + projet « a-p » + sandbox « a-sb » (ses propres références).
+        lien_owner(&db, alice, "alice").await;
+        let p_a = projet(&db, alice, "a-p").await;
+        sandbox(&db, alice, p_a, "a-sb", "a-sb").await;
+        // Bob : lien Owner + projet « b-p » + sandbox « b-sb ».
+        lien_owner(&db, bob, "bob").await;
+        let p_b = projet(&db, bob, "b-p").await;
+        sandbox(&db, bob, p_b, "b-sb", "b-sb").await;
+        let state = etat(db.clone());
+
+        // (contexte, cause attendue dans le message)
+        let cas = [
+            ("H_project_inconnu", "projet inexistant"),
+            ("H_project_b-p", "projet d'autrui"),
+            ("H_sandbox_alice_inconnu", "sandbox inconnue"),
+            ("H_sandbox_bob_b-sb", "sandbox d'autrui"),
+            ("H_sandbox_autre_b-sb", "Owner inconnu d'Alice"),
+        ];
+        let mut reference: Option<String> = None;
+        for (contexte, cause) in cas {
+            let (statut, corps) = rendu(
+                get_effective(
+                    State(state.clone()),
+                    appelant("alice"),
+                    Query(super::ContexteQuery {
+                        context: contexte.to_string(),
+                    }),
+                )
+                .await,
+            )
+            .await;
+            assert_eq!(
+                statut,
+                StatusCode::NOT_FOUND,
+                "contexte {contexte} ({cause}) : 404 attendu, pas les défauts"
+            );
+            let message = erreur_message(&corps);
+            assert!(
+                message.contains(MARQUEUR_011),
+                "contexte {contexte} : VNL-APP-AGC-011 attendu : {message}"
+            );
+            // Aucune distinction entre « inexistant » et « d'autrui » : mêmes messages.
+            match &reference {
+                Some(attendu) => assert_eq!(&message, attendu, "réponse indistincte"),
+                None => reference = Some(message),
+            }
+        }
+
+        // La résolution cœur (`effective`, réutilisée par l'hôte) échoue pareil.
+        for (contexte, _) in cas {
+            let erreur = effective(&db, "alice", contexte)
+                .await
+                .expect_err("la résolution refuse un contexte inconnu ou d'autrui");
+            let AppError::InternalError(message) = erreur else {
+                panic!("contexte {contexte} : InternalError attendu, pas {erreur:?}");
+            };
+            assert!(
+                message.contains(MARQUEUR_011),
+                "contexte {contexte} : VNL-APP-AGC-011 attendu : {message}"
+            );
+        }
+
+        // Contrôle : le contexte d'Alice lui-même reste résolu (200).
+        let Json(effectif) = get_effective(
+            State(state),
+            appelant("alice"),
+            Query(super::ContexteQuery {
+                context: "H_project_a-p".to_string(),
+            }),
+        )
+        .await
+        .expect("le contexte d'Alice se résout");
+        assert_eq!(effectif.agent, G_PROJECT);
     }
 }
