@@ -147,8 +147,8 @@ Accepts:
     `LISTEN_ADDR` (défaut `"0.0.0.0:8080"`), `STATIC_DIR` (défaut `"./static"`),
     `VNL_K8S_NAMESPACE`, `VNL_APPLICATION_NAME`, `VNL_DEFAULT_*` (4).
   - `RUST_LOG` : filtre @tracing_subscriber::EnvFilter ; en l'absence de la variable,
-    filtre par défaut `"vanyline_app=debug"` (aucune couche `TraceLayer` n'est posée : pas de
-    directive `tower_http`) + layer @fmt (sortie
+    filtre par défaut `"warn,vanyline_app=debug"` — les avertissements et erreurs des bibliothèques (`miryad-core`, `lymaille`) sont
+    journalisés (aucune couche `TraceLayer` n'est posée : pas de directive `tower_http`) + layer @fmt (sortie
     stdout).
   - `COOKIE_SECRET` : d'abord interprété comme base64 STANDARD ; si le décodage échoue,
     les OCTETS BRUTS de la chaîne servent de matière de clé (les deux formats sont
@@ -481,6 +481,11 @@ Depends on:
   ../../deploy/web/deployment.yaml + ../../deploy/web/configmap.yaml — consommateurs
     opérationnels de `GET /health`, `LISTEN_ADDR`, `STATIC_DIR`.
 
+Scenario: les avertissements des bibliothèques sortent
+  Given aucune variable `RUST_LOG`
+  When le filtre par défaut est construit
+  Then un `warn` de `miryad_core` passe, un `info` de `miryad_core` est écarté, un `debug` de `vanyline_app` passe
+
 Scenario: purge_au_demarrage_puis_quotidienne
   Given le moteur de workflow configuré et une boucle de purge à attente injectée
   When la tâche de purge démarre
@@ -492,6 +497,7 @@ Scenario: démarrage 0.1.1
     migrations (`./provisioning.sdd`)
 
 Tasks:
+  [ ] 0.2.0 filtre par défaut `warn,vanyline_app=debug` (Scenario « les avertissements des bibliothèques sortent ») ; test d'abord.
   [ ] Ressources `project-contexts` (`./db/entities/project_contexts.sdd`) et `lymaille_context_types` (miryad-core 0.11.0) : REST, registre MCP, OpenAPI,
     comme `screen-toolsets` ; skill `vanyline-config` mis à jour (types, contextes, attribution). Attend l'approbation des specs ; test d'abord.
   [x] Déclencheurs de workflow (miryad-core 0.7.0, #145, 2026-12-22, `dsd/app/workflows.md#DEC-5`) : monter la ressource `workflow_triggers` (`miryad_core::triggers::entity::Entity`) dans `resources_router` (REST `/api/v1/workflow_triggers`), dans le registre de `mcp_config_router` (QUATORZE entités) et dans `openapi_spec` (QUINZE fragments, schémas dédoublonnés comme les autres) ; renommer les tests `…fourteen…` en `…fifteen…` et `mcp_config_registre_expose_treize_entites_de_configuration` en `…quatorze…`. Tests d'abord (Scenarios « workflow_triggers monté et authentifié » ci-dessous et le Scenario OpenAPI à quinze).
