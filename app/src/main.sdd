@@ -111,7 +111,7 @@ Exposes:
   - `widgets: @widgets::@WidgetRuntime` — l'exécution des widgets scriptés (./widgets/runtime.sdd) :
     exécuteur de production (`ScriptRunner` de miryad-core, plafonds de @Config) et cache ;
     construit APRÈS l'hôte lymaille (qu'il partage, `SharedHost`) et avant l'assemblage ;
-    consommateur ./widgets/run.rs.
+    consommateur : les routes d'exécution de miryad-core (`state.widgets.service_for(…)`, montées à la racine — `./dashboards/host.sdd`).
   - `workflow: @Option<@workflow::@WorkflowRuntime>` — @None au moteur non configuré,
     @Some après @start_runtime réussi (étape 10bis) ; @Clone — le handle porte l'URL
     d'admin, l'ingress et le client HTTP partagés (./workflow/runtime.sdd) ; consommateurs
@@ -224,6 +224,13 @@ Returns:
     (passage immédiat puis toutes les 60 s) ; aucune fatalité : un passage en erreur est journalisé et réessayé au tour
     suivant, l'app sert sans attendre le premier passage. Insérée APRÈS les migrations (les tables d'identité doivent
     exister) et avant l'assemblage.
+  10quinquies. @embedding::@monter(db, @AppSecretResolver) (await) puis
+    @embedding::@lancer_reconciliation(&montage, @embedding::INTERVALLE_RECONCILIATION)
+    (`./embedding.sdd`) — montage du service d'embedding de miryad-core, INFAILLIBLE (sans
+    `pgvector` le reste tourne sans lui), et tâche de fond de vectorisation de l'existant à
+    intervalle fixe (rien n'est lancé sans service). Insérée APRÈS les migrations et AVANT
+    l'assemblage ; le montage voyage jusqu'au routeur (table ci-dessous) et aux dépendances
+    d'assemblage (`Must` « Recherche » de `./embedding.sdd`).
   11. Assemblage du router racine (table ci-dessous, sans I/O).
   12. @tokio::net::TcpListener::bind(listen_addr) — échec : log
     `"VNL-NET-001: failed to bind {addr}: {e}"` + exit(1).
@@ -260,6 +267,15 @@ Returns:
     domaine JSON-RPC 2.0 POST seul, extracteur @AuthPrincipal (cookie OU jeton), 21
     outils appelant les MÊMES fonctions REST (./mcp_domain.sdd) ; sans collision de
     préfixe (/mcp/domain unique à la racine).
+  - @merge(@embedding::@router(montage)) — chemins COMPLETS `/api/v1/admin/embedding`
+    montés À LA RACINE, comme les routes lymaille (./embedding.sdd) ; le montage (extension +
+    service) voyage dans les extensions de la requête, l'état du routeur reste @AppState.
+  - @merge(@miryad_core::dashboards::@dashboard_routes(hote_tableaux)) et
+    @merge(@miryad_core::dashboards::@dashboard_widget_routes(hote_tableaux, @state.widgets.service_for(…))) —
+    `GET /api/v1/dashboards/resolve` et `POST /api/v1/dashboards/widgets/run` montées À LA
+    RACINE avec le crochet `./dashboards/host.rs::VnlDashboardHost` (`./dashboards/host.sdd`) ;
+    le service de widgets est celui de l'app, sa propre résolution d'écran n'est jamais
+    consultée.
   - @merge(@swagger_ui_router::<@AppState>(@openapi_spec())) — sert
     `GET /api/swagger-ui` et `/api/openapi.json` (feature Cargo `swagger-ui` de
     miryad-core activée dans ../Cargo.toml ; routes affirmées par le commentaire de

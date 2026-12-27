@@ -4,7 +4,7 @@ Platform: TypeScript
 
 Purpose:
   Le client des tableaux de bord (`dsd/app/dashboards.md#FR-2`, `FR-5`, `DEC-3`, `DEC-5`, `DEC-8`) : la route de RÉSOLUTION
-  d'`app` (`GET /api/dashboards/resolve`, qui rend le tableau effectif d'un écran et son origine) et la gestion des
+  de miryad-core (`GET /api/v1/dashboards/resolve`, crochet vanyline `app/src/dashboards/host.sdd`, qui rend le tableau effectif d'un écran et son origine) et la gestion des
   tableaux complémentaires et des personnalisations par le CRUD générique de la ressource `dashboards` de miryad-core
   (`resourceClient`). Il reprend les types que la crate exporte (`@vanyline/protocol`, `generated/dashboards/`).
 
@@ -17,15 +17,15 @@ Can modify:
 Can read:
   ./resourceClient.sdd
   ./client.ts
-  /app/src/dashboards/resolve.sdd
+  /app/src/dashboards/host.sdd
   /app/src/dashboards/screen.sdd
   /packages/protocol/src/generated/dashboards/
 
 Exposes:
   `resolve(screen)` -> `Resolved` `{ origin: 'default' | 'custom', dashboard: DashboardView }` :
-    `GET /api/dashboards/resolve?scope=&project=&sandbox=` ; `screen` = `{ scope: 'home' }` |
+    `GET /api/v1/dashboards/resolve?scope=&project=&sandbox=` ; `screen` = `{ scope: 'home' }` |
     `{ scope: 'project', project }` | `{ scope: 'sandbox', sandbox }` (nom K8s de la sandbox) ; l'écran impossible
-    (400 `VNL-APP-DSH-010`) est rendu en `DashboardError`. `DashboardView` = `{ id, screen, kind, title, layout,
+    (400 `MRD-DASHBOARDS-030`) est rendu en `DashboardError`. `DashboardView` = `{ id, screen, kind, title, layout,
     widgets }` ; `id` est nul pour un défaut.
   `get(id)` -> `DashboardView` : `get("dashboards", id)`.
   `listComplementary(project)` -> `DashboardView[]` : résout l'écran du projet pour connaître sa chaîne `screen`, puis
@@ -36,7 +36,7 @@ Exposes:
     { title, body })` ; s'il est `default`, `create("dashboards", { screen: view.screen, kind: "custom", title, body })`.
   `rename(id, title)`, `update(id, def)`, `remove(id)` ; `resetToDefault(id)` : supprime la personnalisation (la
     résolution revient au défaut).
-  `DashboardError` { status, code (`MRD-DASHBOARDS-NNN` ou `VNL-APP-DSH-010`), message } ; `isDuplicateCustom(err)` pour
+  `DashboardError` { status, code (`MRD-DASHBOARDS-NNN`, `MRD-REST-NNN` ou `undefined` — le code du domaine prime sur l'enveloppe REST ; corps EN TEXTE parsé, verbatim), message } ; `isDuplicateCustom(err)` pour
     le 409 d'unicité d'une seconde personnalisation du même écran.
 
 Handles:
@@ -56,10 +56,10 @@ Must not:
 Scenario: résolution d'un écran
   Given `resolve({ scope: 'project', project: 'demo' })`
   When la requête part
-  Then `GET /api/dashboards/resolve?scope=project&project=demo`, le tableau et son origine rendus
+  Then `GET /api/v1/dashboards/resolve?scope=project&project=demo`, le tableau et son origine rendus
 
 Scenario: écran impossible
-  Given une réponse 400 `VNL-APP-DSH-010`
+  Given une réponse 400 `MRD-DASHBOARDS-030`
   When `resolve`
   Then `DashboardError` portant le code
 

@@ -6,7 +6,8 @@ Purpose:
   Garde la base alignée sur le cluster : le cluster est la golden source, la base ne porte que l'IDENTITÉ des Owners
   (lien utilisateur), des projets et des sandboxes (`dsd/workspaces/identity.md`, `vanyline.sdd` « Modèle de données
   Project/Sandbox »). Sans lui, une base recréée, un objet créé par `kubectl`/GitOps/CLI, ou une création par l'API qui
-  n'écrit pas sa ligne, laissent des écrans en `VNL-APP-DSH-010` (constaté en alpha.13). Tâche de fond de l'app, sans
+  n'écrit pas sa ligne, laissent des écrans en erreur de résolution (constaté en alpha.13 ; aujourd'hui
+  `MRD-DASHBOARDS-030`, code de la résolution miryad-core). Tâche de fond de l'app, sans
   route.
 
 Owns:

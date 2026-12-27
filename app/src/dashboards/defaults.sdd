@@ -5,8 +5,8 @@ Platform: Rust/vanyline-app — données statiques versionnées
 Purpose:
   Les définitions par défaut des trois écrans (`dsd/app/dashboards.md` `FR-2`, `DEC-2`) :
   versions CODÉES de l'`app`, jamais en base — la base ne porte que personnalisations et
-  tableaux complémentaires. Un seul consommateur en app : `./resolve.sdd` (origine
-  `default`). Rendre les défauts à l'état d'origine = supprimer la ligne de
+  tableaux complémentaires. Un seul consommateur en app : la résolution de miryad-core (crochet
+  vanyline `./host.sdd`, origine `default`). Rendre les défauts à l'état d'origine = supprimer la ligne de
   personnalisation par l'API générique des ressources (`AC-3`) — il n'existe aucune route
   « reset » ici. Fichier neuf, conception.
 
@@ -16,14 +16,14 @@ Owns:
 References:
   /dsd/app/dashboards.md — `FR-2`, `FR-6`, `FR-7`, `DEC-2`, `AC-2`, `AC-3`, `AC-7`
   ./screen.sdd — la forme des écrans ; ./registry.sdd — les types cités doivent être enregistrés
-  ./resolve.sdd — consommateur unique
+  ./host.sdd — consommateur unique (crochet de la résolution miryad-core)
   ../../../frontend/src/components/dashboards/dashboards.sdd — comportements à reproduire
     (états vides, clone en cours, 503 du moteur) via les widgets, pas ici
 
 Exposes:
   @DefaultDashboards — l'implémentation de `miryad_core::dashboards::DashboardDefaults` : la définition par défaut
     de l'écran pour les trois formes de `./screen.sdd`, `None` pour une chaîne illisible. Une définition
-    par défaut n'est pas une ligne : elle n'a ni identifiant ni origine (c'est `./resolve.sdd` qui l'annote).
+    par défaut n'est pas une ligne : elle n'a ni identifiant ni origine (c'est la résolution de miryad-core qui l'annote).
 
 Structure:
   Composition livrée — reprise des écrans actuels (`AC-7`, `FR-7`) :
@@ -66,7 +66,7 @@ Must not:
     (`std::sync::OnceLock` de `DashboardDef` construits par `json!` + désérialisation
     contrôlée au premier appel, panique interdite — la construction invalide est attrapée
     par un test, jamais par un `expect` en production).
-  Contenir de logique de résolution (c'est `./resolve.sdd`) ni de destination de widgets
+  Contenir de logique de résolution (c'est la résolution de miryad-core) ni de destination de widgets
     (le comportement est dans les composants, `FR-7`).
 
 Scenario: les trois écrans ont un défaut

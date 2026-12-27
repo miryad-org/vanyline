@@ -3,7 +3,7 @@ Spec: ScriptedWidget — hôte de widget scripté à trois états
 Platform: TypeScript/Vue 3/@nuxt/ui
 
 Purpose:
-  L'hôte du widget `scripted` (`dsd/app/widgets.md#FR-2`, `FR-3`, `FR-6`, `FR-10`) : le script vit dans la `config` de la définition, s'exécute CÔTÉ SERVEUR (`app/src/widgets/run.sdd`), et ce
+  L'hôte du widget `scripted` (`dsd/app/widgets.md#FR-2`, `FR-3`, `FR-6`, `FR-10`) : le script vit dans la `config` de la définition, s'exécute CÔTÉ SERVEUR (route d'exécution de miryad-core, `POST /api/v1/dashboards/widgets/run`, crochet `app/src/dashboards/host.sdd`), et ce
   composant n'affiche que le résultat — un widget graphique : `bar` ou `pie` rendu par `ChartWidget`, `timeseries` par
   `TimeSeriesWidget`. Trois états visibles : prêt, en cours, échec.
 
@@ -15,15 +15,13 @@ Can read:
   ./ChartWidget.sdd
   ./TimeSeriesWidget.sdd
   ../useDashboardData.sdd
-  /app/src/widgets/run.sdd
-  /app/src/widgets/model.sdd
-  /packages/protocol/src/generated/widget-domain.ts
+  /app/src/dashboards/host.sdd
   /packages/protocol/src/generated/dashboards/
 
 Exposes:
   ScriptedWidget — `config` (dont `script` : jamais lu ni envoyé par ce composant, `ttl_secs?`) ; props de l'écran : l'identifiant du tableau (`dashboard`), l'identifiant du widget, et pour un écran de
     sandbox le nom K8s de la sandbox (`sandbox`).
-  widgetsClient — `runWidget({ dashboard, widget, refresh?, sandbox? })` : `POST /api/widgets/run` (`RunRequest` de `widget-domain`), rend `RunResponse` (`ready` | `failed`) ; annulation par `AbortSignal`.
+  widgetsClient — `runWidget({ dashboard, widget, refresh?, sandbox? })` : `POST /api/v1/dashboards/widgets/run` (`RunRequest` de `@vanyline/protocol`, `generated/dashboards/`), rend `RunResponse` (`ready` | `failed`) ; annulation par `AbortSignal`.
 
 Handles:
   États : **prêt** (le graphique, l'ancienneté `computed_at`, la durée du dernier calcul, un bouton « Actualiser » qui envoie `refresh: true`) ; **en cours** (indicateur de travail et
@@ -32,8 +30,7 @@ Handles:
   Réponse `ready` : la sortie (`type`, `config`) est rendue par `ChartWidget` (`bar`, `pie`) ou `TimeSeriesWidget`
     (`timeseries`) ; tout autre type est un échec d'affichage, pas un rendu libre.
   Réponse `failed` de statut 200 (codes `MRD-DASHBOARDS-007` et `017` à `024` : script en échec, plafond atteint, droits
-    refusés, sortie hors contrat) : état échec ; 404 `VNL-APP-WDG-001` : « widget introuvable » ; 422
-    `VNL-APP-WDG-002` : « contexte d'écran incomplet » (écran de sandbox sans sandbox).
+    refusés, sortie hors contrat) : état échec ; 404 `MRD-REST-001` (« tableau absent ou d'un autre utilisateur ») ; 422 portant un `MRD-DASHBOARDS-NNN` (contexte refusé `031`, contexte absent `025`).
   Aucun chargement automatique répété : un résultat caché côté serveur est rendu `cached`; l'actualisation est un geste de l'utilisateur.
 
 Must:
@@ -74,4 +71,4 @@ Scenario: sortie hors contrat
   Then un état d'échec d'affichage
 
 Tasks:
-  [ ] `ScriptedWidget.vue`, `widgetsClient.ts` et leurs tests (G6) ; types `widget-domain` déjà générés (`packages/protocol/src/generated/widget-domain.ts`).
+  [ ] `ScriptedWidget.vue`, `widgetsClient.ts` et leurs tests (G6) ; types `RunRequest`/`RunResponse` générés dans `packages/protocol/src/generated/dashboards/`.

@@ -5,7 +5,7 @@ Platform: Rust/vanyline-app — miryad-core 0.10 (feature `dashboards`, issue #1
 Purpose:
   Les routes de résolution et d'exécution sont celles de la crate (`GET /api/v1/dashboards/resolve`, `POST /api/v1/dashboards/widgets/run`) ; vanyline n'en
   fournit que le crochet. Remplace `./resolve.sdd` (route `/api/dashboards/resolve`) et `../widgets/run.sdd` (route `/api/widgets/run`), retirés avec leur
-  code et leurs types (`../widgets/model.sdd`). Fichier neuf.
+  code et leurs types (modèle et types d'exécution portés par miryad-core). Fichier neuf.
 
 Owns:
   ./host.rs

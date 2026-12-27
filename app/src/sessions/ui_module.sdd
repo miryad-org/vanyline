@@ -17,7 +17,7 @@ Can modify:
 References:
   ../../../dsd/app/ui-actions.md — `FR-1` à `FR-5`, `DEC-1` à `DEC-3`
   ./events.sdd — limite de charge d'un événement d'hôte
-  ../dashboards/resolve.sdd — la même règle d'appartenance d'un projet ou d'une sandbox
+  ../dashboards/host.sdd — la même règle d'appartenance d'un projet ou d'une sandbox (identifiants de contexte `H_…`)
   miryad-core `src/lymaille/host_module.sdd`
 
 Exposes:

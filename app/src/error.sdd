@@ -67,7 +67,7 @@ Depends on:
 Exposes:
   @AppError — `pub enum` à portée crate (./main.rs déclare `mod error;` sans `pub` : le
     binaire n'expose rien hors de lui-même ; les modules du crate l'importent par
-    `crate::error::AppError`). Derives `Debug` + @thiserror::Error exactement. 36 variantes (+3 planifications `VNL-APP-SCH-001..003` à la passe planification 2026-12-17 ; 33 avant ; 25 au compteur C2 — 31 avant C2 du chantier lymaille, 2026-11-12 : @AppError::ConversationNotFound et @AppError::ConversationAccessDenied retirées avec ./api/conversations.rs ; 29 avant C3 du même jour : @AppError::LlmError, @AppError::LlmProviderNotFound, @AppError::AgentNotFound et @AppError::UnprocessableReference retirées avec ./api/llm_providers.rs et ./api/mcp_servers.rs — @AppError::McpError survit seule de la famille config car ./mcp_domain.rs la construit encore ; compteur tenu depuis @AppError::SandboxRelayUnavailable, 2026-10-14 — ne pas re-compter à chaque ajout, le match @IntoResponse exhaustif est le contrat vivant),
+    `crate::error::AppError`). Derives `Debug` + @thiserror::Error exactement. 33 variantes (`VNL-APP-DSH-010`, `VNL-APP-WDG-001` et `VNL-APP-WDG-002` retirées avec les routes de tableaux passées à miryad-core — `./dashboards/host.sdd`, `d99c58b` ; +3 planifications `VNL-APP-SCH-001..003` à la passe planification 2026-12-17 ; 30 avant ; 25 au compteur C2 — 31 avant C2 du chantier lymaille, 2026-11-12 : @AppError::ConversationNotFound et @AppError::ConversationAccessDenied retirées avec ./api/conversations.rs ; 29 avant C3 du même jour : @AppError::LlmError, @AppError::LlmProviderNotFound, @AppError::AgentNotFound et @AppError::UnprocessableReference retirées avec ./api/llm_providers.rs et ./api/mcp_servers.rs — @AppError::McpError survit seule de la famille config car ./mcp_domain.rs la construit encore ; compteur tenu depuis @AppError::SandboxRelayUnavailable, 2026-10-14 — ne pas re-compter à chaque ajout, le match @IntoResponse exhaustif est le contrat vivant),
     aucun gating de feature. Le @Display de chaque variante commence par son marqueur suivi
     de `": "` — plus AUCUNE exception depuis le retrait C3 de @AppError::UnprocessableReference,
     seul gabarit `"{0}"` sans marqueur propre jusqu'ici. Rendus exacts, caractère
@@ -130,16 +130,9 @@ Exposes:
         planification refusé aux bornes, `./api/schedules.sdd`)
       @AppError::ScheduleSandboxMismatch — `"VNL-APP-SCH-003: sandbox does not match the workflow scope"`
         (sandbox nommée hors de la portée du workflow, `./api/schedules.sdd`)
-      @AppError::DashboardScreenInvalid —
-        `"VNL-APP-DSH-010: unknown or impossible dashboard screen"` (écran de tableau de bord
-        demandé à `./dashboards/resolve.sdd` : scope inconnu, paramètre d'écran absent ou
-        vide, projet ou sandbox inconnu de l'appelant — erreur de la REQUÊTE, jamais du
-        serveur ; message fixe, sans valeur de la requête)
-      @AppError::WidgetNotFound — `"VNL-APP-WDG-001: widget not found"` (exécution d'un widget
-        scripté, `./widgets/run.sdd` : tableau absent ou d'un autre utilisateur, widget absent
-        ou non scripté — aucune distinction)
-      @AppError::WidgetContextUnsupported — `"VNL-APP-WDG-002: widget context not supported"`
-        (écran projet ou sandbox, première version de `app/widgets`)
+      (`VNL-APP-DSH-010`, `VNL-APP-WDG-001` et `VNL-APP-WDG-002` retirées avec les routes de
+      tableaux passées à miryad-core — `./dashboards/host.sdd` ; les rendus vivent désormais dans
+      la crate : 400 `MRD-DASHBOARDS-030`, 404 `MRD-REST-001`, 422 `MRD-DASHBOARDS-031`/`025`.)
       Essais de connexion (`./api/probes.sdd`, 2026-12-11) — messages sans URL, corps de la cible ni valeur de secret :
       @AppError::ProbeTargetUnreachable — 502 `"VNL-APP-PRB-001: probe target unreachable or invalid answer"`
       @AppError::ProbeTimedOut — 504 `"VNL-APP-PRB-002: probe timed out"`
@@ -210,9 +203,6 @@ Exposes:
       @AppError::WorkflowSandboxNotRunning → 409 `CONFLICT`
       @AppError::WorkflowSandboxRequired → 409 `CONFLICT`
       @AppError::WorkflowSandboxNotAllowed → 400 `BAD_REQUEST`
-      @AppError::DashboardScreenInvalid → 400 `BAD_REQUEST`
-      @AppError::WidgetNotFound → 404 `NOT_FOUND`
-      @AppError::WidgetContextUnsupported → 422 `UNPROCESSABLE_ENTITY`
       @AppError::WorkflowEngineUnavailable → 503 `SERVICE_UNAVAILABLE`
       @AppError::ScheduleNotFound → 404 `NOT_FOUND`
       @AppError::ScheduleFormInvalid → 422 `UNPROCESSABLE_ENTITY`
@@ -354,7 +344,9 @@ Must:
 Must not:
   Renommer, renuméroter ou réaffecter un marqueur publié (`VNL-AUTH-004`,
     `VNL-LLM-001/002` et `VNL-AGT-001` (retirés en C3, numéros non réutilisables),
-    `VNL-MCP-001`, `VNL-CNV-001/002` (retirés en C2, numéros non réutilisables), `VNL-REQ-001`, `VNL-INT-001`,
+    `VNL-MCP-001`, `VNL-CNV-001/002` (retirés en C2, numéros non réutilisables),
+    `VNL-APP-DSH-010`, `VNL-APP-WDG-001/002` (retirés avec les routes de tableaux,
+    numéros non réutilisables), `VNL-REQ-001`, `VNL-INT-001`,
     `VNL-K8S-001/002/003`, `VNL-SBX-001/002/003`) ni retoucher un gabarit sans décision de
     spec actée — ces chaînes sortent dans les corps HTTP de l'app, les logs WS, et sont
     lues par les specs voisines (../../lib/src/error.sdd, ../../cfgstore/src/error.sdd,
@@ -430,8 +422,7 @@ Scenario: display_exhaustif_des_variantes_apperror
     SandboxNotExposed, SandboxBranchEmpty,
     GitPathInvalid, WorkflowNotFound, WorkflowEngineNotConfigured, WorkflowScopeNotEditable,
     WorkflowSandboxNotFound, WorkflowRunNotFound, WorkflowSandboxRequired,
-    WorkflowSandboxNotAllowed, DashboardScreenInvalid, WidgetNotFound,
-    WidgetContextUnsupported)
+    WorkflowSandboxNotAllowed)
   When chacune est rendue par @Display
   Then chaque rendu est exactement le gabarit d'`Exposes`, chaque marqueur suivi de `": "`
     (plus aucune variante sans marqueur propre depuis le retrait C3 de
@@ -444,15 +435,17 @@ Scenario: bareme_exhaustif_statuts_http_des_variantes
   When chacune est passée à @IntoResponse::into_response
   Then les statuts sont exactement le barème d'`Exposes` : 403
     (Forbidden), 502 (McpError, RequestError, K8sConfigError), 404
-    (K8sNotFound, WidgetNotFound,
+    (K8sNotFound,
     WorkflowNotFound, WorkflowSandboxNotFound, WorkflowRunNotFound), 422
-    (SandboxBranchEmpty, WorkflowKindForbidden, WidgetContextUnsupported), 500
+    (SandboxBranchEmpty, WorkflowKindForbidden), 500
     (InternalError, K8sApiError), 409 (SandboxNotExposed, WorkflowNameTaken,
     WorkflowSandboxForeignProject, WorkflowSandboxNotRunning, WorkflowSandboxRequired),
     400 (GitPathInvalid, WorkflowDagInvalid, WorkflowUnknownScope,
-    WorkflowScopeNotEditable, WorkflowSandboxNotAllowed, DashboardScreenInvalid), 503
+    WorkflowScopeNotEditable, WorkflowSandboxNotAllowed), 503
     (WorkflowEngineNotConfigured, WorkflowEngineUnavailable)
     And plus aucun 422 « référence » ni 404 « provider/agent » (variantes retirées C3)
+    And plus aucune variante `VNL-APP-DSH-*` ni `VNL-APP-WDG-*` (retirées avec les routes de
+      tableaux — `./dashboards/host.sdd`)
 
 Scenario: corps_json_error_unique_et_content_type
   Given @AppError::Forbidden rendu par @IntoResponse::into_response

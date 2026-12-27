@@ -25,7 +25,7 @@ Exposes:
 
 Handles:
   Chargement : `resolve(screen)` (défaut ou personnalisation) ; un tableau complémentaire se lit par son identifiant (`dashboardClient.get(id)`) ; états chargement (squelette), erreur (message et Réessayer), écran impossible
-    (`VNL-APP-DSH-010` : message explicite, retour à l'accueil).
+    (`MRD-DASHBOARDS-030` : message explicite, retour à l'accueil).
   Actions (2026-12-19, refonte de l'en-tête, `../shell/shell.sdd` « Barre de contexte ») : l'écran ne rend PLUS d'en-tête propre (ni `h1`, ni pastille d'origine) : le titre est le dernier segment du fil d'Ariane de
     l'unique barre du haut. Ses actions sont posées dans cette barre par `ContextActions` : « Personnaliser » (ouvre `DashboardEditor`), une pastille « personnalisé » (seulement quand l'origine est `custom` ; rien
     pour un tableau par défaut) et « Rendre les défauts » (visible seulement quand l'origine est `custom` ; confirme puis `resetToDefault`), puis le bouton « Assistant » du panneau. Un tableau
@@ -89,7 +89,7 @@ Scenario: tableau complémentaire
   Then le tableau est lu par identifiant, avec Renommer et Supprimer
 
 Scenario: écran impossible
-  Given une résolution en 400 `VNL-APP-DSH-010`
+  Given une résolution en 400 `MRD-DASHBOARDS-030`
   When l'écran s'affiche
   Then un message explicite et un retour à l'accueil
 
