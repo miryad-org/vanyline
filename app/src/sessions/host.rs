@@ -696,6 +696,28 @@ impl LymailleHost for VnlLymailleHost {
         };
         Ok(Some(nom.to_string()))
     }
+
+    /// Agent choisi par l'utilisateur (0.2.0, `../api/agent_choices.sdd`) : `true` si et
+    /// seulement si `agent` est l'agent effectif de ce principal pour ce contexte — la même
+    /// résolution que la route `GET /agent-choices/effective`, relue à chaque appel. Toute
+    /// lecture en échec ⇒ `HostError` sans contenu (échec fermé : miryad-core en fait un
+    /// refus).
+    async fn allows_agent(
+        &self,
+        context: &str,
+        agent: &str,
+        caller: &CallerPrincipal,
+    ) -> Result<bool, HostError> {
+        let effectif = crate::api::agent_choices::effective(&self.db, &caller.subject, context)
+            .await
+            .map_err(|e| {
+                tracing::warn!(
+                    "VNL-APP-SES-116: hôte lymaille — agent effectif du contexte {context} illisible: {e}"
+                );
+                HostError
+            })?;
+        Ok(effectif.agent == agent)
+    }
 }
 
 #[cfg(test)]
@@ -1972,6 +1994,157 @@ mod tests {
             "l'agent de la session project appelle la fonction du toolset personnel : {:?}",
             sortie.status()
         );
+    }
+
+    // ── Scenario « seul l'agent choisi est accordé » (`host.sdd`, 0.2.0) ──
+
+    /// La nature en texte (`snake_case` — la forme sérialisée de `AgentKind`), même motif que
+    /// `../api/agent_choices.rs`.
+    fn nature_texte(nature: lymaille::AgentKind) -> String {
+        serde_json::to_value(nature)
+            .expect("la nature se sérialise")
+            .as_str()
+            .expect("la nature est un texte")
+            .to_string()
+    }
+
+    /// Pose un agent privé `nom` de `owner` (nature `Work`) — fixture des choix d'agents,
+    /// même motif que `../api/agent_choices.rs`.
+    async fn poser_agent_prive(db: &sea_orm::DatabaseConnection, owner: i32, nom: &str) {
+        use lymaille::AgentKind;
+        use miryad_core::lymaille::definitions::private_agent;
+        let definition = lymaille::AgentDefinition::new(
+            nom.to_string(),
+            AgentKind::Work,
+            format!("Agent privé de test {nom}."),
+        );
+        private_agent::ActiveModel {
+            id: NotSet,
+            owner_id: Set(owner),
+            agent_id: Set(nom.to_string()),
+            kind: Set(nature_texte(AgentKind::Work)),
+            profile: Set(String::new()),
+            definition: Set(serde_json::to_value(definition).expect("la définition se sérialise")),
+            created_at: Set(chrono::Utc::now()),
+        }
+        .insert(db)
+        .await
+        .expect("l'agent privé se pose");
+    }
+
+    /// Pose les quatre agents par défaut du catalogue — fixture réaliste pour la résolution
+    /// de l'agent effectif (`../api/agent_choices.rs`), mêmes natures que
+    /// `./catalog.sdd`.
+    async fn agents_du_catalogue(db: &sea_orm::DatabaseConnection) {
+        use crate::sessions::catalog::{G_CONFIG, G_HOME, G_PROJECT, G_SANDBOX};
+        use lymaille::AgentKind;
+        use miryad_core::lymaille::definitions::agent;
+        for (id, nature) in [
+            (G_HOME, AgentKind::Work),
+            (G_CONFIG, AgentKind::Config),
+            (G_PROJECT, AgentKind::Work),
+            (G_SANDBOX, AgentKind::Work),
+        ] {
+            let definition = lymaille::AgentDefinition::new(
+                id.to_string(),
+                nature,
+                format!("Agent du catalogue {id}."),
+            );
+            agent::ActiveModel {
+                id: NotSet,
+                agent_id: Set(id.to_string()),
+                kind: Set(nature_texte(nature)),
+                profile: Set(String::new()),
+                definition: Set(
+                    serde_json::to_value(definition).expect("la définition se sérialise")
+                ),
+                created_at: Set(chrono::Utc::now()),
+                managed_by: Set(Some("vanyline".to_string())),
+                managed_version: Set(Some("0.1.0".to_string())),
+                managed_digest: Set(None),
+            }
+            .insert(db)
+            .await
+            .expect("l'agent du catalogue se pose");
+        }
+    }
+
+    /// Pose une ligne de choix d'agent (`vanyline_agent_choices`) — fixture, même motif que
+    /// `../api/agent_choices.rs`.
+    async fn poser_choix_agent(
+        db: &sea_orm::DatabaseConnection,
+        subject: &str,
+        project: &str,
+        slot: &str,
+        agent: &str,
+    ) {
+        crate::db::entities::agent_choices::Entity::insert(
+            crate::db::entities::agent_choices::ActiveModel {
+                id: NotSet,
+                subject: Set(subject.to_string()),
+                project: Set(project.to_string()),
+                slot: Set(slot.to_string()),
+                agent: Set(agent.to_string()),
+            },
+        )
+        .exec(db)
+        .await
+        .expect("le choix se pose");
+    }
+
+    /// Scenario « seul l'agent choisi est accordé » (`host.sdd`, 0.2.0) : un utilisateur
+    /// dont le choix `home` est a ; `allows_agent` rend `true` pour a, `false` pour b, et
+    /// `false` pour un autre utilisateur demandant a — le choix ne vaut que pour son auteur.
+    #[tokio::test]
+    async fn seul_l_agent_choisi_est_accorde() {
+        let (host, _state, ids, db) =
+            host_with(&[("sub-alice", "alice"), ("sub-bob", "bob")], |_| {}).await;
+        agents_du_catalogue(&db).await;
+        let alice = *ids.get("sub-alice").expect("Alice dans les fixtures");
+        poser_agent_prive(&db, alice, "a").await;
+        poser_agent_prive(&db, alice, "b").await;
+        poser_choix_agent(&db, "sub-alice", "", "home", "a").await;
+
+        let ana = caller_for(&ids, "sub-alice");
+        assert!(
+            host.allows_agent(crate::sessions::catalog::G_HOME, "a", &ana)
+                .await
+                .expect("la résolution réussit"),
+            "l'agent choisi est accordé"
+        );
+        assert!(
+            !host
+                .allows_agent(crate::sessions::catalog::G_HOME, "b", &ana)
+                .await
+                .expect("la résolution réussit"),
+            "un agent autre que l'effectif n'est pas accordé"
+        );
+        let bob = caller_for(&ids, "sub-bob");
+        assert!(
+            !host
+                .allows_agent(crate::sessions::catalog::G_HOME, "a", &bob)
+                .await
+                .expect("la résolution réussit"),
+            "le choix d'un autre utilisateur ne vaut que pour son auteur"
+        );
+    }
+
+    /// Must : la résolution de l'agent effectif en échec (ici contexte inconnu) ⇒
+    /// `HostError` sans contenu — échec fermé, jamais un texte.
+    #[tokio::test]
+    async fn allows_agent_lecture_en_echec_hosterror_sans_contenu() {
+        let (host, _state, _ids, _db) = host_with(&[], |_| {}).await;
+        let caller = CallerPrincipal {
+            user_id: 42,
+            subject: "inconnu".to_string(),
+            is_admin: false,
+        };
+        let erreur = host
+            .allows_agent("H_inconnu", "a", &caller)
+            .await
+            .expect_err("attendu HostError");
+        assert_eq!(format!("{erreur}"), "host resolution failed");
+        assert_eq!(format!("{erreur:?}"), "HostError");
     }
 
     /// Sème le profil `default` et son fournisseur (auth `None`, aucune résolution de
