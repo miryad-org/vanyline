@@ -200,8 +200,8 @@ async fn main() {
     // l'application tourne sans lui et la raison se voit dans l'état `GET` des routes
     // d'administration. Le montage voyage ensuite jusqu'au routeur (`build_router`) et —
     // `Must` « Recherche » — son service est passé aux dépendances d'assemblage des
-    // sessions (`lymaille_router`) et au sous-agent de workflow (`start_runtime`) ;
-    // l'hôte des flux le reçoit par `feeds::hote_des_flux`.
+    // sessions (`lymaille_router`, qui le portent jusqu'au module d'hôte `project_feeds`
+    // et sa fonction `search`) et au sous-agent de workflow (`start_runtime`).
     let montage = embedding::monter(db.clone(), &crate::secrets::AppSecretResolver).await;
     // Tâche de fond de réconciliation (`embedding.sdd`, `Must` « Réconciliation ») : à
     // intervalle fixe, elle vectorise l'existant sans intervention — pas de step de workflow,

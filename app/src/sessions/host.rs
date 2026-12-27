@@ -1964,6 +1964,7 @@ mod tests {
         assemble.host_modules = crate::sessions::modules_hote_des_ecrans(
             &db,
             Some(crate::sessions::tests::etat_de_test(db.clone())),
+            None,
         )
         .expect("les modules d'hôte des écrans s'enregistrent");
         let caller: miryad_core::lymaille::CallerPrincipal = Identity::new(db.clone())

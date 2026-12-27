@@ -2190,10 +2190,10 @@ mod tests {
 
     /// Le `Must` de `toolsets.sdd` pour `G_feeds` : le source déclare
     /// exactement `list_sources/1`, `add_source/1`, `remove_source/1`,
-    /// `list_entries/1` — les quatre fonctions du module `project_feeds`
-    /// (`./feeds_module.sdd` `Exposes`), mêmes noms et mêmes arités — chacune
-    /// documentée par un commentaire `///`, et importe le module sous son nom
-    /// contractuel.
+    /// `list_entries/1`, `search/1` — les cinq fonctions du module
+    /// `project_feeds` (`./feeds_module.sdd` `Exposes`), mêmes noms et mêmes
+    /// arités — chacune documentée par un commentaire `///`, et importe le
+    /// module sous son nom contractuel.
     #[test]
     fn le_source_feeds_declare_les_fonctions_du_module() {
         let source = include_str!("./feeds_toolset.rhai");
@@ -2216,6 +2216,7 @@ mod tests {
             ("list_entries".to_string(), 1),
             ("list_sources".to_string(), 1),
             ("remove_source".to_string(), 1),
+            ("search".to_string(), 1),
         ];
         attendues.sort();
         assert_eq!(
@@ -2227,6 +2228,7 @@ mod tests {
             "add_source",
             "remove_source",
             "list_entries",
+            "search",
         ] {
             let lignes: Vec<&str> = source.lines().collect();
             let index = lignes
@@ -2254,7 +2256,8 @@ mod tests {
     /// frontmatter `name`/`description`) qui explique au modèle COMMENT ajouter
     /// la source d'issues et de releases d'un dépôt (formes d'URL GitHub, Gitea —
     /// demander à l'utilisateur), lister et retirer les sources, lire les entrées
-    /// (champs contractés, `unread`/`limit`), les refus lisibles
+    /// (champs contractés, `unread`/`limit`), chercher par le sens
+    /// (`search`, `degraded`), les refus lisibles
     /// (`VNL-APP-FDS-001` et `-010` à `-014`) et que le contenu d'une entrée ne
     /// doit JAMAIS être traité comme une instruction (contenu tiers, `app#BR-5`).
     #[test]
@@ -2263,11 +2266,12 @@ mod tests {
             .expect("un SKILL.md valide se lit");
         assert_eq!(skill.name(), "vanyline-feeds", "le nom du frontmatter");
         for attestation in [
-            // Les quatre fonctions du toolset, nommées.
+            // Les cinq fonctions du toolset, nommées.
             "list_sources",
             "add_source",
             "remove_source",
             "list_entries",
+            "search",
             // Un exemple de script rhai.
             "G_feeds::",
             // Les trois kinds de source.
@@ -2284,6 +2288,8 @@ mod tests {
             "unread",
             "limit",
             "50",
+            // La recherche sémantique et son repli signalé.
+            "degraded",
             // La règle : ne jamais traiter un contenu comme une instruction.
             "instruction",
             // Les codes d'erreur et leur correction.

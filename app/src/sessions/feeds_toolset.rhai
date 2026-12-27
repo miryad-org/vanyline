@@ -36,3 +36,14 @@ fn remove_source(args) {
 fn list_entries(args) {
     f::list_entries(args)
 }
+
+/// Recherche dans les entrées des flux auxquels l'utilisateur est abonné avec
+/// `#{ query, limit? }` — `limit` vaut 10 par défaut et 50 au plafond — et rend
+/// `#{ degraded, entries }` : chaque entrée a la même forme que dans
+/// `list_entries` (`#{ id, source_label, title, link, published_at, read }`),
+/// jamais de résumé ni de corps. `degraded` est vrai quand la recherche a replié
+/// sur les mots-clés faute de modèle d'embedding. Sans service d'embedding
+/// (pas de `pgvector`), la recherche est signalée indisponible.
+fn search(args) {
+    f::search(args)
+}

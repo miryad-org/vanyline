@@ -12,7 +12,10 @@ mod domain_module;
 // (`./events.sdd` `Tasks`) — le montage B9 branche l'hôte et le catalogue, pas les
 // événements — tooling.sdd
 mod events;
-mod feeds_module;
+// `pub(crate)` : le nom du module (`FEEDS_MODULE`) est consommé par le Scenario de
+// `../embedding.rs` (« les agents cherchent par le sens ») — `embedding.sdd` `Must`
+// « Recherche ».
+pub(crate) mod feeds_module;
 mod host;
 mod toolsets;
 mod ui_module;
@@ -98,7 +101,8 @@ pub(crate) fn lymaille_shared_host_des(
 /// (`host.sdd`). `state` vaut `None` chez les appelants sans domaine (registre vide
 /// exigé par leurs `Must not`). `embedding` est le service d'embedding de
 /// `../embedding.rs` (`Must` « Recherche » de `../embedding.sdd`) : passé à la mémoire
-/// et à l'outil `skill` de la session pour la recherche sémantique ; `None` (pas de
+/// et à l'outil `skill` de la session pour la recherche sémantique, et au module d'hôte
+/// `project_feeds` pour sa fonction `search` (`./feeds_module.sdd`) ; `None` (pas de
 /// `pgvector`) laisse le comportement inchangé. Séam `pub(crate)`
 /// (jurisprudence `start_with`) : `lymaille_session_manager` en est le SEUL consommateur
 /// en production et le test de verrou du montage l'exerce sans servir de HTTP.
@@ -120,7 +124,7 @@ pub(crate) fn deps_assemblage_des_sessions(
         Arc::new(EventHub::new(None, CAPACITE_HUB)),
     );
     assemble.host = host;
-    assemble.host_modules = modules_hote_des_ecrans(&assemble.db, state)?;
+    assemble.host_modules = modules_hote_des_ecrans(&assemble.db, state, embedding.clone())?;
     assemble.embedding = embedding;
     Ok(assemble)
 }
@@ -239,7 +243,10 @@ pub(crate) fn deps_du_session_manager(
 /// l'assemblage omet `G_domain`, que `G_home` nomme (`catalog.sdd`), et
 /// `G_workflows`, que les contextes `H_` nomment (`host.sdd`). Sans
 /// `AppState` (appelants sans domaine — registre vide exigé par leurs specs), seuls
-/// `ui` et `artifacts` sont montés. Les noms sont valides et non réservés
+/// `ui` et `artifacts` sont montés. `embedding` voyage jusqu'à `project_feeds` : sa
+/// fonction `search` (`./feeds_module.sdd`) en a besoin (`../embedding.sdd`, `Must`
+/// « Recherche ») ; sans `pgvector`, le module la rend indisponible. Les noms sont
+/// valides et non réservés
 /// (`./ui_module.sdd`, `./artifacts_module.sdd`, `./domain_module.sdd`,
 /// `./workflows_module.sdd`, `./feeds_module.sdd`) : l'enregistrement ne peut
 /// échouer que d'un bug de construction — propagé quand même (fatalité de
@@ -247,6 +254,7 @@ pub(crate) fn deps_du_session_manager(
 fn modules_hote_des_ecrans(
     db: &DatabaseConnection,
     state: Option<AppState>,
+    embedding: Option<miryad_core::embedding::EmbeddingService>,
 ) -> Result<Arc<HostModules>, AppError> {
     let mut modules = HostModules::new();
     modules
@@ -260,7 +268,7 @@ fn modules_hote_des_ecrans(
             .register(Arc::new(domain_module::DomainModule::new(state.clone())))
             .map_err(|cause| enregistrement_module_refuse(&cause))?;
         modules
-            .register(Arc::new(feeds_module::FeedsModule::new(state.clone())))
+            .register(Arc::new(feeds_module::FeedsModule::new(state.clone(), embedding)))
             .map_err(|cause| enregistrement_module_refuse(&cause))?;
         modules
             .register(Arc::new(workflows_module::WorkflowsModule::new(state)))

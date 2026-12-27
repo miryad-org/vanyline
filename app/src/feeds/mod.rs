@@ -113,31 +113,6 @@ where
     miryad_core::feeds::feeds_router(service)
 }
 
-/// L'hôte des flux de la crate : le module d'hôte `feed_reader` construit sur le service
-/// de flux, avec la recherche sémantique (`FeedsHostModule::with_search`) quand le
-/// service d'embedding est posé — `Must` « Recherche » de `../embedding.sdd` : le service
-/// monté par `../embedding.rs` voyage jusqu'à l'hôte des flux. Sans service (pas de
-/// `pgvector`), le module est construit sans recherche : comportement inchangé.
-///
-/// # Panics
-///
-/// Erreur de programmation, jamais une requête (contrat de la crate) : `with_search`
-/// exige la cible des entrées de flux enregistrée dans le service d'embedding — le
-/// montage (`../embedding.rs`, `monter`) l'enregistre avant de rendre le service.
-// Consommé par les tests du crate (scenario `embedding.sdd` « les agents cherchent par le
-// sens ») ; le câblage production (enregistrement du module `feed_reader` aux sessions) est
-// un suivi tracé dans le rapport d'implémentation — `embedding.sdd`.
-#[allow(dead_code)]
-pub fn hote_des_flux(
-    service: FeedsService,
-    embedding: Option<miryad_core::embedding::EmbeddingService>,
-) -> miryad_core::feeds::FeedsHostModule {
-    match embedding {
-        Some(embedding) => miryad_core::feeds::FeedsHostModule::new(service).with_search(embedding),
-        None => miryad_core::feeds::FeedsHostModule::new(service),
-    }
-}
-
 /// Traduit un rejet des flux en [`AppError`] : l'identifiant `VNL-APP-FDS-001` du contrat,
 /// suivi du message de la crate (code `MRD-FEEDS-*` + message fixe, jamais une valeur).
 fn erreur_flux(erreur: &miryad_core::feeds::FeedsError) -> AppError {

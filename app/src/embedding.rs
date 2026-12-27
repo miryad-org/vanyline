@@ -1344,15 +1344,22 @@ mod tests {
 
     /// Scenario « les agents cherchent par le sens » (`./embedding.sdd`, `Must`
     /// « Recherche ») : le service monté est passé à l'assemblage des sessions, au
-    /// sous-agent de workflow et à l'hôte des flux — chacune de ces dépendances le
-    /// porte ; sans `pgvector`, aucune ne le porte. Le service « avec `pgvector` » est
-    /// construit EXACTEMENT comme au montage (`monter` : cibles des entrées de flux et
-    /// des `Memory` enregistrées) sur une connexion PostgreSQL fictive —
-    /// `EmbeddingService` est PostgreSQL uniquement, et ni la construction ni
+    /// sous-agent de workflow et au module d'hôte `project_feeds` — chacune de ces
+    /// dépendances le porte ; sans `pgvector`, aucune ne le porte. Le service « avec
+    /// `pgvector` » est construit EXACTEMENT comme au montage (`monter` : cibles des
+    /// entrées de flux et des `Memory` enregistrées) sur une connexion PostgreSQL
+    /// fictive — `EmbeddingService` est PostgreSQL uniquement, et ni la construction ni
     /// l'enregistrement des cibles n'émettent de requête (témoin mock de miryad-core,
     /// `feeds/host.rs`). La moitié « sans `pgvector` » tourne sur la base réelle :
-    /// `monter` n'y construit aucun service.
-    #[tokio::test]
+    /// `monter` n'y construit aucun service. La vérification du module `project_feeds`
+    /// est comportementale et passe par le MÊME chemin que la production (assemblage →
+    /// registre → `functions`) : sans le service, `search` rend « search unavailable »
+    /// AVANT toute E/S ; avec, le garde est franchi puis la recherche échoue en base —
+    /// le service fictif n'aboutit à aucune requête.
+    ///
+    /// Le pont des fonctions d'hôte (`vynil_core::rt::block_on`) exige un runtime
+    /// multi-thread — même flavor que `../workflow/steps/rhai.rs`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn scenario_les_agents_cherchent_par_le_sens() {
         // ── Sans pgvector (sqlite) : `monter` ne construit aucun service, donc
         //    AUCUNE des trois dépendances n'en porte. ─────────────────────────────
@@ -1367,7 +1374,7 @@ mod tests {
         let deps = crate::sessions::deps_assemblage_des_sessions(
             None,
             db.clone(),
-            None,
+            Some(etat_sur(db.clone())),
             sans_service.clone(),
         )
         .expect("les dépendances d'assemblage se montent");
@@ -1381,10 +1388,12 @@ mod tests {
             sous_agent.embedding.is_none(),
             "sans `pgvector`, le sous-agent de workflow ne porte aucun service"
         );
-        let hote = crate::feeds::hote_des_flux(service_flux(&db), sans_service.clone());
+        let erreur = appeler_search(&deps.host_modules, "recherche")
+            .expect_err("sans `pgvector`, la recherche est indisponible");
         assert!(
-            arites_de_recherche(&hote).is_empty(),
-            "sans `pgvector`, l'hôte des flux n'expose aucune recherche"
+            erreur.message().contains("search unavailable"),
+            "le module monté sans service la dit AVANT toute E/S : {}",
+            erreur.message()
         );
 
         // ── Avec le service monté : chacune des trois dépendances le porte. ──────
@@ -1397,7 +1406,7 @@ mod tests {
         let deps = crate::sessions::deps_assemblage_des_sessions(
             None,
             db.clone(),
-            None,
+            Some(etat_sur(db.clone())),
             Some(service.clone()),
         )
         .expect("les dépendances d'assemblage se montent");
@@ -1411,36 +1420,46 @@ mod tests {
             sous_agent.embedding.is_some(),
             "le sous-agent de workflow porte le service d'embedding"
         );
-        let hote = crate::feeds::hote_des_flux(service_flux(&db), Some(service));
-        assert_eq!(
-            arites_de_recherche(&hote),
-            vec![1, 2],
-            "l'hôte des flux expose `search` sous ses deux arités"
+        let erreur = appeler_search(&deps.host_modules, "recherche")
+            .expect_err("la recherche échoue en base : le service fictif n'aboutit à aucune requête");
+        assert!(
+            !erreur.message().contains("search unavailable"),
+            "le service monté voyage jusqu'au module — le garde est franchi : {}",
+            erreur.message()
+        );
+        assert!(
+            erreur.message().contains("operation failed"),
+            "l'échec de base rend le message fixe, jamais une trace interne : {}",
+            erreur.message()
         );
     }
 
-    /// Service de flux de fixture — `FeedsService::new` ne lance AUCUNE requête à la
-    /// construction (contrat de miryad-core `feeds/config.sdd`) ; la base n'est jamais
-    /// interrogée par ce Scenario.
-    fn service_flux(db: &DatabaseConnection) -> miryad_core::feeds::FeedsService {
-        miryad_core::feeds::FeedsService::new(
-            db.clone(),
-            miryad_core::feeds::FeedsNetPolicy::default(),
-            miryad_core::feeds::FeedsLimits::default(),
-        )
-        .expect("le service de flux se construit")
-    }
-
-    /// Arités des fonctions `search` exposées par l'hôte des flux — vides quand aucun
-    /// service d'embedding n'y est passé (`FeedsHostModule` n'expose la recherche que
-    /// sous `with_search`, amendement 2026-11-29 de miryad-core `feeds/host.sdd`).
-    fn arites_de_recherche(hote: &miryad_core::feeds::FeedsHostModule) -> Vec<usize> {
+    /// Appelle `search(#{ query })` du module `project_feeds` monté dans `modules` — le
+    /// chemin de production (registre → [`HostModule::functions`]) — et rend le résultat
+    /// brut de l'appel. Le `query` est valide : l'extracteur passe, c'est le worker qui
+    /// parle (map vide → `VNL-APP-FDS-001` AVANT le garde « sans service », rien à voir
+    /// avec le voyage du service).
+    fn appeler_search(
+        modules: &miryad_core::lymaille::host_module::HostModules,
+        requete: &str,
+    ) -> Result<rhai::Dynamic, miryad_core::lymaille::host_module::HostCallError> {
+        use miryad_core::lymaille::host_module::HostCall;
         use miryad_core::lymaille::host_module::HostModule as _;
-        hote.functions(&miryad_core::lymaille::host_module::HostCall::new("sujet"))
+        use rhai::Dynamic;
+        use rhai::Map;
+
+        let module = modules
+            .get(crate::sessions::feeds_module::FEEDS_MODULE)
+            .expect("le module d'hôte `project_feeds` est monté");
+        let search = module
+            .functions(&HostCall::new("sub-alice"))
             .into_iter()
-            .filter(|fonction| fonction.name == "search")
-            .map(|fonction| fonction.params)
-            .collect()
+            .find(|fonction| fonction.name == "search")
+            .expect("`search` est l'une des cinq fonctions du module");
+        let mut map = Map::new();
+        map.insert("query".into(), Dynamic::from(requete.to_string()));
+        let mut arguments = [Dynamic::from(map)];
+        (search.call)(&mut arguments[..])
     }
 
     /// `VNL-SET-001` (`Purpose` de `./embedding.sdd`) : la ressource générique
