@@ -1,0 +1,44 @@
+Spec: Project contexts — contexte attribué à un projet
+
+Platform: Rust/vanyline-app/SeaORM — ressource miryad-core
+
+Purpose:
+  Le contexte qu'un utilisateur attribue à l'un de ses projets, pour les conversations de projet ou de sandbox (`dsd/app/sessions.md#FR-25`, `DEC-20`).
+  Ressource générique : l'agent de configuration l'écrit par `G_resources` comme le reste. Fichier neuf.
+
+Owns:
+  ./project_contexts.rs
+
+Can read:
+  ./screen_toolsets.sdd — précédent exact d'une ressource de préférence propriétaire
+  ../../migration/m20261228_000001_create_vanyline_project_contexts.sdd
+
+Exposes:
+  Ressource `project-contexts`, table `vanyline_project_contexts` : `id`, `owner_id`, `project: String`, `slot: String`, `context: String`, `created_at`.
+  Lecture et écriture `OwnerOnly`.
+
+Must:
+  `slot` vaut `project` ou `sandbox` ; `project` non vide ; au plus une ligne par (`owner_id`, `project`, `slot`).
+  `context` désigne à l'écriture un contexte personnel de l'auteur ou un contexte du catalogue (`G_…`), jamais un identifiant `H_…` ; un contexte dont
+    le type est de nature `config` est refusé.
+  Un projet inconnu n'est pas refusé à l'écriture (le hook n'interroge pas le cluster) : la ligne est sans effet.
+
+Must not:
+  Confirmer l'existence du contexte d'un autre utilisateur.
+
+Raises:
+  422, message fixe et identifié `VNL-APP-PCX-001` (emplacement ou projet), `VNL-APP-PCX-002` (contexte inutilisable), `VNL-APP-PCX-003` (contrôle
+  impossible).
+
+Tasks:
+  [ ] Attend l'approbation des specs ; tests d'abord.
+
+Scenario: attribuer un contexte
+  Given un utilisateur et son contexte `forge`
+  When il crée `{project: "p", slot: "project", context: "forge"}`
+  Then la ligne est écrite à son nom ; une seconde pour (p, project) est refusée
+
+Scenario: contexte inutilisable
+  Given le contexte d'un autre utilisateur, un identifiant `H_project_p`, un contexte de nature `config`
+  When chacun est attribué
+  Then refus `VNL-APP-PCX-002`, sans distinguer l'inexistant de l'interdit

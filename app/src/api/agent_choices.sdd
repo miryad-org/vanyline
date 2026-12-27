@@ -25,8 +25,8 @@ Exposes:
   `effective(db, subject, context) -> Result<Effective, …>` — la même résolution, pour l'hôte.
 
 Must:
-  Résoudre : choix du projet du contexte (`H_project_<p>` ; `H_sandbox_<owner>_<s>` → projet de la sandbox), puis défaut de l'utilisateur, puis agent du
-    catalogue. `G_home` → `home`, `G_config` → `config`.
+  Résoudre : choix du projet du contexte (`H_project_<p>` ; `H_sandbox_<owner>_<s>` → projet de la sandbox), puis agent par défaut du type du contexte
+    attribué au projet (`../db/entities/project_contexts.sdd`, `DEC-20`), puis défaut de l'utilisateur, puis agent du catalogue. `G_home` → `home`, `G_config` → `config`.
   Un agent est utilisable s'il est un agent privé de l'utilisateur ou du catalogue, lisible par lui, de la nature de l'emplacement, et pas un
     sous-agent. Un choix inutilisable est ignoré (cité dans `fallback`), jamais effacé.
   Refuser au `PUT` un agent inutilisable.
@@ -38,6 +38,7 @@ Raises:
   422 (`VNL-APP-AGC-012`) agent inutilisable.
 
 Tasks:
+  [ ] Agent par défaut du type du contexte attribué ; attend l'approbation des specs ; test d'abord.
   [x] Tests d'abord (un par `Scenario`), puis l'entité, la migration, `agent_choices.rs`, son montage (`mod.sdd`) et `allows_agent` dans l'hôte.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
 
@@ -70,3 +71,8 @@ Scenario: retirer un choix
   Given un défaut `home` = a
   When `PUT` avec `agent: null` puis `GET`
   Then `home: null`
+
+Scenario: le type du contexte attribué propose l'agent
+  Given un défaut `project` = a, un contexte attribué à p dont le type a pour agent par défaut b
+  When `effective` pour p, puis après un choix de projet c
+  Then b puis c

@@ -27,7 +27,12 @@ Must:
     (`--surface-2`) et retrait : elles se distinguent du texte. Sous 560 px, chaque projet devient un bloc (nom en titre, les deux listes empilées avec leur
     libellé). Chaque liste garde un nom accessible qui dit le projet et l'emplacement.
 
+  **Page « Projets » (`FR-27`)** : l'écran s'intitule « Projets ». Chaque ligne de projet porte aussi, par emplacement, une liste « Contexte » (aucun, les
+    contextes personnels, ceux du catalogue) écrite par la ressource `project-contexts`. L'agent de configuration reste la voie normale pour créer types et
+    contextes ; l'écran ne les édite pas.
+
 Tasks:
+  [ ] Listes de contexte par projet ; attend l'approbation des specs ; test d'abord.
   [ ] 0.2.0 regroupement par défaut / par projet (retour d'usage alpha.4) ; test d'abord.
   [x] Tests d'abord (un par `Scenario`), puis l'écran, son entrée de navigation (tous les utilisateurs) et le client d'API.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
@@ -56,3 +61,8 @@ Scenario: aucun projet
   Given un utilisateur sans projet
   When l'écran s'affiche
   Then seul « Par défaut » est affiché
+
+Scenario: attribuer et retirer un contexte
+  Given un projet p et un contexte personnel `forge`
+  When l'utilisateur choisit `forge` pour les conversations de p, puis « aucun »
+  Then la ligne `project-contexts` est créée puis supprimée

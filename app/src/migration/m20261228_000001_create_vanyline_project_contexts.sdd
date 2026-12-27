@@ -1,0 +1,20 @@
+Spec: migration — création de `vanyline_project_contexts`
+
+Platform: Rust/vanyline-app/SeaORM
+
+Purpose:
+  Table des contextes attribués aux projets (`../db/entities/project_contexts.sdd`). Additive.
+
+Owns:
+  ./m20261228_000001_create_vanyline_project_contexts.rs
+
+Must:
+  `up` crée la table et son unicité (`owner_id`, `project`, `slot`) ; `down` la retire. Aucune autre table touchée.
+
+Tasks:
+  [ ] Avec `../db/entities/project_contexts.sdd`.
+
+Scenario: montée et descente
+  Given une base de la version précédente
+  When `up` puis `down`
+  Then la table existe puis disparaît, le reste inchangé

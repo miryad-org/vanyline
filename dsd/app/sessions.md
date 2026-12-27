@@ -243,6 +243,20 @@ Hors périmètre :
 - **Contenu d'agent.** Le `payload` d'un événement `Host` est une donnée : le frontend ne l'interprète jamais comme du code
   (`app#BR-5`).
 
+- **FR-25 - MUST:** Tout utilisateur crée ses types de contexte, puis ses contextes (toolsets, paramètres, liaisons rôle → serveur MCP), et attribue à chacun de
+  ses projets au plus un contexte pour les conversations de projet et au plus un pour les conversations de sandbox (`DEC-20`).
+    - **Source:** user instruction, 2026-12-27
+    - **Verified by:** `AC-19`
+
+- **FR-26 - MUST:** Ouvrir une conversation ne demande rien à configurer : l'écran détermine le contexte, donc ses toolsets, ses serveurs MCP et son agent.
+    - **Source:** user instruction, 2026-12-27
+    - **Verified by:** `AC-20`
+
+- **FR-27 - MUST:** Types, contextes et attributions se configurent par l'agent de configuration ; les paramètres rangent la configuration par projet.
+  Aucun panneau de configuration dans les écrans de projet.
+    - **Source:** user instruction, 2026-12-27
+    - **Verified by:** `AC-19`
+
 ## Décisions
 
 - **DEC-1 - Une réplique pour les sessions interactives**
@@ -419,6 +433,17 @@ Hors périmètre :
       gestion seuls (écartée : pas de travail en parallèle).
     - **Source:** user instruction, 2026-12-26
 
+- **DEC-20 - Le contexte attribué s'ajoute au contexte d'écran** (2026-12-27)
+    - **Context:** les contextes `H_` de projet et de sandbox sont fabriqués par `app` avec des toolsets fixes et le seul rôle `sandbox` ; un contexte
+      personnel ne pouvait être attribué à aucun projet.
+    - **Decision:** `app` ajoute au contexte `H_` les toolsets, paramètres, surcharges et liaisons de rôle du contexte attribué. Les paramètres posés par
+      `app` et le rôle `sandbox` ne sont jamais remplacés. L'attribution est propre à l'utilisateur. Agent : choix du projet (`FR-18`), sinon agent par
+      défaut du type du contexte attribué, sinon défaut de l'utilisateur, sinon catalogue. La liste `allowed_agents` du type ne restreint pas ces écrans.
+    - **Alternatives:** remplacer le contexte d'écran (écarté : l'agent perdrait les outils de l'application) ; plusieurs contextes cumulés (écarté par le
+      développeur principal) ; choisir à l'ouverture (écarté, `FR-26`).
+    - **Consequences:** les rôles liés s'exercent avec les droits de l'utilisateur sur ses serveurs MCP. Les types privés viennent de `miryad-core` 0.11.0.
+    - **Source:** user instruction, 2026-12-27
+
 ## Réalisation SpecDD
 
 Montée 0.5.0 (2026-12-10) : `app/src/sessions/toolsets.sdd` (neuve), `lib/src/sandbox_toolset.sdd` (neuve),
@@ -469,6 +494,9 @@ Specs du chantier initial :
   la sandbox d'un autre projet est refusé.
 - **AC-18:** Deux sous-agents lancés sur `a` et `b` tournent en même temps et chacun n'écrit que dans la sienne ; désigner la
   sandbox d'un autre projet échoue sans qu'aucun run n'existe.
+- **AC-19:** Un utilisateur non administrateur demande à l'agent de configuration un type, un contexte liant un serveur MCP, puis son attribution au projet
+  `p` : la conversation de `p` appelle un outil de ce serveur, celle d'un autre projet et celle d'un autre utilisateur ne le voient pas.
+- **AC-20:** Ouvrir la conversation de `p` ne pose aucune question ; sans attribution, elle s'ouvre comme avant.
 
 ## Open Issues
 
