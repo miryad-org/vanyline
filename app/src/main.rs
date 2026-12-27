@@ -720,9 +720,12 @@ mod tests {
     /// Scenario: `openapi_spec fusionne quatorze ressources avec un seul schéma de sécurité`
     /// (`main.sdd`, nom historique « douze » — treize ressources depuis la passe artefacts,
     /// quatorze depuis la passe toolsets personnels : `screen-toolsets` rejoint l'union,
-    /// montage `../db/entities/screen_toolsets.sdd`).
+    /// montage `../db/entities/screen_toolsets.sdd`). Redimensionné « quatorze »→« seize » le
+    /// 2026-12-28 (`project-contexts` et `project-subagents` rejoignent l'union —
+    /// `../db/entities/project_contexts.sdd`, `../db/entities/project_subagents.sdd` ;
+    /// `main.sdd` doit être alignée par spec-dd).
     #[test]
-    fn openapi_spec_exposes_all_fourteen_resources_without_duplicate_security_scheme() {
+    fn openapi_spec_exposes_all_sixteen_resources_without_duplicate_security_scheme() {
         let spec = openapi_spec();
 
         for resource in [
@@ -740,6 +743,8 @@ mod tests {
             "dashboards",
             "artifacts",
             "screen-toolsets",
+            "project-contexts",
+            "project-subagents",
         ] {
             assert!(
                 spec.paths
@@ -782,7 +787,7 @@ mod tests {
         assert_eq!(spec.info.version, env!("CARGO_PKG_VERSION"));
 
         // And du Scenario : les `schemas` du document sont l'union des fragments
-        // `resource_openapi` des quatorze entités (lymaille comme app).
+        // `resource_openapi` des seize entités (lymaille comme app).
         let mut expected_schemas: Vec<String> = Vec::new();
         macro_rules! collect {
             ($($entity:ty),+ $(,)?) => {$(
@@ -811,6 +816,8 @@ mod tests {
                 miryad_core::dashboards::entity::Entity,
                 db::entities::artifacts::Entity,
                 db::entities::screen_toolsets::Entity,
+                db::entities::project_contexts::Entity,
+                db::entities::project_subagents::Entity,
             );
         }
         let mut doc_schemas: Vec<String> = spec
@@ -826,7 +833,7 @@ mod tests {
         // unique — chaque schéma porte son nom propre (AgentModel, ToolsetModel, …), déjà
         // couverts par l'union ci-dessus. (main.sdd, montée 0.5.0.)
 
-        // OpenApi::merge dédoublonne security_schemes/security par nom/égalité — les quatorze
+        // OpenApi::merge dédoublonne security_schemes/security par nom/égalité — les seize
         // fragments déclarent le même schéma Bearer, il ne doit apparaître qu'une fois.
         let components = spec.components.expect("components present");
         assert_eq!(
@@ -1047,6 +1054,222 @@ mod tests {
         }
     }
 
+    /// Scenario dérivé du `Exposes` (`../db/entities/project_contexts.sdd` — « Lecture et
+    /// écriture `OwnerOnly` ») : Bob liste ou lit le contexte d'Ana sur le montage REST
+    /// `resources_router` : sa liste est vide (rien du contexte d'Ana) et la lecture / la mise
+    /// à jour par identifiant sont refusées (404, sans distinction) — `AccessPolicy::OwnerOnly`
+    /// du `resource_router` de miryad-core, même patron que
+    /// `screen_toolsets_invisibles_d_autrui_sur_le_montage_rest`. Lignes insérées directement
+    /// (les hooks de l'entité ne courent que par le `resource_router` / le MCP).
+    #[tokio::test]
+    async fn project_contexts_invisibles_d_autrui_sur_le_montage_rest() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use sea_orm::{ActiveValue::NotSet, EntityTrait, Set};
+        use tower::ServiceExt;
+
+        let db = crate::db::test_support::real_db().await;
+        let ana = miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé");
+        crate::db::entities::project_contexts::Entity::insert(
+            crate::db::entities::project_contexts::ActiveModel {
+                id: NotSet,
+                owner_id: Set(ana.id),
+                project: Set("p".to_string()),
+                slot: Set("project".to_string()),
+                context: Set("forge".to_string()),
+                created_at: NotSet,
+            },
+        )
+        .exec(&db)
+        .await
+        .expect("contexte d'Ana posé");
+        miryad_core::users::resolve_user(&db, "sub-bob", None)
+            .await
+            .expect("compte de Bob créé");
+
+        let state = state_sur(db.clone());
+        let token = miryad_core::auth::issue_token(
+            &state.auth.db,
+            "sub-bob",
+            "test",
+            None,
+            crate::auth::test_support::TEST_TOKEN_PEPPER,
+        )
+        .await
+        .expect("jeton de Bob émis")
+        .token;
+        let app = resources_router().with_state(state);
+
+        // Bob liste : le contexte d'Ana lui est invisible — page vide.
+        let liste = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/project-contexts")
+                    .header("Authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur ne échoue pas");
+        assert_eq!(liste.status(), StatusCode::OK, "la liste de Bob répond");
+        let corps: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(liste.into_body(), 1_048_576)
+                .await
+                .expect("corps lu"),
+        )
+        .expect("JSON valide");
+        assert_eq!(
+            corps["items"].as_array().map(Vec::len),
+            Some(0),
+            "la liste de Bob est vide : {corps}"
+        );
+
+        // Bob lit puis modifie le contexte d'Ana par son identifiant : 404, sans
+        // distinction — l'écriture chez autrui est refusée.
+        let contexte = crate::db::entities::project_contexts::Entity::find()
+            .one(&db)
+            .await
+            .expect("relecture réussit")
+            .expect("le contexte d'Ana existe");
+        for methode in ["GET", "PUT"] {
+            let requete = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(methode)
+                        .uri(format!("/api/v1/project-contexts/{}", contexte.id))
+                        .header("Authorization", format!("Bearer {token}"))
+                        .header("Content-Type", "application/json")
+                        .body(Body::from(
+                            serde_json::json!({
+                                "project": "p",
+                                "slot": "sandbox",
+                                "context": "tout-pour-moi"
+                            })
+                            .to_string(),
+                        ))
+                        .expect("requête valide"),
+                )
+                .await
+                .expect("le routeur ne échoue pas");
+            assert_eq!(
+                requete.status(),
+                StatusCode::NOT_FOUND,
+                "{methode} sur le contexte d'Ana doit répondre 404"
+            );
+        }
+    }
+
+    /// Scenario dérivé du `Exposes` (`../db/entities/project_subagents.sdd` — « Lecture et
+    /// écriture `OwnerOnly` ») : Bob liste ou lit la liste de sous-agents d'Ana sur le montage
+    /// REST `resources_router` : sa liste est vide (rien de la liste d'Ana) et la lecture / la
+    /// mise à jour par identifiant sont refusées (404, sans distinction) — `AccessPolicy::OwnerOnly`
+    /// du `resource_router` de miryad-core, même patron que
+    /// `screen_toolsets_invisibles_d_autrui_sur_le_montage_rest`. Ligne insérée directement
+    /// (les hooks de l'entité ne courent que par le `resource_router` / le MCP).
+    #[tokio::test]
+    async fn project_subagents_invisibles_d_autrui_sur_le_montage_rest() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use sea_orm::{ActiveValue::NotSet, EntityTrait, Set};
+        use tower::ServiceExt;
+
+        let db = crate::db::test_support::real_db().await;
+        let ana = miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé");
+        crate::db::entities::project_subagents::Entity::insert(
+            crate::db::entities::project_subagents::ActiveModel {
+                id: NotSet,
+                owner_id: Set(ana.id),
+                project: Set("p".to_string()),
+                agents: Set(serde_json::json!(["forge"])),
+                created_at: NotSet,
+            },
+        )
+        .exec(&db)
+        .await
+        .expect("liste d'Ana posée");
+        miryad_core::users::resolve_user(&db, "sub-bob", None)
+            .await
+            .expect("compte de Bob créé");
+
+        let state = state_sur(db.clone());
+        let token = miryad_core::auth::issue_token(
+            &state.auth.db,
+            "sub-bob",
+            "test",
+            None,
+            crate::auth::test_support::TEST_TOKEN_PEPPER,
+        )
+        .await
+        .expect("jeton de Bob émis")
+        .token;
+        let app = resources_router().with_state(state);
+
+        // Bob liste : la liste d'Ana lui est invisible — page vide.
+        let liste = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/project-subagents")
+                    .header("Authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur ne échoue pas");
+        assert_eq!(liste.status(), StatusCode::OK, "la liste de Bob répond");
+        let corps: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(liste.into_body(), 1_048_576)
+                .await
+                .expect("corps lu"),
+        )
+        .expect("JSON valide");
+        assert_eq!(
+            corps["items"].as_array().map(Vec::len),
+            Some(0),
+            "la liste de Bob est vide : {corps}"
+        );
+
+        // Bob lit puis modifie la liste d'Ana par son identifiant : 404, sans distinction —
+        // l'écriture chez autrui est refusée.
+        let liste_ana = crate::db::entities::project_subagents::Entity::find()
+            .one(&db)
+            .await
+            .expect("relecture réussit")
+            .expect("la liste d'Ana existe");
+        for methode in ["GET", "PUT"] {
+            let requete = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(methode)
+                        .uri(format!("/api/v1/project-subagents/{}", liste_ana.id))
+                        .header("Authorization", format!("Bearer {token}"))
+                        .header("Content-Type", "application/json")
+                        .body(Body::from(
+                            serde_json::json!({
+                                "project": "p",
+                                "agents": ["tout-pour-moi"]
+                            })
+                            .to_string(),
+                        ))
+                        .expect("requête valide"),
+                )
+                .await
+                .expect("le routeur ne échoue pas");
+            assert_eq!(
+                requete.status(),
+                StatusCode::NOT_FOUND,
+                "{methode} sur la liste d'Ana doit répondre 404"
+            );
+        }
+    }
+
     /// Scenario: `workflow_triggers monté et authentifié` (`main.sdd`, miryad-core 0.7.0 /
     /// #145, `dsd/app/workflows.md#DEC-5`) — la ressource `workflow_triggers` est montée par
     /// `resources_router` : 401 sans cookie ; avec le cookie d'un utilisateur ordinaire, 200 et
@@ -1211,14 +1434,17 @@ mod tests {
             .collect()
     }
 
-    /// Scenario: le registre MCP de configuration expose les QUATORZE entités de
+    /// Scenario: le registre MCP de configuration expose les SEIZE entités de
     /// configuration — `POST /mcp` (serveur générique miryad-core, `main.sdd` Exposes) :
     /// 401 sans session (jamais 404) ; avec une session, `tools/list` rend 200 avec les
     /// cinq outils `workflow_triggers` (miryad-core 0.7.0 / #145, `dsd/app/workflows.md#DEC-5`)
     /// et les cinq outils `screen-toolsets` (`../db/entities/screen_toolsets.sdd`, monté « comme
-    /// `app-settings` » — jamais dans le registre de ressources des sessions).
+    /// `app-settings` » — jamais dans le registre de ressources des sessions). Redimensionné
+    /// « quatorze »→« seize » le 2026-12-28 (`project-contexts` et `project-subagents`
+    /// rejoignent le registre — `../db/entities/project_contexts.sdd`,
+    /// `../db/entities/project_subagents.sdd` ; `main.sdd` doit être alignée par spec-dd).
     #[tokio::test]
-    async fn mcp_config_registre_expose_quatorze_entites_de_configuration() {
+    async fn mcp_config_registre_expose_seize_entites_de_configuration() {
         use axum::body::Body;
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt;
@@ -1271,16 +1497,16 @@ mod tests {
             .filter_map(|outil| outil["name"].as_str().map(String::from))
             .collect();
 
-        // Quatorze entités × cinq outils (`{resource}_list/_get/_create/_update/_delete`) :
-        // les dix définitions lymaille, `app-settings`, `dashboards`, `screen-toolsets` et
-        // `workflow_triggers` (miryad-core 0.7.0 / #145) — `artifacts` n'est jamais au registre
-        // (REST + OpenAPI seuls). S'y ajoutent les dix outils des notifications de miryad-core
-        // (`notifications.sdd`, lot 14 : `register_notification_tools` — inbox, marquage,
-        // préférences/coupures).
+        // Seize entités × cinq outils (`{resource}_list/_get/_create/_update/_delete`) :
+        // les dix définitions lymaille, `app-settings`, `dashboards`, `screen-toolsets`,
+        // `workflow_triggers` (miryad-core 0.7.0 / #145), `project-contexts` et
+        // `project-subagents` — `artifacts` n'est jamais au registre (REST + OpenAPI seuls).
+        // S'y ajoutent les dix outils des notifications de miryad-core (`notifications.sdd`,
+        // lot 14 : `register_notification_tools` — inbox, marquage, préférences/coupures).
         assert_eq!(
             noms.len(),
-            80,
-            "quatorze entités × cinq outils + dix outils de notifications attendus : {noms:?}"
+            90,
+            "seize entités × cinq outils + dix outils de notifications attendus : {noms:?}"
         );
         for suffix in ["list", "get", "create", "update", "delete"] {
             assert!(
@@ -1290,6 +1516,14 @@ mod tests {
             assert!(
                 noms.contains(&format!("workflow_triggers_{suffix}")),
                 "l'outil workflow_triggers_{suffix} doit être exposé par le registre : {noms:?}"
+            );
+            assert!(
+                noms.contains(&format!("project-contexts_{suffix}")),
+                "l'outil project-contexts_{suffix} doit être exposé par le registre : {noms:?}"
+            );
+            assert!(
+                noms.contains(&format!("project-subagents_{suffix}")),
+                "l'outil project-subagents_{suffix} doit être exposé par le registre : {noms:?}"
             );
         }
         assert!(

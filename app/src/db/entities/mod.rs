@@ -2,6 +2,7 @@ pub mod agent_choices;
 pub mod app_settings;
 pub mod artifacts;
 pub mod owner_links;
+pub mod project_contexts;
 pub mod project_subagents;
 pub mod project_workflows;
 pub mod projects;

@@ -28,7 +28,10 @@ const MESSAGE_CONTEXTE_INUTILISABLE: &str =
 /// illisible) est journalisée, jamais rendue au client.
 const MESSAGE_CONTROLE_IMPOSSIBLE: &str = "context control could not be completed";
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, DeriveEntityModel)]
+// Consommateurs de production : montage REST (`../../main.rs`) et registre MCP de
+// configuration (`../../main.rs`) — même lot.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema, DeriveEntityModel)]
+#[schema(as = ProjectContexts)]
 #[sea_orm(table_name = "vanyline_project_contexts")]
 pub struct Model {
     /// Clé primaire entière auto-incrémentée.
@@ -47,6 +50,7 @@ pub struct Model {
     /// jamais `H_…` (`Must` — contrôle `VNL-APP-PCX-002`).
     pub context: String,
     /// Instant de création — défaut de la base (migration), jamais posé par le hook.
+    #[schema(value_type = String, format = DateTime)]
     pub created_at: DateTimeUtc,
 }
 

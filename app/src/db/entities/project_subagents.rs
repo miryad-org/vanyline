@@ -41,10 +41,11 @@ const MESSAGE_CONTROLE_IMPOSSIBLE: &str = "subagent control could not be complet
 #[allow(dead_code)]
 const NATURE_SUB: &str = "sub";
 
-// Consommateur de production à venir : montage de la ressource `project-subagents`
-// (`../../main.sdd`) — permis temporaire documenté (tooling.sdd).
+// Consommateur de production : montage REST (`../../main.rs`) et registre MCP de
+// configuration (`../../main.rs`) — même lot.
 #[allow(dead_code)]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, DeriveEntityModel)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema, DeriveEntityModel)]
+#[schema(as = ProjectSubagents)]
 #[sea_orm(table_name = "vanyline_project_subagents")]
 pub struct Model {
     /// Clé primaire entière auto-incrémentée.
@@ -63,6 +64,7 @@ pub struct Model {
     /// (`VNL-APP-PSA-002`), même motif que `./screen_toolsets.rs`.
     pub agents: serde_json::Value,
     /// Instant de création — défaut de la base (migration), jamais posé par le hook.
+    #[schema(value_type = String, format = DateTime)]
     pub created_at: DateTimeUtc,
 }
 
