@@ -1036,6 +1036,78 @@ mod tests {
         );
     }
 
+    // Scenario: exit ferme la session en le disant — volet 3 : chemin sonde
+    // `try_wait` (job détaché retenant le PTY ouvert, pas d'EOF possible), la
+    // DERNIÈRE sortie écrite par le shell avant sa mort ne doit pas être perdue :
+    // le client doit la recevoir avant la trame Close. Le volume est volontairement
+    // très gros (~300 Mio, au-delà de la capacité du canal lecteur → relais en
+    // NOMBRE de messages : 16384 × 16 Ki) pour qu'une partie de la queue soit
+    // encore en route (tampon tty du noyau / chunk lu mais pas encore remis au
+    // canal) au moment où la sonde constate la mort du shell — c'est la fenêtre
+    // du correctif.
+    //
+    // Marqueur anti-auto-référence (piège documenté plus haut dans ce fichier) :
+    // le marqueur de fin est construit par substitution de commande — la frappe
+    // rééchoée par le tty contient `VNL-FIN-$(echo DE-SORTIE)` (littéral), jamais
+    // la chaîne contiguë `VNL-FIN-DE-SORTIE` : sa présence en sortie ne peut donc
+    // venir QUE de l'exécution de la dernière commande du shell.
+    #[tokio::test]
+    async fn derniere_sortie_sur_chemin_try_wait_n_est_pas_perdue() {
+        // Le marqueur de fin est en queue de flux : on ne conserve qu'une fenêtre
+        // glissante (plus grande que le marqueur, pour le cas d'un marqueur coupé en
+        // deux frames) plutôt que 300 Mio en mémoire.
+        const MARKER: &[u8] = b"VNL-FIN-DE-SORTIE";
+
+        let mut ws = open_session("last_output_try_wait").await;
+
+        type_line(
+            &mut ws,
+            "sleep 30 & head -c 300000000 /dev/zero; echo VNL-FIN-$(echo DE-SORTIE); exit\r",
+        )
+        .await;
+
+        let mut tail: Vec<u8> = Vec::new();
+        let mut seen = false;
+        let mut close: Option<(u16, String)> = None;
+        loop {
+            match next_frame(&mut ws, Duration::from_secs(120)).await {
+                Some(Frame::Binary(b)) => {
+                    tail.extend_from_slice(&b);
+                    if tail.len() > 8192 {
+                        let cut = tail.len() - 8192;
+                        tail.drain(..cut);
+                    }
+                    if tail.windows(MARKER.len()).any(|w| w == MARKER) {
+                        seen = true;
+                    }
+                }
+                Some(Frame::Text(t)) => {
+                    if t.as_bytes().windows(MARKER.len()).any(|w| w == MARKER) {
+                        seen = true;
+                    }
+                }
+                Some(Frame::Close(c)) => {
+                    close = c;
+                    break;
+                }
+                Some(Frame::Other) => {}
+                None => break,
+            }
+        }
+
+        assert!(
+            seen,
+            "the last output written by the shell before exit must reach the \
+             client before the Close (try_wait probe path)"
+        );
+        let (code, reason) = close.expect("the server must send a Close frame announcing the exit");
+        assert_eq!(code, 1000, "Close code must be 1000 (normal), got {code}");
+        assert_eq!(
+            reason, "exit",
+            "Close reason must be `exit`, got `{reason}`"
+        );
+    }
+
     // Non-régression : « toute autre fin (erreur, coupure) n'envoie pas cette
     // raison » — un Close du client termine la session par le même teardown que
     // toute fin de boucle (`kill_process_group`), mais ne doit PAS produire de
