@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils';
 import GlobalSettingsScreen from './GlobalSettingsScreen.vue';
 
 // Scenarios de GlobalSettingsScreen.sdd (réglage `default_profile`). Le mock imite
@@ -114,17 +114,50 @@ describe('GlobalSettingsScreen — default_profile', () => {
 });
 
 // --- Section « Recherche sémantique » (Scenario: état de la recherche sémantique,
-// Scenario: choisir un modèle prévient du coût) — routes d'`app/src/embedding.sdd` :
-// `GET`/`PUT /api/v1/admin/embedding`.
+// Scenario: choisir un modèle prévient du coût, Scenario: les modèles viennent du
+// fournisseur choisi) — routes d'`app/src/embedding.sdd` : `GET`/`PUT
+// /api/v1/admin/embedding`, et les fournisseurs/sonde de `lymaille_providers`
+// (`api/resourceClient.sdd` : `list`, `probeProviderModels`).
 
 const ROUTE_EMBEDDING = '/api/v1/admin/embedding';
+const ROUTE_PROVIDERS = '/api/v1/lymaille_providers';
+
+/** Corps d'une sonde de modèles (`POST /api/v1/probes/providers/{id}/models`). */
+const sonde = (modeles: string[]): unknown => ({ models: modeles });
 
 /** Intervalle de rafraîchissement du travail restant — celui de
  *  `GlobalSettingsScreen.vue` (le test avance d'un intervalle à la fois). */
 const INTERVALLE = 5_000;
 
-/** Corps `{provider, model, dimensions}` d'un réglage (forme de `embedding.sdd`). */
+/** Réglage relu dans l'état : `{provider, model, dimensions}` — la dimension est
+ *  mesurée par le serveur, jamais saisie. */
 const REGLAGE = { provider: 'mono', model: 'modele-768', dimensions: 768 };
+
+/** Deux fournisseurs déclarés (`lymaille_providers`) ; le second voit sa sonde échouer. */
+const MONO = { id: 11, name: 'mono' };
+const AUTRE = { id: 12, name: 'autre' };
+const FOURNISSEURS = [MONO, AUTRE];
+
+/** Contrôle rendu par `wrapper.get()` (`vue-test-utils` retire `exists`). */
+type Controle = Omit<DOMWrapper<Element>, 'exists'>;
+
+/** Valeurs des options d'un `<select>`, sans l'option vide de repli. */
+function options(select: Controle): string[] {
+  return select
+    .findAll('option')
+    .map((option) => (option.element as HTMLOptionElement).value)
+    .filter((value) => value !== '');
+}
+
+/** Valeur courante d'un `<select>`. */
+function valeur(select: Controle): string {
+  return (select.element as HTMLSelectElement).value;
+}
+
+/** L'élément est un `<input type="text">` (le modèle se saisit au clavier). */
+function estTexteLibre(wrapper: VueWrapper, libelle: string): boolean {
+  return (wrapper.get(`input[aria-label="${libelle}"]`).element as HTMLInputElement).type === 'text';
+}
 
 /** État rendu par `GET /api/v1/admin/embedding`, champs par défaut sains. */
 function etat(champs: {
@@ -141,11 +174,18 @@ function etat(champs: {
   };
 }
 
-/** Monte l'écran avec les routes données (profils présents : la section
- *  « Recherche sémantique » est testée hors du cas « aucun profil »). */
-async function monterEcran(routes: Record<string, () => Response>) {
+/** Corps de refus brut d'un fournisseur injoignable. */
+function refus(texte: string, statut = 422): Response {
+  return new Response(texte, { status: statut, headers: { 'Content-Type': 'text/plain' } });
+}
+
+/** Monte l'écran avec les routes données (profils et fournisseurs présents : la
+ *  section « Recherche sémantique » est testée hors du cas « aucun profil »). */
+async function monterEcran(routes: Record<string, () => Response>, fournisseurs = FOURNISSEURS) {
   mockServer({
     'GET /api/v1/lymaille_profiles': () => json(paged([QWEN])),
+    'GET /api/v1/app-settings': () => json(paged([])),
+    [`GET ${ROUTE_PROVIDERS}`]: () => json(paged(fournisseurs)),
     ...routes,
   });
   const wrapper = mount(GlobalSettingsScreen);
@@ -171,8 +211,12 @@ describe('GlobalSettingsScreen — recherche sémantique (état)', () => {
     expect(section.text()).toContain('CREATE EXTENSION vector');
 
     // Le formulaire est désactivé : rien à saisir sans l'extension.
-    const fournisseur = wrapper.get('input[aria-label="Fournisseur d\'embedding"]');
-    expect(fournisseur.attributes('disabled')).toBeDefined();
+    expect(
+      wrapper.get(`select[aria-label="Fournisseur d'embedding"]`).attributes('disabled'),
+    ).toBeDefined();
+    expect(
+      wrapper.get(`input[aria-label="Modèle d'embedding"]`).attributes('disabled'),
+    ).toBeDefined();
     expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined();
   });
 
@@ -185,7 +229,7 @@ describe('GlobalSettingsScreen — recherche sémantique (état)', () => {
     expect(section.text().toLowerCase()).toContain('aucun modèle');
     // Avec l'extension, le formulaire est utilisable.
     expect(
-      wrapper.get('input[aria-label="Fournisseur d\'embedding"]').attributes('disabled'),
+      wrapper.get(`select[aria-label="Fournisseur d'embedding"]`).attributes('disabled'),
     ).toBeUndefined();
   });
 
@@ -210,6 +254,7 @@ describe('GlobalSettingsScreen — recherche sémantique (état)', () => {
       const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown) => {
         const url = typeof input === 'string' ? input : String(input);
         if (url === '/api/v1/lymaille_profiles') return json(paged([QWEN]));
+        if (url === ROUTE_PROVIDERS) return json(paged(FOURNISSEURS));
         if (url === ROUTE_EMBEDDING) {
           const rendu = etat({ setting: REGLAGE, pending: restants });
           restants = Math.max(0, restants - 1);
@@ -245,11 +290,109 @@ describe('GlobalSettingsScreen — recherche sémantique (état)', () => {
   });
 });
 
+// Scenario: les modèles viennent du fournisseur choisi (+ Must « le fournisseur et
+// le modèle se CHOISISSENT dans des listes », « aucune saisie de dimension »,
+// « le réglage enregistré est présélectionné », « style de contrôle partagé »).
+describe('GlobalSettingsScreen — recherche sémantique (fournisseur et modèle choisis)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('les modèles viennent du fournisseur choisi ; une sonde en échec rend le modèle saisissable', async () => {
+    const raison = 'MRD-LYMAILLE-011: provider not reachable';
+    const spy = mockServer({
+      'GET /api/v1/lymaille_profiles': () => json(paged([QWEN])),
+      [`GET ${ROUTE_PROVIDERS}`]: () => json(paged(FOURNISSEURS)),
+      [`GET ${ROUTE_EMBEDDING}`]: () => json(etat()),
+      'POST /api/v1/probes/providers/11/models': () => json(sonde(['modele-768', 'modele-1536'])),
+      'POST /api/v1/probes/providers/12/models': () => refus(raison),
+    });
+    const wrapper = mount(GlobalSettingsScreen);
+    await flush();
+
+    // Fournisseurs : les lignes de `lymaille_providers`, dans une liste.
+    const fournisseur = wrapper.get(`select[aria-label="Fournisseur d'embedding"]`);
+    expect(options(fournisseur)).toEqual(['mono', 'autre']);
+    // Chargés au choix du fournisseur, sans bouton.
+    expect(wrapper.find('[data-testid="list-models"]').exists()).toBe(false);
+
+    await fournisseur.setValue('mono');
+    await flush();
+    expect(
+      spy.mock.calls.find(
+        ([u, i]) => u === '/api/v1/probes/providers/11/models' && i?.method === 'POST',
+      ),
+    ).toBeDefined();
+    // La liste des modèles est celle du fournisseur choisi.
+    expect(options(wrapper.get(`select[aria-label="Modèle d'embedding"]`)))
+      .toEqual(['modele-768', 'modele-1536']);
+
+    await fournisseur.setValue('autre');
+    await flush();
+    expect(
+      spy.mock.calls.find(([u]) => u === '/api/v1/probes/providers/12/models'),
+    ).toBeDefined();
+    // Le refus est affiché et le modèle se saisit au clavier.
+    expect(wrapper.get('[data-testid="semantic-model-fallback"]').text()).toContain(raison);
+    expect(estTexteLibre(wrapper, `Modèle d'embedding`)).toBe(true);
+  });
+
+  it('sonde vide : le modèle se saisit au clavier et le pourquoi est dit', async () => {
+    const wrapper = await monterEcran({
+      [`GET ${ROUTE_EMBEDDING}`]: () => json(etat()),
+      'POST /api/v1/probes/providers/11/models': () => json(sonde([])),
+    });
+    await wrapper.get(`select[aria-label="Fournisseur d'embedding"]`).setValue('mono');
+    await flush();
+
+    expect(wrapper.find(`select[aria-label="Modèle d'embedding"]`).exists()).toBe(false);
+    expect(estTexteLibre(wrapper, `Modèle d'embedding`)).toBe(true);
+    expect(wrapper.get('[data-testid="semantic-model-fallback"]').text().trim().length).toBeGreaterThan(0);
+  });
+
+  it('le réglage enregistré est présélectionné et la dimension mesurée est affichée', async () => {
+    const wrapper = await monterEcran({
+      [`GET ${ROUTE_EMBEDDING}`]: () => json(etat({ setting: REGLAGE })),
+      // La sonde ne rend pas le modèle enregistré : il reste proposé pour ne pas
+      // perdre la préselection.
+      'POST /api/v1/probes/providers/11/models': () => json(sonde(['modele-1536'])),
+    });
+
+    expect(valeur(wrapper.get(`select[aria-label="Fournisseur d'embedding"]`))).toBe('mono');
+    expect(valeur(wrapper.get(`select[aria-label="Modèle d'embedding"]`))).toBe('modele-768');
+    // L'état relu affiche la dimension mesurée.
+    expect(wrapper.get('[data-testid="semantic-model"]').text()).toContain('768');
+  });
+
+  it('aucun champ de dimension : tous les champs portent le contrôle partagé `field-input`', async () => {
+    const wrapper = await monterEcran({
+      [`GET ${ROUTE_EMBEDDING}`]: () => json(etat()),
+    });
+
+    // Aucune saisie de dimension.
+    expect(wrapper.find('input[aria-label="Dimension des vecteurs"]').exists()).toBe(false);
+    for (const controle of [
+      wrapper.get(`select[aria-label="Profil par défaut"]`),
+      wrapper.get(`select[aria-label="Fournisseur d'embedding"]`),
+      wrapper.get(`input[aria-label="Modèle d'embedding"]`),
+    ]) {
+      expect(controle.classes()).toContain('field-input');
+    }
+  });
+});
+
 describe('GlobalSettingsScreen — recherche sémantique (enregistrement)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
+
+  /** Choix d'un fournisseur puis d'un modèle de sa liste sondée. */
+  async function choisir(wrapper: VueWrapper, fournisseur: string, modele: string): Promise<void> {
+    await wrapper.get(`select[aria-label="Fournisseur d'embedding"]`).setValue(fournisseur);
+    await flush();
+    await wrapper.get(`select[aria-label="Modèle d'embedding"]`).setValue(modele);
+  }
 
   it('choisir un modèle prévient du coût : refuser n\'envoie rien', async () => {
     const confirmations: string[] = [];
@@ -259,15 +402,16 @@ describe('GlobalSettingsScreen — recherche sémantique (enregistrement)', () =
     }));
     const spy = mockServer({
       'GET /api/v1/lymaille_profiles': () => json(paged([QWEN])),
+      'GET /api/v1/app-settings': () => json(paged([])),
+      [`GET ${ROUTE_PROVIDERS}`]: () => json(paged(FOURNISSEURS)),
       [`GET ${ROUTE_EMBEDDING}`]: () => json(etat()),
+      'POST /api/v1/probes/providers/11/models': () => json(sonde(['modele-768'])),
       [`PUT ${ROUTE_EMBEDDING}`]: () => json({}, 204),
     });
 
     const wrapper = mount(GlobalSettingsScreen);
     await flush();
-    await wrapper.get('input[aria-label="Fournisseur d\'embedding"]').setValue('mono');
-    await wrapper.get('input[aria-label="Modèle d\'embedding"]').setValue('modele-768');
-    await wrapper.get('input[aria-label="Dimension des vecteurs"]').setValue('768');
+    await choisir(wrapper, 'mono', 'modele-768');
     // jsdom ne soumet pas un formulaire sur le clic d'un bouton `submit` : le
     // déclenchement se fait sur le formulaire (le bouton reste vérifié ailleurs).
     await wrapper.get('form').trigger('submit');
@@ -285,22 +429,20 @@ describe('GlobalSettingsScreen — recherche sémantique (enregistrement)', () =
     ).toHaveLength(0);
   });
 
-  it('accepter envoie PUT /api/v1/admin/embedding ; un refus du serveur est affiché tel quel', async () => {
+  it('accepter envoie PUT /api/v1/admin/embedding sans dimension ; un refus du serveur est affiché tel quel', async () => {
     vi.stubGlobal('confirm', vi.fn(() => true));
     const spy = mockServer({
       'GET /api/v1/lymaille_profiles': () => json(paged([QWEN])),
+      'GET /api/v1/app-settings': () => json(paged([])),
+      [`GET ${ROUTE_PROVIDERS}`]: () => json(paged(FOURNISSEURS)),
       [`GET ${ROUTE_EMBEDDING}`]: () => json(etat()),
+      'POST /api/v1/probes/providers/11/models': () => json(sonde(['modele-768'])),
       [`PUT ${ROUTE_EMBEDDING}`]: () =>
-        new Response('VNL-EMB-003: the embedding model returned vectors of dimension 384', {
-          status: 422,
-          headers: { 'Content-Type': 'text/plain' },
-        }),
+        refus('VNL-EMB-003: the embedding model returned vectors of dimension 384'),
     });
     const wrapper = mount(GlobalSettingsScreen);
     await flush();
-    await wrapper.get('input[aria-label="Fournisseur d\'embedding"]').setValue('mono');
-    await wrapper.get('input[aria-label="Modèle d\'embedding"]').setValue('modele-768');
-    await wrapper.get('input[aria-label="Dimension des vecteurs"]').setValue('768');
+    await choisir(wrapper, 'mono', 'modele-768');
     // jsdom ne soumet pas un formulaire sur le clic d'un bouton `submit` : le
     // déclenchement se fait sur le formulaire (le bouton reste vérifié ailleurs).
     await wrapper.get('form').trigger('submit');
@@ -310,7 +452,8 @@ describe('GlobalSettingsScreen — recherche sémantique (enregistrement)', () =
       ([u, i]) => u === ROUTE_EMBEDDING && i?.method === 'PUT',
     );
     expect(put).toBeDefined();
-    expect(JSON.parse(String(put![1]?.body))).toEqual(REGLAGE);
+    // Aucune saisie de dimension : la `PUT` envoie `{provider, model}`.
+    expect(JSON.parse(String(put![1]?.body))).toEqual({ provider: 'mono', model: 'modele-768' });
     // Le refus du serveur est affiché tel quel (corps brut, marqueur compris).
     expect(wrapper.get('[data-testid="semantic-save-error"]').text())
       .toBe('VNL-EMB-003: the embedding model returned vectors of dimension 384');

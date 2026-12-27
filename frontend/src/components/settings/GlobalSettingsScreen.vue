@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { ApiError, createApiClient, type ApiClient } from '../../api/client';
+import { createResourceClient, type ResourceClient } from '../../api/resourceClient';
 import {
   getDefaultProfile,
   listProfileOptions,
@@ -14,7 +15,8 @@ import {
  *  de modèle des agents sans profil explicite. Remplace l'ancien réglage
  *  `default_model` (fournisseur, modèle, options), retiré. Et la section
  *  « Recherche sémantique » : état et modèle d'embedding
- *  (`GET`/`PUT /api/v1/admin/embedding`, `app/src/embedding.sdd`). */
+ *  (`GET`/`PUT /api/v1/admin/embedding`, `app/src/embedding.sdd`), le fournisseur et
+ *  le modèle se choisissant dans des listes (`lymaille_providers` et sa sonde). */
 
 /** Route d'administration de l'embedding (`app/src/embedding.sdd`, `Exposes`). */
 const ROUTE_EMBEDDING = '/api/v1/admin/embedding';
@@ -22,8 +24,14 @@ const ROUTE_EMBEDDING = '/api/v1/admin/embedding';
 /** Intervalle de rafraîchissement du travail de vectorisation restant (`pending`). */
 const INTERVALLE_VECTORISATION_MS = 5_000;
 
-/** Le réglage d'embedding : `{provider, model, dimensions}` (corps de la `PUT` et
- *  forme de `setting` dans l'état, `app/src/embedding.sdd`). */
+/** Corps de la `PUT` : `{provider, model}`. La dimension n'est jamais saisie — le
+ *  serveur la mesure (`app/src/embedding.sdd`). */
+interface CorpsEmbedding {
+  provider: string;
+  model: string;
+}
+
+/** Le réglage relu dans l'état : la dimension y est portée, mesurée. */
 interface ReglageEmbedding {
   provider: string;
   model: string;
@@ -38,7 +46,15 @@ interface EtatEmbedding {
   pending: number;
 }
 
+/** Ligne de `lymaille_providers` : identifiant (sonde) et nom (choix, corps de la
+ *  `PUT`). */
+interface Fournisseur {
+  id: number;
+  name: string;
+}
+
 const client: ApiClient = createApiClient();
+const resources: ResourceClient = createResourceClient();
 
 const profiles = ref<ProfileOption[]>([]);
 /** Ligne `default_profile` existante (`null` : réglage absent). */
@@ -50,8 +66,9 @@ const error = ref<string | null>(null);
 const saved = ref(false);
 const saving = ref(false);
 
+/** Message du premier refus rendu (sans préfixe : le serveur parle déjà). */
 function describe(err: unknown): string {
-  return err instanceof ApiError ? err.message : String(err);
+  return err instanceof Error ? err.message : String(err);
 }
 
 async function load() {
@@ -118,10 +135,37 @@ onMounted(load);
 const etat = ref<EtatEmbedding | null>(null);
 /** Raison de l'échec de LECTURE de l'état (le réglage, lui, se signale par `etat.error`). */
 const etatLoadError = ref<string | null>(null);
-const formEmbedding = reactive({ provider: '', model: '', dimensions: '' });
+const formEmbedding = reactive({ provider: '', model: '' });
 const savingEmbedding = ref(false);
 const embeddingError = ref<string | null>(null);
 const embeddingSaved = ref(false);
+
+/** Fournisseurs déclarés (`lymaille_providers`) : les noms se choisissent, les
+ *  identifiants servent à la sonde. */
+const fournisseurs = ref<Fournisseur[]>([]);
+/** Raison de l'échec de lecture de la liste des fournisseurs. */
+const fournisseursError = ref<string | null>(null);
+/** Modèles rendus par la sonde du fournisseur choisi — jamais persistés. */
+const modelOptions = ref<string[]>([]);
+/** Raison de l'échec de la sonde (affichée telle quelle). */
+const modelProbeError = ref<string | null>(null);
+
+/** Le modèle se choisit dans la liste tant qu'elle est remplie ; sinon il se saisit
+ *  au clavier (sonde en échec ou liste vide). */
+const modelIsChoice = computed(() => modelOptions.value.length > 0);
+
+/** Options du modèle : la liste sondée, à laquelle le modèle déjà porté (réglage
+ *  enregistré, saisi) est ajouté s'il n'y figure pas — il reste alors choisi. */
+const modelChoices = computed(() => {
+  const choices = [...modelOptions.value];
+  const porte = formEmbedding.model.trim();
+  if (porte !== '' && !choices.includes(porte)) choices.unshift(porte);
+  return choices;
+});
+
+/** Le réglage a-t-il déjà été porté dans le formulaire ? Le rafraîchissement
+ *  périodique de l'état ne doit pas écraser un choix en cours. */
+let formulePreselectionnee = false;
 
 /** Le formulaire n'est utilisable que lorsque l'extension `vector` est posée : sans
  *  elle, la `PUT` répond `VNL-EMB-004` et la marche à suivre est affichée. */
@@ -139,9 +183,9 @@ async function lireEtat(): Promise<EtatEmbedding> {
   return (await reponse.json()) as EtatEmbedding;
 }
 
-/** Écrit le modèle : `PUT` du corps `{provider, model, dimensions}` ; un refus du
- *  serveur est rendu TEL QUEL (corps brut, marqueur `VNL-EMB-*` compris). */
-async function ecrireEtat(reglage: ReglageEmbedding): Promise<void> {
+/** Écrit le modèle : `PUT` du corps `{provider, model}` ; un refus du serveur est
+ *  rendu TEL QUEL (corps brut, marqueur `VNL-EMB-*` compris). */
+async function ecrireEtat(reglage: CorpsEmbedding): Promise<void> {
   const reponse = await client.open(ROUTE_EMBEDDING, { method: 'PUT', body: reglage });
   if (!reponse.ok) {
     throw new ApiError(reponse.status, undefined, await reponse.text());
@@ -166,11 +210,59 @@ function planifieVectorisation(): void {
   }
 }
 
+/** Lit les fournisseurs (`lymaille_providers`, pagination suivie). Une liste vide ou
+ *  une lecture en échec laissent le fournisseur au choix vide. */
+async function chargerFournisseurs(): Promise<void> {
+  try {
+    const page = await resources.list<{ id?: unknown; name?: unknown }>('lymaille_providers', { all: true });
+    fournisseurs.value = page.items
+      .map((ligne) => ({ id: Number(ligne.id), name: String(ligne.name ?? '') }))
+      .filter((ligne) => ligne.name !== '');
+    fournisseursError.value = null;
+  } catch (err) {
+    fournisseurs.value = [];
+    fournisseursError.value = describe(err);
+  }
+  // Le réglage lu avant la liste des fournisseurs attend sa sonde.
+  if (formEmbedding.provider !== '' && modelOptions.value.length === 0) await chargerModeles();
+}
+
+/** Sonde du fournisseur choisi : la liste des modèles se charge à son choix, sans
+ *  bouton. Une sonde en échec ou une liste vide rendent le modèle saisissable. */
+async function chargerModeles(): Promise<void> {
+  modelProbeError.value = null;
+  modelOptions.value = [];
+  const fournisseur = fournisseurs.value.find((item) => item.name === formEmbedding.provider);
+  if (fournisseur === undefined) return;
+  try {
+    modelOptions.value = await resources.probeProviderModels(fournisseur.id);
+  } catch (err) {
+    modelOptions.value = [];
+    modelProbeError.value = describe(err);
+  }
+}
+
+/** Choix du fournisseur par l'administrateur : le modèle choisi appartient au
+ *  fournisseur précédent, il est oublié puis sa liste est sondée. */
+async function choisirFournisseur(): Promise<void> {
+  formEmbedding.model = '';
+  await chargerModeles();
+}
+
 async function chargerEtat(): Promise<void> {
   try {
     etat.value = await lireEtat();
     embeddingDisponible.value = etat.value.extension;
     etatLoadError.value = null;
+    if (!formulePreselectionnee) {
+      // Le réglage enregistré est présélectionné (une seule fois : le
+      // rafraîchissement périodique ne touche pas au formulaire).
+      formulePreselectionnee = true;
+      const reglage = etat.value.setting;
+      formEmbedding.provider = reglage?.provider ?? '';
+      formEmbedding.model = reglage?.model ?? '';
+      await chargerModeles();
+    }
   } catch (err) {
     // Extension inconnue : le formulaire reste désactivé plutôt que d'envoyer une
     // `PUT` dont on ignore qu'elle sera refusée.
@@ -187,9 +279,8 @@ async function enregistrerEmbedding(): Promise<void> {
   embeddingSaved.value = false;
   const fournisseur = formEmbedding.provider.trim();
   const modele = formEmbedding.model.trim();
-  const dimensions = Number(formEmbedding.dimensions);
-  if (fournisseur === '' || modele === '' || !Number.isInteger(dimensions) || dimensions <= 0) {
-    embeddingError.value = 'Renseigne le fournisseur, le nom du modèle et sa dimension.';
+  if (fournisseur === '' || modele === '') {
+    embeddingError.value = 'Choisis un fournisseur et un modèle.';
     return;
   }
   const continueConfirmee = window.confirm(
@@ -199,7 +290,8 @@ async function enregistrerEmbedding(): Promise<void> {
   if (!continueConfirmee) return;
   savingEmbedding.value = true;
   try {
-    await ecrireEtat({ provider: fournisseur, model: modele, dimensions });
+    // Aucune dimension : la `PUT` porte `{provider, model}`, le serveur mesure.
+    await ecrireEtat({ provider: fournisseur, model: modele });
     embeddingSaved.value = true;
     await chargerEtat();
   } catch (err) {
@@ -210,7 +302,10 @@ async function enregistrerEmbedding(): Promise<void> {
   }
 }
 
-onMounted(chargerEtat);
+onMounted(() => {
+  void chargerFournisseurs();
+  void chargerEtat();
+});
 onBeforeUnmount(arreteVectorisation);
 </script>
 
@@ -232,7 +327,7 @@ onBeforeUnmount(arreteVectorisation);
     <template v-else>
       <label class="global-settings__field">
         <span>Profil par défaut</span>
-        <select aria-label="Profil par défaut" v-model="selected">
+        <select aria-label="Profil par défaut" class="field-input" v-model="selected">
           <option value="">— choisir —</option>
           <option v-for="p in profiles" :key="p.id" :value="p.name">{{ p.name }}</option>
         </select>
@@ -285,34 +380,56 @@ onBeforeUnmount(arreteVectorisation);
         </p>
 
         <form class="global-settings__semantic-form" @submit.prevent="enregistrerEmbedding">
+          <p v-if="fournisseursError" class="global-settings__error" role="alert" data-testid="semantic-providers-error">
+            {{ fournisseursError }}
+          </p>
+
           <label class="global-settings__field">
             <span>Fournisseur</span>
-            <input
+            <select
               v-model="formEmbedding.provider"
-              type="text"
+              class="field-input"
               aria-label="Fournisseur d'embedding"
               :disabled="!embeddingDisponible"
-            />
+              @update:model-value="choisirFournisseur"
+            >
+              <option value="">— choisir —</option>
+              <option v-for="f in fournisseurs" :key="f.id" :value="f.name">{{ f.name }}</option>
+            </select>
           </label>
+
           <label class="global-settings__field">
             <span>Modèle</span>
-            <input
+            <select
+              v-if="modelIsChoice"
               v-model="formEmbedding.model"
+              class="field-input"
+              aria-label="Modèle d'embedding"
+              :disabled="!embeddingDisponible"
+            >
+              <option value="">— choisir —</option>
+              <option v-for="m in modelChoices" :key="m" :value="m">{{ m }}</option>
+            </select>
+            <input
+              v-else
+              v-model="formEmbedding.model"
+              class="field-input"
               type="text"
+              placeholder="nom du modèle"
               aria-label="Modèle d'embedding"
               :disabled="!embeddingDisponible"
             />
           </label>
-          <label class="global-settings__field">
-            <span>Dimension</span>
-            <input
-              v-model="formEmbedding.dimensions"
-              type="number"
-              min="1"
-              aria-label="Dimension des vecteurs"
-              :disabled="!embeddingDisponible"
-            />
-          </label>
+
+          <!-- Sonde en échec ou liste vide : le modèle se saisit au clavier, et le
+               pourquoi est dit. -->
+          <p
+            v-if="formEmbedding.provider !== '' && !modelIsChoice"
+            class="global-settings__hint"
+            data-testid="semantic-model-fallback"
+          >
+            {{ modelProbeError ?? 'Aucun modèle rendu par ce fournisseur : saisis le nom du modèle.' }}
+          </p>
 
           <p v-if="embeddingError" class="global-settings__error" role="alert" data-testid="semantic-save-error">
             {{ embeddingError }}
