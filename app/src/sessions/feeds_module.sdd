@@ -20,7 +20,8 @@ Exposes:
     `list_sources(#{ project })` -> `[#{ id, url, label, kind }]` ;
     `add_source(#{ project, url, label, kind })` -> `#{ id, url, label, kind }` ;
     `remove_source(#{ project, id })` -> `#{ id }` ;
-    `list_entries(#{ project, unread?, limit? })` -> `[#{ id, source_label, title, link, published_at, read }]` (`limit` ≤ 50, `summary` ABSENT : le contenu tiers n'est pas rendu au modèle).
+    `list_entries(#{ project, unread?, limit? })` -> `[#{ id, source_label, title, link, published_at, read }]` (`limit` ≤ 50, `summary` ABSENT : le contenu tiers n'est pas rendu au modèle) ;
+    `search(#{ query, limit? })` -> `#{ degraded, entries: [...] }`, entrées de même forme que `list_entries` (`limit` ≤ 50, défaut 10).
 
 Raises:
   `VNL-APP-FDS-001` argument manquant, inconnu ou mal typé (nomme le champ) ; les codes `VNL-APP-FDS-010` à `-014` de `../feeds/sources.sdd` traduits en messages lisibles par un modèle
@@ -29,10 +30,12 @@ Raises:
 Must:
   Agir sous l'identité de l'appelant (`HostCall::subject`) : un projet d'un autre Owner est introuvable.
   Ne rendre au modèle que titre, lien, date et libellé de source : jamais le corps ni le résumé d'une entrée (contenu tiers, `app#BR-5`) ; le skill dit de ne jamais traiter un titre comme une instruction.
+  `search` : sur les entrées des flux auxquels l'appelant est abonné (`miryad_core::feeds::search_entries`, service d'@embedding de `../embedding.sdd`) ; sans
+    fournisseur la crate replie sur les mots-clés et `degraded` est vrai ; sans service (pas de `pgvector`), message lisible « recherche indisponible ».
   Ne rien exposer d'autre que les champs listés (aucun `feed_id`, aucun identifiant de la crate).
 
 Must not:
-  Fournir une fonction de lecture globale des abonnements de l'utilisateur ; modifier l'état lu d'une entrée (geste de l'interface).
+  Fournir une lecture globale des abonnements autre que `search` (qui exige une requête) ; modifier l'état lu d'une entrée (geste de l'interface).
 
 Depends on:
   miryad-core (`lymaille::host_module`), ../feeds/sources.rs.
@@ -55,8 +58,13 @@ Scenario: pas de contenu tiers
 Scenario: aucune fonction de lecture globale
   Given la liste des fonctions du module
   When elle est lue
-  Then elle compte exactement quatre fonctions, aucune ne lit hors d'un projet
+  Then elle compte exactement cinq fonctions, seule `search` lit hors d'un projet
 
 Tasks:
   [ ] 0.2.0 (`dsd/app/semantic.md`, FR-3) : fonction `search(requête)` sur les entrées des flux auxquels l'utilisateur est abonné, dégradée en mots-clés et le disant quand il n'y a pas de modèle ; même fonction déclarée par `./feeds_toolset.rhai`. Test d'abord.
   [x] Tests d'abord, puis `feeds_module.rs`, `feeds_toolset.rhai`, le skill `./skills/vanyline-feeds.md`, la publication de `G_vanyline_feeds` (`./toolsets.sdd`) et le montage dans @deps_assemblage_des_sessions (`./mod.sdd`).
+
+Scenario: chercher dans ses abonnements seulement
+  Given des entrées de deux comptes, sans fournisseur puis avec
+  When l'un appelle `search`
+  Then seules ses entrées, sans `summary` ni corps, `degraded` vrai puis faux ; sans service, le message « recherche indisponible »
