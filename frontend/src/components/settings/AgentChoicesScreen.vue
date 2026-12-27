@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { ApiError } from '../../api/client';
 import {
   getAgentChoices,
@@ -41,6 +41,24 @@ const saved = ref<Record<string, string>>({});
 const agents = ref<{ config: string[]; work: string[] }>({ config: [], work: [] });
 const loadError = ref<string | null>(null);
 const error = ref<string | null>(null);
+
+/** Groupe « Par défaut » : les quatre listes des emplacements (pas de projet)
+ *  (`AgentChoicesScreen.sdd` `Exposes`). */
+const defauts = computed(() => lists.value.filter((def) => def.project === null));
+
+/** Groupe « Par projet » : une ligne par projet de l'utilisateur (ordre du serveur), portant
+ *  ses deux listes (projet, puis sandbox). Vide sans projet — le groupe n'est alors pas
+ *  affiché (`Scenario: aucun projet`). */
+const lignesProjet = computed(() => {
+  const parNom = new Map<string, ListDef[]>();
+  for (const def of lists.value) {
+    if (def.project === null) continue;
+    const defs = parNom.get(def.project) ?? [];
+    defs.push(def);
+    parNom.set(def.project, defs);
+  }
+  return [...parNom].map(([nom, defs]) => ({ nom, defs }));
+});
 
 function describe(err: unknown): string {
   return err instanceof ApiError ? err.message : String(err);
@@ -164,39 +182,99 @@ onMounted(charger);
     <template v-else>
       <p v-if="error" class="agent-choices__error" role="alert">{{ error }}</p>
 
-      <div v-for="def in lists" :key="def.key" class="agent-choices__field">
-        <label>
-          <span>{{ def.label }}</span>
-          <select
-            :aria-label="`Agent — ${def.label}`"
-            :value="selections[def.key] ?? ''"
-            @change="choisir(def, $event)"
-          >
-            <option value="">{{ heritageLabel(def) }}</option>
-            <option
-              v-for="nom in optionsFor(def.slot)"
-              :key="nom"
-              :value="nom"
-            >{{ nom }}</option>
-            <option
-              v-if="ecarte(def)"
-              :value="selections[def.key]"
-              data-testid="ecarte"
-            >{{ ecarteeLabel(selections[def.key] ?? '') }}</option>
-          </select>
-        </label>
-        <p v-if="ecarte(def)" class="agent-choices__ecarte" role="status">
-          L'agent «&nbsp;{{ selections[def.key] }}&nbsp;» n'existe plus —
-          {{ fallbackFor(def) }} s'applique à sa place.
-        </p>
-      </div>
+      <section
+        class="agent-choices__group"
+        data-testid="groupe-defaut"
+        aria-labelledby="agent-choices-defaut-titre"
+      >
+        <h3 id="agent-choices-defaut-titre">Par défaut</h3>
+        <div class="agent-choices__defaults">
+          <template v-for="def in defauts" :key="def.key">
+            <label class="agent-choices__field-label" :for="`agent-choice-${def.key}`">{{ def.label }}</label>
+            <select
+              :id="`agent-choice-${def.key}`"
+              class="agent-choices__select"
+              :aria-label="`Agent — ${def.label}`"
+              :value="selections[def.key] ?? ''"
+              @change="choisir(def, $event)"
+            >
+              <option value="">{{ heritageLabel(def) }}</option>
+              <option
+                v-for="nom in optionsFor(def.slot)"
+                :key="nom"
+                :value="nom"
+              >{{ nom }}</option>
+              <option
+                v-if="ecarte(def)"
+                :value="selections[def.key]"
+                data-testid="ecarte"
+              >{{ ecarteeLabel(selections[def.key] ?? '') }}</option>
+            </select>
+            <p v-if="ecarte(def)" class="agent-choices__ecarte" role="status">
+              L'agent «&nbsp;{{ selections[def.key] }}&nbsp;» n'existe plus —
+              {{ fallbackFor(def) }} s'applique à sa place.
+            </p>
+          </template>
+        </div>
+      </section>
+
+      <section
+        v-if="lignesProjet.length > 0"
+        class="agent-choices__group"
+        data-testid="groupe-projet"
+        aria-labelledby="agent-choices-projet-titre"
+      >
+        <h3 id="agent-choices-projet-titre">Par projet</h3>
+        <table class="agent-choices__table">
+          <thead>
+            <tr>
+              <th></th>
+              <th>Conversation de projet</th>
+              <th>Conversation de sandbox</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="ligne in lignesProjet" :key="ligne.nom" class="agent-choices__row">
+              <th scope="row" class="agent-choices__row-nom">{{ ligne.nom }}</th>
+              <td v-for="def in ligne.defs" :key="def.key">
+                <label class="agent-choices__cell-label" :for="`agent-choice-${def.key}`">{{ def.label }}</label>
+                <select
+                  :id="`agent-choice-${def.key}`"
+                  class="agent-choices__select"
+                  :aria-label="`Agent — ${def.label}`"
+                  :value="selections[def.key] ?? ''"
+                  @change="choisir(def, $event)"
+                >
+                  <option value="">{{ heritageLabel(def) }}</option>
+                  <option
+                    v-for="nom in optionsFor(def.slot)"
+                    :key="nom"
+                    :value="nom"
+                  >{{ nom }}</option>
+                  <option
+                    v-if="ecarte(def)"
+                    :value="selections[def.key]"
+                    data-testid="ecarte"
+                  >{{ ecarteeLabel(selections[def.key] ?? '') }}</option>
+                </select>
+                <p v-if="ecarte(def)" class="agent-choices__ecarte" role="status">
+                  L'agent «&nbsp;{{ selections[def.key] }}&nbsp;» n'existe plus —
+                  {{ fallbackFor(def) }} s'applique à sa place.
+                </p>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
     </template>
   </section>
 </template>
 
 <style scoped>
 /* Contrats : layout.sdd (contrôles à var(--ctl-h), jetons de thème) et
-   AgentChoicesScreen.sdd (`Must` : style des autres écrans de réglages, utilisable à 360 px). */
+   AgentChoicesScreen.sdd (`Must` : style des autres écrans de réglages, utilisable à
+   360 px ; `Présentation` : groupes « Par défaut » / « Par projet », libellés alignés,
+   listes bordées sur --surface-2, projet en bloc sous 560 px). */
 .agent-choices {
   display: flex;
   flex-direction: column;
@@ -212,29 +290,132 @@ onMounted(charger);
   margin: 0;
 }
 
-.agent-choices__field {
+.agent-choices__group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.agent-choices__group h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+/* « Par défaut » : libellés alignés en colonne, listes toutes à la même largeur. */
+.agent-choices__defaults {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 10px 12px;
+  align-items: center;
+  min-width: 0;
+}
+
+.agent-choices__field-label {
   font-size: 13px;
   min-width: 0;
 }
 
-.agent-choices__field select {
-  min-height: var(--ctl-h);
-  max-width: 100%;
+/* Les listes se distinguent du texte : bordure, fond --surface-2, retrait. */
+.agent-choices__select {
+  width: 100%;
   min-width: 0;
+  max-width: 100%;
+  min-height: var(--ctl-h);
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.agent-choices__ecarte {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0;
+}
+
+/* « Par projet » : tableau, une ligne par projet. */
+.agent-choices__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.agent-choices__table th,
+.agent-choices__table td {
+  text-align: left;
+  padding: 6px 8px;
+  vertical-align: middle;
+  min-width: 0;
+}
+
+.agent-choices__table thead th {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+}
+
+.agent-choices__row-nom {
+  font-weight: 600;
+}
+
+/* Libellé de chaque liste : caché au-dessus de 560 px (les en-têtes de colonnes le
+   portent), affiché quand le projet devient un bloc. */
+.agent-choices__cell-label {
+  display: none;
+}
+
+/* Sous 560 px, chaque projet devient un bloc : nom en titre, les deux listes empilées
+   avec leur libellé (`Must` `Présentation`). */
+@media (max-width: 559.98px) {
+  .agent-choices__table thead {
+    display: none;
+  }
+
+  .agent-choices__table,
+  .agent-choices__table tbody,
+  .agent-choices__table tr,
+  .agent-choices__table th,
+  .agent-choices__table td {
+    display: block;
+    width: 100%;
+  }
+
+  .agent-choices__table tr {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px;
+    margin-bottom: 10px;
+  }
+
+  .agent-choices__row-nom {
+    margin-bottom: 6px;
+  }
+
+  .agent-choices__table td {
+    padding: 0;
+    margin-bottom: 8px;
+  }
+
+  .agent-choices__table td:last-child {
+    margin-bottom: 0;
+  }
+
+  .agent-choices__cell-label {
+    display: block;
+    color: var(--muted);
+    margin-bottom: 2px;
+  }
 }
 
 .agent-choices__error {
   color: var(--err);
   font-size: 13px;
-  margin: 0;
-}
-
-.agent-choices__ecarte {
-  color: var(--muted);
-  font-size: 12px;
   margin: 0;
 }
 </style>

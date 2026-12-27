@@ -205,3 +205,71 @@ describe('AgentChoicesScreen — enregistrer', () => {
     expect(wrapper.text()).toContain('G_home');
   });
 });
+
+describe('AgentChoicesScreen — regroupement par défaut / par projet', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // Scenario: groupés par projet
+  it('groupés par projet : « Par défaut » porte quatre listes ; « Par projet » a une ligne p et une ligne q, chacune deux listes', async () => {
+    mockServer({
+      'GET /api/agent-choices': () => json(CHOIX_VIDE),
+      'GET /api/projects': () => json([{ metadata: { name: 'p' } }, { metadata: { name: 'q' } }]),
+      'GET /api/v1/lymaille_agents': () => json(paged([AGENT('a-work', 'work')])),
+      'GET /api/v1/lymaille_catalog_agents': () => json(paged([])),
+    });
+    const wrapper = mount(AgentChoicesScreen);
+    await flush();
+
+    // Titres de groupe en h3, dans l'ordre.
+    expect(wrapper.findAll('h3').map((h) => h.text())).toEqual(['Par défaut', 'Par projet']);
+
+    // « Par défaut » : quatre listes, une par emplacement.
+    const defaut = wrapper.get('[data-testid="groupe-defaut"]');
+    expect(
+      defaut.findAll('select').map((s) => s.attributes('aria-label')),
+    ).toEqual([
+      'Agent — Configuration',
+      'Agent — Accueil',
+      'Agent — Projet',
+      'Agent — Sandbox',
+    ]);
+
+    // « Par projet » : un tableau, une ligne par projet, chacune deux listes.
+    const projet = wrapper.get('[data-testid="groupe-projet"]');
+    expect(projet.find('table').exists(), 'tableau « Par projet »').toBe(true);
+    expect(projet.findAll('thead th').map((th) => th.text())).toEqual([
+      '',
+      'Conversation de projet',
+      'Conversation de sandbox',
+    ]);
+    const lignes = projet.findAll('tbody tr');
+    expect(lignes).toHaveLength(2);
+    const noms = ['p', 'q'];
+    lignes.forEach((ligne, i) => {
+      expect(ligne.get('th').text(), `ligne ${noms[i]}`).toBe(noms[i]);
+      expect(
+        ligne.findAll('select').map((s) => s.attributes('aria-label')),
+        `listes de ${noms[i]}`,
+      ).toEqual([`Agent — Projet de ${noms[i]}`, `Agent — Sandbox de ${noms[i]}`]);
+    });
+  });
+
+  // Scenario: aucun projet
+  it('aucun projet : seul « Par défaut » est affiché', async () => {
+    mockServer({
+      'GET /api/agent-choices': () => json(CHOIX_VIDE),
+      'GET /api/projects': () => json([]),
+      'GET /api/v1/lymaille_agents': () => json(paged([AGENT('a-work', 'work')])),
+      'GET /api/v1/lymaille_catalog_agents': () => json(paged([])),
+    });
+    const wrapper = mount(AgentChoicesScreen);
+    await flush();
+
+    expect(wrapper.findAll('h3').map((h) => h.text())).toEqual(['Par défaut']);
+    expect(wrapper.find('[data-testid="groupe-projet"]').exists()).toBe(false);
+    expect(wrapper.find('table').exists()).toBe(false);
+    expect(wrapper.findAll('select')).toHaveLength(4);
+  });
+});
