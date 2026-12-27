@@ -8,14 +8,14 @@ import type { DashboardDef, DashboardView, Kind, Resolved } from '@vanyline/prot
  *  ligne : il rend et accepte des `DashboardView` à plat. La chaîne `screen` est opaque
  *  côté navigateur : elle vient toujours d'une réponse du serveur. */
 
-/** Écran demandé à la résolution (`GET /api/dashboards/resolve`). */
+/** Écran demandé à la résolution (`GET /api/v1/dashboards/resolve`). */
 export type ResolveScreen =
   | { scope: 'home' }
   | { scope: 'project'; project: string }
   | { scope: 'sandbox'; sandbox: string };
 
 /** Erreur des tableaux de bord : statut HTTP, code `MRD-DASHBOARDS-NNN` ou
- *  `VNL-APP-DSH-010` (ou `undefined`), message verbatim du serveur — jamais corrigée. */
+ *  `MRD-REST-NNN` (ou `undefined`), message verbatim du serveur — jamais corrigée. */
 export class DashboardError extends Error {
   status: number;
   code: string | undefined;
@@ -37,8 +37,8 @@ export function isDuplicateCustom(err: unknown): boolean {
 /** Client des tableaux de bord : résolution d'un écran, CRUD des complémentaires et
  *  personnalisations. Passe par `client.ts` (résolution) et `resourceClient` (CRUD). */
 export interface DashboardClient {
-  /** Tableau effectif d'un écran et son origine ; l'écran impossible (400
-   *  `VNL-APP-DSH-010`) est rendu en `DashboardError`. */
+  /** Tableau effectif d'un écran et son origine ; l'écran impossible (400 portant
+   *  `MRD-DASHBOARDS-030`) est rendu en `DashboardError`. */
   resolve(screen: ResolveScreen): Promise<Resolved>;
   /** Une ligne `dashboards`, rendue à plat. */
   get(id: number): Promise<DashboardView>;
@@ -91,6 +91,17 @@ function resolveQuery(screen: ResolveScreen): string {
   return `?${params.toString()}`;
 }
 
+/** Code du domaine (`MRD-DASHBOARDS-NNN`) porté par un corps d'erreur : il prime sur le code
+ *  d'enveloppe REST (`MRD-REST-NNN`) que miryad-core ajoute devant. */
+const DOMAIN_CODE = /\bMRD-DASHBOARDS-\d+\b/;
+
+/** Premier code `MRD-…`/`VNL-…` d'un corps d'erreur, sinon `undefined`. Le serveur rend les
+ *  rejets EN TEXTE (`MRD-REST-008: invalid query: MRD-DASHBOARDS-030: screen refused`) — le
+ *  code du domaine, quand il figure, est celui que l'écran distingue. */
+function errorCode(body: string): string | undefined {
+  return body.match(DOMAIN_CODE)?.[0] ?? body.match(/\b(?:MRD|VNL)(?:-[A-Z0-9]+)*-\d+\b/)?.[0];
+}
+
 /** Client des tableaux de bord (`dashboardClient.sdd`). */
 export function createDashboardClient(
   client: ApiClient,
@@ -103,12 +114,20 @@ export function createDashboardClient(
   }
 
   async function resolve(screen: ResolveScreen): Promise<Resolved> {
+    // `client.open` : le serveur rend les rejets EN TEXTE (pas JSON) — la réponse brute est
+    // lue ici, code et message verbatim. Les rejets de `fetch` (réseau, `AbortError`) sont
+    // rendus en `DashboardError` de statut 0.
+    let response: Response;
     try {
-      return await client.get<Resolved>(`/api/dashboards/resolve${resolveQuery(screen)}`);
+      response = await client.open(`/api/v1/dashboards/resolve${resolveQuery(screen)}`);
     } catch (err) {
-      const { status, code, message } = err as { status?: number; code?: string; message?: string };
-      throw new DashboardError(status ?? 0, code, message ?? String(err));
+      throw new DashboardError(0, undefined, err instanceof Error ? err.message : String(err));
     }
+    if (!response.ok) {
+      const body = await response.text().catch(() => '');
+      throw new DashboardError(response.status, errorCode(body), body);
+    }
+    return (await response.json()) as Resolved;
   }
 
   return {

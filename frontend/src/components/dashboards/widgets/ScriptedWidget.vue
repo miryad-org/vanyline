@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // ScriptedWidget.sdd — hôte du widget `scripted` : le script vit dans la `config` de la
-// définition et s'exécute CÔTÉ SERVEUR (`app/src/widgets/run.rs`) ; ce composant n'affiche
+// définition et s'exécute CÔTÉ SERVEUR (miryad-core `src/dashboards/routes.rs`, route
+// `POST /api/v1/dashboards/widgets/run`) ; ce composant n'affiche
 // que le résultat — un widget graphique : `bar`/`pie` rendus par ChartWidget, `timeseries`
 // par TimeSeriesWidget. Trois états visibles : prêt, en cours, échec. Le texte du script
 // n'est jamais lu, affiché ni envoyé (le serveur le relit dans la définition de
@@ -66,7 +67,7 @@ const metaText = computed<string>(() => {
  *  `widget`, `refresh?`, `sandbox?` — le script n'y figure jamais. */
 async function run(refresh: boolean): Promise<void> {
   // Contexte d'écran incomplet : aucune requête n'est émise (le serveur répondrait
-  // 422 `VNL-APP-WDG-002`).
+  // 422 portant un `MRD-DASHBOARDS-0NN` — contexte refusé `031`, contexte absent `025`).
   if (props.dashboard === undefined || !Number.isFinite(props.dashboard)) {
     failure.value = { message: "Contexte d'écran incomplet : identifiant du dashboard absent." };
     state.value = 'failed';

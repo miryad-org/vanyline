@@ -121,7 +121,7 @@ describe('uiActions', () => {
   // Scenario: navigation immédiate
   it('Scenario: navigation immédiate — un événement `navigate` change d\'écran sans clic, « Revenir » ramène à l\'accueil', async () => {
     setupFetch((method, url) => {
-      if (method === 'GET' && url.startsWith('/api/dashboards/resolve')) {
+      if (method === 'GET' && url.startsWith('/api/v1/dashboards/resolve')) {
         return json({ origin: 'default', dashboard: view({ widgets: [] }) } satisfies Resolved);
       }
       return undefined;
@@ -306,7 +306,7 @@ describe('uiActions', () => {
   // Scenario: tableau sur un écran de tableau
   it('Scenario: tableau sur un écran de tableau — le tableau jetable le rend, aucune superposition n\'apparaît', async () => {
     setupFetch((method, url) => {
-      if (method === 'GET' && url.startsWith('/api/dashboards/resolve')) {
+      if (method === 'GET' && url.startsWith('/api/v1/dashboards/resolve')) {
         return json({
           origin: 'default',
           dashboard: view({ title: 'Projet demo', widgets: [widget('m', 'markdown', 'note écran')] }),

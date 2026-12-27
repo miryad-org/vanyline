@@ -55,6 +55,9 @@ function setupFetch(respond: Responder) {
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
+const text = (body: string, status: number): Response =>
+  new Response(body, { status, headers: { 'Content-Type': 'text/plain' } });
+
 function widget(id: string, type: string, text?: string): Widget {
   return { id, type, config: text === undefined ? {} : { text }, x: 0, y: 0, w: 6, h: 4 };
 }
@@ -84,7 +87,7 @@ const SCREEN_SOURCE = readFileSync(join(dirname(fileURLToPath(import.meta.url)),
 /** Écran d'accueil résolu avec un widget `chat` (Scenario panneau_monte_dans_les_ecrans). */
 function respondHomeWithChat(): Responder {
   return (method, url) => {
-    if (method === 'GET' && url === '/api/dashboards/resolve?scope=home') {
+    if (method === 'GET' && url === '/api/v1/dashboards/resolve?scope=home') {
       return json({
         origin: 'default',
         dashboard: view({
@@ -153,7 +156,7 @@ describe('DashboardScreen', () => {
       }),
     };
     const spy = setupFetch((method, url) => {
-      if (method === 'GET' && url === '/api/dashboards/resolve?scope=home') return json(resolved);
+      if (method === 'GET' && url === '/api/v1/dashboards/resolve?scope=home') return json(resolved);
       if (method === 'GET' && url === '/api/projects') return json([]);
       if (method === 'GET' && url === '/api/sandboxes') return json([]);
       return undefined;
@@ -161,7 +164,7 @@ describe('DashboardScreen', () => {
     const { wrapper } = await mountScreen({ scope: 'home' });
 
     expect(
-      spy.mock.calls.some(([url]) => String(url) === '/api/dashboards/resolve?scope=home'),
+      spy.mock.calls.some(([url]) => String(url) === '/api/v1/dashboards/resolve?scope=home'),
       'la résolution de l\'écran est demandée',
     ).toBe(true);
     // En-tête refondu (shell.sdd « Barre de contexte ») : l'écran ne rend plus de titre
@@ -176,7 +179,7 @@ describe('DashboardScreen', () => {
 
   it('Scenario: pastille_personnalise — la pastille « personnalisé » et « Rendre les défauts » sont dans la barre', async () => {
     setupFetch((method, url) => {
-      if (method === 'GET' && url === '/api/dashboards/resolve?scope=project&project=foo') {
+      if (method === 'GET' && url === '/api/v1/dashboards/resolve?scope=project&project=foo') {
         return json({
           origin: 'custom',
           dashboard: view({
@@ -200,7 +203,7 @@ describe('DashboardScreen', () => {
   it('Scenario: personnalisation puis retour aux défauts — la personnalisation est supprimée et le défaut rendu', async () => {
     let custom = true;
     const spy = setupFetch((method, url) => {
-      if (method === 'GET' && url === '/api/dashboards/resolve?scope=project&project=foo') {
+      if (method === 'GET' && url === '/api/v1/dashboards/resolve?scope=project&project=foo') {
         return json(
           custom
             ? ({
@@ -338,16 +341,17 @@ describe('DashboardScreen', () => {
 
   it('Scenario: écran impossible — un message explicite et un retour à l\'accueil', async () => {
     setupFetch((method, url) => {
-      if (method === 'GET' && url.startsWith('/api/dashboards/resolve')) {
-        return json({ error: 'VNL-APP-DSH-010: écran impossible' }, 400);
+      if (method === 'GET' && url.startsWith('/api/v1/dashboards/resolve')) {
+        // Le serveur rend le refus EN TEXTE : MRD-REST-008 enveloppe le code du domaine.
+        return text('MRD-REST-008: invalid query: MRD-DASHBOARDS-030: screen refused', 400);
       }
       return undefined;
     });
     const { wrapper, router } = await mountScreen({ scope: 'project', projectName: 'foo' });
 
     const impossible = wrapper.get('[data-test="screen-impossible"]');
-    expect(impossible.text()).toContain('VNL-APP-DSH-010');
-    expect(impossible.text()).toContain('écran impossible');
+    expect(impossible.text()).toContain('MRD-DASHBOARDS-030');
+    expect(impossible.text()).toContain('screen refused');
 
     await wrapper.get('[data-test="btn-home"]').trigger('click');
     await settle();
@@ -356,7 +360,7 @@ describe('DashboardScreen', () => {
 
   it('Scenario: tableau éphémère — rendu à la place des widgets, aucune requête d\'écriture', async () => {
     const spy = setupFetch((method, url) => {
-      if (method === 'GET' && url === '/api/dashboards/resolve?scope=project&project=foo') {
+      if (method === 'GET' && url === '/api/v1/dashboards/resolve?scope=project&project=foo') {
         return json({
           origin: 'default',
           dashboard: view({ title: 'Écran', widgets: [widget('m', 'markdown', 'note écran')] }),
@@ -389,7 +393,7 @@ describe('DashboardScreen', () => {
 
   it('Scenario: le chat survit au tableau éphémère — le même ContextChat du début à la fin', async () => {
     setupFetch((method, url) => {
-      if (method === 'GET' && url === '/api/dashboards/resolve?scope=project&project=foo') {
+      if (method === 'GET' && url === '/api/v1/dashboards/resolve?scope=project&project=foo') {
         return json({
           origin: 'default',
           dashboard: view({
@@ -441,7 +445,7 @@ describe('DashboardScreen', () => {
   it('Scenario: mobile — widgets empilés, aucun défilement de la page', async () => {
     setViewportWidth(360);
     setupFetch((method, url) => {
-      if (method === 'GET' && url.startsWith('/api/dashboards/resolve')) {
+      if (method === 'GET' && url.startsWith('/api/v1/dashboards/resolve')) {
         return json({
           origin: 'default',
           dashboard: view({
@@ -473,7 +477,7 @@ describe('DashboardScreen', () => {
   it('Scenario: widgets plus hauts que l\'écran — seule la zone des widgets défile, le rail, la barre du haut et l\'assistant restent fixes', async () => {
     setViewportWidth(1280);
     setupFetch((method, url) => {
-      if (method === 'GET' && url === '/api/dashboards/resolve?scope=home') {
+      if (method === 'GET' && url === '/api/v1/dashboards/resolve?scope=home') {
         return json({
           origin: 'default',
           dashboard: view({
@@ -539,7 +543,7 @@ describe('DashboardScreen', () => {
   // composant — la marge elle-même est vérifiée sur la source au test précédent).
   it('Scenario: marge_du_corps — la section de la grille est rendue avec sa classe', async () => {
     setupFetch((method, url) => {
-      if (method === 'GET' && url.startsWith('/api/dashboards/resolve')) {
+      if (method === 'GET' && url.startsWith('/api/v1/dashboards/resolve')) {
         return json({
           origin: 'default',
           dashboard: view({ title: 'Écran', widgets: [widget('m', 'markdown', 'note')] }),
@@ -554,7 +558,7 @@ describe('DashboardScreen', () => {
 
   it('Bandeau de contexte — éléments de ScreenContextBar montés sur project et sandbox, absents de l\'accueil ; aucun h1 d\'écran', async () => {
     setupFetch((method, url) => {
-      if (method === 'GET' && url.startsWith('/api/dashboards/resolve')) {
+      if (method === 'GET' && url.startsWith('/api/v1/dashboards/resolve')) {
         return json({
           origin: 'default',
           dashboard: view({ title: 'Écran', widgets: [widget('m', 'markdown', 'note')] }),
@@ -620,7 +624,7 @@ describe('DashboardScreen', () => {
 
     // Barre du tableau éphémère.
     setupFetch((method, url) => {
-      if (method === 'GET' && url === '/api/dashboards/resolve?scope=project&project=foo') {
+      if (method === 'GET' && url === '/api/v1/dashboards/resolve?scope=project&project=foo') {
         return json({
           origin: 'default',
           dashboard: view({ title: 'Écran', widgets: [widget('m', 'markdown', 'note')] }),
@@ -698,7 +702,7 @@ describe('DashboardScreen', () => {
     // synchrone) : le test la relâche à la fin.
     let relancer: (res: Response) => void = () => {};
     const spy = setupFetch((method, url) => {
-      if (method === 'GET' && url === '/api/dashboards/resolve?scope=sandbox&sandbox=sb1') {
+      if (method === 'GET' && url === '/api/v1/dashboards/resolve?scope=sandbox&sandbox=sb1') {
         return json({
           origin: 'default',
           dashboard: view({
@@ -768,13 +772,13 @@ describe('DashboardScreen — colonne d\'assistant (shell.sdd « Montage dans le
     // Largeur réglée avant le montage des deux écrans (comme un réglage au navigateur).
     localStorage.setItem('vanyline.assistant.width', '480');
     setupFetch((method, url) => {
-      if (method === 'GET' && url === '/api/dashboards/resolve?scope=home') {
+      if (method === 'GET' && url === '/api/v1/dashboards/resolve?scope=home') {
         return json({
           origin: 'default',
           dashboard: view({ screen: 'home', title: 'Accueil', widgets: [widget('chat', 'chat')] }),
         } satisfies Resolved);
       }
-      if (method === 'GET' && url === '/api/dashboards/resolve?scope=project&project=foo') {
+      if (method === 'GET' && url === '/api/v1/dashboards/resolve?scope=project&project=foo') {
         return json({
           origin: 'default',
           dashboard: view({ title: 'Projet foo', widgets: [widget('chat', 'chat')] }),

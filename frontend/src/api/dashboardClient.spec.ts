@@ -5,11 +5,13 @@ import { DashboardError, createDashboardClient, isDuplicateCustom } from './dash
 import type { DashboardDef, DashboardView, Resolved } from '@vanyline/protocol';
 
 // Scenarios de dashboardClient.sdd. Le mock imite le VRAI serveur : la résolution
-// (app/src/dashboards/resolve.rs, miryad-core 0.5.0) répond `{origin, dashboard}` avec
-// `screen` = `project/<id>` ; le CRUD est celui de miryad-core (`resource_router`) : pages
-// {items, page, per_page, total_items, total_pages}, lignes {id, screen, kind, title, body},
-// 409 en corps texte « MRD-REST-007: … », et toute route inconnue rend une page HTML en 200
-// (fallback SPA de l'app) — une URL erronée ne peut donc pas passer inaperçue.
+// (miryad-core `src/dashboards/routes.rs`, monté sous `/api/v1/dashboards`) répond
+// `{origin, dashboard}` avec `screen` = `project/<id>` ; un écran refusé rend un 400 EN TEXTE
+// `MRD-REST-008: invalid query: MRD-DASHBOARDS-030: screen refused` ; le CRUD est celui de
+// miryad-core (`resource_router`) : pages {items, page, per_page, total_items, total_pages},
+// lignes {id, screen, kind, title, body}, 409 en corps texte « MRD-REST-007: … », et toute
+// route inconnue rend une page HTML en 200 (fallback SPA de l'app) — une URL erronée ne peut
+// donc pas passer inaperçue.
 
 type Responder = (method: string, url: string, body?: string) => Response | undefined;
 
@@ -87,30 +89,31 @@ afterEach(() => {
 });
 
 describe('dashboardClient', () => {
-  it('Scenario: résolution d\'un écran — GET /api/dashboards/resolve?scope=project&project=demo', async () => {
+  it('Scenario: résolution d\'un écran — GET /api/v1/dashboards/resolve?scope=project&project=demo', async () => {
     const spy = setupFetch((method, url) =>
-      method === 'GET' && url === '/api/dashboards/resolve?scope=project&project=demo'
+      method === 'GET' && url === '/api/v1/dashboards/resolve?scope=project&project=demo'
         ? json(resolu('custom', 5, 'project/7'))
         : undefined,
     );
 
     const res = await client().resolve({ scope: 'project', project: 'demo' });
 
-    expect(spy.mock.calls[0]?.[0]).toBe('/api/dashboards/resolve?scope=project&project=demo');
+    expect(spy.mock.calls[0]?.[0]).toBe('/api/v1/dashboards/resolve?scope=project&project=demo');
     expect(res.origin).toBe('custom');
     expect(res.dashboard.screen).toBe('project/7');
   });
 
-  it('Scenario: écran impossible — 400 VNL-APP-DSH-010 rendu en DashboardError portant le code', async () => {
+  it('Scenario: écran impossible — 400 texte portant MRD-DASHBOARDS-030 rendu en DashboardError portant le code', async () => {
     setupFetch((method, url) =>
-      method === 'GET' && url.startsWith('/api/dashboards/resolve')
-        ? json({ error: 'VNL-APP-DSH-010: écran de tableau de bord invalide' }, 400)
+      method === 'GET' && url.startsWith('/api/v1/dashboards/resolve')
+        ? text('MRD-REST-008: invalid query: MRD-DASHBOARDS-030: screen refused', 400)
         : undefined,
     );
 
     const err = await client().resolve({ scope: 'project', project: 'inconnu' }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DashboardError);
-    expect(err).toMatchObject({ status: 400, code: 'VNL-APP-DSH-010' });
+    expect(err).toMatchObject({ status: 400, code: 'MRD-DASHBOARDS-030' });
+    expect((err as DashboardError).message).toBe('MRD-REST-008: invalid query: MRD-DASHBOARDS-030: screen refused');
   });
 
   it('Scenario: rendre les défauts — resetToDefault(5) émet DELETE /api/v1/dashboards/5', async () => {
@@ -177,7 +180,7 @@ describe('dashboardClient', () => {
     const seen: string[] = [];
     setupFetch((method, url) => {
       seen.push(`${method} ${url}`);
-      if (method === 'GET' && url === '/api/dashboards/resolve?scope=project&project=demo') {
+      if (method === 'GET' && url === '/api/v1/dashboards/resolve?scope=project&project=demo') {
         return json(resolu('default', null, 'project/7'));
       }
       if (method === 'GET' && url === '/api/v1/dashboards?screen=project%2F7&kind=complementary') {
@@ -196,7 +199,7 @@ describe('dashboardClient', () => {
     const vues = await client().listComplementary('demo');
 
     expect(seen).toEqual([
-      'GET /api/dashboards/resolve?scope=project&project=demo',
+      'GET /api/v1/dashboards/resolve?scope=project&project=demo',
       'GET /api/v1/dashboards?screen=project%2F7&kind=complementary',
     ]);
     // Chaque ligne est rendue À PLAT (body étalé : layout et widgets au premier niveau).

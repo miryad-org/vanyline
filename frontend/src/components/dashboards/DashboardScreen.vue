@@ -118,7 +118,7 @@ const router = useRouter();
 const client: DashboardClient = createDashboardClient(createApiClient(), createResourceClient(createApiClient()));
 
 /** État de l'écran : chargement (squelette), prêt, écran impossible
- *  (`VNL-APP-DSH-010` : message explicite et retour à l'accueil) ou erreur (Réessayer). */
+ *  (`MRD-DASHBOARDS-030` : message explicite et retour à l'accueil) ou erreur (Réessayer). */
 type ScreenState =
   | { status: 'loading' }
   | { status: 'ready'; view: DashboardView; origin: Origin | null }
@@ -152,7 +152,7 @@ async function load(): Promise<void> {
     const resolu = await client.resolve(resolveScreen());
     state.value = { status: 'ready', view: resolu.dashboard, origin: resolu.origin };
   } catch (err) {
-    if (err instanceof DashboardError && err.code === 'VNL-APP-DSH-010') {
+    if (err instanceof DashboardError && err.code === 'MRD-DASHBOARDS-030') {
       state.value = { status: 'impossible', message: err.message };
     } else {
       state.value = { status: 'error', message: err instanceof Error ? err.message : String(err) };

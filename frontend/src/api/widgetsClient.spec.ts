@@ -4,9 +4,11 @@ import { WidgetRunError, runWidget } from './widgetsClient';
 import type { RunResponse } from '@vanyline/protocol';
 
 // Scenarios de ScriptedWidget.sdd relatifs au client (le composant est au lot B). Le mock
-// imite le VRAI serveur (app/src/widgets/run.rs) : POST /api/widgets/run rend 200 avec
-// {status: 'ready'|'failed'}, 404 VNL-APP-WDG-001 et 422 VNL-APP-WDG-002 en corps JSON
-// {"error": "<code>: <message>"}, et toute route inconnue rend une page HTML en 200.
+// imite le VRAI serveur (miryad-core `src/dashboards/routes.rs`) : POST
+// /api/v1/dashboards/widgets/run rend 200 avec {status: 'ready'|'failed'}, un 404 EN TEXTE
+// « MRD-REST-001: resource not found » (tableau absent ou d'autrui) et un 422 EN TEXTE
+// « MRD-REST-005: invalid input: MRD-DASHBOARDS-0NN: … » (contexte refusé ou absent), et
+// toute route inconnue rend une page HTML en 200.
 
 type Responder = (method: string, url: string, body?: string) => Response | undefined;
 
@@ -27,13 +29,19 @@ function setupFetch(respond: Responder) {
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-const ready: RunResponse = {
+// Le serveur rend `duration_ms` (u64) en NOMBRE JSON — le type généré `RunResponse`
+// (ts-rs) le mappe en `bigint` : écart type/fil signalé au rapport, le client ne fait que
+// caster. Les corps de mock imitent donc le FIL : nombre.
+const ready = {
   status: 'ready',
   output: { type: 'bar', config: { data: [{ label: 'ok', value: 0.93 }] } },
   computed_at: '2026-12-11T10:00:00Z',
   duration_ms: 120,
   cached: true,
 };
+
+const text = (body: string, status: number): Response =>
+  new Response(body, { status, headers: { 'Content-Type': 'text/plain' } });
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -44,7 +52,7 @@ describe('widgetsClient', () => {
     let firstBody: Record<string, unknown> | undefined;
     let secondBody: Record<string, unknown> | undefined;
     setupFetch((method, url, body) => {
-      if (method === 'POST' && url === '/api/widgets/run') {
+      if (method === 'POST' && url === '/api/v1/dashboards/widgets/run') {
         if (firstBody === undefined) {
           firstBody = JSON.parse(String(body)) as Record<string, unknown>;
           return json(ready);
@@ -69,7 +77,7 @@ describe('widgetsClient', () => {
   it('Scenario: le script n\'est jamais envoyé — le corps ne contient que dashboard, widget, refresh?, sandbox?', async () => {
     let sentBody: Record<string, unknown> | undefined;
     setupFetch((method, url, body) => {
-      if (method === 'POST' && url === '/api/widgets/run') {
+      if (method === 'POST' && url === '/api/v1/dashboards/widgets/run') {
         sentBody = JSON.parse(String(body)) as Record<string, unknown>;
         return json(ready);
       }
@@ -106,32 +114,35 @@ describe('widgetsClient', () => {
   it('Scenario: échec relançable — la réponse failed (statut 200) est rendue avec son code et son message', async () => {
     const failed: RunResponse = {
       status: 'failed',
-      error: { code: 'MRD-DASHBOARDS-018', message: 'le script a dépassé sa limite de durée' },
+      error: { code: 'MRD-DASHBOARDS-017', message: 'script failed: boom' },
     };
     setupFetch((method, url) =>
-      method === 'POST' && url === '/api/widgets/run' ? json(failed) : undefined,
+      method === 'POST' && url === '/api/v1/dashboards/widgets/run' ? json(failed) : undefined,
     );
 
     await expect(runWidget(createApiClient(), { dashboard: 5, widget: 'w1' })).resolves.toEqual(failed);
   });
 
-  it('404 VNL-APP-WDG-001 et 422 VNL-APP-WDG-002 portent leur code', async () => {
+  it('404 « MRD-REST-001: resource not found » et 422 « MRD-DASHBOARDS-031 » portent leur code', async () => {
     const client = createApiClient();
+    // Tableau absent ou d'autrui : 404 EN TEXTE (RestError::NotFound), pas de JSON.
     setupFetch((method, url) =>
-      method === 'POST' && url === '/api/widgets/run'
-        ? json({ error: 'VNL-APP-WDG-001: widget introuvable' }, 404)
+      method === 'POST' && url === '/api/v1/dashboards/widgets/run'
+        ? text('MRD-REST-001: resource not found', 404)
         : undefined,
     );
     const notFound = await runWidget(client, { dashboard: 5, widget: 'w1' }).catch((e: unknown) => e);
     expect(notFound).toBeInstanceOf(WidgetRunError);
-    expect(notFound).toMatchObject({ status: 404, code: 'VNL-APP-WDG-001' });
+    expect(notFound).toMatchObject({ status: 404, code: 'MRD-REST-001' });
 
+    // Contexte refusé par l'hôte : 422 EN TEXTE enveloppé — le code du domaine prime sur
+    // MRD-REST-005.
     setupFetch((method, url) =>
-      method === 'POST' && url === '/api/widgets/run'
-        ? json({ error: 'VNL-APP-WDG-002: contexte d\'écran incomplet' }, 422)
+      method === 'POST' && url === '/api/v1/dashboards/widgets/run'
+        ? text('MRD-REST-005: invalid input: MRD-DASHBOARDS-031: widget context refused', 422)
         : undefined,
     );
     const context = await runWidget(client, { dashboard: 5, widget: 'w1' }).catch((e: unknown) => e);
-    expect(context).toMatchObject({ status: 422, code: 'VNL-APP-WDG-002' });
+    expect(context).toMatchObject({ status: 422, code: 'MRD-DASHBOARDS-031' });
   });
 });

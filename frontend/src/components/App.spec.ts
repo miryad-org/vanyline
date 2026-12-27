@@ -259,7 +259,7 @@ describe('App', () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown, init?: RequestInit) => {
       const method = (init?.method ?? 'GET').toUpperCase();
       const url = typeof input === 'string' ? input : String(input);
-      if (method === 'GET' && url.startsWith('/api/dashboards/resolve')) {
+      if (method === 'GET' && url.startsWith('/api/v1/dashboards/resolve')) {
         if (url.includes('scope=home')) return json({ origin: 'default', dashboard: dashboardView('Accueil') });
         if (url.includes('scope=project') && url.includes('project=a')) {
           return json({ origin: 'default', dashboard: dashboardView('Projet a') });
@@ -302,7 +302,7 @@ describe('App', () => {
     expect(sandbox, 'l\'écran sandbox est un NOUVEAU montage (clé de route)').not.toBe(project);
 
     // Trois résolutions : une par écran atteint.
-    const resolves = spy.mock.calls.filter(([url]) => String(url).startsWith('/api/dashboards/resolve'));
+    const resolves = spy.mock.calls.filter(([url]) => String(url).startsWith('/api/v1/dashboards/resolve'));
     expect(resolves).toHaveLength(3);
     spy.mockRestore();
   });

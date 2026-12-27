@@ -76,7 +76,7 @@ afterEach(() => {
 describe('DashboardsWidget', () => {
   it('Scenario: lister et ouvrir — deux tableaux complémentaires, l\'ouverture mène à /p/demo/d/<id>', async () => {
     setupFetch((method, url) => {
-      if (method === 'GET' && url.startsWith('/api/dashboards/resolve')) {
+      if (method === 'GET' && url.startsWith('/api/v1/dashboards/resolve')) {
         return json({
           origin: 'default',
           dashboard: {
@@ -112,7 +112,7 @@ describe('DashboardsWidget', () => {
     const requetes: string[] = [];
     setupFetch((method, url) => {
       requetes.push(`${method} ${url.split('?')[0]}`);
-      if (method === 'GET' && url.startsWith('/api/dashboards/resolve')) {
+      if (method === 'GET' && url.startsWith('/api/v1/dashboards/resolve')) {
         return json({
           origin: 'default',
           dashboard: {
@@ -188,7 +188,7 @@ describe('DashboardsWidget', () => {
 
   it('Scenario: en-tête et vide du bloc — en-tête « Dashboards » avec « + », vide en UNE ligne, « dashboard » et non « tableau »', async () => {
     setupFetch((method, url) => {
-      if (method === 'GET' && url.startsWith('/api/dashboards/resolve')) {
+      if (method === 'GET' && url.startsWith('/api/v1/dashboards/resolve')) {
         return json({
           origin: 'default',
           dashboard: {

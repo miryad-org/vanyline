@@ -5,9 +5,10 @@ import ScriptedWidget from './ScriptedWidget.vue';
 
 // Scenarios de ScriptedWidget.sdd (partie composant ; le client HTTP est couvert par
 // widgetsClient.spec.ts). Le VRAI widgetsClient et le VRAI client HTTP tournent ; seul
-// globalThis.fetch est mocké, à la place du serveur (app/src/widgets/run.rs). Les
-// composants de rendu (ChartWidget, TimeSeriesWidget) sont remplacés par des stubs qui
-// enregistrent leurs props : on vérifie l'acheminement de la sortie, pas leur rendu.
+// globalThis.fetch est mocké, à la place du serveur (miryad-core
+// `src/dashboards/routes.rs`). Les composants de rendu (ChartWidget, TimeSeriesWidget) sont
+// remplacés par des stubs qui enregistrent leurs props : on vérifie l'acheminement de la
+// sortie, pas leur rendu.
 
 vi.mock('./ChartWidget.vue', async () => {
   const { defineComponent, h } = await import('vue');
@@ -39,7 +40,7 @@ vi.mock('./TimeSeriesWidget.vue', async () => {
 
 type Responder = (method: string, url: string, body?: string) => Response | undefined;
 
-/** Mock de `fetch` imitant le VRAI serveur : POST /api/widgets/run, le reste en HTML 200. */
+/** Mock de `fetch` imitant le VRAI serveur : POST /api/v1/dashboards/widgets/run, le reste en HTML 200. */
 function setupFetch(respond: Responder) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown, init?: RequestInit) => {
     const method = (init?.method ?? 'GET').toUpperCase();
@@ -56,7 +57,9 @@ function setupFetch(respond: Responder) {
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-const readyBar: RunResponse = {
+// Le serveur rend `duration_ms` (u64) en NOMBRE JSON — le type généré (ts-rs) le mappe en
+// `bigint` : écart type/fil signalé au rapport. Les corps de mock imitent le FIL : nombre.
+const readyBar = {
   status: 'ready',
   output: { type: 'bar', config: { data: [{ label: 'ok', value: 0.93 }] } },
   computed_at: '2026-12-11T10:00:00Z',
@@ -87,7 +90,7 @@ describe('ScriptedWidget', () => {
   it("Scenario: prêt puis actualiser — le graphique et l'ancienneté, puis une requête avec refresh: true", async () => {
     const corps: Array<Record<string, unknown>> = [];
     setupFetch((method, url, body) => {
-      if (method === 'POST' && url === '/api/widgets/run') {
+      if (method === 'POST' && url === '/api/v1/dashboards/widgets/run') {
         corps.push(JSON.parse(String(body)) as Record<string, unknown>);
         return json(corps.length === 1 ? readyBar : { ...readyBar, cached: false });
       }
@@ -182,7 +185,7 @@ describe('ScriptedWidget', () => {
     };
     let appels = 0;
     setupFetch((method, url) => {
-      if (method === 'POST' && url === '/api/widgets/run') {
+      if (method === 'POST' && url === '/api/v1/dashboards/widgets/run') {
         appels += 1;
         return json(failed);
       }
@@ -205,7 +208,7 @@ describe('ScriptedWidget', () => {
   it("Scenario: le script n'est jamais envoyé — le corps ne contient que dashboard, widget, refresh?, sandbox?", async () => {
     let corps: Record<string, unknown> | undefined;
     setupFetch((method, url, body) => {
-      if (method === 'POST' && url === '/api/widgets/run') {
+      if (method === 'POST' && url === '/api/v1/dashboards/widgets/run') {
         corps = JSON.parse(String(body)) as Record<string, unknown>;
         return json(readyBar);
       }
@@ -228,7 +231,7 @@ describe('ScriptedWidget', () => {
   });
 
   it('Scenario: série temporelle — la sortie est rendue par TimeSeriesWidget', async () => {
-    const readyTs: RunResponse = {
+    const readyTs = {
       status: 'ready',
       output: { type: 'timeseries', config: { series: [{ name: 'cpu', points: [[1000, 1]] }] } },
       computed_at: '2026-12-11T10:00:00Z',
@@ -236,7 +239,7 @@ describe('ScriptedWidget', () => {
       cached: false,
     };
     setupFetch((method, url) =>
-      method === 'POST' && url === '/api/widgets/run' ? json(readyTs) : undefined,
+      method === 'POST' && url === '/api/v1/dashboards/widgets/run' ? json(readyTs) : undefined,
     );
 
     const wrapper = mount(ScriptedWidget, { props: { dashboard: 7, id: 'w1' } });
@@ -248,7 +251,7 @@ describe('ScriptedWidget', () => {
   });
 
   it("Scenario: sortie hors contrat — un état d'échec d'affichage, pas un rendu libre", async () => {
-    const readyMd: RunResponse = {
+    const readyMd = {
       status: 'ready',
       output: { type: 'markdown', config: { text: '# rendu libre interdit' } },
       computed_at: '2026-12-11T10:00:00Z',
@@ -256,7 +259,7 @@ describe('ScriptedWidget', () => {
       cached: false,
     };
     setupFetch((method, url) =>
-      method === 'POST' && url === '/api/widgets/run' ? json(readyMd) : undefined,
+      method === 'POST' && url === '/api/v1/dashboards/widgets/run' ? json(readyMd) : undefined,
     );
 
     const wrapper = mount(ScriptedWidget, { props: { dashboard: 7, id: 'w1' } });
