@@ -1,0 +1,20 @@
+Spec: migration — création de `vanyline_project_subagents`
+
+Platform: Rust/vanyline-app/SeaORM
+
+Purpose:
+  Table des sous-agents disponibles par projet (`../db/entities/project_subagents.sdd`). Additive.
+
+Owns:
+  ./m20261228_000002_create_vanyline_project_subagents.rs
+
+Must:
+  `up` crée la table et son unicité (`owner_id`, `project`) ; `down` la retire. Aucune autre table touchée.
+
+Tasks:
+  [ ] Avec `../db/entities/project_subagents.sdd`.
+
+Scenario: montée et descente
+  Given une base de la version précédente
+  When `up` puis `down`
+  Then la table existe puis disparaît, le reste inchangé

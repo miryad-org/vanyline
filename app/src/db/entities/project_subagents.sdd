@@ -30,8 +30,8 @@ Raises:
   422, message fixe et identifié `VNL-APP-PSA-001` (projet), `VNL-APP-PSA-002` (agent inutilisable), `VNL-APP-PSA-003` (contrôle impossible).
 
 Tasks:
-  [ ] Attend l'approbation des specs ; tests d'abord. Migration, montage et branchement dans la session à spécifier une fois l'étendue de la
-      délégation arbitrée (`dsd/app/sessions.md#DEC-21`).
+  [ ] Tests d'abord, puis ressource et migration (../../migration/m20261228_000002_create_vanyline_project_subagents.sdd). Montage : ../../main.sdd ; effet dans les
+      sessions : ../../sessions/host.sdd.
 
 Scenario: régler la liste d'un projet
   Given un utilisateur et ses sous-agents `relecteur` et `testeur`

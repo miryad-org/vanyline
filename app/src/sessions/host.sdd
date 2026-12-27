@@ -90,6 +90,15 @@ Must:
     Relu à chaque résolution. `resolve_mcp` reste `Unprovided` pour tout autre rôle que `sandbox` : miryad-core lie alors le serveur avec les droits de
     l'appelant.
 
+  **Sous-agents du projet (`FR-28`, `DEC-21`)** — `delegation_subagents(principal, contexte)` : pour un contexte `H_` de projet ou de sandbox, rendre la liste de la
+    ligne `project-subagents` de l'APPELANT pour ce projet, privée des agents qui ne sont plus utilisables (liste vide permise) ; sans ligne, contexte d'un
+    autre type, ou lecture en panne : `None` (la définition de l'agent s'applique ; la panne est tracée `VNL-APP-SES-117` sans contenu).
+
+  **Sandboxes désignables (`FR-23`, `DEC-19`)** — `delegation_targets(principal, contexte)` : pour un contexte `H_` de projet ou de sandbox, et seulement si le
+    principal est lié à l'Owner, rendre (nom de la Sandbox, identifiant `H_sandbox_<owner>_<nom>`) pour chaque Sandbox de CE projet ; tout autre contexte, Owner
+    non lié ou liste illisible : vide (aucune désignation n'est alors possible ; la panne est tracée `VNL-APP-SES-118` sans contenu). Les droits du sous-agent
+    désigné restent ceux de @resolve_context et @resolve_mcp, sans chemin de jeton nouveau.
+
 Must not:
   Créer un second client Kubernetes ou un second cache de jeton pour les sessions (`DEC-3`).
   Mettre en cache l'@McpGrant ou son URL entre deux appels d'outil.
@@ -114,6 +123,16 @@ Handles:
   Panne interne (lecture du lien, cluster injoignable avant tout appel) ⇒ @HostError (refus
     fermé, `FR-1`) : la session continue sans le serveur MCP de ce rôle jusqu'au prochain
     appel, sans message contenant la panne.
+
+Scenario: la liste du projet remplace celle de l'agent
+  Given un projet dont la ligne nomme `relecteur`, un autre à liste vide, un troisième sans ligne
+  When `delegation_subagents` est demandé pour chacun
+  Then `relecteur`, puis la liste vide, puis `None`
+
+Scenario: seules les sandboxes du projet se désignent
+  Given deux sandboxes du projet `p`, une du projet `q`, et un principal non lié à l'Owner
+  When `delegation_targets` est demandé pour `p` par le propriétaire puis par l'autre
+  Then les deux sandboxes de `p`, puis rien
 
 Scenario: utilisateur lié obtient le serveur sandbox
   Given un utilisateur lié à l'owner `ana` et la sandbox `web` de `ana` en phase Running

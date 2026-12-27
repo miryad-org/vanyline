@@ -28,8 +28,8 @@ Must:
     `/api/v1/lymaille` et nulle part ailleurs — l'app n'ajoute aucune route de conversation
     propre et ne proxy pas le SSE.
   Dépendre de `miryad-core >= 0.6.0` avec les features `lymaille`, `matrix` et `dashboards` activées
-    (`CON-1`, 2026-12-10 ; montée 0.6.0 le 2026-12-17), de `lymaille` 0.7.2 et de `vynil-core` >= 0.10.3. La délégation interactive
-    (`AssembleDeps::delegation`) n'est pas câblée ; la recherche sémantique reçoit le service de `../embedding.sdd`.
+    (`CON-1`, 2026-12-10 ; montée 0.6.0 le 2026-12-17), de `lymaille` 0.7.2 et de `vynil-core` >= 0.10.3. La délégation interactive est câblée (`AssembleDeps::delegation`, `dsd/app/sessions.md#DEC-21`) : un seul
+    `DelegationSessions` au montage, bornes et step de sous-agent de miryad-core ; la recherche sémantique reçoit le service de `../embedding.sdd`.
     La feature `matrix` n'est montée nulle part :
     ses migrations seules sont appliquées, aucun pont Matrix configuré (`DEC-10`).
   Appliquer les migrations par la paire existante de ./../main.rs (`miryad_core::migration::Migrator::up`
@@ -108,6 +108,8 @@ Scenario: chaque écran agit par ses toolsets (`AC-9`)
     sandbox, et n'existe pas sur les deux autres ; aucune des trois n'a d'avis « toolset omitted »
 
 Tasks:
+  [ ] 0.2.0 (`DEC-21`) : câbler la délégation interactive ; après la montée de `miryad-core` 0.11.0 ; test d'abord : un agent principal avec un sous-agent
+    autorisé voit le module `delegate` et le run aboutit avec un fournisseur scripté.
   [x] 0.2.0 (`dsd/app/semantic.md`, FR-3) : passer le service d'@embedding (/app/src/embedding.sdd) à l'assemblage des sessions et au sous-agent de workflow, pour la recherche des `Memory` et des skills ; feature `embedding` de miryad-core et `embedder` de lymaille activées ; le `Must` « recherche sémantique non câblée » est amendé à la livraison. Test d'abord : avec un service, un skill se retrouve sans ses mots ; sans service, comportement inchangé.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] Registre de ressources (`dsd/app/sessions.md#DEC-15`) : @deps_assemblage_des_sessions enregistre, en lecture ET

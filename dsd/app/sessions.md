@@ -454,7 +454,8 @@ Hors périmètre :
     - **Decision:** ressource `project-subagents`, une ligne par projet, réglée comme les attributions de contexte (`FR-27`). La délégation des
       sessions est câblée ; `miryad-core` laisse l'hôte remplacer la liste de la définition.
     - **Alternatives:** une liste par écran (écartée par le développeur principal).
-    - **Consequences:** l'étendue de la délégation (simple, ou avec désignation d'une sandbox, `FR-23`) reste à arbitrer avant le code.
+    - **Consequences:** la délégation se fait sans désignation, et avec désignation d'une sandbox du projet (`FR-23`) : les deux sont du même lot
+      (user instruction, 2026-12-27). La gestion des sandboxes par l'agent (`FR-21`, `FR-22`) n'en est pas.
     - **Source:** user instruction, 2026-12-27
 
 ## Réalisation SpecDD
