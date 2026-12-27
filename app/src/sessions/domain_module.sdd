@@ -143,7 +143,8 @@ Scenario: sandbox absente de la liste
   Then `VNL-APP-DOM-002` : aucune suppression n'est tentée sans vérification
 
 Tasks:
-  [ ] 0.2.0 phase et dernier fetch des projets ; test d'abord.
+  [x] 0.2.0 phase et dernier fetch des projets ; test d'abord.
+      Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] 0.1.1 corrections de validation : ces trois Scenario, tests d'abord ; `../../../sandbox/src/git.sdd` porte le champ.
   [x] 0.1.1 `delete_sandbox` sans perte (2026-12-24) : tests d'abord (la décision en fonction pure), puis module, `domain_toolset.rhai` (documenté), et le skill
     `vanyline-domain` : demander l'accord de l'utilisateur avant de supprimer, ne jamais commiter ou pousser de soi-même pour débloquer un refus.

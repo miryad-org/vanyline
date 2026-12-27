@@ -22,4 +22,5 @@ Must not:
   Être exposée par le CRUD générique de miryad-core ni par MCP : seules les routes de `agent_choices` l'écrivent.
 
 Tasks:
-  [ ] Avec `../../api/agent_choices.sdd`.
+  [x] Avec `../../api/agent_choices.sdd`.
+      Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).

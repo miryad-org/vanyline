@@ -25,7 +25,8 @@ Must:
   Listes au style des autres écrans de réglages (jetons de thème, `--ctl-h`), utilisables à 360 px.
 
 Tasks:
-  [ ] Tests d'abord (un par `Scenario`), puis l'écran, son entrée de navigation (tous les utilisateurs) et le client d'API.
+  [x] Tests d'abord (un par `Scenario`), puis l'écran, son entrée de navigation (tous les utilisateurs) et le client d'API.
+      Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
 
 Scenario: listes filtrées par nature
   Given un agent `Config`, un agent `Work` et un sous-agent

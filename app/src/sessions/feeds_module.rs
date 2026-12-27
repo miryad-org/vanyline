@@ -67,10 +67,7 @@ impl FeedsModule {
     /// Construit sur l'état de l'app — cloné dans chaque fonction au montage — et sur le
     /// service d'embedding de l'app (`None` sans `pgvector` : `search` le rend alors).
     #[must_use]
-    pub(crate) fn new(
-        state: AppState,
-        embedding: Option<EmbeddingService>,
-    ) -> Self {
+    pub(crate) fn new(state: AppState, embedding: Option<EmbeddingService>) -> Self {
         Self { state, embedding }
     }
 }
@@ -134,8 +131,7 @@ impl HostModule for FeedsModule {
                 }
             }),
             fonction("search", {
-                let (state, sujet, embedding) =
-                    (state.clone(), sujet.clone(), embedding.clone());
+                let (state, sujet, embedding) = (state.clone(), sujet.clone(), embedding.clone());
                 move |args: &mut [Dynamic]| {
                     let map = argument(&args[0])?;
                     let (requete, limite) = arguments_chercher(&map)?;
@@ -483,11 +479,10 @@ fn traduire_recherche(erreur: EmbeddingFailure) -> HostCallError {
 fn pont_recherche<T>(
     requete: impl std::future::Future<Output = Result<T, HostCallError>>,
 ) -> Result<T, HostCallError> {
-    vynil_core::rt::block_on(requete)
-        .map_err(|panne| {
-            tracing::warn!(error = %panne, "feeds host module: bridge failure");
-            HostCallError::new(SERVICE_INDISPONIBLE)
-        })?
+    vynil_core::rt::block_on(requete).map_err(|panne| {
+        tracing::warn!(error = %panne, "feeds host module: bridge failure");
+        HostCallError::new(SERVICE_INDISPONIBLE)
+    })?
 }
 
 /// Titres des flux des résultats, par `feed_id` — le `source_label` de chaque entrée.
@@ -500,10 +495,7 @@ async fn etiquettes_des_flux(
         return Ok(HashMap::new());
     }
     let flux = miryad_core::feeds::entity::feed::Entity::find()
-        .filter(
-            miryad_core::feeds::entity::feed::Column::Id
-                .is_in(feed_ids.iter().copied()),
-        )
+        .filter(miryad_core::feeds::entity::feed::Column::Id.is_in(feed_ids.iter().copied()))
         .all(db)
         .await?;
     Ok(flux
@@ -516,10 +508,7 @@ async fn etiquettes_des_flux(
 /// (`#{ id, source_label, title, link, published_at, read }`) et RIEN d'autre — ni
 /// `summary` ni corps (contenu tiers, `Must`, `app#BR-5`), ni `feed_id`, ni
 /// identifiant de la crate.
-fn entree_recherche_vers_dynamic(
-    entree: &EntryItem,
-    etiquettes: &HashMap<i32, String>,
-) -> Dynamic {
+fn entree_recherche_vers_dynamic(entree: &EntryItem, etiquettes: &HashMap<i32, String>) -> Dynamic {
     let mut map = Map::new();
     map.insert("id".into(), Dynamic::from(entree.id));
     map.insert(
@@ -1162,7 +1151,10 @@ mod tests {
         map.insert("query".into(), Dynamic::from("  recherche  "));
         map.insert("limit".into(), Dynamic::from(5i64));
         let (requete, limite) = arguments_chercher(&map).expect("des arguments valides");
-        assert_eq!(requete, "recherche", "la requête est rendue sans ses espaces de bord");
+        assert_eq!(
+            requete, "recherche",
+            "la requête est rendue sans ses espaces de bord"
+        );
         assert_eq!(limite, Some(5), "la limite est passée brute");
 
         let mut sans_limite = Map::new();
@@ -1201,9 +1193,15 @@ mod tests {
             .expect_err("le champ inconnu est refusé")
             .message()
             .to_string();
-        assert!(erreur.contains("VNL-APP-FDS-001"), "code FDS-001 : {erreur}");
+        assert!(
+            erreur.contains("VNL-APP-FDS-001"),
+            "code FDS-001 : {erreur}"
+        );
         assert!(erreur.contains("couleur"), "champ nommé : {erreur}");
-        assert!(!erreur.contains("rouge"), "la valeur n'est jamais rendue : {erreur}");
+        assert!(
+            !erreur.contains("rouge"),
+            "la valeur n'est jamais rendue : {erreur}"
+        );
     }
 
     /// `Must` — sans service d'embedding (pas de `pgvector`), `search` rend un message
@@ -1259,6 +1257,7 @@ mod tests {
     /// `feed_id`, ni identifiant de la crate) ; `degraded` est passé TEL QUEL (la
     /// crate dit si elle a replié sur les mots-clés).
     #[test]
+    #[allow(clippy::too_many_lines)] // `Exposes` de `feeds_module.sdd` : la forme rendue vérifiée d'un bloc
     fn search_rend_degraded_et_entries() {
         let etiquettes = HashMap::from([(1, "veille d'alice".to_string())]);
         let resultats = SearchResults {
@@ -1283,7 +1282,9 @@ mod tests {
             "exactement deux clés au premier niveau"
         );
         assert_eq!(
-            map.get("degraded").cloned().and_then(Dynamic::try_cast::<bool>),
+            map.get("degraded")
+                .cloned()
+                .and_then(Dynamic::try_cast::<bool>),
             Some(true),
             "`degraded` est passé tel quel"
         );
@@ -1306,7 +1307,11 @@ mod tests {
             ],
             "exactement les six champs de `list_entries` — ni `summary`, ni corps, ni `feed_id`"
         );
-        assert_eq!(champ_i64(&premiere, "id"), Some(10), "l'identifiant de l'entrée");
+        assert_eq!(
+            champ_i64(&premiere, "id"),
+            Some(10),
+            "l'identifiant de l'entrée"
+        );
         assert_eq!(
             champ_str(&premiere, "source_label").as_deref(),
             Some("veille d'alice"),
@@ -1323,7 +1328,10 @@ mod tests {
             "date RFC 3339"
         );
         assert_eq!(
-            premiere.get("read").cloned().and_then(Dynamic::try_cast::<bool>),
+            premiere
+                .get("read")
+                .cloned()
+                .and_then(Dynamic::try_cast::<bool>),
             Some(false),
             "entrée non lue (`read_at` absent)"
         );
@@ -1347,7 +1355,10 @@ mod tests {
             .try_cast::<Map>()
             .expect("une map rendue");
         assert_eq!(
-            map_sain.get("degraded").cloned().and_then(Dynamic::try_cast::<bool>),
+            map_sain
+                .get("degraded")
+                .cloned()
+                .and_then(Dynamic::try_cast::<bool>),
             Some(false),
             "`degraded` faux passé tel quel"
         );
@@ -1690,7 +1701,10 @@ mod tests {
         let maintenant = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |duree| duree.as_nanos());
-        let schema = format!("t_vnl_fds_{:x}_{maintenant:x}_{unique:x}", std::process::id());
+        let schema = format!(
+            "t_vnl_fds_{:x}_{maintenant:x}_{unique:x}",
+            std::process::id()
+        );
         amorcage
             .execute_unprepared(&format!("CREATE SCHEMA \"{schema}\""))
             .await
@@ -1798,12 +1812,13 @@ mod tests {
     #[ignore = "exige PostgreSQL réel (MIRYAD_TEST_PG_URL) portant l'extension vector : le \
                 service d'embedding est PostgreSQL uniquement ; banc : MIRYAD_TEST_PG_URL=postgres://… \
                 cargo test -p vanyline-app --bin vanyline-app -- --ignored"]
+    #[allow(clippy::too_many_lines)] // Scenario « chercher dans ses abonnements seulement » (`feeds_module.sdd`), d'un bloc
     async fn scenario_chercher_dans_ses_abonnements_seulement() {
+        use sea_orm_migration::MigratorTrait as _;
         let Some(url) = pg_url() else {
             saut_trace("chercher dans ses abonnements seulement");
             return;
         };
-        use sea_orm_migration::MigratorTrait as _;
         let db = schema_pg_neuf(&url).await;
         miryad_core::migration::Migrator::up(&db, None)
             .await
@@ -1829,7 +1844,12 @@ mod tests {
         let state = etat(db.clone(), None);
         let alice = utilisateur(&db, "sub-alice").await;
         let bob = utilisateur(&db, "sub-bob").await;
-        let flux_alice = flux(&db, "https://alice.example.org/veille.atom", "veille d'alice").await;
+        let flux_alice = flux(
+            &db,
+            "https://alice.example.org/veille.atom",
+            "veille d'alice",
+        )
+        .await;
         let flux_bob = flux(&db, "https://bob.example.org/veille.atom", "veille de bob").await;
         entree(&db, flux_alice, "kubernetes-alice", Some("résumé d'alice")).await;
         entree(&db, flux_bob, "kubernetes-bob", Some("résumé de bob")).await;
@@ -1848,12 +1868,18 @@ mod tests {
         .expect("la recherche se rend sans fournisseur");
         let map = rendu.try_cast::<Map>().expect("map rendue");
         assert_eq!(
-            map.get("degraded").cloned().and_then(Dynamic::try_cast::<bool>),
+            map.get("degraded")
+                .cloned()
+                .and_then(Dynamic::try_cast::<bool>),
             Some(true),
             "sans fournisseur : repli par mots-clés, `degraded` vrai"
         );
         let entrees = entries_de(&map);
-        assert_eq!(entrees.len(), 1, "seulement les entrées d'alice, jamais celles de bob");
+        assert_eq!(
+            entrees.len(),
+            1,
+            "seulement les entrées d'alice, jamais celles de bob"
+        );
         assert_eq!(
             champ_str(&entrees[0], "source_label").as_deref(),
             Some("veille d'alice"),
@@ -1870,12 +1896,12 @@ mod tests {
 
         // ── Avec fournisseur : voie vectorielle, `degraded` faux. ───────────────
         service
-            .set_provider(Some(Arc::new(miryad_core::embedding::LymailleProvider::new(
-                lymaille::TestEmbedder::new(
+            .set_provider(Some(Arc::new(
+                miryad_core::embedding::LymailleProvider::new(lymaille::TestEmbedder::new(
                     std::num::NonZeroUsize::new(8).expect("une dimension non nulle"),
                     std::num::NonZeroUsize::new(4096).expect("une limite non nulle"),
-                ),
-            ))))
+                )),
+            )))
             .expect("le fournisseur se pose");
         miryad_core::embedding::reconcile(&service)
             .await
@@ -1892,12 +1918,18 @@ mod tests {
         .expect("la recherche se rend avec fournisseur");
         let map = rendu.try_cast::<Map>().expect("map rendue");
         assert_eq!(
-            map.get("degraded").cloned().and_then(Dynamic::try_cast::<bool>),
+            map.get("degraded")
+                .cloned()
+                .and_then(Dynamic::try_cast::<bool>),
             Some(false),
             "voie vectorielle : `degraded` faux"
         );
         let entrees = entries_de(&map);
-        assert_eq!(entrees.len(), 1, "seulement les entrées d'alice, jamais celles de bob");
+        assert_eq!(
+            entrees.len(),
+            1,
+            "seulement les entrées d'alice, jamais celles de bob"
+        );
         assert_eq!(
             champ_str(&entrees[0], "source_label").as_deref(),
             Some("veille d'alice")

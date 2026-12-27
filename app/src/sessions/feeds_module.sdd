@@ -21,7 +21,7 @@ Exposes:
     `add_source(#{ project, url, label, kind })` -> `#{ id, url, label, kind }` ;
     `remove_source(#{ project, id })` -> `#{ id }` ;
     `list_entries(#{ project, unread?, limit? })` -> `[#{ id, source_label, title, link, published_at, read }]` (`limit` ≤ 50, `summary` ABSENT : le contenu tiers n'est pas rendu au modèle) ;
-    `search(#{ query, limit? })` -> `#{ degraded, entries: [...] }`, entrées de même forme que `list_entries` (`limit` ≤ 50, défaut 10).
+    `search(#{ query, limit? })` -> `#{ degraded, entries: [...] }`, entrées de même forme que `list_entries` (ici `source_label` est le titre publié par le flux, absent possible) (`limit` ≤ 50, défaut 10).
 
 Raises:
   `VNL-APP-FDS-001` argument manquant, inconnu ou mal typé (nomme le champ) ; les codes `VNL-APP-FDS-010` à `-014` de `../feeds/sources.sdd` traduits en messages lisibles par un modèle
@@ -61,7 +61,8 @@ Scenario: aucune fonction de lecture globale
   Then elle compte exactement cinq fonctions, seule `search` lit hors d'un projet
 
 Tasks:
-  [ ] 0.2.0 (`dsd/app/semantic.md`, FR-3) : fonction `search(requête)` sur les entrées des flux auxquels l'utilisateur est abonné, dégradée en mots-clés et le disant quand il n'y a pas de modèle ; même fonction déclarée par `./feeds_toolset.rhai`. Test d'abord.
+  [x] 0.2.0 (`dsd/app/semantic.md`, FR-3) : fonction `search(requête)` sur les entrées des flux auxquels l'utilisateur est abonné, dégradée en mots-clés et le disant quand il n'y a pas de modèle ; même fonction déclarée par `./feeds_toolset.rhai`. Test d'abord.
+      Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] Tests d'abord, puis `feeds_module.rs`, `feeds_toolset.rhai`, le skill `./skills/vanyline-feeds.md`, la publication de `G_vanyline_feeds` (`./toolsets.sdd`) et le montage dans @deps_assemblage_des_sessions (`./mod.sdd`).
 
 Scenario: chercher dans ses abonnements seulement

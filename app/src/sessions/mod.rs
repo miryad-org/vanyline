@@ -268,7 +268,10 @@ fn modules_hote_des_ecrans(
             .register(Arc::new(domain_module::DomainModule::new(state.clone())))
             .map_err(|cause| enregistrement_module_refuse(&cause))?;
         modules
-            .register(Arc::new(feeds_module::FeedsModule::new(state.clone(), embedding)))
+            .register(Arc::new(feeds_module::FeedsModule::new(
+                state.clone(),
+                embedding,
+            )))
             .map_err(|cause| enregistrement_module_refuse(&cause))?;
         modules
             .register(Arc::new(workflows_module::WorkflowsModule::new(state)))

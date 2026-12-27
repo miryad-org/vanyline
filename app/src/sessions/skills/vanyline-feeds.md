@@ -76,6 +76,7 @@ ses projets confondus — avec une requête en langage naturel :
 ```rhai
 G_feeds::search(#{ query: "migration base de données", limit: 5 })
 // => #{ degraded, entries: [{ id, source_label, title, link, published_at, read }] }
+// Ici `source_label` est le titre publié par le flux (contenu tiers, parfois vide `()`).
 ```
 
 - `query` est obligatoire, texte non vide ; `limit` vaut 10 par défaut, 50 au

@@ -32,7 +32,8 @@ Raises:
   Ceux de la crate : 400 `MRD-DASHBOARDS-030`, 422 `031`, 404 `016` (remplacent `VNL-APP-DSH-010`, `VNL-APP-WDG-001`/`002`).
 
 Tasks:
-  [ ] 0.2.0 : tests d'abord (reprendre les Scenario de `./resolve.sdd` et `../widgets/run.sdd` contre les routes montées), puis `host.rs`, le montage, le
+  [x] 0.2.0 : tests d'abord (reprendre les Scenario de `./resolve.sdd` et `../widgets/run.sdd` contre les routes montées), puis `host.rs`, le montage, le
+      Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
     retrait des anciens handlers et de leurs specs, et le front.
 
 Scenario: les écrans de l'appelant seulement

@@ -482,8 +482,10 @@ Scenario: un onglet modifié de l'IDE se déclare
   Then le déclarant `vanyline.unsavedInput` répond vrai tant qu'un document l'est, et il est retiré au démontage
 
 Tasks:
-  [ ] 0.2.0 terminal : glyphes « powerline » dessinés (addon WebGL de xterm, repli silencieux sur le rendu par défaut).
-  [ ] 0.2.0 `exit` ferme le terminal (Scenario « exit ferme le terminal »).
+  [x] 0.2.0 terminal : glyphes « powerline » dessinés (addon WebGL de xterm, repli silencieux sur le rendu par défaut).
+      Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
+  [x] 0.2.0 `exit` ferme le terminal (Scenario « exit ferme le terminal »).
+      Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] 0.1.1 déclaration de la saisie non enregistrée (Scenario ci-dessus), test d'abord.
   [x] 0.1.1 conversion de la disposition 0.1.0 dans `ideLayoutState.ts` ; test d'abord.
   [x] 0.1.1 lot IDE-A : modèle des documents (kinds, groupes, déplacement, réordonnancement) dans `ideDocuments.ts`, tests d'abord.

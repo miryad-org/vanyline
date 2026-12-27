@@ -38,7 +38,8 @@ Raises:
   422 (`VNL-APP-AGC-012`) agent inutilisable.
 
 Tasks:
-  [ ] Tests d'abord (un par `Scenario`), puis l'entité, la migration, `agent_choices.rs`, son montage (`mod.sdd`) et `allows_agent` dans l'hôte.
+  [x] Tests d'abord (un par `Scenario`), puis l'entité, la migration, `agent_choices.rs`, son montage (`mod.sdd`) et `allows_agent` dans l'hôte.
+      Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
 
 Scenario: sans choix
   Given un utilisateur sans choix

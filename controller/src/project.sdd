@@ -347,7 +347,8 @@ Handles:
     erreur ⇒ requeue 30 s, le bump est repris au tour suivant (idempotent, juste re-horodaté).
 
 Tasks:
-  [ ] 0.2.0 `lastFetch` ; test d'abord.
+  [x] 0.2.0 `lastFetch` ; test d'abord.
+      Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [ ] RETRAIT DE `existing_pvc` (décision 2026-10-04) : supprimer `existingPvc`/`PvcRef` de
     @ProjectSpec (/crds/src/lib.sdd), `effective_pvc_name`, `effective_sub_path`, la branche `None` de
     @build_workspace_pvc et les `subPath` de projet des mounts ; retirer `--existing-pvc-*` du cli

@@ -63,7 +63,8 @@ Scenario: ouvrir un projet
     info-bulle ; absent, rien de plus.
 
 Tasks:
-  [ ] 0.2.0 date du dernier fetch ; test d'abord.
+  [x] 0.2.0 date du dernier fetch ; test d'abord.
+      Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] `ProjectsWidget.vue` et ses tests (un test par Scenario) — G6.
 
 Scenario: dernier fetch affiché

@@ -1420,8 +1420,9 @@ mod tests {
             sous_agent.embedding.is_some(),
             "le sous-agent de workflow porte le service d'embedding"
         );
-        let erreur = appeler_search(&deps.host_modules, "recherche")
-            .expect_err("la recherche échoue en base : le service fictif n'aboutit à aucune requête");
+        let erreur = appeler_search(&deps.host_modules, "recherche").expect_err(
+            "la recherche échoue en base : le service fictif n'aboutit à aucune requête",
+        );
         assert!(
             !erreur.message().contains("search unavailable"),
             "le service monté voyage jusqu'au module — le garde est franchi : {}",
@@ -1444,7 +1445,6 @@ mod tests {
         requete: &str,
     ) -> Result<rhai::Dynamic, miryad_core::lymaille::host_module::HostCallError> {
         use miryad_core::lymaille::host_module::HostCall;
-        use miryad_core::lymaille::host_module::HostModule as _;
         use rhai::Dynamic;
         use rhai::Map;
 

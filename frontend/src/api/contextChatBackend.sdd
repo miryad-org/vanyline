@@ -129,7 +129,8 @@ Scenario: donnée de contexte invalide
     comportement antérieur (table figée).
 
 Tasks:
-  [ ] 0.2.0 agent effectif à l'ouverture ; test d'abord.
+  [x] 0.2.0 agent effectif à l'ouverture ; test d'abord.
+      Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] `loadMessages` demande `history(id, { scripts: true })` : tests d'abord (Scenario « historique demandé avec les scripts »), puis `contextChatBackend.ts` (miryad-core#144, 2026-12-22 ; clôt le « détail non conservé » au rechargement).
   [?] Mémoire locale des sessions : à remplacer par un filtre serveur quand miryad-core rendra le contexte (et une date)
     dans `SessionItem`.

@@ -267,7 +267,8 @@ Depends on:
     erreur de @spawn_shell ; @tracing — logs error/warn.
 
 Tasks:
-  [ ] 0.2.0 fin du shell annoncée : quand le processus shell se termine (EOF du PTY, OU enfant terminé constaté par `try_wait` toutes les 500 ms, un processus d'arrière-plan pouvant garder le PTY ouvert), la sortie restante est envoyée puis une trame Close de code `1000`, raison `exit`. Toute autre fin (erreur, coupure) n'envoie pas cette raison.
+  [x] 0.2.0 fin du shell annoncée : quand le processus shell se termine (EOF du PTY, OU enfant terminé constaté par `try_wait` toutes les 500 ms, un processus d'arrière-plan pouvant garder le PTY ouvert), la sortie restante est envoyée puis une trame Close de code `1000`, raison `exit`. Toute autre fin (erreur, coupure) n'envoie pas cette raison.
+      Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [ ] Relecture complète par Sébastien (reverse du 2026-09-26) — aucun comportement
     accidentel ci-dessus ne devient contrat avant cette relecture
     (.specdd/bootstrap.project.md) ; priorité aux `[!]`/`[?]`.
