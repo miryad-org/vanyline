@@ -184,6 +184,7 @@ Scenario: statistiques transmises
   Then chacun donne son morceau `data-…` transitoire, aucun morceau visible, et le tour se termine normalement
 
 Tasks:
+  [ ] 0.2.0 images : `LymailleChatPort.sendMessage(id, text, images?)` (./images.sdd) ; test d'abord.
   [x] 0.1.1 statistiques transmises en morceaux de données (remplace « statistiques ignorées ») ; test d'abord.
   [x] Événements de raisonnement et `context_compacted` (miryad-core 0.7.0, 2026-12-22) : tests d'abord (Scenarios
     ci-dessus), puis `sessionEventsToUIStream.ts` (direct et `historyToAssistantParts`) ; mettre à jour

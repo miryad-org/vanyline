@@ -1,0 +1,56 @@
+Spec: Images jointes au chat
+
+Platform: TypeScript/Vue 3
+
+Purpose:
+  Coller ou déposer une image dans la zone de saisie ; elle part avec le message suivant (/dsd/app/assistant-context.md, `FR-7`).
+
+Owns:
+  ./images.ts
+
+Can read:
+  ./chat.sdd
+  ./lymailleTransport.sdd
+
+Exposes:
+  `ImageAttachment { id, mediaType, data (base64 sans préfixe), name }`.
+  `readImage(file): Promise<ImageAttachment>` ; rejette avec un message en français.
+  `MAX_IMAGE_BYTES` = 4 Mio ; `MAX_IMAGES_TOTAL_BYTES` = 23 Mio (le corps de la route est borné à 32 Mio, base64 compris).
+
+Must:
+  Types acceptés : `image/png`, `image/jpeg`, `image/webp`. Tout autre fichier, une image vide, trop grande, ou qui ferait dépasser le total est refusée
+    avec un message ; le texte en cours et les images déjà jointes restent.
+  `ChatComposer` : coller (presse-papiers) et déposer sur la zone de saisie joignent les images ; chacune a une vignette et un bouton « Retirer » au nom
+    accessible. Coller du texte reste inchangé. Le nombre n'est pas borné.
+  `ChatComposer` émet `submit(text, images)` ; le texte reste obligatoire : avec des images et sans texte, l'envoi est désactivé et la zone le dit.
+  Après l'envoi, images et texte sont vidés.
+  Le message part avec ses images en parties `file` (URL `data:`) ; `ChatMessageList` montre les vignettes dans le message de l'utilisateur.
+    « Réessayer » renvoie les mêmes images.
+  Le transport les passe à `sendMessage(id, text, images?)` ; le client REST ajoute `images: [{ mediaType, data }]`, champ absent sans image.
+  Un refus du serveur (modèle sans vision, image invalide) s'affiche avec son message, dans l'erreur de la session.
+  Les images passées ne sont pas réaffichées après relecture de l'historique.
+
+Must not:
+  Journaliser les octets ; les écrire dans le stockage du navigateur.
+
+Tasks:
+  [ ] tests d'abord, puis images.ts, saisie, liste, transport et client
+
+Scenario: coller une image
+  Given la zone de saisie
+  When un PNG est collé puis le message « regarde » envoyé
+  Then `submit` porte le texte et une image ; la saisie est vide
+
+Scenario: image refusée
+  Given un texte en cours
+  When un GIF, puis un PNG de 5 Mio, sont déposés
+  Then deux messages de refus, aucun ajout, texte intact
+
+Scenario: image sans texte
+  Given une image jointe et aucun texte
+  Then l'envoi est désactivé avec l'explication
+
+Scenario: le transport porte les images
+  Given un message avec une partie `text` et une partie `file` en `data:image/png`
+  When il est envoyé
+  Then `sendMessage` reçoit le texte et `[{ mediaType: "image/png", data }]` sans préfixe `data:`
