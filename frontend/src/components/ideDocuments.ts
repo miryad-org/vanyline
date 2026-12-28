@@ -95,10 +95,12 @@ export interface IdeDocuments {
   /** Ouvre (ou active) l'éditeur d'un chemin — jamais de doublon. */
   openEditor(path: string): void;
   /** Ouvre un chemin depuis un ouvreur de fichier (clic d'arborescence, lien
-   *  markdown relatif, paramètre `?file=`) : une image (matricielle ou SVG —
-   *  `ide.sdd`, Scenario « visualiser une image ») ouvre son APERÇU
-   *  (`preview:<chemin>`, aucun éditeur de texte), tout autre fichier ouvre
-   *  l'éditeur. */
+   *  markdown relatif, paramètre `?file=`) : une image MATRICIELLE ouvre son
+   *  APERÇU (`preview:<chemin>`, aucun éditeur de texte) ; un `.svg` n'est
+   *  pas une image matricielle — il ouvre l'éditeur de texte comme tout
+   *  fichier, son image s'obtenant par « Ouvrir l'aperçu » (`openPreview`) ;
+   *  tout autre fichier ouvre l'éditeur (`ide.sdd`, Scenario « visualiser une
+   *  image », ligne And). */
   openFile(path: string): void;
   /** Ouvre (ou active) la diff d'un chemin ; un `staged` différent met à jour
    *  la diff existante — jamais de doublon. */
@@ -232,8 +234,11 @@ export function isSvgPath(path: string): boolean {
 
 /** Un chemin est une image quand son extension est l'une des huit
  *  matricielles (`ide.sdd`, Scenario « visualiser une image ») ou `.svg` :
- *  ouvert dans un document `preview:<chemin>` affiché par
- *  `panels/ImagePreview.vue`, jamais dans un éditeur de texte. */
+ *  ces chemins ONT un aperçu (`openPreview` l'accepte, rendu par
+ *  `panels/ImagePreview.vue`). Attention : seul un document `preview:<chemin>`
+ *  affiche l'image — un `.svg` ouvert comme fichier (`openFile`) est un
+ *  fichier de texte comme un autre (ligne And du Scenario) et son image
+ *  s'obtenant par « Ouvrir l'aperçu ». */
 export function isImageOrSvgPath(path: string): boolean {
   const extension = pathExtension(path);
   return extension === 'svg' || IMAGE_EXTENSIONS.includes(extension);
@@ -367,12 +372,14 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
     pushInCenter({ id, kind: 'editor', path, title: baseName(path) });
   }
 
-  /** Ouvre un chemin depuis un ouvreur de fichier : une image (matricielle ou
-   *  SVG) ouvre son aperçu — `preview:<chemin>`, aucun éditeur de texte
-   *  (`ide.sdd`, Scenario « visualiser une image ») —, tout autre fichier
-   *  ouvre l'éditeur. */
+  /** Ouvre un chemin depuis un ouvreur de fichier : une image MATRICIELLE
+   *  ouvre son aperçu — `preview:<chemin>`, aucun éditeur de texte ; un
+   *  `.svg` n'est PAS une image matricielle (`ide.sdd`, Scenario « visualiser
+   *  une image », ligne And) : il s'ouvre dans l'éditeur de texte comme tout
+   *  fichier, son image s'obtenant par « Ouvrir l'aperçu » (`openPreview`) ;
+   *  tout autre fichier ouvre l'éditeur. */
   function openFile(path: string): void {
-    if (isImageOrSvgPath(path)) {
+    if (isImageOrSvgPath(path) && !isSvgPath(path)) {
       openPreview(path);
       return;
     }

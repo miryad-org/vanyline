@@ -198,9 +198,11 @@ provide('get-lsp-client', (toolchain: string, path: string) =>
   getLspClient(props.sandboxName, toolchain, dirRootUri(path), openEditor));
 // Handler fourni à Explorer : ouvre (ou active) l'onglet du fichier — un
 // document `editor:<chemin>` par fichier, jamais de doublon (ideDocuments.ts).
-// Une image (matricielle ou SVG) ouvre son APERÇU — document
-// `preview:<chemin>`, aucun éditeur de texte (ide.sdd, Scenario « visualiser
-// une image ») ; les liens markdown relatifs passent par le même ouvreur.
+// Une image matricielle ouvre son APERÇU — document `preview:<chemin>`, aucun
+// éditeur de texte ; un `.svg` n'est pas une image matricielle : il ouvre
+// l'éditeur de texte, son image s'obtenant par « Ouvrir l'aperçu »
+// (ide.sdd, Scenario « visualiser une image », ligne And) ; les liens markdown
+// relatifs passent par le même ouvreur.
 provide('open-file', openFile);
 // Handler fourni à Explorer : ferme l'éditeur ET la diff d'un chemin s'il est
 // ouvert (renommage/suppression côté Explorer — sans confirmation).
@@ -502,9 +504,12 @@ watch(
 
     const line = parseLineParam(query.line);
     revealLine.value = line !== null ? { path, line } : null;
-    // Tout ouvreur de fichier : une image (matricielle ou SVG) ouvre son
-    // aperçu, jamais un éditeur (ide.sdd, Scenario « visualiser une image ») ;
-    // un autre fichier ouvre l'éditeur (la position `line` ne le concerne pas).
+    // Tout ouvreur de fichier : une image matricielle ouvre son aperçu,
+    // jamais un éditeur ; un `.svg` n'est pas une image matricielle — il
+    // ouvre l'éditeur de texte comme tout fichier, son image s'obtenant par
+    // « Ouvrir l'aperçu » (ide.sdd, Scenario « visualiser une image »,
+    // ligne And) ; un autre fichier ouvre l'éditeur (la position `line` ne le
+    // concerne pas).
     openFile(path);
     // L'éditeur lit la prop à sa création (ou à son changement) : on la retire
     // une fois rendue — la position est une commande à usage unique, pas un
@@ -1250,9 +1255,10 @@ defineExpose({ closeFile: closeByPath, openDiff });
                 </div>
 
                 <!-- L'aperçu d'une image du workspace (ide.sdd, Scenario «
-                     visualiser une image ») : PNG/JPEG/…/SVG lus en base64
-                     dans la sandbox et rendus par un `<img>` en URL `data:` —
-                     jamais dans un éditeur de texte (panels/ImagePreview.sdd). -->
+                     visualiser une image ») : PNG/JPEG/… (ouvreur de fichier)
+                     et SVG (par « Ouvrir l'aperçu », un `.svg` n'étant pas une
+                     image matricielle) lus en base64 dans la sandbox et rendus
+                     par un `<img>` en URL `data:` (panels/ImagePreview.sdd). -->
                 <ImagePreview
                   v-else-if="
                     doc.kind === 'preview' &&

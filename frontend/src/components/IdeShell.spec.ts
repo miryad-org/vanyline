@@ -2988,17 +2988,38 @@ describe('IdeShell — visualiser une image (ide.sdd, Scenario « visualiser une
     expect(captured.imagePreviewPath).toBe('docs/logo.png');
   });
 
-  it('open-file sur un SVG : même aperçu (Scenario « aperçu depuis l\'arborescence »)', async () => {
+  it('open-file sur un SVG : l\'éditeur de texte, PAS l\'aperçu ; son image s\'obtient par « Ouvrir l\'aperçu » (ligne And du Scenario « visualiser une image »)', async () => {
+    // « un `.svg` n'est PAS une image matricielle : il s'ouvre dans l'éditeur
+    // de texte comme tout fichier ; son image s'obtient par « Ouvrir
+    // l'aperçu » » (ide.sdd, Scenario « visualiser une image »).
     const wrapper = await mountShell();
     captured.openFile!('assets/logo.svg');
     await flush();
 
+    // Le SVG ouvre l'éditeur de texte : document `editor:<chemin>`, aucun
+    // aperçu créé.
     const tabs = wrapper.findComponent(IdeTabs);
     expect((tabs.props('documents') as IdeDocument[]).map((d) => d.id)).toEqual([
+      'editor:assets/logo.svg',
+    ]);
+    expect(wrapper.findComponent(Editor).exists()).toBe(true);
+    expect(wrapper.findComponent(ImagePreview).exists()).toBe(false);
+    expect(wrapper.findComponent(MarkdownPreview).exists()).toBe(false);
+
+    // Son image s'obtient par « Ouvrir l'aperçu » (action injectée
+    // `open-preview`, menu contextuel de l'arborescence) : l'aperçu
+    // d'image s'ouvre dans l'AUTRE groupe (l'éditeur reste à gauche) et est
+    // rendu par ImagePreview.
+    captured.openPreview!('assets/logo.svg');
+    await flush();
+    const bars = wrapper.findAllComponents(IdeTabs);
+    expect(bars).toHaveLength(2);
+    expect((bars[0]!.props('documents') as IdeDocument[]).map((d) => d.id)).toEqual([
+      'editor:assets/logo.svg',
+    ]);
+    expect((bars[1]!.props('documents') as IdeDocument[]).map((d) => d.id)).toEqual([
       'preview:assets/logo.svg',
     ]);
-    expect(wrapper.findComponent(Editor).exists()).toBe(false);
-    expect(wrapper.findComponent(MarkdownPreview).exists()).toBe(false);
     expect(wrapper.findComponent(ImagePreview).exists()).toBe(true);
     expect(captured.imagePreviewPath).toBe('assets/logo.svg');
   });

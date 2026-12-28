@@ -890,8 +890,12 @@ describe('isImageOrSvgPath / imageMimeForPath (ide.sdd, Scenario « visualiser u
 // preview:<chemin> l'affiche (panels/ImagePreview.sdd), aucun éditeur de
 // texte n'est créé ». `openFile` est l'ouvreur de fichier de l'IDE (clic
 // d'arborescence, lien markdown relatif, paramètre `?file=`).
+// Scenario « visualiser une image » (ide.sdd), ligne And : « un `.svg` n'est
+// PAS une image matricielle : il s'ouvre dans l'éditeur de texte comme tout
+// fichier ; son image s'obtient par « Ouvrir l'aperçu » ». Seules les images
+// matricielles sont routées vers l'aperçu par `openFile`.
 describe('openFile (ide.sdd, Scenario « visualiser une image »)', () => {
-  it('chaque extension d\'image : document preview:<chemin>, aucun éditeur de texte', () => {
+  it("chaque extension d'image matricielle : document preview:<chemin>, aucun éditeur de texte", () => {
     const docs = useIdeDocuments();
     const images = [
       'logo.png',
@@ -916,12 +920,16 @@ describe('openFile (ide.sdd, Scenario « visualiser une image »)', () => {
     }
   });
 
-  it('un SVG passe aussi par l\'aperçu (Scenario « aperçu depuis l\'arborescence »)', () => {
+  it("un SVG n'est pas une image matricielle : il s'ouvre dans l'éditeur de texte, aucun aperçu n'est créé (ligne And du Scenario « visualiser une image »)", () => {
     const docs = useIdeDocuments();
     docs.openFile('assets/logo.svg');
 
-    expect(docs.documents.value.map((d) => d.id)).toEqual(['preview:assets/logo.svg']);
-    expect(docs.documents.value[0]?.kind).toBe('preview');
+    expect(docs.documents.value.map((d) => d.id)).toEqual(['editor:assets/logo.svg']);
+    expect(docs.documents.value[0]?.kind).toBe('editor');
+    // Son image s'obtient par « Ouvrir l'aperçu » (entrée du menu contextuel
+    // de l'arborescence, action `openPreview`) — couverte par le describe
+    // « openPreview étendu aux images et SVG » ci-dessous.
+    expect(docs.documents.value.some((d) => d.kind === 'preview')).toBe(false);
   });
 
   it('rouvrir une image ne fait pas de doublon', () => {
