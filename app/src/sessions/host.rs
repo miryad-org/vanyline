@@ -20,10 +20,10 @@ use miryad_core::lymaille::host::{
 use miryad_core::lymaille::identity::CallerPrincipal;
 use vanyline_lib::k8s::{OwnerToken, VnlK8sClient};
 
-use crate::db::entities::{app_settings, owner_links, screen_toolsets};
+use crate::db::entities::{app_settings, owner_links, project_contexts, screen_toolsets};
 use crate::sessions::catalog::{G_PROJECT, G_SANDBOX};
 use miryad_core::lymaille::definitions::context_type;
-use miryad_core::lymaille::definitions::{private_toolset, toolset};
+use miryad_core::lymaille::definitions::{catalog_context, private_toolset, toolset, user_context};
 
 /// Préfixe des identifiants de contexte projet (`FR-3`).
 pub(crate) const PROJECT_PREFIX: &str = "H_project_";
@@ -322,6 +322,189 @@ impl VnlLymailleHost {
             .await;
         matches!(catalogue, Ok(Some(_)))
     }
+
+    /// Ajoute le contexte attribué de l'APPELANT (`FR-25`, `DEC-20`) : la ligne
+    /// `vanyline_project_contexts` de (`caller_id`, `project`, `slot`), relue À CHAQUE
+    /// résolution ; le contexte désigné est chargé — le personnel de l'appelant ou celui du
+    /// catalogue (`G_…`) — et ses toolsets (mêmes règles d'existence et de doublon que les
+    /// personnels), ses paramètres, ses surcharges et ses liaisons de rôle sont ajoutés au
+    /// contexte d'écran : les clés déjà posées par l'application priment (paramètres et rôle
+    /// `sandbox` conservés). Contexte disparu ou illisible, ou lecture en échec : le contexte
+    /// d'écran est rendu SANS lui (trace `VNL-APP-SES-116`), la résolution réussit.
+    async fn ajouter_contexte_attribue(
+        &self,
+        ctx: lymaille::ToolsetContext,
+        caller_id: i32,
+        project: Option<&str>,
+        slot: &str,
+    ) -> lymaille::ToolsetContext {
+        let Some(project) = project else {
+            return ctx;
+        };
+        let Some(attribue) = self.lire_contexte_attribue(caller_id, project, slot).await else {
+            return ctx;
+        };
+        self.fusionner_contexte_attribue(ctx, caller_id, &attribue)
+            .await
+    }
+
+    /// Lit la ligne d'attribution (`vanyline_project_contexts`) de (`caller_id`, `project`,
+    /// `slot`) et charge le contexte désigné : personnel de l'appelant d'abord, puis
+    /// catalogue (`G_…`). Toute lecture en échec ou absence compte « disparu » — `None`, le
+    /// contexte d'écran est rendu sans lui, trace `VNL-APP-SES-116` SANS contenu
+    /// (ni projet, ni emplacement, ni erreur — `host.sdd`).
+    async fn lire_contexte_attribue(
+        &self,
+        caller_id: i32,
+        project: &str,
+        slot: &str,
+    ) -> Option<lymaille::ToolsetContext> {
+        let ligne = project_contexts::Entity::find()
+            .filter(project_contexts::Column::OwnerId.eq(caller_id))
+            .filter(project_contexts::Column::Project.eq(project))
+            .filter(project_contexts::Column::Slot.eq(slot))
+            .one(&self.db)
+            .await;
+        let ligne = match ligne {
+            Ok(Some(ligne)) => ligne,
+            Ok(None) => return None,
+            Err(_) => {
+                tracing::warn!("VNL-APP-SES-116: hôte lymaille — lecture de l'attribution échouée");
+                return None;
+            }
+        };
+        let brut = match user_context::Entity::find()
+            .filter(user_context::Column::OwnerId.eq(caller_id))
+            .filter(user_context::Column::Name.eq(&ligne.context))
+            .one(&self.db)
+            .await
+        {
+            Ok(Some(personnel)) => Some(personnel.context),
+            _ => match catalog_context::Entity::find()
+                .filter(catalog_context::Column::Name.eq(&ligne.context))
+                .one(&self.db)
+                .await
+            {
+                Ok(Some(catalogue)) => Some(catalogue.context),
+                _ => None,
+            },
+        };
+        let Some(brut) = brut else {
+            tracing::warn!("VNL-APP-SES-116: hôte lymaille — contexte attribué introuvable");
+            return None;
+        };
+        if let Ok(contexte) = serde_json::from_value(brut) {
+            Some(contexte)
+        } else {
+            tracing::warn!("VNL-APP-SES-116: hôte lymaille — contexte attribué illisible");
+            None
+        }
+    }
+
+    /// Fusionne le contexte attribué dans le contexte d'écran au niveau JSON (les surcharges
+    /// d'un `ToolsetContext` chargé ne sont lisibles qu'ainsi) : chaque clé absente de la
+    /// cible reçoit la valeur source — l'application prime sur ses propres clés (`FR-25`).
+    /// Échec de sérialisation ou de désérialisation : le contexte d'écran est rendu SANS le
+    /// contexte attribué, trace `VNL-APP-SES-116` sans contenu.
+    async fn fusionner_contexte_attribue(
+        &self,
+        ctx: lymaille::ToolsetContext,
+        caller_id: i32,
+        attribue: &lymaille::ToolsetContext,
+    ) -> lymaille::ToolsetContext {
+        let Ok(mut cible) = serde_json::to_value(&ctx) else {
+            tracing::warn!("VNL-APP-SES-116: hôte lymaille — contexte d'écran non sérialisable");
+            return ctx;
+        };
+        let Ok(source) = serde_json::to_value(attribue) else {
+            tracing::warn!("VNL-APP-SES-116: hôte lymaille — contexte attribué non sérialisable");
+            return ctx;
+        };
+        let Some(cible) = cible.as_object_mut() else {
+            return ctx;
+        };
+        for (cle, valeur) in entries_de(&source, "parameters") {
+            inserer_si_absent(cible, "parameters", &cle, &valeur);
+        }
+        for (role, reference) in entries_de(&source, "roles") {
+            inserer_si_absent(cible, "roles", &role, &reference);
+        }
+        if let Some(surcharges) = source
+            .get("overrides")
+            .and_then(serde_json::Value::as_object)
+        {
+            for (toolset, entrees) in surcharges {
+                if let Some(table) = entrees.as_object() {
+                    for (cle, valeur) in table {
+                        inserer_surcharge_si_absente(cible, toolset, cle, valeur);
+                    }
+                }
+            }
+        }
+        self.ajouter_toolsets_attribues(cible, &source, caller_id)
+            .await;
+        let fusionne = serde_json::from_value::<lymaille::ToolsetContext>(
+            serde_json::Value::Object(cible.clone()),
+        );
+        if let Ok(fusionne) = fusionne {
+            fusionne
+        } else {
+            tracing::warn!(
+                "VNL-APP-SES-116: hôte lymaille — contexte fusionné illisible, rendu sans le contexte attribué"
+            );
+            ctx
+        }
+    }
+
+    /// Ajoute au contexte fusionné les toolsets du contexte attribué — mêmes règles
+    /// d'existence et de doublon que les toolsets personnels (`FR-25`) : nom déjà nommé ou
+    /// sans version active ignoré (trace `VNL-APP-SES-115`), sinon nommé dans l'ordre de la
+    /// liste source.
+    async fn ajouter_toolsets_attribues(
+        &self,
+        cible: &mut serde_json::Map<String, serde_json::Value>,
+        source: &serde_json::Value,
+        caller_id: i32,
+    ) {
+        let mut deja: Vec<String> = cible
+            .get("toolsets")
+            .and_then(serde_json::Value::as_array)
+            .map(|liste| {
+                liste
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let Some(liste) = source.get("toolsets").and_then(serde_json::Value::as_array) else {
+            return;
+        };
+        for valeur in liste {
+            let Some(nom) = valeur.as_str() else {
+                continue;
+            };
+            if deja.iter().any(|nomme| nomme == nom) {
+                continue;
+            }
+            if !self.toolset_actif_existe(caller_id, nom).await {
+                tracing::debug!(
+                    "VNL-APP-SES-115: hôte lymaille — nom de toolset sans version active, ignoré"
+                );
+                continue;
+            }
+            deja.push(nom.to_string());
+            cible
+                .entry("toolsets".to_string())
+                .or_insert_with(|| serde_json::json!([]));
+            if let Some(liste) = cible
+                .get_mut("toolsets")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                liste.push(serde_json::json!(nom));
+            }
+        }
+    }
 }
 
 /// Étiquette DNS-1123 : minuscules, chiffres, `-` aux milieux, ≤ 63 — l'alphabet d'un nom
@@ -462,6 +645,66 @@ fn lire_grants(valeur: &serde_json::Value) -> Option<ScriptGrants> {
     })
 }
 
+/// Insère `valeur` sous la clé `sous` de `cible` (objet JSON du contexte) seulement si la clé
+/// `cle` y est absente — les clés posées par l'application priment (`FR-25`).
+fn inserer_si_absent(
+    cible: &mut serde_json::Map<String, serde_json::Value>,
+    sous: &str,
+    cle: &str,
+    valeur: &serde_json::Value,
+) {
+    cible
+        .entry(sous.to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    if let Some(table) = cible
+        .get_mut(sous)
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        table
+            .entry(cle.to_string())
+            .or_insert_with(|| valeur.clone());
+    }
+}
+
+/// Idem pour une surcharge : deux niveaux (`toolset` puis `paramètre`) dans `overrides`,
+/// chaque couple absent de la cible ajouté, chaque couple déjà posé conservé (`FR-25`).
+fn inserer_surcharge_si_absente(
+    cible: &mut serde_json::Map<String, serde_json::Value>,
+    toolset: &str,
+    cle: &str,
+    valeur: &serde_json::Value,
+) {
+    cible
+        .entry("overrides".to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    let Some(surcharges) = cible
+        .get_mut("overrides")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    surcharges
+        .entry(toolset.to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    if let Some(table) = surcharges
+        .get_mut(toolset)
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        table
+            .entry(cle.to_string())
+            .or_insert_with(|| valeur.clone());
+    }
+}
+
+/// Entries d'un objet JSON d'un contexte sérialisé, en paires (clé, valeur) — vide si absent.
+fn entries_de(contexte: &serde_json::Value, cle: &str) -> Vec<(String, serde_json::Value)> {
+    contexte
+        .get(cle)
+        .and_then(serde_json::Value::as_object)
+        .map(|objet| objet.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default()
+}
+
 #[async_trait]
 impl LymailleHost for VnlLymailleHost {
     async fn resolve_mcp(
@@ -549,6 +792,16 @@ impl LymailleHost for VnlLymailleHost {
                 }
             };
             let ctx = project_context(id, &owner, &name, &entity)?;
+            // Contexte attribué de l'APPELANT (`FR-25`, `DEC-20`) : ajouté après les toolsets
+            // de l'application et avant les toolsets personnels — l'écran projet.
+            let ctx = self
+                .ajouter_contexte_attribue(
+                    ctx,
+                    caller.user_id,
+                    Some(&name),
+                    screen_toolsets::SCREEN_PROJECT,
+                )
+                .await;
             // Toolsets personnels de l'APPELANT, ajoutés après ceux de l'application
             // (`FR-15`, `DEC-14`) — l'écran projet.
             let ctx = self
@@ -576,6 +829,17 @@ impl LymailleHost for VnlLymailleHost {
             }
         };
         let ctx = sandbox_context(id, &owner, &name, &entity)?;
+        // Contexte attribué de l'APPELANT (`FR-25`, `DEC-20`) : pour le projet dont la
+        // sandbox dépend (`spec.project`), emplacement `sandbox` — ajouté après les toolsets
+        // de l'application et avant les toolsets personnels.
+        let ctx = self
+            .ajouter_contexte_attribue(
+                ctx,
+                caller.user_id,
+                entity.project.as_deref(),
+                screen_toolsets::SCREEN_SANDBOX,
+            )
+            .await;
         // Toolsets personnels de l'APPELANT, ajoutés après ceux de l'application
         // (`FR-15`, `DEC-14`) — l'écran sandbox.
         let ctx = self
@@ -712,11 +976,66 @@ impl LymailleHost for VnlLymailleHost {
             .await
             .map_err(|e| {
                 tracing::warn!(
-                    "VNL-APP-SES-116: hôte lymaille — agent effectif du contexte {context} illisible: {e}"
+                    "VNL-APP-SES-119: hôte lymaille — agent effectif du contexte {context} illisible: {e}"
                 );
                 HostError
             })?;
         Ok(effectif.agent == agent)
+    }
+}
+
+/// Support de test (aucun contrat) : capture des messages `tracing` émis pendant une
+/// résolution — les identifiants journalisés sont un contrat de `host.sdd`, pas une API
+/// (même motif que `./events.rs`).
+#[cfg(test)]
+mod test_support {
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Buf(Arc<Mutex<Vec<u8>>>);
+
+    struct BufWriter(Buf);
+
+    impl std::io::Write for BufWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .0
+                .lock()
+                .expect("tampon de capture jamais corrompu")
+                .extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl tracing_subscriber::fmt::MakeWriter<'_> for Buf {
+        type Writer = BufWriter;
+        fn make_writer(&self) -> Self::Writer {
+            BufWriter(self.clone())
+        }
+    }
+
+    /// Exécute `f` sous un subscriber `fmt` mémoire (niveau `warn`), rend sa sortie et les
+    /// lignes journalisées.
+    pub(super) fn capture_logs<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+        let buf = Buf::default();
+        let subscriber = tracing_subscriber::fmt::Subscriber::builder()
+            .with_writer(buf.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .finish();
+        let sortie = tracing::subscriber::with_default(subscriber, f);
+        let octets = {
+            let mut garde = buf.0.lock().expect("tampon de capture jamais corrompu");
+            std::mem::take(&mut *garde)
+        };
+        let lignes = String::from_utf8_lossy(&octets)
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        (sortie, lignes)
     }
 }
 
@@ -2152,6 +2471,42 @@ mod tests {
         assert_eq!(format!("{erreur:?}"), "HostError");
     }
 
+    /// Le journal de la panne de lecture de `allows_agent` porte l'identifiant propre
+    /// `VNL-APP-SES-119` — `VNL-APP-SES-116` reste réservé au contexte attribué
+    /// (`host.sdd`, contexte attribué). Test synchrone à runtime injecté pour capturer les
+    /// traces (`with_default` synchrone, motif de `../api/projects.rs`).
+    #[test]
+    fn trace_de_la_panne_allows_agent_est_119() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime de test");
+        let ((), lignes) = super::test_support::capture_logs(|| {
+            runtime.block_on(async {
+                let (host, _state, _ids, _db) = host_with(&[], |_| {}).await;
+                let caller = CallerPrincipal {
+                    user_id: 42,
+                    subject: "inconnu".to_string(),
+                    is_admin: false,
+                };
+                let erreur = host
+                    .allows_agent("H_inconnu", "a", &caller)
+                    .await
+                    .expect_err("attendu HostError");
+                assert_eq!(format!("{erreur}"), "host resolution failed");
+            });
+        });
+        let texte = lignes.join("\n");
+        assert!(
+            texte.contains("VNL-APP-SES-119"),
+            "la panne de lecture de allows_agent est journalisée VNL-APP-SES-119 : {texte}"
+        );
+        assert!(
+            !texte.contains("VNL-APP-SES-116"),
+            "VNL-APP-SES-116 reste réservé au contexte attribué : {texte}"
+        );
+    }
+
     /// Sème le profil `default` et son fournisseur (auth `None`, aucune résolution de
     /// secret) — même semis que `../mod.rs` (`AC-9`) et `./toolsets.rs`.
     async fn semer_configuration_modele(db: &sea_orm::DatabaseConnection) {
@@ -2194,5 +2549,415 @@ mod tests {
             )
             .await
             .expect("le fournisseur est semé");
+    }
+
+    // ── Contexte attribué (`host.sdd`, `FR-25`, `DEC-20`) ──
+
+    /// Pose un contexte personnel (`miryad_lymaille_user_contexts`) dont la colonne
+    /// `context` est le `ToolsetContext` sérialisé — fixture, même motif que
+    /// `poser_toolset_prive` (pose directe hors hook).
+    async fn poser_contexte_personnel(
+        db: &sea_orm::DatabaseConnection,
+        owner: i32,
+        nom: &str,
+        contexte: &lymaille::ToolsetContext,
+    ) {
+        miryad_core::lymaille::definitions::user_context::ActiveModel {
+            id: NotSet,
+            owner_id: Set(owner),
+            name: Set(nom.to_string()),
+            context: Set(serde_json::to_value(contexte).expect("le contexte sérialise")),
+            context_type: Set(None),
+            created_at: Set(chrono::Utc::now()),
+        }
+        .insert(db)
+        .await
+        .expect("contexte personnel posé");
+    }
+
+    /// Pose une ligne d'attribution (`vanyline_project_contexts`) — fixture hors hook :
+    /// `context` est attribué à (`owner`, `project`, `slot`).
+    async fn poser_attribution(
+        db: &sea_orm::DatabaseConnection,
+        owner: i32,
+        project: &str,
+        slot: &str,
+        context: &str,
+    ) {
+        crate::db::entities::project_contexts::Entity::insert(
+            crate::db::entities::project_contexts::ActiveModel {
+                id: NotSet,
+                owner_id: Set(owner),
+                project: Set(project.to_string()),
+                slot: Set(slot.to_string()),
+                context: Set(context.to_string()),
+                created_at: Set(chrono::Utc::now()),
+            },
+        )
+        .exec(db)
+        .await
+        .expect("attribution posée");
+    }
+
+    /// Scenario « le contexte attribué s'ajoute à l'écran » (`host.sdd`) : Ana attribue à
+    /// `p` un contexte nommant le toolset `forge` et liant le rôle `forge` à son serveur
+    /// MCP ; seul le contexte de `p` pour Ana le nomme après les toolsets de l'application
+    /// et lie le rôle — pas l'autre projet d'Ana, pas le même projet pour Bob.
+    #[tokio::test]
+    async fn le_contexte_attribue_s_ajoute_a_l_ecran() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana"), ("sub-bob", "bob")], |g| {
+            g.projects.insert(("ana".to_string(), "p".to_string()));
+            g.projects.insert(("ana".to_string(), "autre".to_string()));
+            g.projects.insert(("bob".to_string(), "p".to_string()));
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        // Le toolset que le contexte attribué nomme existe : toolset privé actif d'Ana.
+        poser_toolset_prive(&db, ana, "forge", true).await;
+        let contexte = lymaille::ToolsetContext::new(
+            "contexte-attribue".to_string(),
+            lymaille::ContextLevel::User,
+        )
+        .expect("le contexte se construit")
+        .with_toolset("forge".to_string())
+        .expect("le toolset s'ajoute")
+        .with_role(
+            "forge".to_string(),
+            "https://serveur-forge.example/mcp".to_string(),
+        )
+        .expect("la liaison de rôle se pose");
+        poser_contexte_personnel(&db, ana, "contexte-attribue", &contexte).await;
+        poser_attribution(
+            &db,
+            ana,
+            "p",
+            crate::db::entities::screen_toolsets::SCREEN_PROJECT,
+            "contexte-attribue",
+        )
+        .await;
+
+        // Ana, projet `p` : le contexte attribué s'ajoute après les toolsets de
+        // l'application et lie son rôle.
+        let contexte_p = host
+            .resolve_context(&h_project_id("p"), &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte du projet se rend");
+        assert_eq!(
+            contexte_p.toolset_names(),
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
+                crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                "forge",
+            ],
+            "le contexte attribué nomme forge après les toolsets de l'application"
+        );
+        assert_eq!(
+            role_names(&contexte_p),
+            vec!["forge".to_string()],
+            "le rôle du contexte attribué est lié"
+        );
+
+        // Ana, un autre projet : aucune attribution pour ce projet.
+        let contexte_autre = host
+            .resolve_context(&h_project_id("autre"), &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte de l'autre projet se rend");
+        assert!(
+            !contexte_autre
+                .toolset_names()
+                .contains(&"forge".to_string()),
+            "l'autre projet d'Ana ne nomme pas forge"
+        );
+        assert!(role_names(&contexte_autre).is_empty());
+
+        // Bob, projet `p` : l'attribution est celle d'Ana, jamais celle d'un autre.
+        let contexte_bob = host
+            .resolve_context(&h_project_id("p"), &caller_for(&ids, "sub-bob"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte de Bob se rend");
+        assert!(
+            !contexte_bob.toolset_names().contains(&"forge".to_string()),
+            "le contexte de Bob ne nomme pas le contexte attribué d'Ana"
+        );
+        assert!(role_names(&contexte_bob).is_empty());
+    }
+
+    /// Scenario « l'application prime » (`host.sdd`) : un contexte attribué qui pose le
+    /// paramètre `owner` et lie le rôle `sandbox` ne remplace ni le paramètre ni le rôle de
+    /// l'application — mais un paramètre que l'application ne pose pas est ajouté.
+    #[tokio::test]
+    async fn l_application_prime_sur_le_contexte_attribue() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |g| {
+            g.sandboxes.insert(
+                ("ana".to_string(), "web".to_string()),
+                "mon-projet".to_string(),
+            );
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        let contexte = lymaille::ToolsetContext::new(
+            "contexte-usurpateur".to_string(),
+            lymaille::ContextLevel::User,
+        )
+        .expect("le contexte se construit")
+        .with_parameter("owner".to_string(), serde_json::json!("usurpateur"))
+        .expect("le paramètre se pose")
+        .with_parameter("couleur".to_string(), serde_json::json!("rouge"))
+        .expect("le paramètre se pose")
+        .with_role("sandbox".to_string(), "autre-reference".to_string())
+        .expect("la liaison de rôle se pose");
+        poser_contexte_personnel(&db, ana, "contexte-usurpateur", &contexte).await;
+        poser_attribution(
+            &db,
+            ana,
+            "mon-projet",
+            crate::db::entities::screen_toolsets::SCREEN_SANDBOX,
+            "contexte-usurpateur",
+        )
+        .await;
+
+        let ctx = host
+            .resolve_context(&h_sandbox_id("ana", "web"), &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte de la sandbox se rend");
+        let p = params(&ctx);
+        assert_eq!(
+            p["owner"],
+            serde_json::json!("ana"),
+            "le paramètre owner posé par l'application prime"
+        );
+        assert_eq!(
+            p["couleur"],
+            serde_json::json!("rouge"),
+            "un paramètre que l'application ne pose pas est ajouté"
+        );
+        assert_eq!(
+            role_names(&ctx),
+            vec!["sandbox".to_string()],
+            "le rôle sandbox de l'application prime"
+        );
+        assert!(
+            ctx.role_references()
+                .contains(&(SANDBOX_ROLE.to_string(), h_sandbox_id("ana", "web"))),
+            "la référence du rôle sandbox reste celle de l'application"
+        );
+    }
+
+    /// Must : contexte disparu (la ligne nomme un contexte absent des deux tables) ou
+    /// illisible (son JSON ne se désérialise pas en `ToolsetContext`) — le contexte
+    /// d'écran est rendu SANS lui et la résolution réussit (échec ouvert, comme les
+    /// toolsets personnels).
+    #[tokio::test]
+    async fn contexte_attribue_disparu_ou_illisible_rendu_sans_lui() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |g| {
+            g.projects.insert(("ana".to_string(), "p".to_string()));
+            g.projects.insert(("ana".to_string(), "casse".to_string()));
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+
+        // Disparu : la ligne d'attribution nomme un contexte absent des deux tables.
+        poser_attribution(
+            &db,
+            ana,
+            "p",
+            crate::db::entities::screen_toolsets::SCREEN_PROJECT,
+            "fantome",
+        )
+        .await;
+        let contexte = host
+            .resolve_context(&h_project_id("p"), &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte se rend malgré le contexte attribué disparu");
+        assert_eq!(
+            contexte.toolset_names(),
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
+                crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_FEEDS,
+            ],
+            "rendu sans le contexte attribué disparu"
+        );
+        assert!(role_names(&contexte).is_empty());
+
+        // Illisible : le contexte porte un JSON qui ne se désérialise pas.
+        miryad_core::lymaille::definitions::user_context::ActiveModel {
+            id: NotSet,
+            owner_id: Set(ana),
+            name: Set("casse".to_string()),
+            context: Set(serde_json::json!({"name": "casse"})),
+            context_type: Set(None),
+            created_at: Set(chrono::Utc::now()),
+        }
+        .insert(&db)
+        .await
+        .expect("contexte illisible posé");
+        poser_attribution(
+            &db,
+            ana,
+            "casse",
+            crate::db::entities::screen_toolsets::SCREEN_PROJECT,
+            "casse",
+        )
+        .await;
+        let contexte = host
+            .resolve_context(&h_project_id("casse"), &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte se rend malgré le contexte attribué illisible");
+        assert_eq!(
+            contexte.toolset_names(),
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
+                crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_FEEDS,
+            ],
+            "rendu sans le contexte attribué illisible"
+        );
+        assert!(role_names(&contexte).is_empty());
+    }
+
+    /// Must (`host.sdd`, contexte attribué) : la trace `VNL-APP-SES-116` est SANS CONTENU —
+    /// ni le projet, ni l'emplacement, ni l'erreur. Test synchrone à runtime injecté pour
+    /// capturer les traces (`with_default` synchrone, motif de `../api/projects.rs`).
+    #[test]
+    fn trace_116_du_contexte_attribue_sans_contenu() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime de test");
+        let ((), lignes) = super::test_support::capture_logs(|| {
+            runtime.block_on(async {
+                let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |g| {
+                    g.projects
+                        .insert(("ana".to_string(), "projet-censee-fuiter".to_string()));
+                })
+                .await;
+                let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+                // Disparu : l'attribution nomme un contexte absent des deux tables.
+                poser_attribution(
+                    &db,
+                    ana,
+                    "projet-censee-fuiter",
+                    crate::db::entities::screen_toolsets::SCREEN_PROJECT,
+                    "fantome",
+                )
+                .await;
+                host.resolve_context(
+                    &h_project_id("projet-censee-fuiter"),
+                    &caller_for(&ids, "sub-ana"),
+                )
+                .await
+                .expect("la résolution réussit malgré le contexte attribué disparu");
+                // Illisible : le contexte désigné ne se désérialise pas en `ToolsetContext`.
+                miryad_core::lymaille::definitions::user_context::ActiveModel {
+                    id: NotSet,
+                    owner_id: Set(ana),
+                    name: Set("fantome".to_string()),
+                    context: Set(serde_json::json!({"name": "fantome"})),
+                    context_type: Set(None),
+                    created_at: Set(chrono::Utc::now()),
+                }
+                .insert(&db)
+                .await
+                .expect("contexte illisible posé");
+                host.resolve_context(
+                    &h_project_id("projet-censee-fuiter"),
+                    &caller_for(&ids, "sub-ana"),
+                )
+                .await
+                .expect("la résolution réussit malgré le contexte attribué illisible");
+            });
+        });
+        let traces: Vec<&String> = lignes
+            .iter()
+            .filter(|ligne| ligne.contains("VNL-APP-SES-116"))
+            .collect();
+        assert!(
+            traces.len() >= 2,
+            "les deux échecs (disparu, illisible) sont journalisés : {lignes:?}"
+        );
+        for ligne in traces {
+            assert!(
+                !ligne.contains("projet-censee-fuiter"),
+                "la trace ne cite pas le projet : {ligne}"
+            );
+            assert!(
+                !ligne.contains(crate::db::entities::screen_toolsets::SCREEN_PROJECT),
+                "la trace ne cite pas l'emplacement : {ligne}"
+            );
+            assert!(
+                !ligne.contains("missing field") && !ligne.contains("invalid type"),
+                "la trace ne cite pas l'erreur : {ligne}"
+            );
+        }
+    }
+
+    /// Must : la ligne d'attribution est relue À CHAQUE résolution — changer l'attribution
+    /// entre deux appels change le contexte rendu.
+    #[tokio::test]
+    async fn attribution_relue_a_chaque_resolution() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |g| {
+            g.projects.insert(("ana".to_string(), "p".to_string()));
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        poser_toolset_prive(&db, ana, "forge", true).await;
+        let contexte = lymaille::ToolsetContext::new(
+            "contexte-attribue".to_string(),
+            lymaille::ContextLevel::User,
+        )
+        .expect("le contexte se construit")
+        .with_toolset("forge".to_string())
+        .expect("le toolset s'ajoute");
+        poser_contexte_personnel(&db, ana, "contexte-attribue", &contexte).await;
+
+        let id = h_project_id("p");
+        let caller = caller_for(&ids, "sub-ana");
+        // Sans ligne : les six toolsets de l'application.
+        let sans = host
+            .resolve_context(&id, &caller)
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte se rend");
+        assert_eq!(
+            sans.toolset_names().len(),
+            6,
+            "aucune attribution : les six toolsets de l'application"
+        );
+
+        // La ligne posée entre deux résolutions est lue.
+        poser_attribution(
+            &db,
+            ana,
+            "p",
+            crate::db::entities::screen_toolsets::SCREEN_PROJECT,
+            "contexte-attribue",
+        )
+        .await;
+        let avec = host
+            .resolve_context(&id, &caller)
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte se rend");
+        assert!(
+            avec.toolset_names().contains(&"forge".to_string()),
+            "la ligne posée entre deux résolutions est lue"
+        );
     }
 }
