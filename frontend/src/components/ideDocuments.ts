@@ -98,10 +98,12 @@ export interface IdeDocuments {
    *  la diff existante — jamais de doublon. */
   openDiff(path: string, staged?: boolean): void;
   /** Ouvre (ou active) l'aperçu Markdown d'un chemin dans l'AUTRE groupe du
-   *  centre (`ide.sdd`, Scenarios « ouvrir l'aperçu à côté » et « aperçu — le
-   *  focus reste à l'éditeur ») : le groupe opposé à celui de l'éditeur du
-   *  fichier (celui-ci, ou le dernier groupe utilisé sans éditeur ouvert), le
-   *  droit créé au besoin. La demande ne fait JAMAIS de l'aperçu le document
+   *  centre (`ide.sdd`, Scenarios « ouvrir l'aperçu à côté », « aperçu — le
+   *  focus reste à l'éditeur » et « aperçu depuis l'arborescence ») : le
+   *  groupe opposé à celui de l'éditeur du fichier ; SANS éditeur ouvert sur
+   *  le chemin (entrée « Ouvrir l'aperçu » de l'arborescence), le DERNIER
+   *  groupe utilisé, et l'aperçu y devient actif — aucun éditeur n'est créé.
+   *  La demande avec éditeur ouvert ne fait JAMAIS de l'aperçu le document
    *  actif ni le dernier groupe : c'est l'éditeur concerné qui est activé
    *  (visible, curseur, ouvertures suivantes dans SON groupe) ; un aperçu
    *  déplacé dans le groupe de l'éditeur repart dans l'autre. Sans effet pour
@@ -343,17 +345,17 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
       return;
     }
     // L'aperçu s'ouvre dans le groupe opposé à celui de l'éditeur du fichier
-    // (Scenario « ouvrir l'aperçu à côté ») ; sans éditeur ouvert sur ce
-    // chemin, c'est le groupe opposé au dernier groupe utilisé. Le groupe
+    // (Scenario « ouvrir l'aperçu à côté ») ; SANS éditeur ouvert sur ce
+    // chemin (entrée « Ouvrir l'aperçu » de l'arborescence, Scenario «
+    // aperçu depuis l'arborescence »), il s'ouvre dans le DERNIER groupe
+    // utilisé et devient actif — aucun éditeur n'est créé. Le groupe
     // d'arrivée est créé au besoin (le droit n'existe que s'il a un onglet).
     const other: IdeCenterGroup =
       editorGroup !== undefined
         ? editorGroup === 'left'
           ? 'right'
           : 'left'
-        : lastGroup.value === 'left'
-          ? 'right'
-          : 'left';
+        : lastGroup.value;
     documents.value.push({
       id,
       kind: 'preview',

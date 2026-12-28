@@ -173,10 +173,10 @@ const {
 
 // Jetons de demande de focus DOM par éditeur (ide.sdd, Scenario « aperçu —
 // le focus reste à l'éditeur ») : le bouton « Aperçu », l'entrée « Ouvrir
-// l'aperçu à côté » du menu d'onglet et l'entrée « Ouvrir l'aperçu à côté »
-// du menu contextuel de l'arborescence (action injectée `open-preview`)
-// demandent l'aperçu SANS quitter l'éditeur — chaque demande incrémente le
-// jeton de l'éditeur visé, que `panels/Editor.vue` transmet à CodeMirror (le
+// l'aperçu à côté » du menu d'onglet et l'entrée « Ouvrir l'aperçu » du
+// menu contextuel de l'arborescence (action injectée `open-preview`)
+// demandent l'aperçu — chaque demande incrémente le jeton de l'éditeur visé
+// (s'il est ouvert), que `panels/Editor.vue` transmet à CodeMirror (le
 // curseur y est). Même modèle que la prop `line` : commande à usage unique.
 const previewFocusTokens = reactive<Record<string, number>>({});
 
@@ -201,14 +201,12 @@ provide('open-file', openEditor);
 // ouvert (renommage/suppression côté Explorer — sans confirmation).
 provide('close-file', closeByPath);
 // Handler fourni à Explorer (ide.sdd, Scenario « aperçu depuis l'arborescence
-// ») : l'entrée « Ouvrir l'aperçu à côté » du menu contextuel d'un fichier
-// markdown — ouvre l'éditeur du fichier (ou le retrouve), puis son aperçu
-// dans l'autre groupe du centre, comme par le bouton « Aperçu » (le focus DOM
-// revient à l'éditeur via `requestPreviewFor`).
-provide('open-preview', (path: string) => {
-  openEditor(path);
-  requestPreviewFor(path);
-});
+// ») : l'entrée « Ouvrir l'aperçu » du menu contextuel d'un fichier markdown —
+// ouvre SEUL l'aperçu, AUCUN éditeur n'est créé. Sans éditeur ouvert sur ce
+// chemin, l'aperçu va dans le dernier groupe utilisé et devient actif ; avec
+// un éditeur ouvert, il s'ouvre dans l'autre groupe comme par le bouton
+// (le focus DOM revient à l'éditeur via `requestPreviewFor`).
+provide('open-preview', requestPreviewFor);
 // Handler fourni au reste de l'IDE : ouvre (ou active) un onglet Diff.
 provide('open-diff', openDiff);
 

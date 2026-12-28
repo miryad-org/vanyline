@@ -648,10 +648,12 @@ describe('Explorer.vue — CRUD arbre', () => {
       expect((dirEntries[7] as { label?: string }).label).toBe('Supprimer');
     });
 
-    it("entrée d'aperçu des fichiers Markdown : seul un .md/.markdown a « Ouvrir l'aperçu à côté », qui appelle l'action injectée `open-preview` (Scenario « entrée d'aperçu des fichiers Markdown »)", async () => {
-      // Scenario Explorer.sdd : « seul le premier a « Ouvrir l'aperçu à
-      // côté » (action injectée `open-preview`, ide.sdd) » — l'entrée ouvre
-      // l'éditeur du fichier puis son aperçu (câblage testé dans IdeShell).
+    it("entrée d'aperçu des fichiers Markdown : seul un .md/.markdown a « Ouvrir l'aperçu », qui appelle l'action injectée `open-preview` (Scenario « entrée d'aperçu des fichiers Markdown »)", async () => {
+      // Scenario Explorer.sdd : « seul le premier a « Ouvrir l'aperçu »
+      // (action injectée `open-preview`, ide.sdd) » — l'entrée ouvre SEUL
+      // l'aperçu, sans créer d'éditeur (câblage testé dans IdeShell).
+      // NOTE : le Scenario mentions aussi un `.svg` — exclu de cette
+      // session sur consigne explicite (images et SVG non traités).
       const openPreviewSpy = vi.fn();
       const wrapper = mount(Explorer, {
         global: {
@@ -683,7 +685,7 @@ describe('Explorer.vue — CRUD arbre', () => {
         path: 'README.md',
         leaf: true,
       });
-      const mdPreview = mdEntries.find((e) => e.label === "Ouvrir l'aperçu à côté");
+      const mdPreview = mdEntries.find((e) => e.label === "Ouvrir l'aperçu");
       expect(mdPreview, "l'entrée doit exister pour un .md").toBeDefined();
       mdPreview!.action!();
       expect(openPreviewSpy).toHaveBeenCalledWith('README.md');
@@ -696,7 +698,7 @@ describe('Explorer.vue — CRUD arbre', () => {
         leaf: true,
       });
       expect(
-        markdownEntries.some((e) => e.label === "Ouvrir l'aperçu à côté"),
+        markdownEntries.some((e) => e.label === "Ouvrir l'aperçu"),
         "l'entrée doit exister pour un .markdown",
       ).toBe(true);
 
@@ -708,7 +710,7 @@ describe('Explorer.vue — CRUD arbre', () => {
         leaf: true,
       });
       expect(
-        pyEntries.some((e) => e.label === "Ouvrir l'aperçu à côté"),
+        pyEntries.some((e) => e.label === "Ouvrir l'aperçu"),
         "un autre fichier n'a pas d'entrée d'aperçu",
       ).toBe(false);
 
@@ -720,7 +722,7 @@ describe('Explorer.vue — CRUD arbre', () => {
         leaf: false,
       });
       expect(
-        dirEntries.some((e) => e.label === "Ouvrir l'aperçu à côté"),
+        dirEntries.some((e) => e.label === "Ouvrir l'aperçu"),
         "un dossier n'a pas d'entrée d'aperçu",
       ).toBe(false);
       expect(openPreviewSpy).toHaveBeenCalledTimes(1);

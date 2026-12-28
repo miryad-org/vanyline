@@ -641,11 +641,64 @@ describe('openPreview (ide.sdd, Scenario « ouvrir l\'aperçu à côté »)', ()
     ]);
   });
 
-  it('sans éditeur ouvert sur le chemin : le groupe opposé au dernier utilisé', () => {
+  it('sans éditeur ouvert sur le chemin : l\'aperçu s\'ouvre dans le dernier groupe utilisé et devient actif, aucun éditeur n\'est créé (Scenario « aperçu depuis l\'arborescence »)', () => {
+    // Scenario « aperçu depuis l'arborescence » (ide.sdd) : l'entrée
+    // « Ouvrir l'aperçu » du menu contextuel ouvre SEUL l'aperçu — aucun
+    // éditeur n'est créé ; sans éditeur ouvert sur ce chemin, il s'ouvre
+    // dans le dernier groupe utilisé et devient actif.
     const docs = useIdeDocuments();
+
     docs.openPreview('a.md');
 
-    expect(docs.documentsIn('right').value.map((d) => d.id)).toEqual(['preview:a.md']);
+    expect(docs.documents.value.map((d) => d.id)).toEqual(['preview:a.md']);
+    expect(docs.documents.value[0]).toMatchObject({
+      kind: 'preview',
+      path: 'a.md',
+      title: 'Aperçu · a.md',
+      group: 'left',
+    });
+    // Le dernier groupe utilisé (gauche par défaut) le reçoit et l'aperçu
+    // y est actif.
+    expect(docs.documentsIn('left').value.map((d) => d.id)).toEqual(['preview:a.md']);
+    expect(docs.activeId.value).toBe('preview:a.md');
+    expect(docs.activeIdIn('left').value).toBe('preview:a.md');
+    // Aucun éditeur créé.
+    expect(docs.documents.value.some((d) => d.kind === 'editor')).toBe(false);
+  });
+
+  it('sans éditeur ouvert : le dernier groupe utilisé est le droit quand il a été utilisé en dernier (Scenario « aperçu depuis l\'arborescence »)', () => {
+    const docs = useIdeDocuments();
+    docs.openEditor('Cargo.toml');
+    docs.moveTo('editor:Cargo.toml', 'right');
+    expect(docs.targetGroup.value).toBe('right');
+    docs.close('editor:Cargo.toml');
+    // Le droit vidé redevient… le groupe gauche par défaut ; on refait le
+    // droit dernier utilisé avec un document qui y reste.
+    docs.openEditor('src/main.rs');
+    docs.moveTo('editor:src/main.rs', 'right');
+    expect(docs.targetGroup.value).toBe('right');
+
+    docs.openPreview('a.md');
+
+    expect(docs.documentsIn('right').value.map((d) => d.id)).toEqual([
+      'editor:src/main.rs',
+      'preview:a.md',
+    ]);
+    expect(docs.activeId.value).toBe('preview:a.md');
+    expect(docs.documents.value.some((d) => d.id === 'editor:a.md')).toBe(false);
+  });
+
+  it('sans éditeur ouvert, redemander : pas de doublon, l\'aperçu existant redevient actif (Scenario « aperçu depuis l\'arborescence »)', () => {
+    const docs = useIdeDocuments();
+    docs.openPreview('a.md');
+    // Un autre document devient actif, puis on redemande l'aperçu de a.md.
+    docs.openEditor('b.txt');
+    expect(docs.activeId.value).toBe('editor:b.txt');
+
+    docs.openPreview('a.md');
+
+    expect(docs.documents.value.filter((d) => d.kind === 'preview')).toHaveLength(1);
+    expect(docs.activeId.value).toBe('preview:a.md');
   });
 
   it('redemander, sans doublon : le focus reste à l\'éditeur (Scenario « aperçu — le focus reste à l\'éditeur »)', () => {

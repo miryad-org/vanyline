@@ -142,7 +142,7 @@ describe('MenuBar', () => {
 
   // Scenario « ouvrir l'aperçu à côté » (ide.sdd) : le menu « Affichage »
   // n'a PAS d'entrée d'aperçu — les fichiers markdown ouvrent leur aperçu
-  // depuis l'arborescence (menu contextuel « Ouvrir l'aperçu à côté »,
+  // depuis l'arborescence (menu contextuel « Ouvrir l'aperçu »,
   // Scenario « aperçu depuis l'arborescence », câblage testé dans IdeShell)
   // et depuis le bouton de l'éditeur.
   it("Affichage : aucune entrée d'aperçu (ide.sdd, Scenario « ouvrir l'aperçu à côté »)", async () => {

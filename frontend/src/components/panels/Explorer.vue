@@ -28,8 +28,8 @@ const openFile = inject<(path: string) => void>('open-file', () => {});
 const closeFile = inject<(path: string) => void>('close-file', () => {});
 
 // Fourni par IdeShell (ide.sdd, Scenario « aperçu depuis l'arborescence ») :
-// ouvre l'éditeur d'un fichier markdown puis son aperçu dans l'autre groupe
-// du centre — l'entrée « Ouvrir l'aperçu à côté » du menu contextuel.
+// ouvre SEUL l'aperçu d'un fichier markdown dans un onglet du centre —
+// aucun éditeur n'est créé. L'entrée « Ouvrir l'aperçu » du menu contextuel.
 const openPreview = inject<(path: string) => void>('open-preview', () => {});
 
 const fsVersion = inject<Ref<number> | null>('fs-version', null);
@@ -127,7 +127,7 @@ function onNodeClick(data: FsNode) {
  *  - dossier (non racine) : Nouveau fichier, Nouveau dossier, Copier les chemins,
  *    Renommer, Supprimer ;
  *  - fichier : Copier les chemins, Renommer, Supprimer — un fichier
- *    `.md`/`.markdown` porte en plus « Ouvrir l'aperçu à côté » (Scenario
+ *    `.md`/`.markdown` porte en plus « Ouvrir l'aperçu » (Scenario
  *    « entrée d'aperçu des fichiers Markdown », Explorer.sdd). */
 function entriesForNode(node: FsNode): ContextMenuEntry[] {
   const entries: ContextMenuEntry[] = [];
@@ -142,12 +142,12 @@ function entriesForNode(node: FsNode): ContextMenuEntry[] {
     entries.push({ sep: true });
     // Scenario « entrée d'aperçu des fichiers Markdown » (Explorer.sdd) :
     // seul un fichier `.md`/`.markdown` a cette entrée — l'action injectée
-    // `open-preview` (IdeShell) ouvre l'éditeur du fichier puis son aperçu
-    // dans l'autre groupe du centre, comme par le bouton « Aperçu »
-    // (ide.sdd, Scenario « aperçu depuis l'arborescence »).
+    // `open-preview` (IdeShell) ouvre SEUL l'aperçu du fichier dans un
+    // onglet du centre, sans créer d'éditeur (ide.sdd, Scenario « aperçu
+    // depuis l'arborescence »).
     if (node.leaf && isMarkdownPath(node.path)) {
       entries.push({
-        label: "Ouvrir l'aperçu à côté",
+        label: "Ouvrir l'aperçu",
         action: () => openPreview(node.path),
       });
     }

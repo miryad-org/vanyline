@@ -114,7 +114,7 @@ const captured = vi.hoisted(() => ({
   /** Ouvreur injecté `open-preview` (ide.sdd, Scenario « aperçu depuis
    *  l'arborescence ») capté par le stub de l'Explorer : les tests
    *  l'appellent comme le ferait le menu contextuel d'un fichier markdown
-   *  (« Ouvrir l'aperçu à côté »). */
+   *  (« Ouvrir l'aperçu »). */
   openPreview: undefined as ((path: string) => void) | undefined,
   projectName: undefined as unknown,
   /** Ouvreur injecté `ide-open` (ide.sdd 0.1.1) capté par les stubs de widgets :
@@ -2678,7 +2678,7 @@ describe('IdeShell — le titre suit un renommage (ide.sdd)', () => {
 //     « l'aperçu n'exécute ni ne télécharge rien ») — CÂBLAGE de la coquille :
 //     les TROIS points d'entrée du Scenario « ouvrir l'aperçu à côté »
 //     (bouton « Aperçu » de l'éditeur, entrée « Ouvrir l'aperçu à côté » du
-//     menu d'onglet, entrée « Ouvrir l'aperçu à côté » du menu contextuel de
+//     menu d'onglet, entrée « Ouvrir l'aperçu » du menu contextuel de
 //     l'arborescence — action injectée `open-preview`), le registre du texte
 //     vivant fourni (publish/unpublish) et le document `preview:<chemin>`
 //     monté dans l'AUTRE groupe du centre. Le rendu du composant
@@ -2828,18 +2828,46 @@ describe('IdeShell — aperçu Markdown : points d\'entrée et texte vivant (ide
     expect(captured.previewPath).toBe('docs/guide.md');
   });
 
-  it("arborescence : l'action injectée `open-preview` ouvre l'éditeur du fichier puis son aperçu dans l'autre groupe ; redemander, pas de doublon (Scenario « aperçu depuis l'arborescence »)", async () => {
+  it("arborescence : l'action injectée `open-preview` ouvre SEUL l'aperçu — aucun éditeur créé, dans le dernier groupe utilisé, actif ; redemander, pas de doublon (Scenario « aperçu depuis l'arborescence »)", async () => {
     const wrapper = await mountShell();
     expect(
       captured.openPreview,
       "l'action injectée `open-preview` doit être fournie par IdeShell",
     ).toBeDefined();
 
-    // Le fichier n'est pas encore ouvert : l'action ouvre SON éditeur puis
-    // l'aperçu dans l'AUTRE groupe du centre (comme par le bouton).
+    // Le fichier n'est pas ouvert : SEUL l'aperçu s'ouvre — AUCUN éditeur
+    // n'est créé (Scenario « aperçu depuis l'arborescence », ide.sdd).
     captured.openPreview!('docs/guide.md');
     await flush();
 
+    // Un seul groupe : l'aperçu y est, dans le dernier groupe utilisé.
+    const bars = wrapper.findAllComponents(IdeTabs);
+    expect(bars).toHaveLength(1);
+    expect((bars[0]!.props('documents') as IdeDocument[]).map((d) => d.id)).toEqual([
+      'preview:docs/guide.md',
+    ]);
+    expect(bars[0]!.props('activeId')).toBe('preview:docs/guide.md');
+    // Aucun éditeur monté : le document preview seul l'est.
+    expect(wrapper.findComponent(Editor).exists()).toBe(false);
+    expect(wrapper.findComponent(MarkdownPreview).exists()).toBe(true);
+    expect(captured.previewPath).toBe('docs/guide.md');
+
+    // Redemander : le même onglet, jamais de doublon.
+    captured.openPreview!('docs/guide.md');
+    await flush();
+    expect(wrapper.findAllComponents(MarkdownPreview)).toHaveLength(1);
+    expect(wrapper.findComponent(IdeTabs)!.props('documents')).toHaveLength(1);
+  });
+
+  it('arborescence avec éditeur ouvert sur le chemin : l\'aperçu s\'ouvre dans l\'autre groupe comme par le bouton, l\'éditeur reste (Scenario « aperçu depuis l\'arborescence »)', async () => {
+    const wrapper = await mountShell();
+    captured.openFile!('docs/guide.md');
+    await flush();
+
+    captured.openPreview!('docs/guide.md');
+    await flush();
+
+    // L'éditeur reste dans son groupe ; l'aperçu s'ouvre dans l'AUTRE.
     const bars = wrapper.findAllComponents(IdeTabs);
     expect(bars).toHaveLength(2);
     expect((bars[0]!.props('documents') as IdeDocument[]).map((d) => d.id)).toEqual([
@@ -2848,14 +2876,7 @@ describe('IdeShell — aperçu Markdown : points d\'entrée et texte vivant (ide
     expect((bars[1]!.props('documents') as IdeDocument[]).map((d) => d.id)).toEqual([
       'preview:docs/guide.md',
     ]);
-    expect(wrapper.findComponent(MarkdownPreview).exists()).toBe(true);
-    expect(captured.previewPath).toBe('docs/guide.md');
-
-    // Redemander : le même onglet, jamais de doublon.
-    captured.openPreview!('docs/guide.md');
-    await flush();
-    expect(wrapper.findAllComponents(MarkdownPreview)).toHaveLength(1);
-    expect(wrapper.findAllComponents(IdeTabs)[1]!.props('documents')).toHaveLength(1);
+    expect(bars[0]!.props('activeId')).toBe('editor:docs/guide.md');
   });
 
   it('focus DOM : les trois points d\'entrée le rendent à l\'éditeur concerné (Scenario « aperçu — le focus reste à l\'éditeur »)', async () => {
@@ -2890,7 +2911,7 @@ describe('IdeShell — aperçu Markdown : points d\'entrée et texte vivant (ide
     await flush();
     expect(captured.focusedEditorPaths).toContain('docs/guide.md');
 
-    // 3. Arborescence — entrée « Ouvrir l'aperçu à côté » du menu contextuel
+    // 3. Arborescence — entrée « Ouvrir l'aperçu » du menu contextuel
     //    d'un fichier markdown (action injectée `open-preview`) : idem.
     captured.focusedEditorPaths.length = 0;
     captured.openPreview!('docs/guide.md');
