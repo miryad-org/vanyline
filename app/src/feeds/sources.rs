@@ -478,7 +478,10 @@ async fn desabonner_si_orphelin<A: Abonnement + ?Sized>(
 
 /// Les entrées des flux des sources DU PROJET `project` seulement (`./sources.sdd`
 /// `Exposes`) : de la plus récente à la plus ancienne, avec l'état lu de l'appelant,
-/// `limite` bornée à [`LIMITE_ENTREES_MAX`].
+/// `limite` bornée à [`LIMITE_ENTREES_MAX`]. Le `content` de chaque entrée RETENUE (après
+/// tri et limite) est lu par `get_entry` de la crate ; une entrée purgée entre la liste et
+/// sa lecture est rendue sans `content` — la liste n'échoue pas (Scenario « le contenu des
+/// entrées listées »).
 ///
 /// # Errors
 ///
@@ -530,15 +533,6 @@ pub async fn lister_entrees(
                 .published_at
                 .or(item.updated_at)
                 .unwrap_or(item.fetched_at);
-            // Le contenu ne voyage pas dans la liste de la crate (`Must not` de
-            // miryad-core : jamais de contenu dans une liste) : il se lit entrée par
-            // entrée par la fonction publique `get_entry` (règle d'accès de la crate
-            // réappliquée), borné à 64 Kio sur une frontière de caractère
-            // (`../api/feeds.sdd` Scenario « le contenu d'une entrée est rendu »).
-            let contenu = miryad_core::feeds::get_entry(&service, owner_id, item.id)
-                .await
-                .map_err(erreur_entree)?
-                .content;
             candidates.push((
                 cle,
                 Entree {
@@ -549,7 +543,9 @@ pub async fn lister_entrees(
                     link: item.link,
                     published_at: item.published_at,
                     summary: item.summary,
-                    content: borner_contenu(contenu),
+                    // Le contenu se lit APRÈS tri et limite (Scenario « le contenu des
+                    // entrées listées ») : absent tant que la lecture n'a pas eu lieu.
+                    content: None,
                     read: item.read_at.is_some(),
                 },
             ));
@@ -558,6 +554,29 @@ pub async fn lister_entrees(
     // De la plus récente à la plus ancienne (`Exposes`), bornée à `limite`.
     candidates.sort_by_key(|(cle, _)| std::cmp::Reverse(*cle));
     candidates.truncate(limite_to_usize(limite));
+    // Seules les entrées retenues sont lues (Scenario « le contenu des entrées listées ») :
+    // le contenu ne voyage pas dans la liste de la crate (`Must not` de miryad-core : jamais
+    // de contenu dans une liste) : il se lit entrée par entrée par la fonction publique
+    // `get_entry` (règle d'accès de la crate réappliquée), borné à 64 Kio sur une frontière
+    // de caractère (`../api/feeds.sdd` Scenario « le contenu d'une entrée est rendu »). Une
+    // entrée purgée entre la liste et sa lecture est rendue SANS `content` — la liste
+    // n'échoue pas (Scenario) ; aucune panne de base n'est avalée.
+    for (_, entree) in &mut candidates {
+        let contenu = match miryad_core::feeds::get_entry(&service, owner_id, entree.id).await {
+            Ok(detail) => detail.content,
+            Err(FeedsFailure::Invalid(FeedsError::NotFound)) => {
+                // Ni contenu ni URL dans le journal (`Must` de `./sources.sdd`) : seul
+                // l'identifiant interne de l'entrée, aucun contenu.
+                tracing::debug!(
+                    entree_id = entree.id,
+                    "feeds sources: entrée purgée entre la liste et sa lecture"
+                );
+                None
+            }
+            Err(autre) => return Err(erreur_entree(autre)),
+        };
+        entree.content = borner_contenu(contenu);
+    }
     Ok(candidates.into_iter().map(|(_, entree)| entree).collect())
 }
 
@@ -710,6 +729,7 @@ pub fn spawn_reconcileur(state: &crate::AppState) -> tokio::task::JoinHandle<()>
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::collections::HashMap;
     use std::sync::Arc;
     use std::sync::Mutex;
@@ -970,6 +990,109 @@ mod tests {
         .await
         .expect("l'entrée se pose")
         .last_insert_id
+    }
+
+    /// Pose une entrée dans le flux `feed_id` de la crate AVEC un contenu (semaille de
+    /// test : la table des entrées est celle de la crate, écrite directement ici — la
+    /// production n'y écrit que par ses fonctions publiques, `Must not` de `./sources.sdd`).
+    async fn entree_avec_contenu(
+        db: &sea_orm::DatabaseConnection,
+        feed_id: i32,
+        identite: &str,
+        contenu: &str,
+    ) -> i64 {
+        miryad_core::feeds::entity::entry::Entity::insert(
+            miryad_core::feeds::entity::entry::ActiveModel {
+                id: NotSet,
+                feed_id: Set(feed_id),
+                identity: Set(identite.to_string()),
+                title: Set(Some(format!("entrée {identite}"))),
+                link: Set(None),
+                summary: Set(None),
+                content: Set(Some(contenu.to_string())),
+                author: Set(None),
+                published_at: Set(None),
+                updated_at: Set(None),
+                fetched_at: Set(chrono::Utc::now()),
+            },
+        )
+        .exec(db)
+        .await
+        .expect("l'entrée se pose")
+        .last_insert_id
+    }
+
+    /// Ligne de déclaration de source (`vanyline_project_feeds`) pointant vers `feed_id` :
+    /// les tests de seam n'ont pas besoin des tables de la crate dans la base réelle — les
+    /// requêtes de la crate passent par la connexion scriptée du [`FeedsService`].
+    async fn source_ligne(
+        db: &sea_orm::DatabaseConnection,
+        owner: i32,
+        projet: &str,
+        feed_id: i32,
+        label: &str,
+    ) {
+        crate::feeds::entity::Entity::insert(crate::feeds::entity::ActiveModel {
+            id: NotSet,
+            owner_id: Set(owner),
+            project_name: Set(projet.to_string()),
+            url: Set(format!("https://example.org/flux-{feed_id}.atom")),
+            label: Set(label.to_string()),
+            kind: Set("autre".to_string()),
+            feed_id: Set(feed_id),
+            created_at: NotSet,
+        })
+        .exec(db)
+        .await
+        .expect("la ligne de source se pose");
+    }
+
+    /// Ligne d'entrée de la crate sous forme de [`Model`](miryad_core::feeds::entity::entry::Model)
+    /// — les tests de seam programment les résultats des requêtes de la crate
+    /// (`list_entries`, `get_entry`) sur une connexion `MockDatabase` : les lignes sont
+    /// rendues telles quelles et l'ORDRE des requêtes compte (un résultat programmé par
+    /// requête, consommés dans l'ordre).
+    fn modele_entree(
+        id: i64,
+        feed_id: i32,
+        identite: &str,
+        publie_le: chrono::DateTime<chrono::Utc>,
+        contenu: Option<&str>,
+    ) -> miryad_core::feeds::entity::entry::Model {
+        miryad_core::feeds::entity::entry::Model {
+            id,
+            feed_id,
+            identity: identite.to_string(),
+            title: Some(format!("entrée {identite}")),
+            link: None,
+            summary: None,
+            content: contenu.map(str::to_string),
+            author: None,
+            published_at: Some(publie_le),
+            updated_at: None,
+            fetched_at: publie_le,
+        }
+    }
+
+    /// Ligne du compte du paginateur de la crate (`COUNT(*) AS num_items`, décodée en
+    /// `i64` par la crate).
+    fn comptage(nb: i64) -> BTreeMap<String, sea_orm::Value> {
+        let mut ligne = BTreeMap::new();
+        ligne.insert("num_items".to_string(), sea_orm::Value::BigInt(Some(nb)));
+        ligne
+    }
+
+    /// [`FeedsService`] sur une connexion scriptée (`MockDatabase`) : la construction
+    /// n'émet AUCUNE requête (politique et bornes par défaut, aucune variable
+    /// `MIRYAD_FEEDS_*` posée) — seules les requêtes de lecture de la crate
+    /// (`list_entries`, `get_entry`) consommuent le programme.
+    fn service_sur_mock(mock: sea_orm::MockDatabase) -> FeedsService {
+        FeedsService::new(
+            mock.into_connection(),
+            FeedsNetPolicy::default(),
+            FeedsLimits::default(),
+        )
+        .expect("le service se construit sur la connexion scriptée")
     }
 
     /// Scenario: `ajouter puis lister` (`./sources.sdd`) — un projet de l'utilisateur ;
@@ -1325,6 +1448,217 @@ mod tests {
             ligne_source(&db, alice, "p").await.feed_id,
             ligne.feed_id,
             "la ligne est intacte"
+        );
+    }
+
+    /// Scenario: `le contenu des entrées listées` (`./sources.sdd`), clause « chaque
+    /// entrée porte son `content` (lu par `get_entry`, borné à 64 Kio sur une frontière de
+    /// caractère) » — verrou de non-régression sur base réelle : l'aller-retour complet
+    /// (liste de la crate puis lecture par `get_entry`) rend le contenu tel quel, coupé
+    /// sur une frontière de caractère au-delà de 64 Kio.
+    #[tokio::test]
+    async fn contenu_des_entrees_listees() {
+        let db = real_db().await;
+        let alice = utilisateur(&db, "sub-alice").await;
+        projet(&db, alice, "p").await;
+        let state = etat(db.clone(), Some(service_de(&db)));
+        let faux = FauxAbonnement::nouveau(db.clone());
+        ajouter_source(
+            &state,
+            "sub-alice",
+            "p",
+            &NouvelleSource {
+                url: "https://example.org/veille.atom".to_string(),
+                label: "veille".to_string(),
+                kind: "autre".to_string(),
+            },
+            &faux,
+        )
+        .await
+        .expect("la source s'ajoute");
+        let feed_id = ligne_source(&db, alice, "p").await.feed_id;
+
+        // Le 65537e octet du grand contenu porte un « é » deux octets entamé à la borne
+        // de 64 Kio : la coupure doit reculer à la frontière de caractère précédente.
+        let grand = "a".repeat(65535) + "é";
+        let id_court = entree_avec_contenu(&db, feed_id, "c1", "<p>bon</p>").await;
+        let id_grand = entree_avec_contenu(&db, feed_id, "c2", &grand).await;
+
+        let entrees = lister_entrees(&state, "sub-alice", "p", false, 10)
+            .await
+            .expect("la liste se rend");
+        assert_eq!(entrees.len(), 2, "deux entrées rendues : {entrees:?}");
+        let court = entrees
+            .iter()
+            .find(|e| e.id == id_court)
+            .expect("l'entrée courte est rendue");
+        assert_eq!(
+            court.content.as_deref(),
+            Some("<p>bon</p>"),
+            "le contenu voyage tel quel dans la borne"
+        );
+        let grand_rendu = entrees
+            .iter()
+            .find(|e| e.id == id_grand)
+            .expect("l'entrée longue est rendue");
+        let contenu = grand_rendu
+            .content
+            .as_deref()
+            .expect("le contenu de l'entrée longue est rendu");
+        assert_eq!(
+            contenu.len(),
+            65535,
+            "borné sous 64 Kio à la frontière de caractère : {}",
+            contenu.len()
+        );
+        assert!(
+            contenu.is_char_boundary(contenu.len()),
+            "la coupure tombe sur une frontière de caractère"
+        );
+        assert_eq!(
+            contenu,
+            "a".repeat(65535),
+            "le caractère entamé est retiré tout entier"
+        );
+    }
+
+    /// Scenario: `le contenu des entrées listées` (`./sources.sdd`), clause « l'entrée
+    /// purgée est rendue sans `content`, la liste n'échoue pas » — la purge entre la
+    /// liste et sa lecture est scriptée sur une connexion `MockDatabase` (une base réelle
+    /// applique les MÊMES règles d'abonnement aux deux requêtes de la crate : la course
+    /// est immatérielle hors seam) : `list_entries` rend l'entrée, `get_entry` la rend
+    /// absente (`NotFound`). La liste doit se rendre, l'entrée purgée sans `content`,
+    /// l'autre avec le sien.
+    #[tokio::test]
+    async fn entree_purgee_rendue_sans_contenu() {
+        let db = real_db().await;
+        let alice = utilisateur(&db, "sub-alice").await;
+        projet(&db, alice, "p").await;
+        source_ligne(&db, alice, "p", 42, "veille").await;
+
+        let instant = chrono::DateTime::from_timestamp(1_770_000_000, 0).expect("instant valide");
+        let recente = instant;
+        let ancienne =
+            instant - chrono::TimeDelta::try_hours(1).expect("1 heure est representable");
+
+        // Ordre des requêtes de la crate sur la connexion scriptée : compte, page, états
+        // de la liste, puis `get_entry` de chaque entrée retenue (entrée puis état).
+        // L'entrée 11 est purgée entre la liste et sa lecture : `get_entry` ne rend
+        // aucune ligne — aucun résultat n'est programmé au-delà, lire plus coûte cher.
+        let mock = sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::Sqlite)
+            .append_query_results([vec![comptage(2)]])
+            .append_query_results([vec![
+                modele_entree(11, 42, "a", recente, None),
+                modele_entree(12, 42, "f", ancienne, None),
+            ]])
+            .append_query_results([Vec::<miryad_core::feeds::entity::state::Model>::new()])
+            .append_query_results([Vec::<miryad_core::feeds::entity::entry::Model>::new()])
+            .append_query_results([vec![modele_entree(
+                12,
+                42,
+                "f",
+                ancienne,
+                Some("contenu de f"),
+            )]])
+            .append_query_results([Vec::<miryad_core::feeds::entity::state::Model>::new()]);
+        let state = etat(db.clone(), Some(service_sur_mock(mock)));
+
+        let entrees = lister_entrees(&state, "sub-alice", "p", false, 10)
+            .await
+            .expect("la liste n'échoue pas sur une entrée purgée");
+        assert_eq!(
+            entrees.len(),
+            2,
+            "les deux entrées sont rendues : {entrees:?}"
+        );
+        assert_eq!(entrees[0].id, 11, "la plus récente d'abord");
+        assert_eq!(
+            entrees[0].content, None,
+            "l'entrée purgée est rendue sans contenu"
+        );
+        assert_eq!(entrees[1].id, 12);
+        assert_eq!(
+            entrees[1].content.as_deref(),
+            Some("contenu de f"),
+            "l'autre entrée porte son contenu"
+        );
+    }
+
+    /// Scenario: `le contenu des entrées listées` (`./sources.sdd`), clause « seules les
+    /// entrées retenues après tri et limite sont lues » — deux sources, quatre entrées,
+    /// limite 2 : le programme de la connexion scriptée ne contient la lecture
+    /// (`get_entry`) que des deux entrées les plus récentes. Une lecture hors des
+    /// retenues épuiserait le programme (résultat vide ⇒ erreur de la mock ⇒ la liste
+    /// échouerait) — le comportement actuel, qui lit chaque candidat AVANT tri et limite,
+    /// doit donc échouer ici.
+    #[tokio::test]
+    async fn seules_les_entrees_retenues_sont_lues() {
+        let db = real_db().await;
+        let alice = utilisateur(&db, "sub-alice").await;
+        projet(&db, alice, "p").await;
+        source_ligne(&db, alice, "p", 42, "flux A").await;
+        source_ligne(&db, alice, "p", 43, "flux B").await;
+
+        let instant = chrono::DateTime::from_timestamp(1_770_000_000, 0).expect("instant valide");
+        let heures = |n: i64| {
+            instant - chrono::TimeDelta::try_hours(n).expect("n heures sont representables")
+        };
+
+        // Deux pages de deux entrées (les listes de la crate ne portent jamais de
+        // contenu) ; après tri de la plus récente à la plus ancienne : 21, 22, 23, 24.
+        // Seules les deux retenues (21 puis 22) ont une lecture programmée. L'ordre
+        // d'itération des sources n'importe pas : le jeu de candidats est le même et le
+        // tri est déterministe.
+        let mock = sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::Sqlite)
+            .append_query_results([vec![comptage(2)]])
+            .append_query_results([vec![
+                modele_entree(21, 42, "b", instant, None),
+                modele_entree(22, 42, "d", heures(1), None),
+            ]])
+            .append_query_results([Vec::<miryad_core::feeds::entity::state::Model>::new()])
+            .append_query_results([vec![comptage(2)]])
+            .append_query_results([vec![
+                modele_entree(23, 43, "c", heures(2), None),
+                modele_entree(24, 43, "e", heures(3), None),
+            ]])
+            .append_query_results([Vec::<miryad_core::feeds::entity::state::Model>::new()])
+            .append_query_results([vec![modele_entree(
+                21,
+                42,
+                "b",
+                instant,
+                Some("contenu de b"),
+            )]])
+            .append_query_results([Vec::<miryad_core::feeds::entity::state::Model>::new()])
+            .append_query_results([vec![modele_entree(
+                22,
+                42,
+                "d",
+                heures(1),
+                Some("contenu de d"),
+            )]])
+            .append_query_results([Vec::<miryad_core::feeds::entity::state::Model>::new()]);
+        let state = etat(db.clone(), Some(service_sur_mock(mock)));
+
+        let entrees = lister_entrees(&state, "sub-alice", "p", false, 2)
+            .await
+            .expect("seules les entrées retenues sont lues : la liste se rend");
+        assert_eq!(
+            entrees.len(),
+            2,
+            "la limite de 2 est respectée : {entrees:?}"
+        );
+        assert_eq!(entrees[0].id, 21, "la plus récente d'abord");
+        assert_eq!(
+            entrees[0].content.as_deref(),
+            Some("contenu de b"),
+            "l'entrée retenue porte son contenu"
+        );
+        assert_eq!(entrees[1].id, 22);
+        assert_eq!(
+            entrees[1].content.as_deref(),
+            Some("contenu de d"),
+            "l'entrée retenue porte son contenu"
         );
     }
 }
