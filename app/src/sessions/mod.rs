@@ -130,14 +130,15 @@ pub(crate) fn deps_assemblage_des_sessions(
 }
 
 /// Le registre de ressources des sessions (`mod.sdd`, tâche « Registre de ressources »,
-/// `dsd/app/sessions.md#DEC-15`) : les dix définitions de configuration de miryad-core et
-/// les tableaux de bord, enregistrées en LECTURE ET ÉCRITURE (`register`) — les mêmes
-/// politiques que la REST et le MCP (`resource_module` ne prend aucune décision d'accès
-/// propre), donc un non-administrateur ne modifie que ce que ses droits permettent.
-/// JAMAIS `app-settings`, `screen-toolsets` ni `artifacts` (`toolsets.sdd` `Must not`) ;
-/// les registres de `../workflow/runtime.rs` et `../widgets/runtime.rs` restent vides
-/// (`Must not` de leurs specs). Fonction pure : aucune entrée par défaut dans miryad-core,
-/// l'application choisit celles qu'elle ouvre aux agents.
+/// `dsd/app/sessions.md#DEC-15`) : les dix définitions de configuration de miryad-core, les
+/// tableaux de bord, et les ressources de l'app `project-contexts` et `project-subagents`
+/// (l'agent de configuration les écrit, `FR-27`), enregistrées en LECTURE ET ÉCRITURE
+/// (`register`) — les mêmes politiques que la REST et le MCP (`resource_module` ne prend
+/// aucune décision d'accès propre), donc un non-administrateur ne modifie que ce que ses
+/// droits permettent. JAMAIS `app-settings`, `screen-toolsets` ni `artifacts`
+/// (`toolsets.sdd` `Must not`) ; les registres de `../workflow/runtime.rs` et
+/// `../widgets/runtime.rs` restent vides (`Must not` de leurs specs). Fonction pure : aucune
+/// entrée par défaut dans miryad-core, l'application choisit celles qu'elle ouvre aux agents.
 fn registre_des_sessions() -> ResourceRegistry {
     use miryad_core::lymaille::definitions;
 
@@ -153,7 +154,9 @@ fn registre_des_sessions() -> ResourceRegistry {
         .register::<definitions::catalog_context::Entity>()
         .register::<definitions::user_context::Entity>()
         .register::<definitions::mcp_server::Entity>()
-        .register::<miryad_core::dashboards::entity::Entity>();
+        .register::<miryad_core::dashboards::entity::Entity>()
+        .register::<crate::db::entities::project_contexts::Entity>()
+        .register::<crate::db::entities::project_subagents::Entity>();
     registre
 }
 
@@ -835,11 +838,12 @@ mod tests {
 
     /// Tâche « Registre de ressources » (`mod.sdd`, `dsd/app/sessions.md#DEC-15`) : la liste
     /// EXACTE des noms rendus par `describe()` du registre construit par
-    /// `registre_des_sessions` — les dix définitions lymaille de miryad-core et les tableaux
-    /// de bord, triées (`BTreeMap` du registre), et JAMAIS `app-settings`, `screen-toolsets`
-    /// ni `artifacts`. `describe()` est rendu par un utilisateur administrateur (toutes les
-    /// ressources sont lisibles par un admin), via le module Rhai `resources` de miryad-core
-    /// — mêmes chemins que l'assemblage d'une session.
+    /// `registre_des_sessions` — les dix définitions lymaille de miryad-core, les tableaux
+    /// de bord, et les ressources de l'app `project-contexts` et `project-subagents` (l'agent
+    /// de configuration les écrit, `FR-27`), triées (`BTreeMap` du registre), et JAMAIS
+    /// `app-settings`, `screen-toolsets` ni `artifacts`. `describe()` est rendu par un
+    /// utilisateur administrateur (toutes les ressources sont lisibles par un admin), via le
+    /// module Rhai `resources` de miryad-core — mêmes chemins que l'assemblage d'une session.
     #[tokio::test(flavor = "multi_thread")]
     async fn le_registre_des_sessions_verrouille_sa_liste() {
         use miryad_core::users::{ADMIN_GROUP_NAME, resolve_user, sync_group_memberships};
@@ -885,6 +889,8 @@ mod tests {
                 "lymaille_profiles",
                 "lymaille_providers",
                 "lymaille_toolsets",
+                "project-contexts",
+                "project-subagents",
             ],
             "la liste exacte des ressources ouvertes aux agents (`DEC-15`)"
         );

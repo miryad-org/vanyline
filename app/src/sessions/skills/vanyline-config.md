@@ -1,6 +1,6 @@
 ---
 name: vanyline-config
-description: Configurer vanyline avec le toolset G_resources — fournisseurs de modèles, profils, agents, toolsets, serveurs MCP, contextes et tableaux de bord ; l'ordre de création, les noms exacts des ressources, le format d'un tableau de bord et les erreurs courantes.
+description: Configurer vanyline avec le toolset G_resources — fournisseurs de modèles, profils, agents, toolsets, serveurs MCP, contextes, tableaux de bord, contextes et sous-agents par projet ; l'ordre de création, les noms exacts des ressources, le format d'un tableau de bord et les erreurs courantes.
 ---
 
 # Configurer vanyline
@@ -31,6 +31,8 @@ G_resources::get("lymaille_providers", 1)
 | `lymaille_catalog_contexts` | un contexte publié : quel agent et quels toolsets pour un écran |
 | `lymaille_contexts` | un contexte personnel de l'utilisateur |
 | `dashboards` | un tableau de bord personnalisé ou complémentaire (voir plus bas) |
+| `project-contexts` | le contexte attribué à un projet (voir plus bas) |
+| `project-subagents` | les sous-agents disponibles dans les conversations d'un projet (voir plus bas) |
 
 Les ressources « catalogue » sont partagées et réservées aux administrateurs ; les
 ressources sans « catalog » sont celles de l'utilisateur.
@@ -98,6 +100,44 @@ G_resources::create("dashboards", #{
 
 Pour VOIR un tableau sans l'enregistrer, utilise plutôt le toolset
 `G_ui` (tableau éphémère) : il disparaît au rechargement.
+
+## Contextes et sous-agents par projet
+
+`project-contexts` attribue un contexte à un projet : au plus une ligne par
+(projet, emplacement). Champs : `project` (nom du projet, non vide), `slot`
+(`"project"` ou `"sandbox"` — la conversation de projet ou celle de sa
+sandbox) et `context` (nom d'un contexte personnel de l'utilisateur ou d'un
+contexte du catalogue `G_…` ; jamais un identifiant `H_…`, jamais un contexte
+de nature `config`).
+
+```rhai
+G_resources::create("project-contexts", #{
+    project: "mon-projet",
+    slot: "project",
+    context: "forge"
+})
+```
+
+`project-subagents` liste les sous-agents disponibles dans les conversations
+du projet : au plus une ligne par projet. Champs : `project` (nom du projet,
+non vide) et `agents` (liste de noms de sous-agents — personnels ou du
+catalogue, de nature `sub` ; les doublons sont retirés). Une liste vide
+(`[]`) vaut « aucune délégation dans ce projet ».
+
+```rhai
+G_resources::create("project-subagents", #{
+    project: "mon-projet",
+    agents: ["sub-revue", "sub-tests"]
+})
+
+// Retirer toute délégation : liste vide.
+G_resources::update("project-subagents", 1, #{
+    project: "mon-projet",
+    agents: []
+})
+```
+
+(`id`, `owner_id`, `created_at` sont posés par le serveur : ne les envoie pas.)
 
 ## Erreurs courantes
 
