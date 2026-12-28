@@ -200,7 +200,7 @@ Scenario: référence de mémoire partagée
 
 Tasks:
   [x] La lecture en panne de l'agent effectif (`allows_agent`) est tracée `VNL-APP-SES-119` (renommé, `SES-116` désigne le contexte attribué).
-  [ ] Contexte attribué (`FR-25`) ; attend l'approbation des specs ; test d'abord.
+  [x] Contexte attribué (`FR-25`) ; test d'abord. Validé 2026-12-28 : validator Sonnet.
   [x] 0.2.0 `allows_agent` (miryad-core 0.10.0) ; test d'abord.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] `shared_memory_reference(context, caller)` (miryad-core 0.7.0, #146, 2026-12-22) : même résolution et même portée que @resolve_context ; nom du projet (contexte projet ou projet de la sandbox), sinon `None` ; erreur sans contenu ; tests d'abord (Scenario « référence de mémoire partagée »), puis `host.rs`.

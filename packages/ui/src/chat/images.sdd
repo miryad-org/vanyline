@@ -41,7 +41,7 @@ Must not:
   Journaliser les octets ; les écrire dans le stockage du navigateur.
 
 Tasks:
-  [ ] tests d'abord, puis images.ts, saisie, liste, transport et client
+  [x] tests d'abord, puis images.ts, saisie, liste, transport et client. Validé 2026-12-28 : validator Sonnet.
 
 Scenario: coller une image
   Given la zone de saisie
@@ -60,7 +60,7 @@ Scenario: coller texte et image ensemble
 
 Scenario: image refusée
   Given un texte en cours
-  When un GIF, puis un PNG de 5 Mio, sont déposés
+  When un GIF et un PNG de 5 Mio sont déposés en un seul dépôt
   Then deux messages de refus, aucun ajout, texte intact
 
 Scenario: le même fichier refusé deux fois
