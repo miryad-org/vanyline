@@ -20,10 +20,14 @@ use miryad_core::lymaille::host::{
 use miryad_core::lymaille::identity::CallerPrincipal;
 use vanyline_lib::k8s::{OwnerToken, VnlK8sClient};
 
-use crate::db::entities::{app_settings, owner_links, project_contexts, screen_toolsets};
+use crate::db::entities::{
+    app_settings, owner_links, project_contexts, project_subagents, screen_toolsets,
+};
 use crate::sessions::catalog::{G_PROJECT, G_SANDBOX};
 use miryad_core::lymaille::definitions::context_type;
-use miryad_core::lymaille::definitions::{catalog_context, private_toolset, toolset, user_context};
+use miryad_core::lymaille::definitions::{
+    agent, catalog_context, private_agent, private_toolset, toolset, user_context,
+};
 
 /// Préfixe des identifiants de contexte projet (`FR-3`).
 pub(crate) const PROJECT_PREFIX: &str = "H_project_";
@@ -31,6 +35,11 @@ pub(crate) const PROJECT_PREFIX: &str = "H_project_";
 pub(crate) const SANDBOX_PREFIX: &str = "H_sandbox_";
 /// Seul rôle MCP que l'hôte pourvoit (`FR-2`).
 pub(crate) const SANDBOX_ROLE: &str = "sandbox";
+/// Nature d'un sous-agent (`lymaille::AgentKind::Sub`, sérialisée `"sub"`) — seule nature
+/// admissible dans une liste `project-subagents`
+/// (`../db/entities/project_subagents.rs`), recontrôlée à la lecture par
+/// `delegation_subagents` (`host.sdd`, `FR-28`).
+const NATURE_SUB: &str = "sub";
 
 /// Pannes du gateway, classées pour la décision de l'hôte : `Refused` = objet absent ou
 /// illisible, mint refusé — refus fermé propre à l'appel (`Denied`/`None`) ; `Internal` =
@@ -92,6 +101,13 @@ pub(crate) trait HostGateway: Send + Sync {
         owner: &'a str,
         name: &'a str,
     ) -> Pin<Box<dyn std::future::Future<Output = Result<HostEntity, HostGatewayError>> + Send + 'a>>;
+    /// Noms de chaque Sandbox du namespace de l'`owner` dont dépend le `project`
+    /// (`spec.project`) — énumération des cibles désignables (`host.sdd`, `FR-23`).
+    fn sandboxes_of_project<'a>(
+        &'a self,
+        owner: &'a str,
+        project: &'a str,
+    ) -> Pin<Box<dyn std::future::Future<Output = Result<Vec<String>, HostGatewayError>> + Send + 'a>>;
 }
 
 /// Gateway réel : le client K8s existant de l'app (slot lazy partagé avec `AppState::k8s` —
@@ -203,6 +219,28 @@ impl HostGateway for K8sHostGateway {
                     namespace: project.metadata.namespace,
                     project: None,
                 })
+        })
+    }
+
+    fn sandboxes_of_project<'a>(
+        &'a self,
+        owner: &'a str,
+        project: &'a str,
+    ) -> Pin<Box<dyn std::future::Future<Output = Result<Vec<String>, HostGatewayError>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            let client = self.client().await?;
+            // Le texte de la panne ne sort pas du gateway : `delegation_targets` trace
+            // `VNL-APP-SES-118` SANS CONTENU (`host.sdd`, `FR-23`).
+            let sandboxes = client
+                .list_sandboxes(owner)
+                .await
+                .map_err(|_| HostGatewayError::Refused)?;
+            Ok(sandboxes
+                .into_iter()
+                .filter(|sandbox| sandbox.spec.project == project)
+                .filter_map(|sandbox| sandbox.metadata.name)
+                .collect())
         })
     }
 }
@@ -516,6 +554,62 @@ impl VnlLymailleHost {
                 liste.push(serde_json::json!(nom));
             }
         }
+    }
+
+    /// L'agent `nom` est-il un sous-agent utilisable par l'appelant (`FR-28`, `DEC-21`) :
+    /// son sous-agent PRIVÉ ou un sous-agent du CATALOGUE, nature `sub` — même contrôle
+    /// qu'à l'écriture (`../db/entities/project_subagents.rs::controler_noms`). `None` =
+    /// lecture en panne (privé ou catalogue), compté « lecture en panne » par
+    /// `delegation_subagents`.
+    async fn agent_est_utilisable(&self, caller_id: i32, nom: &str) -> Option<bool> {
+        let prive = private_agent::Entity::find()
+            .filter(private_agent::Column::OwnerId.eq(caller_id))
+            .filter(private_agent::Column::AgentId.eq(nom))
+            .filter(private_agent::Column::Kind.eq(NATURE_SUB))
+            .one(&self.db)
+            .await;
+        match prive {
+            Ok(Some(_)) => return Some(true),
+            Ok(None) => {}
+            Err(_) => return None,
+        }
+        let catalogue = agent::Entity::find()
+            .filter(agent::Column::AgentId.eq(nom))
+            .filter(agent::Column::Kind.eq(NATURE_SUB))
+            .one(&self.db)
+            .await;
+        match catalogue {
+            Ok(Some(_)) => Some(true),
+            Ok(None) => Some(false),
+            Err(_) => None,
+        }
+    }
+
+    /// Filtre la liste stockée vers les sous-agents encore utilisables (`FR-28`) : ordre de
+    /// première occurrence conservé ; un élément qui n'est pas une chaîne ne désigne pas un
+    /// agent et est retiré. Lecture en panne : `None`, tracé `VNL-APP-SES-117` SANS CONTENU.
+    async fn filtrer_sous_agents(
+        &self,
+        caller_id: i32,
+        liste: &[serde_json::Value],
+    ) -> Option<Vec<String>> {
+        let mut utilisables = Vec::with_capacity(liste.len());
+        for valeur in liste {
+            let Some(nom) = valeur.as_str() else {
+                continue;
+            };
+            match self.agent_est_utilisable(caller_id, nom).await {
+                Some(true) => utilisables.push(nom.to_string()),
+                Some(false) => {}
+                None => {
+                    tracing::warn!(
+                        "VNL-APP-SES-117: hôte lymaille — contrôle d'utilisabilité d'un sous-agent en échec"
+                    );
+                    return None;
+                }
+            }
+        }
+        Some(utilisables)
     }
 }
 
@@ -994,6 +1088,140 @@ impl LymailleHost for VnlLymailleHost {
             })?;
         Ok(effectif.agent == agent)
     }
+
+    /// Sous-agents du projet (`FR-28`, `DEC-21`) : la liste de la ligne `project-subagents`
+    /// de l'APPELANT pour ce projet — contexte projet nommé directement ; contexte sandbox
+    /// obtenu par la relecture gateway de la sandbox (motif `shared_memory_reference`) —
+    /// privée des agents qui ne sont plus utilisables (sous-agent privé de l'appelant ou
+    /// sous-agent du catalogue, nature `sub` ; liste vide permise). Sans ligne, contexte
+    /// d'un autre type, sandbox absente ou lecture en panne : `None` (la définition de
+    /// l'agent s'applique ; la panne est tracée `VNL-APP-SES-117` SANS CONTENU — jamais
+    /// `HostError` sur ce chemin).
+    async fn delegation_subagents(
+        &self,
+        context: &str,
+        caller: &CallerPrincipal,
+    ) -> Result<Option<Vec<String>>, HostError> {
+        let project = match parse_project_id(context) {
+            Some(name) => Some(name),
+            None => match parse_sandbox_id(context) {
+                Some((owner, name)) => match self.gateway.sandbox(&owner, &name).await {
+                    Ok(entity) => entity.project,
+                    // Sandbox absente : `None` sans distinction (même portée que
+                    // `resolve_context`, `AC-3`).
+                    Err(HostGatewayError::Refused) => return Ok(None),
+                    Err(HostGatewayError::Internal) => {
+                        tracing::warn!(
+                            "VNL-APP-SES-117: hôte lymaille — panne interne sur la relecture de la sandbox"
+                        );
+                        return Ok(None);
+                    }
+                },
+                None => return Ok(None),
+            },
+        };
+        let Some(project) = project else {
+            return Ok(None);
+        };
+        let ligne = match project_subagents::Entity::find()
+            .filter(project_subagents::Column::OwnerId.eq(caller.user_id))
+            .filter(project_subagents::Column::Project.eq(&project))
+            .one(&self.db)
+            .await
+        {
+            Ok(Some(ligne)) => ligne,
+            Ok(None) => return Ok(None),
+            Err(_) => {
+                tracing::warn!(
+                    "VNL-APP-SES-117: hôte lymaille — lecture de la liste de sous-agents du projet en échec"
+                );
+                return Ok(None);
+            }
+        };
+        let Some(liste) = ligne.agents.as_array() else {
+            // Forme qui ne peut pas être une liste de noms : compté « lecture en panne ».
+            tracing::warn!(
+                "VNL-APP-SES-117: hôte lymaille — liste de sous-agents du projet illisible"
+            );
+            return Ok(None);
+        };
+        let Some(utilisables) = self.filtrer_sous_agents(caller.user_id, liste).await else {
+            return Ok(None);
+        };
+        Ok(Some(utilisables))
+    }
+
+    /// Sandboxes désignables (`FR-23`, `DEC-19`) : pour un contexte `H_` de projet ou de
+    /// sandbox, et seulement si le principal est lié à l'Owner (pour un contexte sandbox,
+    /// l'Owner de l'identifiant doit égaler le lien — motif `resolve_context`), le couple
+    /// (nom de la Sandbox, identifiant `H_sandbox_<owner>_<nom>`) pour chaque Sandbox de CE
+    /// projet. Tout autre contexte, Owner non lié ou liste illisible : vec vide (aucune
+    /// désignation n'est alors possible ; la panne est tracée `VNL-APP-SES-118` SANS
+    /// CONTENU — jamais `HostError` sur ce chemin). Les droits du sous-agent désigné restent
+    /// ceux de `resolve_context` et `resolve_mcp`, sans chemin de jeton nouveau.
+    async fn delegation_targets(
+        &self,
+        context: &str,
+        caller: &CallerPrincipal,
+    ) -> Result<Vec<(String, String)>, HostError> {
+        let (owner, project) = match parse_project_id(context) {
+            Some(name) => match self.linked_owner(caller.user_id).await {
+                Ok(Some(owner)) => (owner, name),
+                Ok(None) => return Ok(vec![]),
+                Err(_) => {
+                    tracing::warn!(
+                        "VNL-APP-SES-118: hôte lymaille — lecture du lien d'Owner en échec"
+                    );
+                    return Ok(vec![]);
+                }
+            },
+            None => match parse_sandbox_id(context) {
+                Some((owner, name)) => {
+                    // Le lien doit couvrir l'identifiant (motif `resolve_context`).
+                    match self.linked_owner(caller.user_id).await {
+                        Ok(Some(lie)) if lie == owner => {}
+                        Ok(_) => return Ok(vec![]),
+                        Err(_) => {
+                            tracing::warn!(
+                                "VNL-APP-SES-118: hôte lymaille — lecture du lien d'Owner en échec"
+                            );
+                            return Ok(vec![]);
+                        }
+                    }
+                    // Le projet du contexte : relecture de la sandbox (motif
+                    // `shared_memory_reference`) ; sandbox absente : rien à désigner, sans
+                    // distinction.
+                    match self.gateway.sandbox(&owner, &name).await {
+                        Ok(entity) => match entity.project {
+                            Some(project) => (owner, project),
+                            None => return Ok(vec![]),
+                        },
+                        Err(HostGatewayError::Refused) => return Ok(vec![]),
+                        Err(HostGatewayError::Internal) => {
+                            tracing::warn!(
+                                "VNL-APP-SES-118: hôte lymaille — panne interne sur la relecture de la sandbox"
+                            );
+                            return Ok(vec![]);
+                        }
+                    }
+                }
+                None => return Ok(vec![]),
+            },
+        };
+        match self.gateway.sandboxes_of_project(&owner, &project).await {
+            Ok(cibles) => Ok(cibles
+                .into_iter()
+                .map(|nom| (nom.clone(), h_sandbox_id(&owner, &nom)))
+                .collect()),
+            // Liste illisible, quelle que soit la cause : vec vide, tracé sans contenu.
+            Err(HostGatewayError::Refused | HostGatewayError::Internal) => {
+                tracing::warn!(
+                    "VNL-APP-SES-118: hôte lymaille — liste des sandboxes du projet illisible"
+                );
+                Ok(vec![])
+            }
+        }
+    }
 }
 
 /// Support de test (aucun contrat) : capture des messages `tracing` émis pendant une
@@ -1078,6 +1306,8 @@ mod tests {
         token_calls: usize,
         sandbox_calls: Vec<(String, String)>,
         project_calls: Vec<(String, String)>,
+        /// Panne injectée sur `sandboxes_of_project` (tests de la trace `VNL-APP-SES-118`).
+        sandboxes_panne: Option<HostGatewayError>,
     }
 
     impl Default for GatewayState {
@@ -1094,6 +1324,7 @@ mod tests {
                 token_calls: 0,
                 sandbox_calls: Vec::new(),
                 project_calls: Vec::new(),
+                sandboxes_panne: None,
             }
         }
     }
@@ -1167,6 +1398,27 @@ mod tests {
                 } else {
                     Err(HostGatewayError::Refused)
                 }
+            })
+        }
+        fn sandboxes_of_project<'a>(
+            &'a self,
+            owner: &'a str,
+            project: &'a str,
+        ) -> Pin<
+            Box<
+                dyn std::future::Future<Output = Result<Vec<String>, HostGatewayError>> + Send + 'a,
+            >,
+        > {
+            Box::pin(async move {
+                let g = self.0.lock().unwrap();
+                if let Some(panne) = g.sandboxes_panne {
+                    return Err(panne);
+                }
+                Ok(g.sandboxes
+                    .iter()
+                    .filter(|((o, _), p)| o.as_str() == owner && p.as_str() == project)
+                    .map(|((_, nom), _)| nom.clone())
+                    .collect())
             })
         }
     }
@@ -3454,6 +3706,479 @@ mod tests {
                 "mes_outils",
             ],
             "les toolsets du contexte attribué précèdent les toolsets personnels"
+        );
+    }
+
+    // ── Sous-agents du projet et sandboxes désignables (`host.sdd`, `FR-28`/`DEC-21`,
+    // ── `FR-23`/`DEC-19`) ──
+
+    /// Pose un sous-agent PRIVÉ (`miryad_lymaille_agents`, nature `sub`) — fixture de pose
+    /// directe hors hook, même motif que `poser_agent_prive` mais nature `Sub`
+    /// (`host.sdd`, `FR-28` : le filtrage d'utilisabilité de la liste).
+    async fn poser_sous_agent_prive(db: &sea_orm::DatabaseConnection, owner: i32, nom: &str) {
+        use lymaille::AgentKind;
+        use miryad_core::lymaille::definitions::private_agent;
+        private_agent::ActiveModel {
+            id: NotSet,
+            owner_id: Set(owner),
+            agent_id: Set(nom.to_string()),
+            kind: Set(nature_texte(AgentKind::Sub)),
+            profile: Set(String::new()),
+            definition: Set(serde_json::json!({"id": nom, "kind": "sub"})),
+            created_at: Set(chrono::Utc::now()),
+        }
+        .insert(db)
+        .await
+        .expect("le sous-agent privé se pose");
+    }
+
+    /// Pose un sous-agent du CATALOGUE (`miryad_lymaille_catalog_agents`, nature `sub`) —
+    /// fixture de pose directe hors hook.
+    async fn poser_sous_agent_catalogue(db: &sea_orm::DatabaseConnection, nom: &str) {
+        use lymaille::AgentKind;
+        use miryad_core::lymaille::definitions::agent;
+        agent::ActiveModel {
+            id: NotSet,
+            agent_id: Set(nom.to_string()),
+            kind: Set(nature_texte(AgentKind::Sub)),
+            profile: Set(String::new()),
+            definition: Set(serde_json::json!({"id": nom, "kind": "sub"})),
+            created_at: Set(chrono::Utc::now()),
+            managed_by: Set(Some("vanyline".to_string())),
+            managed_version: Set(Some("0.1.0".to_string())),
+            managed_digest: Set(None),
+        }
+        .insert(db)
+        .await
+        .expect("le sous-agent du catalogue se pose");
+    }
+
+    /// Pose une ligne `project-subagents` (`vanyline_project_subagents`) — fixture de pose
+    /// directe hors hook (`host.sdd`, `FR-28`) : au plus une ligne par (`owner_id`,
+    /// `project`).
+    async fn poser_ligne_subagents(
+        db: &sea_orm::DatabaseConnection,
+        owner: i32,
+        project: &str,
+        agents: &[&str],
+    ) {
+        crate::db::entities::project_subagents::Entity::insert(
+            crate::db::entities::project_subagents::ActiveModel {
+                id: NotSet,
+                owner_id: Set(owner),
+                project: Set(project.to_string()),
+                agents: Set(serde_json::json!(agents)),
+                created_at: Set(chrono::Utc::now()),
+            },
+        )
+        .exec(db)
+        .await
+        .expect("la ligne de sous-agents se pose");
+    }
+
+    /// Scenario: `la liste du projet remplace celle de l'agent` (`host.sdd`, `FR-28`,
+    /// `DEC-21`) : le projet dont la ligne nomme `relecteur` le rend ; le projet à liste
+    /// vide rend la liste vide (aucune délégation) ; le projet sans ligne rend `None` (la
+    /// définition de l'agent s'applique).
+    #[tokio::test]
+    async fn la_liste_du_projet_remplace_celle_de_l_agent() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |_| {}).await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        poser_sous_agent_prive(&db, ana, "relecteur").await;
+        poser_ligne_subagents(&db, ana, "avec-liste", &["relecteur"]).await;
+        poser_ligne_subagents(&db, ana, "liste-vide", &[]).await;
+        // "sans-ligne" : aucune ligne pour (ana, "sans-ligne").
+
+        let caller = caller_for(&ids, "sub-ana");
+        assert_eq!(
+            host.delegation_subagents(&h_project_id("avec-liste"), &caller)
+                .await
+                .expect("la résolution réussit"),
+            Some(vec!["relecteur".to_string()]),
+            "la liste réglée remplace celle de l'agent"
+        );
+        assert_eq!(
+            host.delegation_subagents(&h_project_id("liste-vide"), &caller)
+                .await
+                .expect("la résolution réussit"),
+            Some(vec![]),
+            "une liste vide vaut aucune délégation"
+        );
+        assert_eq!(
+            host.delegation_subagents(&h_project_id("sans-ligne"), &caller)
+                .await
+                .expect("la résolution réussit"),
+            None,
+            "sans ligne, la définition de l'agent s'applique"
+        );
+    }
+
+    /// `Must` (`host.sdd`, `FR-28`) : la liste est privée des agents qui ne sont plus
+    /// utilisables — même contrôle qu'à l'écriture
+    /// (`../db/entities/project_subagents.rs`) : le sous-agent PRIVÉ de l'appelant ou le
+    /// sous-agent du CATALOGUE, nature `sub`. Un agent principal, le sous-agent d'un autre
+    /// et un nom inexistant sont retirés, ordre de première occurrence conservé.
+    #[tokio::test]
+    async fn la_liste_est_privee_des_agents_inutilisables() {
+        let (host, _state, ids, db) =
+            host_with(&[("sub-ana", "ana"), ("sub-bob", "bob")], |_| {}).await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        let bob = *ids.get("sub-bob").expect("Bob dans les fixtures");
+        poser_sous_agent_prive(&db, ana, "relecteur").await;
+        poser_sous_agent_catalogue(&db, "cache-catalogue").await;
+        poser_sous_agent_prive(&db, bob, "cache-bob").await;
+        poser_ligne_subagents(
+            &db,
+            ana,
+            "p",
+            &["relecteur", "cache-catalogue", "cache-bob", "fantome"],
+        )
+        .await;
+
+        assert_eq!(
+            host.delegation_subagents(&h_project_id("p"), &caller_for(&ids, "sub-ana"))
+                .await
+                .expect("la résolution réussit"),
+            Some(vec!["relecteur".to_string(), "cache-catalogue".to_string()]),
+            "seuls les sous-agents lisibles par l'appelant restent, ordre conservé"
+        );
+    }
+
+    /// `Must` (`host.sdd`, `FR-28`) : le contexte sandbox `H_` rend la liste de son projet
+    /// (obtenu par la relecture gateway de la sandbox, motif `shared_memory_reference`) ;
+    /// un contexte d'un autre type rend `None`.
+    #[tokio::test]
+    async fn le_contexte_sandbox_rend_la_liste_de_son_projet() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |g| {
+            g.sandboxes
+                .insert(("ana".to_string(), "web".to_string()), "p".to_string());
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        poser_sous_agent_prive(&db, ana, "relecteur").await;
+        poser_ligne_subagents(&db, ana, "p", &["relecteur"]).await;
+
+        let caller = caller_for(&ids, "sub-ana");
+        assert_eq!(
+            host.delegation_subagents(&h_sandbox_id("ana", "web"), &caller)
+                .await
+                .expect("la résolution réussit"),
+            Some(vec!["relecteur".to_string()]),
+            "le contexte sandbox rend la liste de son projet"
+        );
+        assert_eq!(
+            host.delegation_subagents("H_inconnu", &caller)
+                .await
+                .expect("la résolution réussit"),
+            None,
+            "un contexte non `H_` projet ni `H_` sandbox : la définition de l'agent s'applique"
+        );
+        assert_eq!(
+            host.delegation_subagents(G_PROJECT, &caller)
+                .await
+                .expect("la résolution réussit"),
+            None,
+            "un contexte d'un autre type : la définition de l'agent s'applique"
+        );
+    }
+
+    /// Scenario: `seules les sandboxes du projet se désignent` (`host.sdd`, `FR-23`,
+    /// `DEC-19`) : le propriétaire lié à `ana` obtient les deux sandboxes du projet `p`
+    /// (ni celle du projet `q`, ni celles d'un autre Owner) ; un principal non lié à
+    /// l'Owner n'a rien.
+    #[tokio::test]
+    async fn seules_les_sandboxes_du_projet_se_designent() {
+        let (host, _state, ids, _db) = host_with(&[("sub-ana", "ana")], |g| {
+            g.sandboxes
+                .insert(("ana".to_string(), "web".to_string()), "p".to_string());
+            g.sandboxes
+                .insert(("ana".to_string(), "api".to_string()), "p".to_string());
+            g.sandboxes
+                .insert(("ana".to_string(), "autre".to_string()), "q".to_string());
+        })
+        .await;
+
+        let cibles = host
+            .delegation_targets(&h_project_id("p"), &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit");
+        let mut noms: Vec<&str> = cibles.iter().map(|(nom, _)| nom.as_str()).collect();
+        noms.sort_unstable();
+        assert_eq!(
+            noms,
+            vec!["api", "web"],
+            "seules les sandboxes du projet p se désignent"
+        );
+        assert!(
+            cibles.contains(&("web".to_string(), h_sandbox_id("ana", "web"))),
+            "le couple est (nom, identifiant H_sandbox) : {cibles:?}"
+        );
+        assert!(
+            cibles.contains(&("api".to_string(), h_sandbox_id("ana", "api"))),
+            "le couple est (nom, identifiant H_sandbox) : {cibles:?}"
+        );
+
+        // Principal non lié à l'Owner : aucune désignation possible.
+        let non_lie = CallerPrincipal {
+            user_id: 42,
+            subject: "inconnu".to_string(),
+            is_admin: false,
+        };
+        assert!(
+            host.delegation_targets(&h_project_id("p"), &non_lie)
+                .await
+                .expect("la résolution réussit")
+                .is_empty(),
+            "un principal non lié à l'Owner ne désigne rien"
+        );
+    }
+
+    /// `Must` (`host.sdd`, `FR-23`) : le contexte sandbox rend les sandboxes du projet dont
+    /// il dépend ; le lien doit couvrir l'Owner de l'identifiant (motif `resolve_context`)
+    /// — sinon rien ; une sandbox absente ne désigne rien non plus.
+    #[tokio::test]
+    async fn le_contexte_sandbox_designe_les_sandboxes_de_son_projet() {
+        let (host, _state, ids, _db) = host_with(&[("sub-ana", "ana"), ("sub-bob", "bob")], |g| {
+            g.sandboxes
+                .insert(("ana".to_string(), "web".to_string()), "p".to_string());
+            g.sandboxes
+                .insert(("ana".to_string(), "api".to_string()), "p".to_string());
+            g.sandboxes
+                .insert(("bob".to_string(), "bweb".to_string()), "p".to_string());
+        })
+        .await;
+
+        let cibles = host
+            .delegation_targets(&h_sandbox_id("ana", "web"), &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit");
+        let mut noms: Vec<&str> = cibles.iter().map(|(nom, _)| nom.as_str()).collect();
+        noms.sort_unstable();
+        assert_eq!(
+            noms,
+            vec!["api", "web"],
+            "le contexte sandbox rend toutes les sandboxes de son projet"
+        );
+
+        // Bob est lié à `bob` : il désigne les sandboxes de son propre Owner.
+        assert_eq!(
+            host.delegation_targets(&h_sandbox_id("bob", "bweb"), &caller_for(&ids, "sub-bob"))
+                .await
+                .expect("la résolution réussit"),
+            vec![("bweb".to_string(), h_sandbox_id("bob", "bweb"))],
+            "Bob désigne les sandboxes de son Owner"
+        );
+
+        // Le lien de Bob ne couvre pas l'identifiant `ana` : rien.
+        assert!(
+            host.delegation_targets(&h_sandbox_id("ana", "web"), &caller_for(&ids, "sub-bob"))
+                .await
+                .expect("la résolution réussit")
+                .is_empty(),
+            "un contexte dont l'Owner diffère du lien ne désigne rien"
+        );
+
+        // Sandbox absente : aucune désignation, sans distinction.
+        assert!(
+            host.delegation_targets(
+                &h_sandbox_id("ana", "absente"),
+                &caller_for(&ids, "sub-ana")
+            )
+            .await
+            .expect("la résolution réussit")
+            .is_empty(),
+            "une sandbox absente ne désigne rien"
+        );
+    }
+
+    /// `Must` (`host.sdd`, `FR-28` — lecture élargie, tracée au rapport) : une lecture en
+    /// panne PENDANT le filtrage d'utilisabilité compte « lecture en panne » : `None` +
+    /// trace `VNL-APP-SES-117` SANS CONTENU, comme une panne de lecture de la ligne.
+    /// Test synchrone à runtime injecté pour capturer les traces (`with_default`
+    /// synchrone, motif de `../api/projects.rs`).
+    #[test]
+    fn la_panne_de_filtrage_d_utilisabilite_rend_none_117() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime de test");
+        let ((), lignes) = super::test_support::capture_logs(|| {
+            runtime.block_on(async {
+                let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |_| {}).await;
+                let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+                poser_sous_agent_prive(&db, ana, "relecteur").await;
+                poser_ligne_subagents(&db, ana, "p", &["relecteur"]).await;
+                // La table des agents privés devient illisible : la lecture du filtrage
+                // échoue.
+                db.execute_raw(sea_orm::Statement::from_string(
+                    sea_orm::DatabaseBackend::Sqlite,
+                    "DROP TABLE miryad_lymaille_agents".to_string(),
+                ))
+                .await
+                .expect("la table est supprimée");
+
+                assert_eq!(
+                    host.delegation_subagents(&h_project_id("p"), &caller_for(&ids, "sub-ana"))
+                        .await
+                        .expect("une lecture en panne ne fait pas échouer la résolution"),
+                    None,
+                    "panne de lecture du filtrage : None, la définition de l'agent s'applique"
+                );
+            });
+        });
+        let texte = lignes.join("\n");
+        assert!(
+            texte.contains("VNL-APP-SES-117"),
+            "la panne de lecture du filtrage est journalisée VNL-APP-SES-117 : {texte}"
+        );
+        assert!(
+            !texte.contains("no such table"),
+            "la trace ne cite pas l'erreur : {texte}"
+        );
+    }
+
+    /// `Must` (`host.sdd`, `FR-28`) : la lecture en panne de la ligne rend `None` et est
+    /// tracée `VNL-APP-SES-117` SANS CONTENU — ni le projet, ni l'Owner, ni l'erreur
+    /// (base mock : une file vide rejette la première lecture). Test synchrone à runtime
+    /// injecté pour capturer les traces.
+    #[test]
+    fn trace_117_de_la_lecture_en_panne_sans_contenu() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime de test");
+        let ((), lignes) = super::test_support::capture_logs(|| {
+            runtime.block_on(async {
+                let db = sea_orm::MockDatabase::new(sea_orm::DbBackend::Sqlite).into_connection();
+                let state = Arc::new(Mutex::new(GatewayState::default()));
+                let host = VnlLymailleHost::new(db, Arc::new(FakeGateway(Arc::clone(&state))));
+                let caller = CallerPrincipal {
+                    user_id: 42,
+                    subject: "inconnu".to_string(),
+                    is_admin: false,
+                };
+                assert_eq!(
+                    host.delegation_subagents(&h_project_id("projet-censee-fuiter"), &caller)
+                        .await
+                        .expect("une lecture en panne ne fait pas échouer la résolution"),
+                    None,
+                    "lecture en panne : None, la définition de l'agent s'applique"
+                );
+            });
+        });
+        let texte = lignes.join("\n");
+        assert!(
+            texte.contains("VNL-APP-SES-117"),
+            "la lecture en panne de delegation_subagents est journalisée VNL-APP-SES-117 : {texte}"
+        );
+        assert!(
+            !texte.contains("projet-censee-fuiter"),
+            "la trace ne cite pas le projet : {texte}"
+        );
+        assert!(
+            !texte.contains("buffer is empty"),
+            "la trace ne cite pas l'erreur : {texte}"
+        );
+    }
+
+    /// `Must` (`host.sdd`, `FR-23`) : la lecture en panne du lien d'Owner rend un vec vide
+    /// et est tracée `VNL-APP-SES-118` SANS CONTENU — `VNL-APP-SES-101` reste propre à la
+    /// lecture du lien elle-même (base mock : une file vide rejette la première lecture).
+    /// Test synchrone à runtime injecté pour capturer les traces.
+    #[test]
+    fn trace_118_de_la_panne_de_lecture_du_lien_sans_contenu() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime de test");
+        let ((), lignes) = super::test_support::capture_logs(|| {
+            runtime.block_on(async {
+                let db = sea_orm::MockDatabase::new(sea_orm::DbBackend::Sqlite).into_connection();
+                let state = Arc::new(Mutex::new(GatewayState::default()));
+                let host = VnlLymailleHost::new(db, Arc::new(FakeGateway(Arc::clone(&state))));
+                let caller = CallerPrincipal {
+                    user_id: 42,
+                    subject: "inconnu".to_string(),
+                    is_admin: false,
+                };
+                assert!(
+                    host.delegation_targets(&h_project_id("projet-censee-fuiter"), &caller)
+                        .await
+                        .expect("une lecture en panne ne fait pas échouer la résolution")
+                        .is_empty(),
+                    "panne de lecture du lien : vec vide, aucune désignation possible"
+                );
+            });
+        });
+        let texte = lignes.join("\n");
+        assert!(
+            texte.contains("VNL-APP-SES-118"),
+            "la panne de lecture du lien est journalisée VNL-APP-SES-118 : {texte}"
+        );
+        // Les lignes `VNL-APP-SES-118` sont SANS CONTENU : ni le projet, ni l'erreur.
+        // (`VNL-APP-SES-101`, tracé par la lecture du lien elle-même, porte sa cause sous
+        // son propre contrat — il n'est pas filtré ici.)
+        let traces: Vec<&String> = lignes
+            .iter()
+            .filter(|ligne| ligne.contains("VNL-APP-SES-118"))
+            .collect();
+        assert!(!traces.is_empty());
+        for ligne in traces {
+            assert!(
+                !ligne.contains("projet-censee-fuiter"),
+                "la trace ne cite pas le projet : {ligne}"
+            );
+            assert!(
+                !ligne.contains("buffer is empty"),
+                "la trace ne cite pas l'erreur : {ligne}"
+            );
+        }
+    }
+
+    /// `Must` (`host.sdd`, `FR-23`) : la liste illisible (panne interne du gateway sur
+    /// l'énumération) rend un vec vide et est tracée `VNL-APP-SES-118` SANS CONTENU — ni le
+    /// projet, ni l'Owner, ni l'erreur. Test synchrone à runtime injecté pour capturer les
+    /// traces.
+    #[test]
+    fn trace_118_de_la_liste_illisible_sans_contenu() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime de test");
+        let ((), lignes) = super::test_support::capture_logs(|| {
+            runtime.block_on(async {
+                let (host, _state, ids, _db) = host_with(&[("sub-ana", "ana")], |g| {
+                    g.sandboxes.insert(
+                        ("ana".to_string(), "web".to_string()),
+                        "projet-censee-fuiter".to_string(),
+                    );
+                    g.sandboxes_panne = Some(HostGatewayError::Internal);
+                })
+                .await;
+                assert!(
+                    host.delegation_targets(
+                        &h_project_id("projet-censee-fuiter"),
+                        &caller_for(&ids, "sub-ana")
+                    )
+                    .await
+                    .expect("une liste illisible ne fait pas échouer la résolution")
+                    .is_empty(),
+                    "liste illisible : vec vide, aucune désignation possible"
+                );
+            });
+        });
+        let texte = lignes.join("\n");
+        assert!(
+            texte.contains("VNL-APP-SES-118"),
+            "la liste illisible est journalisée VNL-APP-SES-118 : {texte}"
+        );
+        assert!(
+            !texte.contains("projet-censee-fuiter"),
+            "la trace ne cite pas le projet : {texte}"
+        );
+        assert!(
+            !texte.contains("ana"),
+            "la trace ne cite pas l'Owner : {texte}"
         );
     }
 }

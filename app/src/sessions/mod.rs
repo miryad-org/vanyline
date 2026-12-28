@@ -400,6 +400,14 @@ mod tests {
                 }
             })
         }
+        fn sandboxes_of_project<'a>(
+            &'a self,
+            _owner: &'a str,
+            _project: &'a str,
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, HostGatewayError>> + Send + 'a>>
+        {
+            Box::pin(async { Ok(vec![]) })
+        }
     }
 
     /// Scenario : « pas de plafond de sessions » (`mod.sdd`) — l'app ne pose aucun
@@ -616,6 +624,14 @@ mod tests {
                     project: None,
                 })
             })
+        }
+        fn sandboxes_of_project<'a>(
+            &'a self,
+            _owner: &'a str,
+            _project: &'a str,
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, HostGatewayError>> + Send + 'a>>
+        {
+            Box::pin(async { Ok(vec![]) })
         }
     }
 

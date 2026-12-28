@@ -40,7 +40,7 @@ url = "2"
 parking_lot = "0.12"
 bytes = "1"
 percent-encoding = "2"
-miryad-core = { version = "0.10.0", default-features = false, features = [
+miryad-core = { version = "0.11.0", default-features = false, features = [
     "swagger-ui",
     "workflow",
     "mcp",
@@ -80,7 +80,7 @@ miryad-core = { version = "0.10.0", default-features = false, features = [
 # cette crate sous sa feature `embedder` — déclarée ici en usage direct (la feature miryad-core
 # `embedding` l'active déjà transitivement par `lymaille?/embedder`, mais l'app l'emploie
 # directement).
-lymaille = { version = "0.7.6", features = ["embedder"] }
+lymaille = { version = "0.8.0", features = ["embedder"] }
 zeroize = "1"
 # Jetons personnels (`app/src/user_secrets.sdd`, tâche 0.1.1) : AES-256-GCM + HKDF +
 # nonce aléatoire — le provider crypto déjà dans le graphe résolu (rustls `ring`),
