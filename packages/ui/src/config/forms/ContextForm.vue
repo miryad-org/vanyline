@@ -109,6 +109,15 @@ const resource = computed<ResourceName>(() =>
  *  (« catalog contexts have level shared »). */
 const level = computed<'user' | 'shared'>(() => (catalog.value ? 'shared' : 'user'));
 
+/** Aide du champ type (`ContextForm.sdd`, scenario « l'aide du type de contexte ») : en
+ *  personnel, la référence (`context_type`, miryad-core `UserContextModel`) est par `name` un
+ *  type du catalogue (`G_…`) ou un type privé ; au catalogue, l'aide ne change pas. */
+const contextTypeHelp = computed(() =>
+  catalog.value
+    ? "nom d'un type de contexte du catalogue"
+    : "G_<nom> (type du catalogue) ou le nom d'un type privé",
+);
+
 /** Options : les toolsets visibles (les deux espaces) plus ceux déjà nommés par le contexte —
  *  un toolset invisible reste affiché et coché. */
 const toolsetOptions = computed(() => {
@@ -232,7 +241,7 @@ async function save(): Promise<void> {
     </p>
 
     <Field label="Type de contexte (référence)" top-align>
-      <input id="context-type" v-model="contextType" class="field-input" type="text" placeholder="nom d'un type de contexte du catalogue" />
+      <input id="context-type" v-model="contextType" class="field-input" type="text" :placeholder="contextTypeHelp" />
     </Field>
 
     <Field label="Parameters (JSON, jamais de secret)" top-align>

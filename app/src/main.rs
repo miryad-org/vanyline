@@ -1341,7 +1341,7 @@ mod tests {
     /// patron que `screen_toolsets_invisibles_d_autrui_sur_le_montage_rest`. Ligne insérée
     /// directement (les hooks de l'entité ne courent que par le `resource_router` / le MCP).
     #[tokio::test]
-    async fn lyxmlle_context_types_invisibles_d_autrui_sur_le_montage_rest() {
+    async fn lymaille_context_types_invisibles_d_autrui_sur_le_montage_rest() {
         use axum::body::Body;
         use axum::http::{Request, StatusCode};
         use sea_orm::{ActiveValue::NotSet, EntityTrait, Set};
@@ -1398,7 +1398,7 @@ mod tests {
         assert_eq!(
             liste.status(),
             StatusCode::OK,
-            "la liste de Bob répond — la ressource lyxmlle_context_types doit être montée"
+            "la liste de Bob répond — la ressource lymaille_context_types doit être montée"
         );
         let corps: serde_json::Value = serde_json::from_slice(
             &axum::body::to_bytes(liste.into_body(), 1_048_576)
@@ -1708,7 +1708,7 @@ mod tests {
             );
             assert!(
                 noms.contains(&format!("lymaille_context_types_{suffix}")),
-                "l'outil lyxmlle_context_types_{suffix} doit être exposé par le registre : {noms:?}"
+                "l'outil lymaille_context_types_{suffix} doit être exposé par le registre : {noms:?}"
             );
         }
         assert!(

@@ -19,6 +19,7 @@ export type { McpServerModel } from './generated/lymaille/McpServerModel';
 export type { ModelProfile } from './generated/lymaille/ModelProfile';
 export type { ParamDecl } from './generated/lymaille/ParamDecl';
 export type { PrivateAgentModel } from './generated/lymaille/PrivateAgentModel';
+export type { PrivateContextTypeModel } from './generated/lymaille/PrivateContextTypeModel';
 export type { PrivateToolsetModel } from './generated/lymaille/PrivateToolsetModel';
 export type { ProfileModel } from './generated/lymaille/ProfileModel';
 export type { Provider } from './generated/lymaille/Provider';

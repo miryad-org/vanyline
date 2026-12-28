@@ -253,4 +253,25 @@ describe('ContextForm', () => {
     const verrouille = nom.attributes('readonly') !== undefined || nom.attributes('disabled') !== undefined;
     expect(verrouille, 'le nom est verrouillé en modification').toBe(true);
   });
+
+  // Scenario « l'aide du type de contexte » (ContextForm.sdd) : le champ du type dit qu'on
+  // saisit `G_<nom>` (type du catalogue) ou le nom d'un type privé ; celui d'un contexte du
+  // catalogue ne change pas.
+  it("l'aide du type de contexte : G_<nom> ou un type privé en personnel, inchangé au catalogue", async () => {
+    const repo = fakeRepo();
+
+    // Formulaire d'un contexte personnel (espace privé par défaut, création).
+    const prives = monter(repo);
+    await flushPromises();
+    const aidePrivee = prives.get('#context-type').attributes('placeholder') ?? '';
+    expect(aidePrivee, 'le champ du type personnel mentionne le catalogue').toContain('G_');
+    expect(aidePrivee.toLowerCase(), 'le champ du type personnel mentionne les types privés').toContain('privé');
+
+    // Le champ d'un contexte du catalogue ne change pas.
+    const catalogue = monter(repo, { row: catalogContextRow('G_home') });
+    await flushPromises();
+    expect(catalogue.get('#context-type').attributes('placeholder')).toBe(
+      "nom d'un type de contexte du catalogue",
+    );
+  });
 });
