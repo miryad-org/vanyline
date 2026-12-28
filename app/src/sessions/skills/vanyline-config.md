@@ -158,6 +158,10 @@ G_resources::update("project-subagents", 1, #{
 })
 ```
 
+Un sous-agent travaille sans sandbox ou sur une sandbox désignée du projet
+(cible d'après la liste de l'hôte). D'une sandbox à l'autre, seul le commité
+est visible.
+
 (`id`, `owner_id`, `created_at` sont posés par le serveur : ne les envoie pas.)
 
 ## Erreurs courantes

@@ -2352,6 +2352,30 @@ mod tests {
         }
     }
 
+    /// Scenario « le skill de configuration nomme la désignation des sandboxes »
+    /// (`toolsets.sdd`, 2026-12-28, miryad-core 0.11.0 — `dsd/app/sessions.md#FR-23`,
+    /// `#FR-24`) : le skill `vanyline-config` dit qu'un sous-agent travaille sans
+    /// sandbox ou sur une sandbox désignée du projet, que la cible se nomme d'après la
+    /// liste que l'hôte rend pour la délégation (`host.sdd`, « Sandboxes désignables »),
+    /// et que d'une sandbox à l'autre seul le contenu commité est visible. Le corps du
+    /// skill tient sous le plafond de rendu de 8000 caractères de lymaille (`MRD-LYMAILLE-004`).
+    #[test]
+    fn le_skill_de_configuration_nomme_la_designation_des_sandboxes() {
+        let skill = lymaille::Skill::parse(include_str!("./skills/vanyline-config.md"))
+            .expect("un SKILL.md valide se lit");
+        for attestation in [
+            "sans sandbox",
+            "sandbox désignée du projet",
+            "liste de l'hôte",
+            "commité",
+        ] {
+            assert!(
+                skill.body().contains(attestation),
+                "le corps du skill doit mentionner `{attestation}`"
+            );
+        }
+    }
+
     /// Scenario « le skill de configuration est exact » (volet tableau de bord,
     /// `toolsets.sdd`) : la forme JSON de l'exemple de tableau de bord du skill
     /// (`screen`, `kind`, `title`, `body: { layout: { columns: 12 }, widgets: [ … ] }`)
