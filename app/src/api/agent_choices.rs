@@ -1919,6 +1919,50 @@ mod tests {
         );
     }
 
+    /// Scenario: `le type privé homonyme d'un autre n'est jamais lu` (`./agent_choices.sdd`) —
+    /// deux utilisateurs ayant chacun un type privé `mon_type` (nom nu ; le `-` du scénario est
+    /// la ponctuation de la prose, `classify` n'accepte que `[A-Za-z0-9_]` — cf. la fixture
+    /// [`l_agent_par_defaut_d_un_type_prive_est_propose`]) avec un agent par défaut différent :
+    /// chacun obtient le sien. La lecture du type privé est filtrée par `OwnerId` (miryad-core
+    /// 0.11.0, `DEC-39`) ; le type de Bob est posé le PREMIER pour qu'un retrait du filtre
+    /// fasse lire le sien à Alice (échec déterministe).
+    #[tokio::test]
+    async fn le_type_prive_homonyme_d_un_autre_n_est_jamais_lu() {
+        let db = real_db().await;
+        let alice = utilisateur(&db, "alice").await;
+        let bob = utilisateur(&db, "bob").await;
+        agent_prive(&db, alice, "a1", AgentKind::Work).await;
+        agent_prive(&db, bob, "b1", AgentKind::Work).await;
+        projet(&db, alice, "p").await;
+        projet(&db, bob, "p").await;
+        // Deux types PRIVÉS du même nom `mon_type`, agent par défaut différent. Bob est posé
+        // le premier : sans le filtre `OwnerId`, la lecture par nom rendrait sa ligne aux
+        // deux utilisateurs.
+        type_prive(&db, bob, "mon_type", "b1").await;
+        type_prive(&db, alice, "mon_type", "a1").await;
+        // Chaque utilisateur a un contexte personnel `forge` pointant sur SON `mon_type`,
+        // attribué à SON projet `p`.
+        contexte_personnel(&db, bob, "forge", "mon_type").await;
+        contexte_personnel(&db, alice, "forge", "mon_type").await;
+        contexte_attribue(&db, bob, "p", "project", "forge").await;
+        contexte_attribue(&db, alice, "p", "project", "forge").await;
+
+        let sur_alice = effective(&db, "alice", "H_project_p")
+            .await
+            .expect("la résolution réussit");
+        assert_eq!(
+            sur_alice.agent, "a1",
+            "Alice obtient l'agent par défaut de SON type privé homonyme"
+        );
+        let sur_bob = effective(&db, "bob", "H_project_p")
+            .await
+            .expect("la résolution réussit");
+        assert_eq!(
+            sur_bob.agent, "b1",
+            "Bob obtient l'agent par défaut de SON type privé homonyme"
+        );
+    }
+
     /// Dérivé du `Must` (pas de `Scenario` dédié) — un contexte du CATALOGUE (nom `G_…`, ligne
     /// `miryad_lymaille_catalog_contexts`) attribué à un projet propose bien l'agent par défaut
     /// de son type, comme un contexte personnel.
