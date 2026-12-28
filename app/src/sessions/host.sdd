@@ -85,7 +85,7 @@ Must:
 
   **Contexte attribué (`FR-25`, `DEC-20`)** : après les toolsets de l'application et avant les toolsets personnels, lire la ligne `project-contexts` de
     l'APPELANT pour (projet, `project`) — ou (projet de la sandbox, `sandbox`) —, charger le contexte désigné (le sien, ou `G_…` du catalogue) et ajouter ses
-    toolsets (mêmes règles d'existence et de doublon que les personnels), ses paramètres, ses surcharges et ses liaisons de rôle. Les paramètres posés par
+    toolsets (mêmes règles d'existence et de doublon que les personnels), ses paramètres, ses surcharges et ses liaisons de rôle. Ses surcharges ne portent jamais sur un paramètre posé par l'application : ces clés en sont retirées. Les paramètres posés par
     l'application et le rôle `sandbox` priment. Contexte disparu ou illisible : le contexte d'écran est rendu sans lui, trace `VNL-APP-SES-116` sans contenu.
     Relu à chaque résolution. `resolve_mcp` reste `Unprovided` pour tout autre rôle que `sandbox` : miryad-core lie alors le serveur avec les droits de
     l'appelant.
@@ -199,6 +199,7 @@ Scenario: référence de mémoire partagée
   Then le nom du projet pour les deux premiers ; `None` pour les trois autres (hors portée et inconnu indiscernables)
 
 Tasks:
+  [x] La lecture en panne de l'agent effectif (`allows_agent`) est tracée `VNL-APP-SES-119` (renommé, `SES-116` désigne le contexte attribué).
   [ ] Contexte attribué (`FR-25`) ; attend l'approbation des specs ; test d'abord.
   [x] 0.2.0 `allows_agent` (miryad-core 0.10.0) ; test d'abord.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
@@ -235,6 +236,11 @@ Scenario: le contexte attribué s'ajoute à l'écran
   Given Ana attribue à `p` un contexte nommant le toolset `forge` et liant le rôle `forge` à son serveur MCP
   When les contextes de `p` sont résolus pour Ana, pour un autre projet, puis pour Bob
   Then seul le premier nomme `forge` après les toolsets de l'application et lie le rôle
+
+Scenario: ce que le contexte attribué ne peut pas faire
+  Given Ana attribue à `p` un contexte du catalogue surchargeant `owner` et nommant un toolset absent, un toolset en brouillon et le toolset privé de Bob ; Bob a sa propre attribution pour `p`
+  When le contexte de `p` est résolu pour Ana
+  Then `owner` reste celui de l'application, aucun des trois toolsets n'est nommé, rien de Bob n'apparaît
 
 Scenario: l'application prime
   Given un contexte attribué qui pose le paramètre `owner` et lie le rôle `sandbox`

@@ -30,6 +30,13 @@ Must:
   Un refus du serveur (modèle sans vision, image invalide) s'affiche avec son message, dans l'erreur de la session.
   Les images passées ne sont pas réaffichées après relecture de l'historique.
 
+  L'application transmet les images jusqu'au serveur : son port de chat (`frontend/src/components/ContextChat.vue`,
+    `frontend/src/api/contextChatBackend.ts`) passe `images` au premier envoi et à la reprise après une session introuvable.
+  Coller du texte accompagné d'une image ou d'un fichier colle le texte comme d'habitude : l'image est jointe en plus, un fichier d'un autre type est
+    alors ignoré sans message. Déposer du texte sélectionné reste le comportement du navigateur.
+  Les messages de refus disparaissent à l'envoi et à la jonction suivante.
+  Tant qu'une image est en cours de lecture, l'envoi est désactivé. Le total est vérifié après la lecture : deux jonctions rapprochées ne le dépassent pas.
+
 Must not:
   Journaliser les octets ; les écrire dans le stockage du navigateur.
 
@@ -40,6 +47,16 @@ Scenario: coller une image
   Given la zone de saisie
   When un PNG est collé puis le message « regarde » envoyé
   Then `submit` porte le texte et une image ; la saisie est vide
+
+Scenario: les images passent par l'application
+  Given le chat tel que l'application l'embarque
+  When un message avec une image est envoyé, puis un autre sur une session que le serveur ne connaît plus
+  Then le corps envoyé porte l'image les deux fois, y compris après la reprise
+
+Scenario: coller texte et image ensemble
+  Given un presse-papiers portant du texte et une image
+  When on colle
+  Then le collage du texte n'est pas empêché et l'image est jointe
 
 Scenario: image refusée
   Given un texte en cours
