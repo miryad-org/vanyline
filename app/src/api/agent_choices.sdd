@@ -33,6 +33,8 @@ Must:
   Un utilisateur ne lit et n'écrit que ses choix ; le projet doit être le sien.
   Un changement ne vaut que pour les sessions ouvertes ensuite.
 
+  Une panne de lecture est une erreur, jamais un choix ignoré en silence.
+
 Raises:
   401 sans cookie ; 404 (`VNL-APP-AGC-011`) projet ou contexte introuvable ou d'autrui ; 400 (`VNL-APP-AGC-010`) emplacement ou combinaison invalide ;
   422 (`VNL-APP-AGC-012`) agent inutilisable.

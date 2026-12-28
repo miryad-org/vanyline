@@ -18,6 +18,7 @@ Exposes:
   Lecture et écriture `OwnerOnly`.
 
 Must:
+  `created_at` est posé par le serveur à la création et gardé à la mise à jour : la valeur envoyée par le client n'est jamais écrite.
   `slot` vaut `project` ou `sandbox` ; `project` non vide ; au plus une ligne par (`owner_id`, `project`, `slot`).
   `context` désigne à l'écriture un contexte personnel de l'auteur ou un contexte du catalogue (`G_…`), jamais un identifiant `H_…` ; un contexte dont
     le type est de nature `config` est refusé.
@@ -32,6 +33,15 @@ Raises:
 
 Tasks:
   [ ] Attend l'approbation des specs ; tests d'abord.
+
+Scenario: nom accentué
+  Given un contexte personnel `bébé`, puis le nom inconnu `aé`
+  When chacun est attribué
+  Then le premier est accepté, le second refusé `VNL-APP-PCX-002`, sans panique
+
+Scenario: date posée par le serveur
+  Given une écriture par REST sans `created_at`, puis une mise à jour qui en envoie une
+  Then la ligne porte l'heure de sa création, inchangée ensuite
 
 Scenario: attribuer un contexte
   Given un utilisateur et son contexte `forge`

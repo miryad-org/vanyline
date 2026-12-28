@@ -114,7 +114,8 @@ Tasks:
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] Registre de ressources (`dsd/app/sessions.md#DEC-15`) : @deps_assemblage_des_sessions enregistre, en lecture ET
     écriture (`register`), les entités `definitions::{agent, toolset, profile, provider, private_agent, private_toolset,
-    context_type, catalog_context, user_context, mcp_server}` de miryad-core et `miryad_core::dashboards::entity`, et
+    context_type, catalog_context, user_context, mcp_server}` de miryad-core, `miryad_core::dashboards::entity`, `project_contexts` et
+    `project_subagents` (l'agent de configuration les écrit, `FR-27` ; test d'abord), et
     JAMAIS `app_settings`, `screen_toolsets` ni `artifacts` ; un test verrouille cette liste exacte (noms de
     `describe()`), un autre qu'un utilisateur non administrateur ne modifie pas une définition partagée. Mêmes
     registre et liste pour `workflow/runtime.rs` et `widgets/runtime.rs` : NON, ils gardent un registre vide (`Must not` de

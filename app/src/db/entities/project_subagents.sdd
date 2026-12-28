@@ -18,6 +18,7 @@ Exposes:
   Lecture et écriture `OwnerOnly`.
 
 Must:
+  `created_at` est posé par le serveur à la création et gardé à la mise à jour : la valeur envoyée par le client n'est jamais écrite.
   `project` non vide ; au plus une ligne par (`owner_id`, `project`).
   Chaque nom désigne à l'écriture un sous-agent lisible par l'auteur (privé à lui ou du catalogue) ; les doublons sont retirés.
   Une liste vide est permise : aucune délégation dans ce projet. Sans ligne, la liste de la définition de l'agent s'applique.
@@ -32,6 +33,10 @@ Raises:
 Tasks:
   [ ] Tests d'abord, puis ressource et migration (../../migration/m20261228_000002_create_vanyline_project_subagents.sdd). Montage : ../../main.sdd ; effet dans les
       sessions : ../../sessions/host.sdd.
+
+Scenario: date posée par le serveur
+  Given une écriture par REST sans `created_at`, puis une mise à jour qui en envoie une
+  Then la ligne porte l'heure de sa création, inchangée ensuite
 
 Scenario: régler la liste d'un projet
   Given un utilisateur et ses sous-agents `relecteur` et `testeur`
