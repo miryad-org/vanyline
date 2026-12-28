@@ -40,7 +40,7 @@ url = "2"
 parking_lot = "0.12"
 bytes = "1"
 percent-encoding = "2"
-miryad-core = { version = "0.11.0", default-features = false, features = [
+miryad-core = { version = "0.11.1", default-features = false, features = [
     "swagger-ui",
     "workflow",
     "mcp",

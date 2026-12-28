@@ -4458,6 +4458,334 @@ mod tests {
         );
     }
 
+    /// Scenario « un sous-agent sans restriction de toolsets démarre » (`toolsets.sdd`,
+    /// 0.2.0, miryad-core 0.11.1) : un sous-agent réglé par défaut (aucune restriction)
+    /// lancé par `G_delegate` depuis une conversation de projet puis vers une sandbox
+    /// désignée — les deux runs aboutissent ; les toolsets qu'un sous-agent ne peut pas
+    /// monter (délégation, écrans) sont écartés avec un avis « toolset omitted » (le
+    /// premier message de la tâche du fournisseur scripté le porte), les autres lui sont
+    /// donnés (les versions des toolsets retenus, dans l'état de session dérivé du run).
+    ///
+    /// Diffère du run réel à restriction vide
+    /// (`un_run_reel_delegue_depuis_la_liste_puis_vers_une_sandbox`) : sans restriction,
+    /// le sous-agent sélectionne la liste du contexte — un toolset dont une dépendance
+    /// est absente du registre du run délégué est écarté AVEC UN AVIS (miryad-core
+    /// 0.11.1) au lieu de faire échouer le run (« unknown module »).
+    // Un seul Scenario (`toolsets.sdd`) : les deux délégations dans un seul flux — le
+    // découper masquerait la couverture (précédent `un_run_reel_delegue_depuis_la_liste_puis_vers_une_sandbox`).
+    #[allow(clippy::too_many_lines)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn un_sous_agent_sans_restriction_de_toolsets_demarre() {
+        use lymaille::{CancelHandle, Redactor, RunEnv, RunStatus, Scratchpad, SystemClock};
+        use miryad_core::lymaille::Identity;
+        use miryad_core::lymaille::interactive::assemble::assemble_session;
+
+        miryad_core::lymaille::install_crypto_provider();
+        let db = real_db().await;
+        crate::sessions::catalog::ensure_catalog(&db)
+            .await
+            .expect("catalogue et toolsets publiés");
+        let ana = miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé");
+        owner_links::ActiveModel {
+            id: NotSet,
+            user_id: Set(ana.id),
+            k8s_owner_name: Set(Some("ana".to_string())),
+        }
+        .insert(&db)
+        .await
+        .expect("lien d'owner posé");
+
+        let fournisseur = crate::sessions::tests::FournisseurScripte::demarrer().await;
+        crate::sessions::tests::poser_agents_delegation_sans_restriction(&db).await;
+        crate::sessions::tests::semer_profil_sur_fournisseur(&db, fournisseur.adresse()).await;
+        poser_ligne_subagents(&db, ana.id, "p", &["relecteur"]).await;
+
+        // Même gateway que le run réel de la liste du projet : le projet `p` (liste nommant
+        // `relecteur`), la sandbox `web` du projet `p` — la cible désignée —, le endpoint
+        // MCP factice accordé au rôle `sandbox` de la cible, jeton non expiré (`resolve_role`
+        // refuse un `Granted` expiré avant toute connexion).
+        let mcp = crate::sessions::tests::ServeurMcpFactice::demarrer().await;
+        let mut etat_gateway = GatewayState {
+            mcp_url: Ok(mcp.adresse().to_string()),
+            token: Ok(OwnerToken {
+                token: "jwt-du-sa-d-ana".to_string(),
+                expires_at: Utc.with_ymd_and_hms(2027, 1, 1, 0, 0, 0).unwrap(),
+            }),
+            ..Default::default()
+        };
+        etat_gateway
+            .projects
+            .insert(("ana".to_string(), "p".to_string()));
+        etat_gateway
+            .sandboxes
+            .insert(("ana".to_string(), "web".to_string()), "p".to_string());
+        let hote: miryad_core::lymaille::SharedHost = Arc::new(VnlLymailleHost::new(
+            db.clone(),
+            Arc::new(FakeGateway(Arc::new(Mutex::new(etat_gateway)))),
+        ));
+
+        // Dépendances montées comme en production (`mod.sdd`) : la table de délégation (le
+        // module `delegate` ne monte que par elle) et les modules d'hôte des écrans — sans
+        // eux `G_ui`, `G_workflows` et `G_feeds` nommés par le contexte `H_` seraient omis
+        // à l'assemblage de la session.
+        let assemble = crate::sessions::deps_assemblage_des_sessions(
+            Some(Arc::clone(&hote)),
+            db.clone(),
+            Some(crate::sessions::tests::etat_de_test(db.clone())),
+            None,
+        )
+        .expect("les dépendances d'assemblage se montent");
+        let caller: miryad_core::lymaille::CallerPrincipal = Identity::new(db.clone())
+            .resolve("sub-ana")
+            .await
+            .expect("principal relu");
+
+        // Phase 1 — conversation de projet : la session s'assemble (`G_delegate` monté,
+        // aucun avis pour la session), puis le sous-agent SANS restriction est lancé sans
+        // cible : il partage le contexte de la conversation.
+        let session = lymaille::SessionId::new("s-delegation-sans-restriction")
+            .expect("l'identifiant de session est valide");
+        crate::sessions::tests::poser_etat_session(&db, &session, &h_project_id("p")).await;
+        let assembled = assemble_session(
+            &assemble,
+            &caller,
+            lymaille::SessionKind::Work,
+            "dev",
+            &session,
+            None,
+            None,
+        )
+        .await
+        .expect("la session Work s'assemble");
+        assert!(
+            !assembled
+                .notices()
+                .iter()
+                .any(|avis| avis.contains("toolset omitted")),
+            "la session du projet n'a aucun avis « toolset omitted » : {:?}",
+            assembled.notices()
+        );
+
+        let pad = Scratchpad::new(assembled.engine());
+        let clock = SystemClock::new();
+        let redactor = Redactor::default();
+        let env = RunEnv::new("dev", &redactor, &clock);
+
+        let lance = pad
+            .run(
+                "G_delegate::start(\"relecteur\", \"inspecter la chose\")",
+                &CancelHandle::new(),
+                &env,
+            )
+            .await;
+        assert!(
+            matches!(lance.status(), RunStatus::Ok),
+            "`G_delegate::start` lance le run du sous-agent sans restriction : {:?}",
+            lance.status()
+        );
+        let run = lance.text().trim().to_string();
+        assert!(!run.is_empty(), "`start` rend l'identifiant du run");
+        let bilan = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            pad.run(
+                &format!("G_delegate::wait(\"{run}\")"),
+                &CancelHandle::new(),
+                &env,
+            ),
+        )
+        .await
+        .expect("le run sans cible aboutit dans le délai");
+        assert!(
+            matches!(bilan.status(), RunStatus::Ok),
+            "le résultat se lit : {:?}",
+            bilan.status()
+        );
+        assert!(
+            bilan.text().contains("valid") && bilan.text().contains("rapport-delegation"),
+            "le run aboutit avec le fournisseur scripté et le rapport soumis : {}",
+            bilan.text()
+        );
+
+        // Les toolsets que le sous-agent ne peut pas monter sont écartés AVEC UN AVIS : la
+        // tâche ouverte au run porte « toolset omitted » — la délégation et les écrans (et
+        // les autres modules d'hôte que le run délégué ne monte pas).
+        let corps = fournisseur.corps();
+        assert_eq!(
+            corps.len(),
+            1,
+            "une seule requête d'inférence pour le run sans cible : {}",
+            corps.len()
+        );
+        assert!(
+            corps[0].contains("toolset omitted"),
+            "la tâche du sous-agent s'ouvre sur l'avis « toolset omitted »"
+        );
+        for ecarte in ["G_delegate", "G_ui"] {
+            assert!(
+                corps[0].contains(ecarte),
+                "l'avis nomme le toolset écarté {ecarte} (délégation, écrans)"
+            );
+        }
+
+        // Les autres lui sont donnés : l'état de session du run (dérivé `<parent>-<run>`)
+        // porte les versions des toolsets retenus à l'assemblage — ceux que le sous-agent
+        // peut monter, jamais les écartés.
+        let versions = versions_du_run(&db, session.as_str(), &run).await;
+        assert!(
+            versions.contains_key(crate::sessions::toolsets::G_VANYLINE_RESOURCES)
+                && versions.contains_key(crate::sessions::toolsets::G_VANYLINE_SPECDD),
+            "les toolsets que le sous-agent peut monter lui sont donnés : {versions:?}"
+        );
+        for ecarte in [
+            crate::sessions::toolsets::G_VANYLINE_DELEGATE,
+            crate::sessions::toolsets::G_VANYLINE_UI,
+            crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+            crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+            crate::sessions::toolsets::G_VANYLINE_FEEDS,
+        ] {
+            assert!(
+                !versions.contains_key(ecarte),
+                "le toolset écarté {ecarte} n'est pas donné au sous-agent : {versions:?}"
+            );
+        }
+
+        // Phase 2 — vers une sandbox désignée (`web`, du projet `p`) : le sous-agent sans
+        // restriction démarre là aussi ; le run mène sur le contexte de la cible. Le
+        // décompte des connexions au serveur MCP factice avant le run ciblé : le contexte
+        // de la conversation (le projet `p`) n'a aucun rôle MCP.
+        let connexions_avant = mcp.connexions();
+        assert_eq!(
+            connexions_avant, 0,
+            "le run sans cible n'a monté aucun rôle MCP : le contexte de la conversation n'en porte pas"
+        );
+        let lancee = pad
+            .run(
+                "G_delegate::start(\"relecteur\", \"inspecter sur la sandbox\", \"web\")",
+                &CancelHandle::new(),
+                &env,
+            )
+            .await;
+        assert!(
+            matches!(lancee.status(), RunStatus::Ok),
+            "`G_delegate::start` avec la cible `web` lance le run : {:?}",
+            lancee.status()
+        );
+        let run_cible = lancee.text().trim().to_string();
+        let bilan_cible = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            pad.run(
+                &format!("G_delegate::wait(\"{run_cible}\")"),
+                &CancelHandle::new(),
+                &env,
+            ),
+        )
+        .await
+        .expect("le run ciblé aboutit dans le délai");
+        assert!(
+            matches!(bilan_cible.status(), RunStatus::Ok),
+            "le résultat du run ciblé se lit : {:?}",
+            bilan_cible.status()
+        );
+        assert!(
+            bilan_cible.text().contains("valid")
+                && bilan_cible.text().contains("rapport-delegation"),
+            "le run sur la sandbox désignée aboutit : {}",
+            bilan_cible.text()
+        );
+
+        // Même écart avec avis vers la cible : la deuxième requête porte « toolset
+        // omitted » — la délégation et les écrans sont écartés du contexte de la sandbox
+        // aussi.
+        let corps = fournisseur.corps();
+        assert_eq!(
+            corps.len(),
+            2,
+            "deux requêtes d'inférence, une par run : {}",
+            corps.len()
+        );
+        assert!(
+            corps[1].contains("toolset omitted"),
+            "la tâche du run ciblé s'ouvre sur l'avis « toolset omitted »"
+        );
+
+        // Le run avec cible travaille sur le contexte de la sandbox `web` : son rôle MCP
+        // est monté à l'assemblage du run et le connecteur s'ouvre sur le serveur factice.
+        assert!(
+            mcp.connexions() > connexions_avant,
+            "le run avec cible travaille sur le contexte de la sandbox `web` : son rôle MCP est monté — {} connexions au serveur factice (avant : {})",
+            mcp.connexions(),
+            connexions_avant
+        );
+
+        // Les autres lui sont donnés — en contexte cible, le toolset de la sandbox y est :
+        // sa dépendance `sandbox` est satisfaite par le rôle MCP monté.
+        let versions = versions_du_run(&db, session.as_str(), &run_cible).await;
+        assert!(
+            versions.contains_key(crate::sessions::toolsets::G_VANYLINE_SANDBOX)
+                && versions.contains_key(crate::sessions::toolsets::G_VANYLINE_RESOURCES),
+            "en contexte cible, le toolset de la sandbox est donné : {versions:?}"
+        );
+        for ecarte in [
+            crate::sessions::toolsets::G_VANYLINE_DELEGATE,
+            crate::sessions::toolsets::G_VANYLINE_UI,
+        ] {
+            assert!(
+                !versions.contains_key(ecarte),
+                "le toolset écarté {ecarte} n'est pas donné au sous-agent ciblé : {versions:?}"
+            );
+        }
+    }
+
+    /// L'état de session d'un run délégué et les versions des toolsets qu'il a retenus à
+    /// l'assemblage (ceux écartés n'y figurent pas). L'identifiant de session du run dérive
+    /// du parent de REGISTRE du pilote (`<session>-<uuid>`, neuf par pilote — miryad-core),
+    /// puis du run (`<parent de registre>-<run>`, `session_of` de `lymaille`) : le uuid est
+    /// inconnu d'ici, on retrouve la ligne par motif dans la table des sessions (clé
+    /// `(subject, session_id)`) puis on charge l'état typé. La ligne absente ou une panne
+    /// échouent le test : la fixture a posé le run.
+    async fn versions_du_run(
+        db: &sea_orm::DatabaseConnection,
+        parent: &str,
+        run: &str,
+    ) -> std::collections::BTreeMap<String, String> {
+        use lymaille::SessionStore as _;
+        let motif = format!("{parent}-%-{run}");
+        let lignes = db
+            .query_all_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DatabaseBackend::Sqlite,
+                "SELECT session_id FROM miryad_lymaille_sessions WHERE subject = ? AND session_id LIKE ?",
+                [
+                    sea_orm::Value::from("sub-ana".to_string()),
+                    sea_orm::Value::from(motif.clone()),
+                ],
+            ))
+            .await
+            .expect("la table des sessions se lit");
+        assert_eq!(
+            lignes.len(),
+            1,
+            "une seule session de run sous le motif {motif} : {} lignes",
+            lignes.len()
+        );
+        let identifiant = lymaille::SessionId::new(
+            lignes[0]
+                .try_get::<String>("", "session_id")
+                .expect("la colonne session_id se lit"),
+        )
+        .expect("l'identifiant de session du run se relit");
+        let stores = miryad_core::lymaille::LymailleStores::new(db.clone(), "sub-ana");
+        stores
+            .sessions()
+            .load(&identifiant)
+            .await
+            .expect("l'état de session du run se lit")
+            .expect("l'état de session du run est posé")
+            .toolset_versions()
+            .clone()
+    }
+
     /// `Must` (`host.sdd`, `FR-28` — lecture élargie, tracée au rapport) : une lecture en
     /// panne PENDANT le filtrage d'utilisabilité compte « lecture en panne » : `None` +
     /// trace `VNL-APP-SES-117` SANS CONTENU, comme une panne de lecture de la ligne.

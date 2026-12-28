@@ -1246,6 +1246,10 @@ mod tests {
     // projet) montent le même fourreau — même motif que `etat_de_test`.
     pub(crate) struct FournisseurScripte {
         adresse: String,
+        /// Corps JSON de chaque requête reçue — le test de run réel de délégation sans
+        /// restriction lit l'avis « toolset omitted » que le premier message de la tâche
+        /// ouvre (miryad-core 0.11.1).
+        corps: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     impl FournisseurScripte {
@@ -1256,15 +1260,19 @@ mod tests {
             let addr = listener
                 .local_addr()
                 .expect("un listener lié a une adresse");
+            let corps = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let notees = Arc::clone(&corps);
             tokio::spawn(async move {
                 while let Ok((connexion, _pair)) = listener.accept().await {
+                    let notees = Arc::clone(&notees);
                     tokio::spawn(async move {
-                        servir_requete_fournisseur(connexion).await;
+                        servir_requete_fournisseur(connexion, notees).await;
                     });
                 }
             });
             Self {
                 adresse: format!("http://{addr}/v1"),
+                corps,
             }
         }
 
@@ -1272,12 +1280,24 @@ mod tests {
         pub(crate) fn adresse(&self) -> &str {
             &self.adresse
         }
+
+        /// Le corps JSON de chaque requête reçue, dans l'ordre (messages + outils) : la
+        /// tâche ouverte au sous-agent y porte les avis « toolset omitted ».
+        pub(crate) fn corps(&self) -> Vec<String> {
+            self.corps
+                .lock()
+                .expect("le verrou des corps reçus se reprend")
+                .clone()
+        }
     }
 
     /// Lit une requête HTTP (une seule par connexion, `connection: close`) et répond par
     /// le SSE scripté — le corps de la requête est lu avant la réponse (reqwest l'envoie
-    /// avec `content-length`).
-    async fn servir_requete_fournisseur(mut connexion: tokio::net::TcpStream) {
+    /// avec `content-length`) et noté dans le fourreau.
+    async fn servir_requete_fournisseur(
+        mut connexion: tokio::net::TcpStream,
+        notees: Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let mut tampon = Vec::new();
         let mut morceau = [0u8; 4096];
@@ -1310,6 +1330,10 @@ mod tests {
                 Ok(lu) => corps.extend_from_slice(&morceau[..lu]),
             }
         }
+        notees
+            .lock()
+            .expect("le verrou des corps reçus se reprend")
+            .push(String::from_utf8_lossy(&corps).into_owned());
         let texte = corps_sse();
         let reponse = format!(
             "HTTP/1.1 200 X\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{texte}",
@@ -1561,6 +1585,27 @@ mod tests {
     // `pub(crate)` : les tests de `./host.rs` (run réel de délégation depuis la liste du
     // projet) posent les mêmes agents — même motif que `etat_de_test`.
     pub(crate) async fn poser_agents_delegation(db: &DatabaseConnection) {
+        poser_agents_delegation_avec_restriction(db, Some(Vec::new())).await;
+    }
+
+    /// Même socle, sous-agent SANS restriction de toolsets (`None` — réglé par défaut) :
+    /// le run délégué sélectionne la liste du contexte ; les toolsets que le sous-agent
+    /// ne peut pas monter sont écartés avec un avis « toolset omitted », les autres lui
+    /// sont donnés (miryad-core 0.11.1). Scenario « un sous-agent sans restriction de
+    /// toolsets démarre » (`toolsets.sdd`, 0.2.0).
+    // `pub(crate)` : le test de run réel de `./host.rs` pose le même sous-agent.
+    pub(crate) async fn poser_agents_delegation_sans_restriction(db: &DatabaseConnection) {
+        poser_agents_delegation_avec_restriction(db, None).await;
+    }
+
+    /// Le socle des deux fixtures : `dev` (Work, délégant vers `relecteur`) et `relecteur`
+    /// (Sub, schéma de sortie présent), privés d'Ana sur le profil `default`. La
+    /// restriction du sous-agent est `Some(liste)` (vide : aucun toolset monté) ou `None`
+    /// (aucune restriction — la liste du contexte lui est donnée).
+    async fn poser_agents_delegation_avec_restriction(
+        db: &DatabaseConnection,
+        restriction: Option<Vec<String>>,
+    ) {
         use lymaille::AgentStore as _;
         let stores = miryad_core::lymaille::LymailleStores::new(db.clone(), "sub-ana");
         let principal = lymaille::AgentDefinition::new(
@@ -1575,14 +1620,16 @@ mod tests {
             .put_agent(&principal)
             .await
             .expect("l'agent principal se pose");
-        let sous_agent = lymaille::AgentDefinition::new(
+        let mut sous_agent = lymaille::AgentDefinition::new(
             "relecteur".to_string(),
             lymaille::AgentKind::Sub,
             "le prompt".to_string(),
         )
         .with_profile("default".to_string())
-        .with_toolset_restriction(Vec::new())
         .with_output_schema(serde_json::json!({"type": "object"}));
+        if let Some(restriction) = restriction {
+            sous_agent = sous_agent.with_toolset_restriction(restriction);
+        }
         stores
             .agents()
             .put_agent(&sous_agent)
