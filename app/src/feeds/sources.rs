@@ -185,7 +185,10 @@ pub struct Source {
 
 /// Une entrée d'une source du projet telle que rendue (`./sources.sdd` `Exposes`,
 /// `../api/feeds.sdd`) : le titre et le résumé sont rendus TELS QUELS (texte — la route
-/// n'assainit rien, `Must` de `../api/feeds.sdd` ; le contenu brut n'est jamais porté).
+/// n'assainit rien, `Must` de `../api/feeds.sdd` ; le front les affiche en texte, `FR-5`).
+/// Le `content` est le HTML déjà assaini à l'ingestion par miryad-core, borné à 64 Kio sur
+/// une frontière de caractère (`../api/feeds.sdd` Scenario « le contenu d'une entrée est
+/// rendu » — la règle « le contenu brut n'est jamais porté » est levée par sa tâche 0.2.0).
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Entree {
     /// Identifiant de l'entrée dans la crate.
@@ -202,12 +205,34 @@ pub struct Entree {
     pub published_at: Option<chrono::DateTime<chrono::Utc>>,
     /// Résumé tel quel (HTML assaini par la crate, affiché en texte par le front).
     pub summary: Option<String>,
+    /// Contenu HTML assaini à l'ingestion par miryad-core, `None` s'il n'y en a pas ;
+    /// borné à 64 Kio, coupé sur une frontière de caractère (`../api/feeds.sdd`).
+    pub content: Option<String>,
     /// État lu de l'appelant.
     pub read: bool,
 }
 
 /// Borne haute de `lister_entrees` (`Exposes` : `limite` bornée à 100).
 const LIMITE_ENTREES_MAX: u64 = 100;
+
+/// Borne du `content` rendu (`../api/feeds.sdd` Scenario : 64 Kio).
+const CONTENU_MAX_OCTETS: usize = 64 * 1024;
+
+/// Borne le contenu rendu à [`CONTENU_MAX_OCTETS`] octets en reculant à la frontière de
+/// caractère (`../api/feeds.sdd` Scenario « coupé sur une frontière de caractère ») ;
+/// `None` traverse et un contenu dans la bornne est rendu TEL QUEL — la route n'assainit
+/// rien (`Must` de `../api/feeds.sdd`), l'assainissement vient de l'ingestion miryad-core.
+fn borner_contenu(contenu: Option<String>) -> Option<String> {
+    let contenu = contenu?;
+    if contenu.len() <= CONTENU_MAX_OCTETS {
+        return Some(contenu);
+    }
+    let mut borne = CONTENU_MAX_OCTETS;
+    while !contenu.is_char_boundary(borne) {
+        borne = borne.saturating_sub(1);
+    }
+    Some(contenu[..borne].to_string())
+}
 
 /// Résout l'appelant (`subject`) et vérifie que le projet `project` est bien sien :
 /// l'utilisateur est résolu par miryad-core, le projet cherché dans `vanyline_projects`
@@ -505,6 +530,15 @@ pub async fn lister_entrees(
                 .published_at
                 .or(item.updated_at)
                 .unwrap_or(item.fetched_at);
+            // Le contenu ne voyage pas dans la liste de la crate (`Must not` de
+            // miryad-core : jamais de contenu dans une liste) : il se lit entrée par
+            // entrée par la fonction publique `get_entry` (règle d'accès de la crate
+            // réappliquée), borné à 64 Kio sur une frontière de caractère
+            // (`../api/feeds.sdd` Scenario « le contenu d'une entrée est rendu »).
+            let contenu = miryad_core::feeds::get_entry(&service, owner_id, item.id)
+                .await
+                .map_err(erreur_entree)?
+                .content;
             candidates.push((
                 cle,
                 Entree {
@@ -515,6 +549,7 @@ pub async fn lister_entrees(
                     link: item.link,
                     published_at: item.published_at,
                     summary: item.summary,
+                    content: borner_contenu(contenu),
                     read: item.read_at.is_some(),
                 },
             ));

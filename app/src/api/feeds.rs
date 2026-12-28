@@ -231,9 +231,11 @@ pub async fn delete_feed(
 }
 
 /// `GET /projects/{project}/feeds/entries` — les entrées des sources DU PROJET seulement
-/// (`[{ id, source_id, source_label, title, link, published_at, summary, read }]`), de la
-/// plus récente à la plus ancienne ; `title` et `summary` rendus TELS QUELS (texte — la
-/// route n'assainit rien, `Must` ; le front les affiche en texte, `FR-5`).
+/// (`[{ id, source_id, source_label, title, link, published_at, summary, content, read }]`),
+/// de la plus récente à la plus ancienne ; `title` et `summary` rendus TELS QUELS (texte —
+/// la route n'assainit rien, `Must` ; le front les affiche en texte, `FR-5`) ; `content` :
+/// le HTML déjà assaini à l'ingestion par miryad-core, `null` s'il n'y en a pas, borné à
+/// 64 Kio coupé sur une frontière de caractère (`Scenario`).
 ///
 /// # Errors
 ///
@@ -366,6 +368,9 @@ mod tests {
     const MARQUEUR_013: &str = "VNL-APP-FDS-013";
     /// Marqueur « flux éteints » (`./feeds.sdd` `Raises`).
     const MARQUEUR_014: &str = "VNL-APP-FDS-014";
+    /// Borne du `content` rendu (`./feeds.sdd` Scenario « le contenu d'une entrée est
+    /// rendu » : borné à 64 Kio).
+    const CONTENU_MAX_RENDU: usize = 64 * 1024;
 
     /// `AppState` de test sur la base fournie, avec ou sans service de flux (`feeds` présent
     /// = moteur monté ; même forme que les tests de `../feeds/sources.rs`).
@@ -525,13 +530,16 @@ mod tests {
     }
 
     /// Pose une entrée dans le flux `feed_id` de la crate (semaille de test — la production
-    /// n'y écrit que par les fonctions publiques de la crate).
+    /// n'y écrit que par les fonctions publiques de la crate). `resume` et `contenu`
+    /// simulent le dépôt de l'ingestion : `contenu` est le HTML « déjà assaini à
+    /// l'ingestion par miryad-core » (`./feeds.sdd` Scenario).
     async fn entree_crate(
         db: &sea_orm::DatabaseConnection,
         feed_id: i32,
         identite: &str,
         titre: &str,
-        resume: &str,
+        resume: Option<&str>,
+        contenu: Option<&str>,
     ) -> i64 {
         miryad_core::feeds::entity::entry::Entity::insert(
             miryad_core::feeds::entity::entry::ActiveModel {
@@ -540,8 +548,8 @@ mod tests {
                 identity: Set(identite.to_string()),
                 title: Set(Some(titre.to_string())),
                 link: Set(Some("https://example.org/a#1".to_string())),
-                summary: Set(Some(resume.to_string())),
-                content: Set(None),
+                summary: Set(resume.map(str::to_string)),
+                content: Set(contenu.map(str::to_string)),
                 author: Set(None),
                 published_at: Set(None),
                 updated_at: Set(None),
@@ -881,7 +889,8 @@ mod tests {
             flux,
             "e1",
             "<b>Entrée</b> & texte",
-            "<p>Résumé<br/>brut</p>",
+            Some("<p>Résumé<br/>brut</p>"),
+            None,
         )
         .await;
 
@@ -939,11 +948,11 @@ mod tests {
         );
         assert!(entree.read, "l'entrée est marquée lue");
 
-        // `Exposes` — exactement les huit champs rendus ; jamais le `feed_id` de la crate
+        // `Exposes` — exactement les neuf champs rendus ; jamais le `feed_id` de la crate
         // (`Must not`).
         let brut = serde_json::to_value(entree).expect("l'entrée se sérialise");
         let objet = brut.as_object().expect("c'est un objet JSON");
-        assert_eq!(objet.len(), 8, "seulement les huit champs rendus");
+        assert_eq!(objet.len(), 9, "seulement les neuf champs rendus");
         for cle in [
             "id",
             "source_id",
@@ -952,6 +961,7 @@ mod tests {
             "link",
             "published_at",
             "summary",
+            "content",
             "read",
         ] {
             assert!(objet.contains_key(cle), "la clé {cle} doit être rendue");
@@ -960,6 +970,117 @@ mod tests {
             objet.get("feed_id").is_none(),
             "le feed_id de la crate n'est jamais exposé"
         );
+    }
+
+    /// Scenario: `le contenu d'une entrée est rendu` (`./feeds.sdd`) — une entrée de flux
+    /// avec un contenu HTML et aucun résumé ; les entrées du projet sont listées : chaque
+    /// entrée porte aussi `content` : le HTML déjà assaini à l'ingestion par miryad-core,
+    /// `null` s'il n'y en a pas ; borné à 64 Kio, coupé sur une frontière de caractère.
+    /// Les assertions portent sur le JSON rendu par la route (le contrat `Exposes`).
+    #[tokio::test]
+    async fn contenu_d_une_entree_est_rendu() {
+        let db = real_db().await;
+        let alice = utilisateur(&db, "alice").await;
+        projet(&db, alice, "p").await;
+        let state = etat(db.clone(), Some(service_de(&db)));
+
+        let flux = flux_crate(&db, "https://example.org/c.atom").await;
+        abonnement_crate(&db, alice, flux).await;
+        source_declaree(
+            &db,
+            alice,
+            "p",
+            "https://example.org/c.atom",
+            "flux C",
+            "autre",
+            flux,
+        )
+        .await;
+
+        // Le HTML « déjà assaini à l'ingestion » : la fixture simule le travail de
+        // miryad-core — la route n'assainit rien (`Must` de `./feeds.sdd`).
+        let html = "<p>corps <b>assaini</b> &amp; texte</p>";
+        // Entrée avec contenu HTML et AUCUN résumé (le `Given` du Scenario).
+        let id_avec_contenu = entree_crate(&db, flux, "c1", "Entrée", None, Some(html)).await;
+        // Entrée sans contenu : `null`.
+        let id_sans_contenu = entree_crate(&db, flux, "c2", "Autre entrée", None, None).await;
+        // Contenu au-delà de 64 Kio : 65 535 octets ASCII puis « é » (2 octets) — la coupe
+        // à 65 536 octets tomberait en pleine frontière de caractère et doit reculer.
+        let long = format!(
+            "{}é{}",
+            "a".repeat(CONTENU_MAX_RENDU - 1),
+            "b".repeat(1_000)
+        );
+        let id_long = entree_crate(&db, flux, "c3", "Longue", None, Some(&long)).await;
+
+        let Json(entrees) = list_feed_entries(
+            State(state.clone()),
+            appelant("alice"),
+            Path("p".to_string()),
+            Query(EntreesQuery {
+                unread: false,
+                limit: 30,
+            }),
+        )
+        .await
+        .expect("la liste se rend");
+        assert_eq!(entrees.len(), 3, "les trois entrées sont listées");
+
+        // Le rendu tel que la route le sérialise.
+        let rendu = serde_json::to_value(&entrees).expect("la liste se sérialise");
+        let lignes = rendu.as_array().expect("c'est une liste JSON");
+        let ligne = |id: i64| {
+            lignes
+                .iter()
+                .find(|ligne| ligne.get("id").and_then(serde_json::Value::as_i64) == Some(id))
+                .unwrap_or_else(|| panic!("l'entrée {id} est listée"))
+        };
+
+        // Le contenu est rendu TEL QUEL : le HTML déjà assaini à l'ingestion (la route
+        // n'assainit rien — `Must`).
+        assert_eq!(
+            ligne(id_avec_contenu)
+                .get("content")
+                .and_then(serde_json::Value::as_str),
+            Some(html),
+            "le HTML assaini à l'ingestion est rendu tel quel"
+        );
+        // Pas de contenu : `null`.
+        assert!(
+            ligne(id_sans_contenu).get("content") == Some(&serde_json::Value::Null),
+            "content est `null` s'il n'y en a pas"
+        );
+        // Borné à 64 Kio, coupé sur une frontière de caractère.
+        let contenu = ligne(id_long)
+            .get("content")
+            .and_then(serde_json::Value::as_str)
+            .expect("content est rendu");
+        assert!(
+            contenu.len() <= CONTENU_MAX_RENDU,
+            "borné à 64 Kio : {} octets",
+            contenu.len()
+        );
+        assert!(
+            contenu.is_char_boundary(contenu.len()),
+            "coupé sur une frontière de caractère"
+        );
+        assert_eq!(
+            contenu,
+            "a".repeat(CONTENU_MAX_RENDU - 1),
+            "la coupe recule à la frontière de caractère précédant le multioctet"
+        );
+
+        // `Exposes` — chaque entrée porte `content` ; jamais le `feed_id` de la crate
+        // (`Must not`).
+        for ligne in lignes {
+            let objet = ligne.as_object().expect("c'est un objet JSON");
+            assert_eq!(objet.len(), 9, "seulement les neuf champs rendus");
+            assert!(objet.contains_key("content"), "content doit être rendu");
+            assert!(
+                objet.get("feed_id").is_none(),
+                "le feed_id de la crate n'est jamais exposé"
+            );
+        }
     }
 
     /// `Raises` : 503 (`VNL-APP-FDS-014`) flux éteints (moteur absent) — les routes qui
