@@ -98,8 +98,7 @@ Types de widget (liste exhaustive, noms EXACTS — un tiret compte) : `artifacts
 `bar`, `chat`, `code-health`, `dashboards`, `feed`, `markdown`, `memory`, `mermaid`,
 `pie`, `projects`, `runs`, `sandboxes`, `scripted`, `timeseries`, `usage`, `workflows`.
 Restrictions d'écran : `artifacts`, `feed` et `memory` seulement sur `project/<id>` ;
-`code-health`
-seulement sur `sandbox/<id>` ; `dashboards`, `usage` et `workflows` seulement
+`code-health` seulement sur `sandbox/<id>` ; `dashboards`, `usage` et `workflows` seulement
 sur `project/<id>` ou `sandbox/<id>` (pas sur `home`) ; les autres sur tout écran.
 Un `markdown` porte son texte dans `config` ; vérifie la forme des autres avec
 `describe()` avant de les écrire.
@@ -120,7 +119,7 @@ G_resources::create("dashboards", #{
 ```
 
 Pour VOIR un tableau sans l'enregistrer, utilise plutôt le toolset
-`G_ui` (tableau éphémère) : il disparaît au rechargement.
+`G_ui` (tableau éphémère).
 
 ## Contextes et sous-agents par projet
 
@@ -158,11 +157,10 @@ G_resources::update("project-subagents", 1, #{
 })
 ```
 
-Un sous-agent travaille sans sandbox ou sur une sandbox désignée du projet
-(cible d'après la liste de l'hôte). D'une sandbox à l'autre, seul le commité
-est visible.
-
-(`id`, `owner_id`, `created_at` sont posés par le serveur : ne les envoie pas.)
+Un sous-agent travaille dans le contexte de la conversation (sa sandbox, ou
+rien en conversation de projet) ou sur une sandbox désignée du projet, que tu
+ne sais pas lister : demande son nom à l'utilisateur. D'une sandbox à l'autre,
+seul le commité est visible.
 
 ## Erreurs courantes
 

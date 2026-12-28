@@ -2494,6 +2494,63 @@ mod tests {
         }
     }
 
+    /// Scenario « le skill dit ce que « sans cible » veut dire » (`toolsets.sdd`,
+    /// `G_delegate` 0.2.0) : sans cible, le sous-agent partage le contexte de la
+    /// conversation — dans une conversation de sandbox il agit sur cette sandbox,
+    /// dans une conversation de projet il n'a pas de sandbox ; la cible se nomme
+    /// par le nom d'une sandbox du projet, que le modèle ne sait pas lister : il
+    /// la demande à l'utilisateur s'il ne la connaît pas. Le source de `G_delegate`
+    /// dit la même chose dans la documentation de `start(nom, texte)` : nulle part
+    /// « sans cible, le sous-agent travaille sans sandbox » — la délégation n'est
+    /// nommée QUE par les contextes dont la liste de sous-agents n'est pas vide.
+    #[test]
+    fn le_skill_vanyline_delegate_dit_ce_que_sans_cible_veut_dire() {
+        let fichier = include_str!("./skills/vanyline-delegate.md");
+        let skill = lymaille::Skill::parse(fichier).expect("un SKILL.md valide se lit");
+        for attestation in [
+            // Sans cible : le sous-agent partage le contexte de la conversation.
+            "contexte de la conversation",
+            // Dans une conversation de sandbox il agit sur cette sandbox.
+            "conversation de sandbox",
+            // Dans une conversation de projet il n'a pas de sandbox.
+            "n'a pas de sandbox",
+            // La cible se nomme par le nom d'une sandbox du projet, que le modèle
+            // ne sait pas lister : il la demande à l'utilisateur.
+            "ne sais pas lister",
+            "utilisateur",
+            // La délégation n'est nommée QUE par les contextes dont la liste de
+            // sous-agents du projet n'est pas vide.
+            "n'est nommée QUE par les contextes",
+        ] {
+            assert!(
+                skill.body().contains(attestation),
+                "le corps du skill doit mentionner `{attestation}`"
+            );
+        }
+        // Le frontmatter (description) dit ce que « sans cible » veut dire, lui aussi.
+        assert!(
+            fichier.contains("contexte de la conversation"),
+            "la description du frontmatter doit dire ce que « sans cible » veut dire"
+        );
+        // Nulle part dans le skill ni dans le source de `G_delegate` : « sans
+        // cible, le sous-agent travaille sans sandbox » — sans cible, il partage le
+        // contexte de la conversation.
+        let interdit = "sans sandbox";
+        assert!(
+            !fichier.contains(interdit),
+            "le skill ne doit pas dire qu'un sous-agent travaille `{interdit}`"
+        );
+        let source = include_str!("./delegate_toolset.rhai");
+        assert!(
+            source.contains("contexte de la conversation"),
+            "la documentation de `start(nom, texte)` doit dire ce que « sans cible » veut dire"
+        );
+        assert!(
+            !source.contains("sans sandbox"),
+            "la documentation de `start(nom, texte)` ne doit pas dire « sans sandbox »"
+        );
+    }
+
     /// Scenario « un agent d'une installation d'origine peut déléguer »
     /// (`toolsets.sdd`, `G_delegate` 0.2.0), volet administration : une ligne
     /// `G_delegate` posée hors gestion (administrateur) traverse une publication à
@@ -2578,21 +2635,26 @@ mod tests {
         }
     }
 
-    /// Scenario « le skill de configuration nomme la désignation des sandboxes »
-    /// (`toolsets.sdd`, 2026-12-28, miryad-core 0.11.0 — `dsd/app/sessions.md#FR-23`,
-    /// `#FR-24`) : le skill `vanyline-config` dit qu'un sous-agent travaille sans
-    /// sandbox ou sur une sandbox désignée du projet, que la cible se nomme d'après la
-    /// liste que l'hôte rend pour la délégation (`host.sdd`, « Sandboxes désignables »),
-    /// et que d'une sandbox à l'autre seul le contenu commité est visible. Le corps du
-    /// skill tient sous le plafond de rendu de 8000 caractères de lymaille (`MRD-LYMAILLE-004`).
+    /// Scenario « le skill dit ce que « sans cible » veut dire » (`toolsets.sdd`,
+    /// 2026-12-28, miryad-core 0.11.0 — `dsd/app/sessions.md#FR-23`, `#FR-24`) :
+    /// le skill `vanyline-config` dit qu'un sous-agent travaille dans le contexte
+    /// de la conversation (sur cette sandbox en conversation de sandbox, rien en
+    /// conversation de projet) ou sur une sandbox désignée du projet, que le
+    /// modèle ne sait pas lister — il demande son nom à l'utilisateur —, et que
+    /// d'une sandbox à l'autre seul le contenu commité est visible. Jamais « une
+    /// liste de l'hôte » présentée comme lisible du modèle : la liste des
+    /// sandboxes n'est pas visible du modèle. Le corps du skill tient sous le
+    /// plafond de rendu de 8000 caractères de lymaille (`DEFAULT_RENDER_CAP_CHARS`,
+    /// vérifié à la publication par `check_toolset`).
     #[test]
     fn le_skill_de_configuration_nomme_la_designation_des_sandboxes() {
         let skill = lymaille::Skill::parse(include_str!("./skills/vanyline-config.md"))
             .expect("un SKILL.md valide se lit");
         for attestation in [
-            "sans sandbox",
+            "contexte de la conversation",
             "sandbox désignée du projet",
-            "liste de l'hôte",
+            "ne sais pas lister",
+            "utilisateur",
             "commité",
         ] {
             assert!(
@@ -2600,6 +2662,18 @@ mod tests {
                 "le corps du skill doit mentionner `{attestation}`"
             );
         }
+        for interdit in ["sans sandbox", "liste de l'hôte"] {
+            assert!(
+                !skill.body().contains(interdit),
+                "le corps du skill ne doit plus mentionner `{interdit}`"
+            );
+        }
+        let corps = skill.body();
+        let longueur = u64::try_from(corps.chars().count()).expect("un corps tient sur u64");
+        assert!(
+            longueur <= 8_000,
+            "le corps du skill ({longueur} caractères) doit tenir sous le plafond de rendu de 8000 caractères"
+        );
     }
 
     /// Scenario « le skill de configuration est exact » (volet tableau de bord,

@@ -13,8 +13,10 @@ fn agents() {
 }
 
 /// Lance un run du sous-agent `nom` sur la tâche `texte` et rend l'identifiant
-/// du run. Sans cible, le sous-agent travaille sans sandbox ; la version à trois
-/// arguments désigne une sandbox du projet (`FR-23`).
+/// du run. Sans cible, le sous-agent partage le contexte de la conversation :
+/// dans une conversation de sandbox il agit sur cette sandbox, dans une
+/// conversation de projet il n'a pas de sandbox. La version à trois arguments
+/// désigne une sandbox du projet par son nom (`FR-23`).
 fn start(nom, texte) {
     d::start(nom, texte)
 }

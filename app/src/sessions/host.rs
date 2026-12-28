@@ -4165,6 +4165,14 @@ mod tests {
     /// est nommé, le module `delegate` est monté, aucun avis « toolset omitted »), puis
     /// VERS UNE SANDBOX désignée du projet ; la session du projet sans liste n'a aucun
     /// avis « toolset omitted » (le contexte ne nomme pas `G_delegate`).
+    ///
+    /// Scenario « chaque fonction de `G_delegate` atteint le module » (`toolsets.sdd`,
+    /// `G_delegate` 0.2.0) : chaque fonction publiée s'exécute par le toolset sans
+    /// « function not found » (`agents`, `start` aux deux arités, `wait`, `status`,
+    /// `capacity`, `cancel`), et le run avec cible travaille sur le contexte de cette
+    /// sandbox et non sur celui de la conversation — vérifié par les connexions au
+    /// serveur MCP factice : le rôle MCP `sandbox` du contexte de la cible ne se monte
+    /// que si la cible atteint le module `delegate`.
     // Un seul Scenario (`host.sdd`, tâche `0.2.0`) : semis, assemblage, délégation depuis
     // la liste et vers la cible sandbox dans un seul flux — le découper masquerait la
     // couverture du Scenario (précédent `la_delegation_interactive_est_cablee` de `./mod.rs`).
@@ -4325,8 +4333,41 @@ mod tests {
             bilan.text()
         );
 
+        // `status` et `capacity` passent par le toolset (Scenario « chaque fonction de
+        // G_delegate atteint le module », `toolsets.sdd`) : une fonction rhai qui
+        // appellerait un nom inexistant du module échouerait ici (« function not
+        // found »), pas seulement à l'assemblage.
+        let etat = pad
+            .run(
+                &format!("G_delegate::status(\"{run}\")"),
+                &CancelHandle::new(),
+                &env,
+            )
+            .await;
+        assert!(
+            matches!(etat.status(), RunStatus::Ok) && etat.text().contains("valid"),
+            "`G_delegate::status` lit le run conclu : {:?}",
+            etat.status()
+        );
+        let capacite = pad
+            .run("G_delegate::capacity()", &CancelHandle::new(), &env)
+            .await;
+        assert!(
+            matches!(capacite.status(), RunStatus::Ok),
+            "`G_delegate::capacity` répond : {:?}",
+            capacite.status()
+        );
+
         // Phase 2 — même session, cible sandbox désignée (`web`, du projet `p`) : le run
         // mène sur le contexte de la cible et aboutit.
+        // Le décompte des connexions au serveur MCP factice avant le run ciblé : le
+        // contexte de la conversation (le projet `p`) n'a aucun rôle MCP, donc le run
+        // sans cible n'a rien connecté.
+        let connexions_avant = mcp.connexions();
+        assert_eq!(
+            connexions_avant, 0,
+            "le run sans cible n'a monté aucun rôle MCP : le contexte de la conversation n'en porte pas"
+        );
         let lancee = pad
             .run(
                 "G_delegate::start(\"relecteur\", \"inspecter sur la sandbox\", \"web\")",
@@ -4360,6 +4401,35 @@ mod tests {
                 && bilan_cible.text().contains("rapport-delegation"),
             "le run sur la sandbox désignée aboutit : {}",
             bilan_cible.text()
+        );
+
+        // Le run avec cible travaille sur le contexte de la sandbox cible et non sur
+        // celui de la conversation (Scenario « chaque fonction de G_delegate atteint
+        // le module », `toolsets.sdd`) : le rôle MCP `sandbox` du contexte de la
+        // cible est monté à l'assemblage du run, et le connecteur s'ouvre sur le
+        // serveur factice. Si `start(nom, texte, cible)` perdait la cible, le run
+        // s'assemblerait sur le contexte de la conversation (aucun rôle MCP, aucune
+        // connexion) et ce décompte ne bougerait pas.
+        assert!(
+            mcp.connexions() > connexions_avant,
+            "le run avec cible travaille sur le contexte de la sandbox `web` : son rôle MCP est monté — {} connexions au serveur factice (avant : {})",
+            mcp.connexions(),
+            connexions_avant
+        );
+
+        // `cancel` passe par le toolset (même Scenario) : le run ciblé a déjà conclu,
+        // l'annulation d'un run conclu est acceptée sans erreur.
+        let annule = pad
+            .run(
+                &format!("G_delegate::cancel(\"{run_cible}\")"),
+                &CancelHandle::new(),
+                &env,
+            )
+            .await;
+        assert!(
+            matches!(annule.status(), RunStatus::Ok),
+            "`G_delegate::cancel` est accepté : {:?}",
+            annule.status()
         );
 
         // Phase 3 — session du projet `vide` (liste vide) : le contexte ne nomme pas

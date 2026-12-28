@@ -1362,6 +1362,7 @@ mod tests {
     /// `../api/probes.rs`).
     pub(crate) struct ServeurMcpFactice {
         adresse: String,
+        connexions: Arc<std::sync::atomic::AtomicUsize>,
     }
 
     impl ServeurMcpFactice {
@@ -1372,15 +1373,20 @@ mod tests {
             let addr = listener
                 .local_addr()
                 .expect("un listener lié a une adresse");
+            let connexions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let notees = Arc::clone(&connexions);
             tokio::spawn(async move {
                 while let Ok((connexion, _pair)) = listener.accept().await {
+                    let notees = Arc::clone(&notees);
                     tokio::spawn(async move {
+                        notees.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         servir_requete_mcp(connexion).await;
                     });
                 }
             });
             Self {
                 adresse: format!("http://{addr}/mcp"),
+                connexions,
             }
         }
 
@@ -1388,6 +1394,15 @@ mod tests {
         /// (`GatewayState::mcp_url` des tests de `./host.rs`).
         pub(crate) fn adresse(&self) -> &str {
             &self.adresse
+        }
+
+        /// Le nombre de connexions reçues. Le connecteur rmcp s'ouvre à la
+        /// construction du module MCP (`mcp_module` liste les outils), donc une
+        /// connexion prouve qu'un run a monté le rôle MCP de SON contexte : en
+        /// contexte cible pour un run avec cible, jamais en contexte de la
+        /// conversation (le projet n'a aucun rôle MCP).
+        pub(crate) fn connexions(&self) -> usize {
+            self.connexions.load(std::sync::atomic::Ordering::SeqCst)
         }
     }
 
