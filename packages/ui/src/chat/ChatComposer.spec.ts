@@ -397,9 +397,13 @@ describe('ChatComposer — Scenario `image refusée` (images.sdd)', () => {
     const wrapper = mountComposer();
     await input(wrapper).setValue('texte en cours');
 
-    dropFiles(wrapper, [imageFile('anim.gif', 'image/gif')]);
-    await settle();
-    dropFiles(wrapper, [imageFile('photo.png', 'image/png', new Uint8Array(5 * 1024 * 1024))]);
+    // Un seul dépôt portant les deux fichiers, dans l'ordre : la jonction
+    // suivante efface les refus précédents (`le même fichier refusé deux
+    // fois`), les deux refus viennent donc de la MÊME jonction.
+    dropFiles(wrapper, [
+      imageFile('anim.gif', 'image/gif'),
+      imageFile('photo.png', 'image/png', new Uint8Array(5 * 1024 * 1024)),
+    ]);
     await settle();
 
     const refusals = wrapper.findAll('.chat-composer__rejection');
@@ -424,6 +428,50 @@ describe('ChatComposer — Scenario `image refusée` (images.sdd)', () => {
     const refusals = wrapper.findAll('.chat-composer__rejection');
     expect(refusals).toHaveLength(1);
     expect(refusals[0]!.text()).toContain('grosse-5.png');
+  });
+});
+
+// --- Scenario: le même fichier refusé deux fois (images.sdd) ---
+
+describe('ChatComposer — Scenario `le même fichier refusé deux fois` (images.sdd)', () => {
+  it('un premier dépôt de `anim.gif` refusé, puis `anim.gif` et `ok.png` déposés : une vignette et un message de refus pour `anim.gif` ; un troisième dépôt d’un autre fichier refusé ne laisse que son message', async () => {
+    const wrapper = mountComposer();
+
+    // Premier dépôt : `anim.gif` est refusé.
+    dropFiles(wrapper, [imageFile('anim.gif', 'image/gif')]);
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('.chat-composer__rejection')).toHaveLength(1);
+    });
+
+    // Deuxième dépôt : `anim.gif` (refusé à nouveau, même texte) et `ok.png`
+    // (joint) — le refus NOUVEAU de `anim.gif` ne doit pas être effacé avec
+    // l'ancien.
+    dropFiles(wrapper, [
+      imageFile('anim.gif', 'image/gif'),
+      imageFile('ok.png', 'image/png'),
+    ]);
+    await vi.waitFor(() => {
+      expect(thumbnails(wrapper)).toHaveLength(1);
+    });
+    const refusals = wrapper.findAll('.chat-composer__rejection');
+    expect(refusals).toHaveLength(1);
+    expect(refusals[0]!.text()).toContain('anim.gif');
+    expect(thumbnails(wrapper)[0]!.get('button').attributes('aria-label')).toBe(
+      'Retirer ok.png',
+    );
+
+    // Troisième dépôt : un autre fichier refusé ne laisse que son message.
+    // L'attente porte sur le CONTENU (`grain.gif`) : un test sur le seul
+    // nombre passerait sur le DOM périmé du message `anim.gif` précédent,
+    // avant que Vue ne le retire.
+    dropFiles(wrapper, [imageFile('grain.gif', 'image/gif')]);
+    await vi.waitFor(() => {
+      const messages = wrapper.findAll('.chat-composer__rejection');
+      expect(messages).toHaveLength(1);
+      expect(messages[0]!.text()).toContain('grain.gif');
+    });
+    const last = wrapper.get('.chat-composer__rejection');
+    expect(last.text()).toContain('grain.gif');
   });
 });
 

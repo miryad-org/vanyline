@@ -108,11 +108,11 @@ function onKeydown(event: KeyboardEvent): void {
  *  `readImage` ou refusé avec un message — le texte en cours et les images
  *  déjà jointes restent intacts dans les deux cas. Le total (23 Mio) est
  *  vérifié après la lecture : les octets des lectures en cours comptent,
- *  deux jonctions rapprochées ne le dépassent pas. Si la jonction joint au
- *  moins une image, les refus antérieurs à cette jonction disparaissent. */
+ *  deux jonctions rapprochées ne le dépassent pas. Les messages de refus
+ *  précédents disparaissent à chaque jonction — y compris quand cette
+ *  jonction refuse tout. */
 async function addFiles(files: File[]): Promise<void> {
-  const previousRejections = [...rejections.value];
-  let attached = false;
+  rejections.value = [];
   for (const file of files) {
     if (
       totalBytes.value + readingBytes.value + file.size >
@@ -128,7 +128,6 @@ async function addFiles(files: File[]): Promise<void> {
     try {
       const attachment = await readImage(file);
       images.value.push({ attachment, bytes: file.size });
-      attached = true;
     } catch (error) {
       rejections.value.push(
         error instanceof Error
@@ -139,11 +138,6 @@ async function addFiles(files: File[]): Promise<void> {
       reading.value -= 1;
       readingBytes.value -= file.size;
     }
-  }
-  if (attached) {
-    rejections.value = rejections.value.filter(
-      (message) => !previousRejections.includes(message),
-    );
   }
 }
 
