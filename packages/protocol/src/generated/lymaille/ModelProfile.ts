@@ -6,4 +6,4 @@ import type { SamplingParams } from "./SamplingParams";
 /**
  * Named model profile. It names a provider; it holds no address and no secret.
  */
-export type ModelProfile = { name: string, provider: string, model: string, context_size?: number, max_response?: number, tools?: boolean | null, sampling?: SamplingParams | null, tokenization_hint?: number, concurrency?: number, replay?: ReplayMode | null, reasoning_events?: ReasoningEventsConfig | null, };
+export type ModelProfile = { name: string, provider: string, model: string, context_size?: number, max_response?: number, tools?: boolean | null, vision?: boolean | null, sampling?: SamplingParams | null, tokenization_hint?: number, concurrency?: number, replay?: ReplayMode | null, reasoning_events?: ReasoningEventsConfig | null, };

@@ -32,12 +32,13 @@ name: string,
  */
 context: ToolsetContext, 
 /**
- * Référence par `name` à un type de contexte du catalogue (`../definitions/context_type.rs`
- * — arbitrage `DEC-28` du 2026-11-05) : la nature, l'agent par défaut et les agents autorisés
+ * Référence par `name` à un type de contexte — du catalogue (`../definitions/context_type.rs`,
+ * `G_…`, arbitrage `DEC-28` du 2026-11-05) ou privé (`../definitions/private_context_type.rs`,
+ * amendement 0.11.0 `DEC-39`) : la nature, l'agent par défaut et les agents autorisés
  * des sessions ouvertes sur ce contexte en viennent. `None` : le contexte ne précise aucun
- * type, l'ouverture de session le refuse (`../interactive/manager.sdd`) ; l'existence du type
- * est vérifiée à l'ouverture, pas au hook (hook synchrone sans connexion) ; le hook ne
- * contrôle que la **forme** de la référence, comme `./catalog_context.rs`.
+ * type, l'ouverture de session le refuse (`../interactive/manager.sdd`) ; l'existence du type,
+ * chez le propriétaire du contexte, est vérifiée à l'ouverture, pas au hook ; le hook ne
+ * contrôle que la **forme** de la référence (`H_…` et formes invalides refusés).
  */
 context_type: string | null, 
 /**

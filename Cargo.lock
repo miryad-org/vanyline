@@ -4160,9 +4160,9 @@ checksum = "112b39cec0b298b6c1999fee3e31427f74f676e4cb9879ed1a121b43661a4154"
 
 [[package]]
 name = "lymaille"
-version = "0.7.6"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76359ebf314b957be68f8fa4d602b7858db4bc77121f723bfbf721426c0c3529"
+checksum = "5148e7e24cdc63de7b387922334907d643789ba201c0c8db1e7d535dd8a7ae71"
 dependencies = [
  "base64 0.23.1",
  "futures-core",
@@ -4177,6 +4177,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "tracing",
  "ts-rs",
  "vynil-core",
  "yaml_serde",
@@ -4770,9 +4771,9 @@ dependencies = [
 
 [[package]]
 name = "miryad-core"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96d6c7d8555aa9cae77b619dcc252833efeea44585a88d70ea1868152effb1b6"
+checksum = "549a7cf00ddbc92cda421d1348724bd6d9689049f21d037c87fa8e7ecc91b231"
 dependencies = [
  "ammonia",
  "async-trait",

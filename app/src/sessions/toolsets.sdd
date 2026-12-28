@@ -73,9 +73,9 @@ Must:
 
   `G_resources` porte le skill `vanyline-config` (./skills/vanyline-config.md, 2026-12-19 : l'assistant de configuration n'avait
     AUCUN skill et tâtonnait, par exemple une quinzaine d'essais pour créer un tableau de bord, tous refusés `invalid body`) : `describe()` d'abord ;
-    les onze ressources par leur nom exact (`lymaille_providers`, `lymaille_profiles`, `lymaille_catalog_agents`, `lymaille_agents`,
+    les ressources par leur nom exact (`lymaille_providers`, `lymaille_profiles`, `lymaille_catalog_agents`, `lymaille_agents`,
     `lymaille_catalog_toolsets`, `lymaille_toolsets`, `lymaille_mcp_servers`, `lymaille_catalog_context_types`, `lymaille_catalog_contexts`,
-    `lymaille_contexts`, `dashboards`) et leur rôle ; l'ordre de création fournisseur → profil → agent → contexte (secret = RÉFÉRENCE
+    `lymaille_contexts`, `lymaille_context_types`, `project-contexts`, `project-subagents`, `dashboards`) et leur rôle ; l'ordre de création fournisseur → profil → agent → contexte (secret = RÉFÉRENCE
     `VNL_SECRET_<NOM>`, jamais la valeur) ; lire avant de modifier, ne supprimer que sur demande nommée ; le format EXACT d'un tableau de
     bord (`screen` = `home` | `project/<id>` | `sandbox/<id>`, `kind` = `custom` | `complementary`, `body` = `{ layout: { columns: 12 }, widgets: [ { id, type,
     config, x, y, w, h } ] }`, les types de widget) ; les erreurs courantes (`invalid body` = forme, `hook refused: missing field`, refus de droits) ; ce qui n'est
@@ -182,6 +182,7 @@ Scenario: l'aide de show_dashboard dit la forme de chaque config
     `config` est une map et non une chaîne, et renvoie au skill `vanyline-ui`
 
 Tasks:
+  [ ] 0.2.0 le skill `vanyline-config` dit qu'un sous-agent travaille sans sandbox ou sur une sandbox désignée du projet (`FR-23`), et que d'une sandbox à l'autre seul le contenu commité sur la branche est visible (`FR-24`) ; test d'abord.
   [x] 0.1.1 aide de `show_dashboard` complète ; test d'abord.
   [x] 0.1.1 corrections de validation (mise à jour depuis 0.1.0) : ces trois Scenario, tests d'abord.
   [x] 0.1.1 noms courts des toolsets ET des agents, migration des définitions et références avant @publier_toolsets, skills (2026-12-24) : tests d'abord.
