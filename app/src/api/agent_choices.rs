@@ -32,6 +32,7 @@ use lymaille::ContextType;
 use miryad_core::auth::AuthUser;
 use miryad_core::lymaille::LymailleStores;
 use miryad_core::lymaille::definitions;
+use miryad_core::lymaille::identity::{IdKind, classify};
 
 use crate::AppState;
 use crate::db::entities;
@@ -363,10 +364,12 @@ async fn reference_du_contexte(
 /// L'agent par défaut du type du contexte attribué au projet `projet` pour l'emplacement
 /// `slot` (`Must`, `../db/entities/project_contexts.sdd`, `dsd/app/sessions.md#DEC-20`) : la
 /// ligne (`owner_id`, `projet`, `slot`) de `vanyline_project_contexts` nomme un contexte
-/// personnel de l'appelant ou du catalogue ; son `context_type` référence un type du catalogue
-/// dont la version active (un `lymaille::ContextType`) porte l'agent par défaut. La liste
-/// `allowed_agents` du type ne restreint pas ces écrans (`DEC-20`) : seul l'agent par défaut
-/// est retenu, jugé ensuite par la même porte d'utilisabilité ([`utilisable`]).
+/// personnel de l'appelant ou du catalogue ; son `context_type` référence un type — du
+/// catalogue (`G_…`) ou privé de l'appelant (nom nu, filtré par `OwnerId`, miryad-core
+/// 0.11.0 `DEC-39`) — dont la version active (un `lymaille::ContextType`) porte l'agent par
+/// défaut. La liste `allowed_agents` du type ne restreint pas ces écrans (`DEC-20`) : seul
+/// l'agent par défaut est retenu, jugé ensuite par la même porte d'utilisabilité
+/// ([`utilisable`]).
 ///
 /// # Errors
 ///
@@ -396,14 +399,26 @@ async fn lire_agent_du_type_contexte(
     else {
         return Ok(None);
     };
-    let ligne = definitions::context_type::Entity::find()
-        .filter(definitions::context_type::Column::Name.eq(&reference))
-        .one(db)
-        .await?;
-    let Some(active) = ligne
-        .and_then(|ligne| ligne.active)
-        .filter(|valeur| !valeur.is_null())
-    else {
+    // La table se choisit sur le nom de la référence (miryad-core 0.11.0, `DEC-39` —
+    // réplique de `Manager::context_type`) : un nom nu (`classify` = `Private`) est un type
+    // privé de l'appelant (`miryad_lymaille_user_context_types`, filtré par `OwnerId`), tout
+    // le reste (catalogue `G_…`, nom qui ne se classe pas) est lu au catalogue.
+    let active = if matches!(classify(&reference), Ok(IdKind::Private)) {
+        definitions::private_context_type::Entity::find()
+            .filter(definitions::private_context_type::Column::OwnerId.eq(utilisateur.id))
+            .filter(definitions::private_context_type::Column::Name.eq(&reference))
+            .one(db)
+            .await?
+            .and_then(|ligne| ligne.active)
+    } else {
+        definitions::context_type::Entity::find()
+            .filter(definitions::context_type::Column::Name.eq(&reference))
+            .one(db)
+            .await?
+            .and_then(|ligne| ligne.active)
+    }
+    .filter(|valeur| !valeur.is_null());
+    let Some(active) = active else {
         return Ok(None);
     };
     match serde_json::from_value::<ContextType>(active) {
@@ -952,6 +967,37 @@ mod tests {
         .expect("le type de contexte se pose");
     }
 
+    /// Pose un type de contexte PRIVÉ (`miryad_lymaille_user_context_types`) de `owner` dont la
+    /// version active porte l'agent par défaut `defaut` — colonnes de
+    /// `miryad_core::lymaille::definitions::private_context_type` (pas de `script_grants`, pas de
+    /// `managed_*`). L'insertion directe contourne les hooks miryad-core (même motif que
+    /// [`type_contexte`]).
+    async fn type_prive(db: &DatabaseConnection, owner: i32, nom: &str, defaut: &str) {
+        use miryad_core::lymaille::definitions::private_context_type;
+        let active = serde_json::json!({
+            "name": nom,
+            "version": "1.0.0",
+            "schema": { "type": "object" },
+            "roles": [],
+            "includes": [],
+            "default_agent": defaut,
+            "session_kind": "work",
+        });
+        private_context_type::ActiveModel {
+            id: NotSet,
+            owner_id: Set(owner),
+            name: Set(nom.to_string()),
+            version: Set("1.0.0".to_string()),
+            allowed_agents: Set(serde_json::json!([defaut])),
+            active: Set(Some(active)),
+            draft: Set(None),
+            created_at: Set(chrono::Utc::now()),
+        }
+        .insert(db)
+        .await
+        .expect("le type de contexte privé se pose");
+    }
+
     /// Pose un contexte personnel (`miryad_lymaille_user_contexts`) référencant le type de
     /// contexte `reference` — le hook ne lit que `name` et `context_type` : le JSON `context`
     /// est un placeholder (même fixture que les tests de `../db/entities/project_contexts.rs`).
@@ -1341,6 +1387,63 @@ mod tests {
         assert_eq!(
             avec_choix.agent, "c",
             "le choix du projet prime sur le type du contexte attribué"
+        );
+    }
+
+    /// Scenario: `l'agent par défaut d'un type privé est proposé` (`./agent_choices.sdd`) — un
+    /// contexte attribué au projet dont le type, désigné par un nom nu, est un type privé de
+    /// l'appelant portant un agent par défaut : c'est cet agent, sous la même porte
+    /// d'utilisabilité (un agent de mauvaise nature est ignoré, cité dans `fallback`, jamais
+    /// effacé). La clause « un nom en `G_` reste lu au catalogue » est verrouillée par
+    /// `le_type_du_contexte_attribue_propose_l_agent` (non-régression).
+    #[tokio::test]
+    async fn l_agent_par_defaut_d_un_type_prive_est_propose() {
+        let db = real_db().await;
+        let alice = utilisateur(&db, "alice").await;
+        agent_prive(&db, alice, "a", AgentKind::Work).await;
+        agent_prive(&db, alice, "b", AgentKind::Work).await;
+        // Agent de nature Config — mauvaise nature pour l'emplacement `project` (Work).
+        agent_prive(&db, alice, "mauvais", AgentKind::Config).await;
+        projet(&db, alice, "p").await;
+        projet(&db, alice, "q").await;
+        // Le défaut `project` de l'utilisateur : a.
+        choix(&db, "alice", "", "project", "a").await;
+        // Type privé d'Alice `mon_type` (nom nu), agent par défaut b ; le contexte personnel
+        // `forge` le désigne par ce nom nu et est attribué à p.
+        type_prive(&db, alice, "mon_type", "b").await;
+        contexte_personnel(&db, alice, "forge", "mon_type").await;
+        contexte_attribue(&db, alice, "p", "project", "forge").await;
+
+        let effectif = effective(&db, "alice", "H_project_p")
+            .await
+            .expect("la résolution réussit");
+        assert_eq!(
+            effectif.agent, "b",
+            "l'agent par défaut du type privé du contexte attribué est proposé"
+        );
+        assert!(
+            effectif.fallback.is_empty(),
+            "aucun choix écarté sans agent inutilisable"
+        );
+
+        // Même porte d'utilisabilité : le type privé `type_conf` (défaut `mauvais`, de nature
+        // Config) est ignoré pour l'emplacement `project`, cité dans `fallback`, et la
+        // résolution continue vers le défaut de l'utilisateur.
+        type_prive(&db, alice, "type_conf", "mauvais").await;
+        contexte_personnel(&db, alice, "ctx-conf", "type_conf").await;
+        contexte_attribue(&db, alice, "q", "project", "ctx-conf").await;
+
+        let effectif_q = effective(&db, "alice", "H_project_q")
+            .await
+            .expect("la résolution réussit");
+        assert_eq!(
+            effectif_q.agent, "a",
+            "l'agent inutilisable du type privé cède au défaut de l'utilisateur"
+        );
+        assert_eq!(
+            effectif_q.fallback,
+            vec!["mauvais".to_string()],
+            "l'agent inutilisable est cité dans fallback, jamais effacé"
         );
     }
 

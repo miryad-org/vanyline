@@ -4,8 +4,10 @@
 //! `../../migration/m20261228_000001_create_vanyline_project_contexts.rs`.
 
 use miryad_core::auth::AuthPrincipal;
-use miryad_core::lymaille::definitions::{catalog_context, context_type, user_context};
-use miryad_core::lymaille::identity::caller_of;
+use miryad_core::lymaille::definitions::{
+    catalog_context, context_type, private_context_type, user_context,
+};
+use miryad_core::lymaille::identity::{IdKind, caller_of, classify};
 use miryad_core::resource::{AccessPolicy, HookError, MiryadResource};
 use sea_orm::ActiveValue;
 use sea_orm::entity::prelude::*;
@@ -98,17 +100,35 @@ fn valider_emplacement(slot: &str, projet: &str) -> Result<(), HookError> {
 
 /// Nature « config » d'un type de contexte (`Must` : un contexte dont le type est de nature
 /// `config` est refusé) — la nature est lue dans la colonne `active` du type
-/// (`lymaille::ContextType::session_kind`), même chemin que `../sessions/catalog.rs`.
+/// (`lymaille::ContextType::session_kind`), même chemin que `../sessions/catalog.rs`. La table
+/// se choisit sur le nom de la référence (miryad-core 0.11.0, `DEC-39` — réplique de
+/// `Manager::context_type`) : un nom nu (`classify` = `Private`) est un type privé du
+/// propriétaire (`miryad_lymaille_user_context_types`, filtré par `OwnerId`), tout le reste
+/// (catalogue `G_…`, nom qui ne se classe pas) est lu au catalogue. Un type introuvable ou
+/// sans version active reste un « contrôle impossible » (`VNL-APP-PCX-003`).
 async fn nature_config<C: sea_orm::ConnectionTrait>(
     db: &C,
+    auteur: i32,
     reference: &str,
 ) -> Result<bool, HookError> {
-    let ligne = context_type::Entity::find()
-        .filter(context_type::Column::Name.eq(reference))
-        .one(db)
-        .await
-        .map_err(controle_impossible)?;
-    let actif = ligne.and_then(|ligne| ligne.active).ok_or_else(|| {
+    let prive = matches!(classify(reference), Ok(IdKind::Private));
+    let actif = if prive {
+        private_context_type::Entity::find()
+            .filter(private_context_type::Column::OwnerId.eq(auteur))
+            .filter(private_context_type::Column::Name.eq(reference))
+            .one(db)
+            .await
+            .map_err(controle_impossible)?
+            .and_then(|ligne| ligne.active)
+    } else {
+        context_type::Entity::find()
+            .filter(context_type::Column::Name.eq(reference))
+            .one(db)
+            .await
+            .map_err(controle_impossible)?
+            .and_then(|ligne| ligne.active)
+    };
+    let actif = actif.ok_or_else(|| {
         controle_impossible(format!("type de contexte {reference} sans version active"))
     })?;
     let typ: lymaille::ContextType = serde_json::from_value(actif).map_err(controle_impossible)?;
@@ -154,7 +174,7 @@ async fn controler_contexte<C: sea_orm::ConnectionTrait>(
         }
     };
     if let Some(nom_type) = reference
-        && nature_config(db, &nom_type).await?
+        && nature_config(db, auteur, &nom_type).await?
     {
         return Err(refus_contexte_inutilisable());
     }
@@ -411,6 +431,41 @@ mod tests {
         .expect("type de contexte posé");
     }
 
+    /// Pose un type de contexte PRIVÉ (`miryad_lymaille_user_context_types`) de `owner`, avec
+    /// une version active de la nature donnée — colonnes de
+    /// `miryad_core::lymaille::definitions::private_context_type` (pas de `script_grants`, pas de
+    /// `managed_*` : un type privé n'accorde aucun droit de script). L'insertion directe
+    /// contourne les hooks miryad-core (motif déjà documenté pour [`type_contexte`]).
+    async fn type_prive(
+        db: &DatabaseConnection,
+        owner: i32,
+        nom: &str,
+        session_kind: lymaille::SessionKind,
+    ) {
+        use miryad_core::lymaille::definitions::private_context_type;
+        let active = serde_json::json!({
+            "name": nom,
+            "version": "1.0.0",
+            "schema": { "type": "object" },
+            "roles": [],
+            "includes": [],
+            "session_kind": session_kind,
+        });
+        private_context_type::ActiveModel {
+            id: NotSet,
+            owner_id: Set(owner),
+            name: Set(nom.to_string()),
+            version: Set("1.0.0".to_string()),
+            allowed_agents: Set(serde_json::json!([])),
+            active: Set(Some(active)),
+            draft: Set(None),
+            created_at: Set(chrono::Utc::now()),
+        }
+        .insert(db)
+        .await
+        .expect("type de contexte privé posé");
+    }
+
     /// `Exposes` : contrat de ressource — nom, politiques `OwnerOnly` en lecture ET en
     /// écriture, colonne propriétaire. (Aucune colonne filtrable n'est contractée.)
     #[test]
@@ -578,6 +633,59 @@ mod tests {
         )
         .await
         .expect("projet inconnu non refusé");
+    }
+
+    /// Scenario: `un contexte à type privé s'attribue` (`./project_contexts.sdd`) — le type
+    /// privé `mon_type` (nature `work`) d'Ana et son contexte `forge` qui le désigne par ce nom
+    /// nu : l'attribution est acceptée ; le type privé d'un autre utilisateur n'est jamais lu
+    /// (la recherche filtrée par propriétaire le rend « absent » → `VNL-APP-PCX-003`, jamais
+    /// `VNL-APP-PCX-002`) ; de nature `config`, il est refusé comme un type du catalogue
+    /// (`VNL-APP-PCX-002`).
+    #[tokio::test]
+    async fn un_contexte_a_type_prive_s_attribue() {
+        let db = real_db().await;
+        let ana = utilisateur(&db, "ana").await;
+        let bob = utilisateur(&db, "bob").await;
+        // Le type privé d'Ana (nature work) et son contexte `forge` qui le désigne par nom nu.
+        type_prive(&db, ana, "mon_type", lymaille::SessionKind::Work).await;
+        contexte_personnel(&db, ana, "forge", Some("mon_type")).await;
+
+        Entity::before_create(&db, creation("p", "project", "forge"), &principal_ana())
+            .await
+            .expect("le contexte à type privé d'Ana est accepté");
+
+        // Le type privé d'un autre utilisateur n'est jamais lu : le nom nu `prive_de_bob`
+        // n'existe pas sous Ana — la recherche filtrée par propriétaire ne le voit pas, la
+        // référence tombe en « type absent » → contrôle impossible `VNL-APP-PCX-003`
+        // (comportement existant pour une référence de type introuvable, échec fermé) — et
+        // surtout JAMAIS `VNL-APP-PCX-002` : le type de nature `config` de Bob n'a pas été lu.
+        type_prive(&db, bob, "prive_de_bob", lymaille::SessionKind::Config).await;
+        contexte_personnel(&db, ana, "ctx-bob", Some("prive_de_bob")).await;
+        let refus =
+            Entity::before_create(&db, creation("p", "project", "ctx-bob"), &principal_ana())
+                .await
+                .expect_err("le type privé de Bob n'est pas lu sous Ana");
+        assert_eq!(
+            refus.code.as_deref(),
+            Some("VNL-APP-PCX-003"),
+            "le type privé de Bob doit rester « absent » sous Ana : VNL-APP-PCX-003, jamais VNL-APP-PCX-002"
+        );
+
+        // De nature `config`, le type privé est refusé comme un type du catalogue.
+        type_prive(&db, ana, "prive_config", lymaille::SessionKind::Config).await;
+        contexte_personnel(&db, ana, "ctx-config", Some("prive_config")).await;
+        let refus = Entity::before_create(
+            &db,
+            creation("p", "project", "ctx-config"),
+            &principal_ana(),
+        )
+        .await
+        .expect_err("le type privé de nature config est refusé");
+        assert_eq!(
+            refus.code.as_deref(),
+            Some("VNL-APP-PCX-002"),
+            "le type privé de nature config doit porter VNL-APP-PCX-002"
+        );
     }
 
     /// `Raises` : `VNL-APP-PCX-003` (« contrôle impossible ») — panne de base (connexion
