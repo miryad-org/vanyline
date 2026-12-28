@@ -223,6 +223,42 @@ describe('lymailleTransport', () => {
     expect(chunks.some((c) => c.type === 'error')).toBe(false);
     expect(chunks.some((c) => c.type === 'finish')).toBe(false);
   });
+
+  // Scenario: le transport porte les images (images.sdd) — le texte et les
+  // parties `file` du dernier message utilisateur partent ensemble : `file`
+  // devient `{ mediaType, data }`, le base64 NU (préfixe `data:` retiré).
+  it('le transport porte les images', async () => {
+    const sent: Array<[string, string, unknown]> = [];
+    const port: LymailleChatPort = {
+      sendMessage: async (id, text, images) => {
+        sent.push([id, text, images]);
+      },
+      cancel: async () => {},
+      openEvents: () => Promise.resolve(itemsOf()),
+    };
+
+    const withImage: UIMessage = {
+      id: 'm2',
+      role: 'user',
+      parts: [
+        { type: 'text', text: 'regarde' },
+        {
+          type: 'file',
+          mediaType: 'image/png',
+          url: 'data:image/png;base64,iVBORw0KGgo=',
+          filename: 'capture.png',
+        },
+      ],
+    } as UIMessage;
+
+    const transport = lymailleTransport(port, 's1');
+    const stream = await transport.sendMessages({ ...sendOptions(), messages: [withImage] });
+    await drain(stream);
+
+    expect(sent).toEqual([
+      ['s1', 'regarde', [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }]],
+    ]);
+  });
 });
 
 function textOf(chunks: UIMessageChunk[]): string {

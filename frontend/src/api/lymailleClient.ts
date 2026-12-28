@@ -36,8 +36,15 @@ export interface LymailleClient {
   createConversation(context: string, agent?: string): Promise<lymaille.SessionBody>;
   /** Résumés des sessions de l'appelante, lus dans `items`. */
   listConversations(filter?: ConversationFilter): Promise<lymaille.SessionItem[]>;
-  /** Lance le tour sans l'attendre (`202`) ; `409` si un tour est déjà actif. */
-  sendMessage(id: string, text: string): Promise<void>;
+  /** Lance le tour sans l'attendre (`202`) ; `409` si un tour est déjà actif.
+   *  `images` : images jointes au message (base64 nu, `images.sdd`) — le
+   *  corps porte alors `images: [{ mediaType, data }]`, champ absent sans
+   *  image. */
+  sendMessage(
+    id: string,
+    text: string,
+    images?: readonly { mediaType: string; data: string }[],
+  ): Promise<void>;
   /** L'état persisté rendu sous les types du flux. `scripts` vrai : le serveur
    *  ajoute après chaque résumé d'appel `rhai_pad` l'événement `script` (source
    *  et résultat expurgés — miryad-core 0.7.0, #144) ; sinon aucune query. */
@@ -249,10 +256,16 @@ export function createLymailleClient(client: ApiClient): LymailleClient {
       );
     },
 
-    sendMessage(id, text) {
+    sendMessage(id, text, images) {
+      // `images` jointes : le corps porte `{ text, images }` (base64 nu,
+      // `images.sdd`) ; sans image, le champ `images` est ABSENT du corps.
+      const body =
+        images === undefined || images.length === 0
+          ? { text }
+          : { text, images: images.map(({ mediaType, data }) => ({ mediaType, data })) };
       return request<void>(`${CONVERSATIONS}/${encodeURIComponent(id)}/messages`, {
         method: 'POST',
-        body: { text },
+        body,
       });
     },
 

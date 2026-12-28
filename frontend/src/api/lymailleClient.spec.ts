@@ -148,6 +148,32 @@ describe('createLymailleClient', () => {
     expect(third[1].method).toBe('DELETE');
   });
 
+  // images.sdd (Must) : le client REST ajoute `images: [{ mediaType, data }]`
+  // au corps ; SANS image, le champ `images` est absent du corps.
+  it('sendMessage porte les images ; champ `images` absent sans image', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }));
+
+    const client = createLymailleClient(createApiClient());
+
+    await client.sendMessage('s1', 'regarde', [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }]);
+    const withImages = JSON.parse(
+      (fetchSpy.mock.calls[0] as [string, RequestInit])[1].body as string,
+    ) as Record<string, unknown>;
+    expect(withImages).toEqual({
+      text: 'regarde',
+      images: [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }],
+    });
+
+    await client.sendMessage('s1', 'bonjour');
+    const body = JSON.parse(
+      (fetchSpy.mock.calls[1] as [string, RequestInit])[1].body as string,
+    ) as Record<string, unknown>;
+    expect(body).toEqual({ text: 'bonjour' });
+    expect('images' in body).toBe(false);
+  });
+
   // Couverture Exposes : list, history, resume.
   it('Exposes : listConversations lit `items`, history et resume rendent leur corps', async () => {
     const items = [{ id: 'a', title: 't', agent: '', kind: 'work', turns: 1, review: null, armed: false }];
