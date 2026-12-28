@@ -769,3 +769,4 @@ Scenario: l'interface n'est pas servie d'un cache périmé
   Given un navigateur qui a déjà chargé une version antérieure
   When il demande `/` ou une route de la SPA
   Then `index.html` est rendu avec `Cache-Control: no-cache` (revalidation à chaque chargement) ; les fichiers sous `/assets/`, nommés par empreinte, portent `public, max-age=31536000, immutable` ; `/api` n'est pas concerné
+  And un fichier absent sous `/assets/` rend 404, sans repli sur `index.html` et sans `immutable` (un chunk disparu après une mise à jour ne doit pas mettre du HTML en cache sous l'URL d'un script)

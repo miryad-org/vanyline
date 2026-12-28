@@ -90,3 +90,4 @@ Scenario: déplier le contenu d'une entrée
   When l'utilisateur déplie l'entrée
   Then le texte « Ajouts » puis « images » s'affiche sur des lignes distinctes, en TEXTE (aucun élément issu du flux dans la page, aucune requête déclenchée par le contenu : extraction par `DOMParser`, jamais `innerHTML` ni `v-html`)
   And une entrée sans résumé ni contenu n'offre pas de dépliage
+  And un bloc est séparé aussi du texte qui le PRÉCÈDE (`<div>Intro<ul><li>images</li></ul></div>` → « Intro », « images ») et les cellules d'un tableau (`<td>a</td><td>b</td>`) ne se collent pas
