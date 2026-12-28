@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import ChatComposer from './ChatComposer.vue';
@@ -298,8 +298,12 @@ describe('ChatComposer — Scenario `coller une image` (images.sdd)', () => {
   it('le bouton « Retirer » d’une vignette retire cette image sans toucher aux autres', async () => {
     const wrapper = mountComposer();
     pasteFiles(wrapper, [imageFile('a.png', 'image/png'), imageFile('b.png', 'image/png')]);
-    await settle();
-    expect(thumbnails(wrapper)).toHaveLength(2);
+    // Les deux lectures `FileReader` rendent leurs pièces en macrotâches :
+    // on attend la condition (deux vignettes), pas un nombre fixe de tours —
+    // `settle()` était instable dès que la machine ralentissait.
+    await vi.waitFor(() => {
+      expect(thumbnails(wrapper)).toHaveLength(2);
+    });
 
     await wrapper.get('button[aria-label="Retirer a.png"]').trigger('click');
     expect(thumbnails(wrapper)).toHaveLength(1);
@@ -309,6 +313,82 @@ describe('ChatComposer — Scenario `coller une image` (images.sdd)', () => {
     await nextTick();
     const [, images] = wrapper.emitted('submit')![0] as [string, ImageAttachment[]];
     expect(images.map((image) => image.name)).toEqual(['b.png']);
+  });
+});
+
+// --- Scenario: coller texte et image ensemble (images.sdd) ---
+
+/** Presse-papiers factice portant du texte ET des fichiers : le type
+ *  `text/plain` est déclaré, comme dans un navigateur. */
+function pasteTextAndFiles(wrapper: VueWrapper, files: File[]): Event {
+  const event = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', {
+    value: {
+      files,
+      types: ['text/plain', 'files'],
+      getData: (type: string) => (type === 'text/plain' ? 'texte copié' : ''),
+    },
+  });
+  input(wrapper).element.dispatchEvent(event);
+  return event;
+}
+
+describe('ChatComposer — Scenario `coller texte et image ensemble` (images.sdd)', () => {
+  it('un presse-papiers portant du texte et une image : le collage du texte n’est pas empêché et l’image est jointe', async () => {
+    const wrapper = mountComposer();
+    const event = pasteTextAndFiles(wrapper, [imageFile('capture.png', 'image/png')]);
+
+    // Le texte colle comme d'habitude : l'événement n'est pas consommé.
+    expect(event.defaultPrevented).toBe(false);
+    // L'image est jointe en plus.
+    await vi.waitFor(() => {
+      expect(thumbnails(wrapper)).toHaveLength(1);
+    });
+  });
+
+  it('un fichier d’un autre type collé avec du texte est ignoré sans message', async () => {
+    const wrapper = mountComposer();
+    const event = pasteTextAndFiles(wrapper, [imageFile('rapport.pdf', 'application/pdf')]);
+
+    expect(event.defaultPrevented).toBe(false);
+    await settle();
+    expect(thumbnails(wrapper)).toHaveLength(0);
+    expect(wrapper.findAll('.chat-composer__rejection')).toHaveLength(0);
+  });
+});
+
+// --- Must : dragover/drop ne consomment le glisser que s'il porte des fichiers ---
+
+describe('ChatComposer — glisser-déposer sur la zone de saisie (images.sdd)', () => {
+  it('dragover : prevented seulement quand le glisser porte des fichiers', () => {
+    const wrapper = mountComposer();
+
+    const withFiles = new Event('dragover', { bubbles: true, cancelable: true });
+    Object.defineProperty(withFiles, 'dataTransfer', {
+      value: { types: ['Files'], files: [] },
+    });
+    wrapper.get('form').element.dispatchEvent(withFiles);
+    expect(withFiles.defaultPrevented).toBe(true);
+
+    // Déposer du texte sélectionné reste le comportement du navigateur.
+    const textOnly = new Event('dragover', { bubbles: true, cancelable: true });
+    Object.defineProperty(textOnly, 'dataTransfer', {
+      value: { types: ['text/plain'], files: [] },
+    });
+    wrapper.get('form').element.dispatchEvent(textOnly);
+    expect(textOnly.defaultPrevented).toBe(false);
+  });
+
+  it('déposer du texte sélectionné reste le comportement du navigateur : ni preventDefault ni pièce jointe', () => {
+    const wrapper = mountComposer();
+    const event = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', {
+      value: { types: ['text/plain'], files: [] },
+    });
+    wrapper.get('form').element.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(thumbnails(wrapper)).toHaveLength(0);
   });
 });
 
@@ -361,5 +441,72 @@ describe('ChatComposer — Scenario `image sans texte` (images.sdd)', () => {
     await input(wrapper).setValue('regarde');
     expect(wrapper.get('button[aria-label="Envoyer"]').attributes('disabled')).toBeUndefined();
     expect(wrapper.find('.chat-composer__hint').exists()).toBe(false);
+  });
+});
+
+// --- Must : refus effacés à l'envoi et à la jonction suivante, envoi désactivé
+//     pendant la lecture, total vérifié après la lecture (images.sdd) ---
+
+describe('ChatComposer — refus, lecture et total (images.sdd)', () => {
+  it('les messages de refus disparaissent à l’envoi', async () => {
+    const wrapper = mountComposer();
+    dropFiles(wrapper, [imageFile('anim.gif', 'image/gif')]);
+    await settle();
+    expect(wrapper.findAll('.chat-composer__rejection')).toHaveLength(1);
+
+    await input(wrapper).setValue('salut');
+    pressEnter(wrapper);
+    await nextTick();
+
+    expect(wrapper.emitted('submit')).toHaveLength(1);
+    expect(wrapper.findAll('.chat-composer__rejection')).toHaveLength(0);
+  });
+
+  it('les messages de refus disparaissent à la jonction suivante', async () => {
+    const wrapper = mountComposer();
+    dropFiles(wrapper, [imageFile('anim.gif', 'image/gif')]);
+    await settle();
+    expect(wrapper.findAll('.chat-composer__rejection')).toHaveLength(1);
+
+    dropFiles(wrapper, [imageFile('capture.png', 'image/png')]);
+    await vi.waitFor(() => {
+      expect(thumbnails(wrapper)).toHaveLength(1);
+    });
+    expect(wrapper.findAll('.chat-composer__rejection')).toHaveLength(0);
+  });
+
+  it('tant qu’une image est en cours de lecture, l’envoi est désactivé', async () => {
+    const wrapper = mountComposer();
+    await input(wrapper).setValue('regarde');
+    expect(wrapper.get('button[aria-label="Envoyer"]').attributes('disabled')).toBeUndefined();
+
+    pasteFiles(wrapper, [imageFile('capture.png', 'image/png')]);
+    // Lecture en cours : `FileReader` rend son résultat en macrotâche, après
+    // le `nextTick` — le bouton est désactivé et Entrée n'envoie rien.
+    await nextTick();
+    expect(wrapper.get('button[aria-label="Envoyer"]').attributes('disabled')).toBeDefined();
+    pressEnter(wrapper);
+    expect(wrapper.emitted('submit')).toBeUndefined();
+
+    // Lecture terminée : l'envoi redevient possible.
+    await settle();
+    expect(wrapper.get('button[aria-label="Envoyer"]').attributes('disabled')).toBeUndefined();
+  });
+
+  it('le total est vérifié après la lecture : deux jonctions rapprochées ne le dépassent pas', async () => {
+    const wrapper = mountComposer();
+    const full = new Uint8Array(MAX_IMAGE_BYTES);
+    // Six jonctions rapprochées, sans attendre la lecture des unes : six ×
+    // 4 Mio = 24 Mio > 23 Mio — la sixième doit être refusée.
+    for (let index = 0; index < 6; index += 1) {
+      pasteFiles(wrapper, [imageFile(`grosse-${index}.png`, 'image/png', full)]);
+    }
+
+    await vi.waitFor(() => {
+      expect(thumbnails(wrapper)).toHaveLength(5);
+    });
+    const refusals = wrapper.findAll('.chat-composer__rejection');
+    expect(refusals).toHaveLength(1);
+    expect(refusals[0]!.text()).toContain('grosse-5.png');
   });
 });

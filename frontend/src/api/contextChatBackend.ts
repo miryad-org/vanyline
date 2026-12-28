@@ -190,18 +190,21 @@ export async function findOrOpenSession(
 /** Envoie un message sur une session. Si le serveur répond `404` (session
  *  fermée alors qu'elle figure dans la liste), la session est reprise
  *  (`resume`) puis l'envoi est réessayé une seule fois ; un second échec se
- *  propage. Toute autre erreur se propage sans reprise. */
+ *  propage. Toute autre erreur se propage sans reprise. `images` : images
+ *  jointes du message (base64 nu, `images.sdd`) — transmises au premier envoi
+ *  ET à la reprise. */
 export async function sendMessageWithResume(
   client: LymailleClient,
   id: string,
   text: string,
+  images?: readonly { mediaType: string; data: string }[],
 ): Promise<void> {
   try {
-    await client.sendMessage(id, text);
+    await client.sendMessage(id, text, images);
   } catch (err) {
     if (err instanceof LymailleError && err.status === 404) {
       await client.resume(id);
-      await client.sendMessage(id, text);
+      await client.sendMessage(id, text, images);
       return;
     }
     throw err;

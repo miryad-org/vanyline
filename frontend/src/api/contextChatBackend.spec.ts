@@ -666,7 +666,9 @@ describe('contextChatBackend (lymaille)', () => {
 
     await sendMessageWithResume(client, 's1', 'salut');
 
-    expect(client.sendMessage).toHaveBeenCalledWith('s1', 'salut');
+    // Sans image, le paramètre `images` du port est `undefined` (le corps REST
+    // omet alors le champ — `images.sdd`).
+    expect(client.sendMessage).toHaveBeenCalledWith('s1', 'salut', undefined);
     expect(client.resume).not.toHaveBeenCalled();
   });
 

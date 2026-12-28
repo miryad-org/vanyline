@@ -39,7 +39,7 @@ const client = createLymailleClient(createApiClient());
  *  L'envoi sur une session fermée (`404`) est repris une fois —
  *  `sendMessageWithResume` (`contextChatBackend.sdd`). */
 const port: LymailleChatPort = {
-  sendMessage: (id, text) => sendMessageWithResume(client, id, text),
+  sendMessage: (id, text, images) => sendMessageWithResume(client, id, text, images),
   cancel: (id) => client.cancel(id),
   openEvents: (id, signal) => client.openEvents(id, signal),
 };

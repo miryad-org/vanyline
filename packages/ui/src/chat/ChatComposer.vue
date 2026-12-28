@@ -58,6 +58,12 @@ interface PendingImage {
 const images = ref<PendingImage[]>([]);
 /** Messages de refus (`images.sdd`) : un par fichier refusé, dans l'ordre. */
 const rejections = ref<string[]>([]);
+/** Fichiers en cours de lecture (`images.sdd`) : tant qu'il en reste,
+ *  l'envoi est désactivé. */
+const reading = ref(0);
+/** Octets des fichiers en cours de lecture : comptés dans le total dès la
+ *  jonction — deux jonctions rapprochées ne le dépassent pas (`images.sdd`). */
+const readingBytes = ref(0);
 
 /** Somme des octets des images déjà jointes. */
 const totalBytes = computed(() =>
@@ -100,45 +106,98 @@ function onKeydown(event: KeyboardEvent): void {
 
 /** Joint les fichiers donnés (`images.sdd`) : chaque fichier est lu par
  *  `readImage` ou refusé avec un message — le texte en cours et les images
- *  déjà jointes restent intacts dans les deux cas. Un fichier qui ferait
- *  dépasser le total de 23 Mio est refusé avant lecture. */
+ *  déjà jointes restent intacts dans les deux cas. Le total (23 Mio) est
+ *  vérifié après la lecture : les octets des lectures en cours comptent,
+ *  deux jonctions rapprochées ne le dépassent pas. Si la jonction joint au
+ *  moins une image, les refus antérieurs à cette jonction disparaissent. */
 async function addFiles(files: File[]): Promise<void> {
+  const previousRejections = [...rejections.value];
+  let attached = false;
   for (const file of files) {
-    if (totalBytes.value + file.size > MAX_IMAGES_TOTAL_BYTES) {
+    if (
+      totalBytes.value + readingBytes.value + file.size >
+      MAX_IMAGES_TOTAL_BYTES
+    ) {
       rejections.value.push(
         `« ${file.name} » : le total des images jointes dépasserait 23 Mio.`,
       );
       continue;
     }
+    reading.value += 1;
+    readingBytes.value += file.size;
     try {
       const attachment = await readImage(file);
       images.value.push({ attachment, bytes: file.size });
+      attached = true;
     } catch (error) {
       rejections.value.push(
         error instanceof Error
           ? error.message
           : `« ${file.name} » : image refusée.`,
       );
+    } finally {
+      reading.value -= 1;
+      readingBytes.value -= file.size;
     }
+  }
+  if (attached) {
+    rejections.value = rejections.value.filter(
+      (message) => !previousRejections.includes(message),
+    );
   }
 }
 
-/** Collage (`images.sdd`) : des fichiers dans le presse-papiers sont joints ;
- *  un collage de texte (aucun fichier) reste inchangé — l'événement n'est pas
- *  consommé. */
+/** Le presse-papiers porte du texte (`images.sdd`) : le type `text/plain` y
+ *  est déclaré — le collage du texte doit alors rester celui du navigateur. */
+function clipboardHasText(data: DataTransfer | null | undefined): boolean {
+  if (data === null || data === undefined) return false;
+  return Array.from(data.types ?? []).includes('text/plain');
+}
+
+/** Un fichier de type image (`images.sdd`) : collé avec du texte, seul un
+ *  fichier image passe à la lecture ; un fichier d'un autre type est ignoré
+ *  sans message. */
+function isImageFile(file: File): boolean {
+  return file.type.startsWith('image/');
+}
+
+/** Collage (`images.sdd`) : des fichiers dans le presse-papiers sont joints.
+ *  Si le presse-papiers porte aussi du texte, le collage du texte n'est pas
+ *  empêché (comportement du navigateur) : les images sont jointes en plus et
+ *  un fichier d'un autre type est ignoré sans message. Un collage de texte
+ *  seul (aucun fichier) reste inchangé — l'événement n'est pas consommé. */
 function onPaste(event: Event): void {
-  const files = Array.from(
-    (event as ClipboardEvent).clipboardData?.files ?? [],
-  );
+  const data = (event as ClipboardEvent).clipboardData;
+  const files = Array.from(data?.files ?? []);
   if (files.length === 0) return;
-  event.preventDefault();
-  void addFiles(files);
+  const withText = clipboardHasText(data);
+  if (!withText) event.preventDefault();
+  void addFiles(withText ? files.filter(isImageFile) : files);
+}
+
+/** Le glisser porte des fichiers (`images.sdd`) : pendant le survol seule la
+ *  liste des TYPES est fiable (`Files`), au dépôt la liste des fichiers l'est
+ *  aussi. */
+function dragHasFiles(event: DragEvent): boolean {
+  const data = event.dataTransfer;
+  if (data === null) return false;
+  if (data.files.length > 0) return true;
+  return Array.from(data.types ?? []).includes('Files');
+}
+
+/** Survol d'un glisser (`images.sdd`) : le preventDefault n'a lieu que si le
+ *  glisser porte des fichiers — déposer du texte sélectionné reste le
+ *  comportement du navigateur. */
+function onDragover(event: DragEvent): void {
+  if (dragHasFiles(event)) event.preventDefault();
 }
 
 /** Dépôt sur la zone de saisie (`images.sdd`) : les fichiers déposés sont
- *  joints ; le dépôt n'est jamais laissé au navigateur (il ouvrirait le
- *  fichier). */
+ *  joints ; le dépôt n'est consommé que s'il porte des fichiers — déposer du
+ *  texte sélectionné reste le comportement du navigateur (qui insère le
+ *  texte dans la saisie). */
 function onDrop(event: DragEvent): void {
+  if (!dragHasFiles(event)) return;
   event.preventDefault();
   const files = Array.from(event.dataTransfer?.files ?? []);
   if (files.length > 0) void addFiles(files);
@@ -153,7 +212,8 @@ function removeImage(id: string): void {
 
 function send(): void {
   const trimmed = text.value.trim();
-  if (trimmed === '' || turnInProgress.value) return;
+  // Envoi désactivé tant qu'une image est en cours de lecture (`images.sdd`).
+  if (trimmed === '' || turnInProgress.value || reading.value > 0) return;
   emit(
     'submit',
     trimmed,
@@ -161,6 +221,8 @@ function send(): void {
   );
   text.value = '';
   images.value = [];
+  // Les messages de refus disparaissent à l'envoi (`images.sdd`).
+  rejections.value = [];
   if (input.value !== null) {
     input.value.style.height = '';
     input.value.focus();
@@ -172,7 +234,7 @@ function send(): void {
   <form
     class="chat-composer"
     @submit.prevent="send"
-    @dragover.prevent
+    @dragover="onDragover"
     @drop="onDrop"
   >
     <!-- Bandeau des pièces jointes et des refus (`images.sdd`) : pleine
@@ -248,7 +310,7 @@ function send(): void {
       type="button"
       class="chat-composer__button"
       aria-label="Envoyer"
-      :disabled="props.disabled || text.trim() === ''"
+      :disabled="props.disabled || text.trim() === '' || reading > 0"
       @click="send"
     >
       <svg

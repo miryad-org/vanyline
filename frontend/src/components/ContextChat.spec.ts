@@ -295,6 +295,82 @@ describe('ContextChat', () => {
     expect(resumeCalls).toBe(1);
   });
 
+  // Scenario `les images passent par l'application` (images.sdd) : le corps
+  // envoyé porte l'image au premier envoi ET à la reprise après une session
+  // introuvable (`404` → `resume` → réessai) — le port de ContextChat ne les
+  // perd pas en route.
+  it("les images passent par l'application : premier envoi et reprise", async () => {
+    // PNG factice : `readImage` ne valide que le type et la taille.
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const pngData = 'iVBORw0KGgo=';
+
+    let messagePosts = 0;
+    let resumeCalls = 0;
+    on('POST', /^\/api\/v1\/lymaille\/conversations\/[^/]+\/messages$/, () => {
+      messagePosts += 1;
+      if (messagePosts === 1) return new Response(null, { status: 202 });
+      if (messagePosts === 2) {
+        return new Response('MRD-LYMAILLE-004: session not found', { status: 404 });
+      }
+      return new Response(null, { status: 202 });
+    });
+    on('POST', /^\/api\/v1\/lymaille\/conversations\/[^/]+\/resume$/, () => {
+      resumeCalls += 1;
+      return json({ id: 'sess-1', kind: 'work', agent_id: '', context: '', notices: [] });
+    });
+
+    const wrapper = mount(ContextChat, { props: { kind: 'project', data: { project_name: 'demo' } } });
+    await settle();
+
+    const pasteImage = async (): Promise<void> => {
+      const paste = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, 'clipboardData', {
+        value: { files: [new File([pngBytes], 'capture.png', { type: 'image/png' })] },
+      });
+      wrapper.find('textarea').element.dispatchEvent(paste);
+      // FileReader (readImage) rend son résultat en macrotâche : on attend la
+      // vignette, pas un nombre fixe de tours.
+      await vi.waitFor(() => {
+        expect(wrapper.find('.chat-composer__thumb').exists()).toBe(true);
+      });
+    };
+    const send = async (text: string): Promise<void> => {
+      await wrapper.find('textarea').setValue(text);
+      await wrapper.find('form').trigger('submit');
+      await settle();
+      // Le tour est terminé (flux vide) : la saisie peut à nouveau envoyer.
+      await vi.waitFor(() => {
+        expect(wrapper.find('button[aria-label="Envoyer"]').exists()).toBe(true);
+      });
+    };
+
+    // Premier message avec une image : le corps porte l'image.
+    await pasteImage();
+    await send('regarde');
+    const sends = calledWith('POST', '/api/v1/lymaille/conversations/sess-1/messages');
+    expect(sends).toHaveLength(1);
+    expect(sends[0]?.body).toEqual({
+      text: 'regarde',
+      images: [{ mediaType: 'image/png', data: pngData }],
+    });
+
+    // Second message sur une session que le serveur ne connaît plus : `404`,
+    // reprise, réessai — le corps porte l'image les deux fois.
+    await pasteImage();
+    await send('suite');
+    const allSends = calledWith('POST', '/api/v1/lymaille/conversations/sess-1/messages');
+    expect(allSends).toHaveLength(3);
+    expect(resumeCalls).toBe(1);
+    expect(allSends[1]?.body).toEqual({
+      text: 'suite',
+      images: [{ mediaType: 'image/png', data: pngData }],
+    });
+    expect(allSends[2]?.body).toEqual({
+      text: 'suite',
+      images: [{ mediaType: 'image/png', data: pngData }],
+    });
+  });
+
   // Scenario: erreur_d_un_tour
   it('erreur_d_un_tour', async () => {
     // Le flux du tour tombe en route : le tour échoue.
