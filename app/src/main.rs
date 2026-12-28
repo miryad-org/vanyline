@@ -498,9 +498,13 @@ fn build_router(
         // Fichiers statiques de la SPA (`main.sdd`, Scenario
         // « l'interface n'est pas servie d'un cache périmé ») : la couche
         // `spa_cache_control` ne porte QUE sur ce service de fallback — les routes
-        // `/api` sont matchées avant et ne sont jamais concernées.
+        // `/api` sont matchées avant et ne sont jamais concernées. Sous `/assets/`, un
+        // fichier absent est un 404 : jamais de repli sur `index.html` (un chunk disparu
+        // après une mise à jour ne doit pas mettre du HTML en cache sous l'URL d'un
+        // script) — d'où le service imbriqué, MATCHÉ avant le fallback.
         .fallback_service(
             Router::new()
+                .nest_service("/assets", ServeDir::new(format!("{static_dir}/assets")))
                 .fallback_service(
                     ServeDir::new(static_dir)
                         .fallback(ServeFile::new(format!("{static_dir}/index.html"))),
@@ -514,7 +518,9 @@ fn build_router(
 /// la SPA qui y tombe — est revalidé à chaque chargement (`no-cache`) ; les fichiers sous
 /// `/assets/`, nommés par empreinte, sont immuables un an (`public,
 /// max-age=31536000, immutable`). La couche ne porte QUE sur le service de fallback de la
-/// SPA : `/api` n'est jamais concerné.
+/// SPA : `/api` n'est jamais concerné. Une réponse NON servie (404 d'un chunk absent, par
+/// exemple) ne porte AUCUNE directive : du HTML ou une erreur ne doit jamais être marqué
+/// immuable sous l'URL d'un script.
 async fn spa_cache_control(
     request: axum::extract::Request,
     next: axum::middleware::Next,
@@ -525,9 +531,11 @@ async fn spa_cache_control(
         axum::http::header::HeaderValue::from_static("no-cache")
     };
     let mut response = next.run(request).await;
-    response
-        .headers_mut()
-        .insert(axum::http::header::CACHE_CONTROL, directive);
+    if response.status().is_success() {
+        response
+            .headers_mut()
+            .insert(axum::http::header::CACHE_CONTROL, directive);
+    }
     response
 }
 
@@ -2417,6 +2425,66 @@ mod tests {
                 .get(axum::http::header::CACHE_CONTROL)
                 .is_none(),
             "/api n'est pas concerné par les directives de la SPA"
+        );
+
+        std::fs::remove_dir_all(&dir).expect("répertoire de test nettoyé");
+    }
+
+    /// Scenario: `l'interface n'est pas servie d'un cache périmé` (`main.sdd`), seconde
+    /// clause — And « un fichier absent sous `/assets/` rend 404, sans repli sur `index.html`
+    /// et sans `immutable` » : un chunk disparu après une mise à jour ne doit pas mettre du
+    /// HTML en cache sous l'URL d'un script.
+    #[tokio::test]
+    async fn asset_absent_sous_assets_rend_404_sans_repli_sur_le_shell_spa() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        // Répertoire statique de test : `index.html` marqueur, `assets/` sans le chunk
+        // demandé (cas d'un chunk disparu après une mise à jour du frontend).
+        let dir = std::env::temp_dir().join(format!(
+            "vanyline-cache-control-absent-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(dir.join("assets")).expect("arborescence de test créée");
+        std::fs::write(dir.join("index.html"), "<html>index</html>").expect("index.html écrit");
+        let static_dir = dir.to_str().expect("chemin UTF-8").to_string();
+
+        let state = test_state().await;
+        let montage = montage_de(&state).await;
+        let app = build_router(state, &static_dir, montage).expect("le routeur complet s'assemble");
+
+        let absent = app
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/app-abc123.js")
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur répond");
+
+        assert_eq!(
+            absent.status(),
+            StatusCode::NOT_FOUND,
+            "un chunk absent sous /assets/ est un 404"
+        );
+        let cache_control = absent
+            .headers()
+            .get(axum::http::header::CACHE_CONTROL)
+            .and_then(|valeur| valeur.to_str().ok())
+            .map(str::to_string);
+        let corps = axum::body::to_bytes(absent.into_body(), 64 * 1024)
+            .await
+            .expect("le corps est lisible");
+        assert!(
+            !corps.starts_with(b"<html>index</html>"),
+            "aucun repli sur index.html sous /assets/"
+        );
+        assert_ne!(
+            cache_control.as_deref(),
+            Some("public, max-age=31536000, immutable"),
+            "un chunk absent ne doit pas être marqué immuable"
         );
 
         std::fs::remove_dir_all(&dir).expect("répertoire de test nettoyé");
