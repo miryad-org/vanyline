@@ -103,14 +103,19 @@ pub(crate) fn lymaille_shared_host_des(
 /// `../embedding.rs` (`Must` « Recherche » de `../embedding.sdd`) : passé à la mémoire
 /// et à l'outil `skill` de la session pour la recherche sémantique, et au module d'hôte
 /// `project_feeds` pour sa fonction `search` (`./feeds_module.sdd`) ; `None` (pas de
-/// `pgvector`) laisse le comportement inchangé. Séam `pub(crate)`
+/// `pgvector`) laisse le comportement inchangé. La délégation interactive est câblée
+/// (`AssembleDeps::delegation`, `dsd/app/sessions.md#DEC-21`, `Must` du `0.2.0`) : un seul
+/// `DelegationSessions` au montage — [`table_delegation`], bornes de miryad-core et step de
+/// sous-agent de miryad-core porté sur les mêmes dépendances que le sous-agent de workflow.
+/// Séam `pub(crate)`
 /// (jurisprudence `start_with`) : `lymaille_session_manager` en est le SEUL consommateur
 /// en production et le test de verrou du montage l'exerce sans servir de HTTP.
 ///
 /// # Errors
 ///
 /// [`AppError::InternalError`] citant `VNL-APP-SES-109` quand un module d'hôte est refusé
-/// au registre — fatalité de montage, comme la publication du catalogue.
+/// au registre ou quand la table de délégation est refusée — fatalités de montage, comme la
+/// publication du catalogue.
 pub(crate) fn deps_assemblage_des_sessions(
     host: Option<SharedHost>,
     db: DatabaseConnection,
@@ -126,7 +131,47 @@ pub(crate) fn deps_assemblage_des_sessions(
     assemble.host = host;
     assemble.host_modules = modules_hote_des_ecrans(&assemble.db, state, embedding.clone())?;
     assemble.embedding = embedding;
+    assemble.delegation = Some(Arc::new(table_delegation(
+        &assemble.db,
+        assemble.host.clone(),
+        assemble.embedding.clone(),
+    )?));
     Ok(assemble)
+}
+
+/// La table de délégation câblée au montage (`mod.sdd` `Must`, `dsd/app/sessions.md#DEC-21`) :
+/// un SEUL `DelegationSessions` — les bornes de miryad-core (`DelegationLimits::default()`,
+/// valides par construction) et le step de sous-agent de miryad-core construit sur les
+/// dépendances de `../workflow/runtime.rs` ([`crate::workflow::runtime::sous_agent_deps`] :
+/// secrets par le résolveur de l'app, registre vide, l'hôte lymaille fourni et le service
+/// d'embedding de `../embedding.sdd` `Must` « Recherche »). Sans elle, aucun module
+/// `delegate`/`todo`/`watch` ne monte et aucune session ne délègue
+/// (`AssembleDeps::delegation` vaut `None` par défaut).
+///
+/// # Errors
+///
+/// [`AppError::InternalError`] citant `VNL-APP-SES-109` quand les bornes sont refusées —
+/// fatalité de montage, comme l'enregistrement d'un module d'hôte ; les bornes par défaut
+/// sont valides, la branche est la défense fermée.
+fn table_delegation(
+    db: &DatabaseConnection,
+    host: Option<SharedHost>,
+    embedding: Option<miryad_core::embedding::EmbeddingService>,
+) -> Result<miryad_core::lymaille::DelegationSessions, AppError> {
+    let step = miryad_core::workflow::SubagentStep::new(crate::workflow::runtime::sous_agent_deps(
+        db.clone(),
+        host,
+        embedding,
+    ));
+    miryad_core::lymaille::DelegationSessions::new(
+        miryad_core::lymaille::DelegationLimits::default(),
+        Arc::new(step),
+    )
+    .map_err(|cause| {
+        AppError::InternalError(format!(
+            "VNL-APP-SES-109: montage des sessions lymaille — table de délégation refusée: {cause}"
+        ))
+    })
 }
 
 /// Le registre de ressources des sessions (`mod.sdd`, tâche « Registre de ressources »,
@@ -1179,6 +1224,421 @@ mod tests {
             payload,
             serde_json::json!({ "to": "home" }),
             "la charge nomme la destination"
+        );
+    }
+
+    // ── Tâche `0.2.0 (DEC-21)` (`mod.sdd`) : la délégation interactive est câblée au
+    // montage (`AssembleDeps::delegation`) — verrou du séam `deps_assemblage_des_sessions`. ──
+
+    /// Script soumis par le sous-agent du scénario : `result::submit` conclut le
+    /// collecteur — une seule réponse suffit à faire aboutir le run (lymaille termine
+    /// le tour dès que le collecteur est conclu, sans requête de clôture).
+    const SOUMISSION: &str = "result::submit(#{ verdict: \"rapport-delegation\" })";
+
+    /// Fournisseur scripté du scénario : un VRAI faux serveur OpenAI-compatible (SSE).
+    /// `ScriptedProvider` de miryad-core n'est pas injectable depuis vanyline
+    /// (`SubagentStep::with_inference` est `cfg(test)` + `pub(crate)`,
+    /// `AssembleDeps::inference` aussi) : le run de sous-agent construit un `RigProvider`
+    /// réel depuis l'adresse en base — le « fournisseur scripté » est donc un serveur
+    /// local (motif : les tests `rig` de lymaille, le fournisseur simulé de
+    /// `../api/probes.rs`).
+    struct FournisseurScripte {
+        adresse: String,
+    }
+
+    impl FournisseurScripte {
+        async fn demarrer() -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("un port local se lie");
+            let addr = listener
+                .local_addr()
+                .expect("un listener lié a une adresse");
+            tokio::spawn(async move {
+                while let Ok((connexion, _pair)) = listener.accept().await {
+                    tokio::spawn(async move {
+                        servir_requete_fournisseur(connexion).await;
+                    });
+                }
+            });
+            Self {
+                adresse: format!("http://{addr}/v1"),
+            }
+        }
+
+        /// L'adresse de base du fournisseur (comme la colonne `address` d'un provider).
+        fn adresse(&self) -> &str {
+            &self.adresse
+        }
+    }
+
+    /// Lit une requête HTTP (une seule par connexion, `connection: close`) et répond par
+    /// le SSE scripté — le corps de la requête est lu avant la réponse (reqwest l'envoie
+    /// avec `content-length`).
+    async fn servir_requete_fournisseur(mut connexion: tokio::net::TcpStream) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let mut tampon = Vec::new();
+        let mut morceau = [0u8; 4096];
+        let fin_tete: Option<usize> = loop {
+            if let Some(position) = tampon.windows(4).position(|fenetre| fenetre == b"\r\n\r\n") {
+                break Some(position);
+            }
+            match connexion.read(&mut morceau).await {
+                Ok(0) | Err(_) => break None,
+                Ok(lu) => tampon.extend_from_slice(&morceau[..lu]),
+            }
+        };
+        let Some(fin_tete) = fin_tete else {
+            return;
+        };
+        let entete = String::from_utf8_lossy(&tampon[..fin_tete]).into_owned();
+        let longueur: usize = entete
+            .lines()
+            .find_map(|ligne| {
+                let (nom, valeur) = ligne.split_once(':')?;
+                nom.trim()
+                    .eq_ignore_ascii_case("content-length")
+                    .then(|| valeur.trim().parse().ok())?
+            })
+            .unwrap_or(0);
+        let mut corps = tampon.split_at(fin_tete).1.get(4..).unwrap_or(&[]).to_vec();
+        while corps.len() < longueur {
+            match connexion.read(&mut morceau).await {
+                Ok(0) | Err(_) => return,
+                Ok(lu) => corps.extend_from_slice(&morceau[..lu]),
+            }
+        }
+        let texte = corps_sse();
+        let reponse = format!(
+            "HTTP/1.1 200 X\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{texte}",
+            texte.len()
+        );
+        let _ = connexion.write_all(reponse.as_bytes()).await;
+        let _ = connexion.shutdown().await;
+    }
+
+    /// Le corps SSE scripté : l'appel d'outil `rhai_pad` portant la soumission du
+    /// rapport, puis le marqueur de fin (motif : le faux serveur des tests `rig` de
+    /// lymaille — `delta.tool_calls` décodé par le client d'inférence).
+    fn corps_sse() -> String {
+        let appel = serde_json::json!({
+            "id": "c1",
+            "choices": [{
+                "index": 0,
+                "delta": {"tool_calls": [{
+                    "index": 0,
+                    "id": "call-1",
+                    "type": "function",
+                    "function": {
+                        "name": "rhai_pad",
+                        "arguments": serde_json::json!({"script": SOUMISSION}).to_string(),
+                    },
+                }]},
+            }],
+        });
+        let fin = serde_json::json!({
+            "id": "c1",
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+        });
+        let usage = serde_json::json!({
+            "id": "c1",
+            "choices": [],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        });
+        format!("data: {appel}\n\ndata: {fin}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
+    }
+
+    /// Pose le toolset du catalogue `G_del`, en version active, déclarant `delegate` en
+    /// dépendance — DEC-32 : le pad n'atteint le module brut que par un toolset qui le
+    /// déclare. Pose directe hors hook, même motif que le `put_active_toolset` de
+    /// miryad-core (le hook de sauvegarde refuse une dépendance brute ; l'assemblage la
+    /// monte dès que la table de délégation est câblée).
+    async fn poser_toolset_delegation(db: &DatabaseConnection) {
+        use miryad_core::lymaille::definitions::toolset as catalogue_toolset;
+        let definition = lymaille::Toolset::new(
+            "G_del".to_string(),
+            "toolset du test de délégation".to_string(),
+            vynil_core::Semver::parse("1.0.0").expect("la version de fixture se parse"),
+            "import \"delegate\" as d;\nfn nb() { d::agents().len() }\nfn nom(i) { d::agents()[i] }\nfn lancer(nom, texte) { d::start(nom, texte) }\nfn bilan(id) { let r = d::wait(id); r.state + \":\" + r.result.verdict }"
+                .to_string(),
+        )
+        .expect("le toolset se construit")
+        .with_dependency("delegate".to_string())
+        .expect("une dependance distincte est acceptee");
+        catalogue_toolset::ActiveModel {
+            id: NotSet,
+            toolset_id: Set("G_del".to_string()),
+            version: Set("1.0.0".to_string()),
+            active: Set(Some(
+                serde_json::to_value(&definition).expect("l'actif se serialise"),
+            )),
+            draft: Set(None),
+            created_at: Set(chrono::Utc::now()),
+        }
+        .insert(db)
+        .await
+        .expect("la ligne active de toolset se pose");
+    }
+
+    /// Pose le contexte privé `moncontexte` d'Ana listant `G_del` — DEC-32 : la liste du
+    /// contexte est la source des toolsets de la session. Le nom est sans tiret
+    /// (`identity::classify` ne relit jamais un identifiant à `-`).
+    async fn poser_contexte_delegation(db: &DatabaseConnection, owner: i32) {
+        use miryad_core::lymaille::definitions::user_context as contexte_prive;
+        let contexte =
+            lymaille::ToolsetContext::new("moncontexte".to_string(), lymaille::ContextLevel::User)
+                .expect("le contexte se construit")
+                .with_toolset("G_del".to_string())
+                .expect("la liste du contexte accepte le toolset");
+        contexte_prive::ActiveModel {
+            id: NotSet,
+            owner_id: Set(owner),
+            name: Set("moncontexte".to_string()),
+            context: Set(serde_json::to_value(&contexte).expect("le contexte se serialise")),
+            context_type: Set(None),
+            created_at: Set(chrono::Utc::now()),
+        }
+        .insert(db)
+        .await
+        .expect("la ligne de contexte se pose");
+    }
+
+    /// Pose l'agent principal `dev` (nature `Work`, délégant vers `relecteur`) et le
+    /// sous-agent `relecteur` (nature `Sub`, schéma de sortie présent, restriction de
+    /// toolsets vide — un run délégué ne monte AUCUN toolset, `G_del` ne serait pas
+    /// compilé dans son moteur), tous deux privés d'Ana et sur le profil `default`.
+    async fn poser_agents_delegation(db: &DatabaseConnection) {
+        use lymaille::AgentStore as _;
+        let stores = miryad_core::lymaille::LymailleStores::new(db.clone(), "sub-ana");
+        let principal = lymaille::AgentDefinition::new(
+            "dev".to_string(),
+            lymaille::AgentKind::Work,
+            "le prompt".to_string(),
+        )
+        .with_profile("default".to_string())
+        .with_delegable(vec!["relecteur".to_string()]);
+        stores
+            .agents()
+            .put_agent(&principal)
+            .await
+            .expect("l'agent principal se pose");
+        let sous_agent = lymaille::AgentDefinition::new(
+            "relecteur".to_string(),
+            lymaille::AgentKind::Sub,
+            "le prompt".to_string(),
+        )
+        .with_profile("default".to_string())
+        .with_toolset_restriction(Vec::new())
+        .with_output_schema(serde_json::json!({"type": "object"}));
+        stores
+            .agents()
+            .put_agent(&sous_agent)
+            .await
+            .expect("le sous-agent se pose");
+    }
+
+    /// Sème le profil `default` (celui des deux agents) et son fournisseur — adresse du
+    /// faux serveur : le run de sous-agent y trouve son client d'inférence scripté. Auth
+    /// `None` : aucune résolution de secret. Écriture de configuration réservée aux
+    /// administrateurs (`miryad-core/store/catalog.rs`), même motif que
+    /// `semer_configuration_modelle`.
+    async fn semer_profil_sur_fournisseur(db: &DatabaseConnection, adresse: &str) {
+        use lymaille::{
+            ModelProfile, ProfileStore as _, Provider, ProviderLevel, ProviderStore as _,
+        };
+        use miryad_core::users::{ADMIN_GROUP_NAME, resolve_user, sync_group_memberships};
+
+        let admin = resolve_user(db, "sub-admin", None)
+            .await
+            .expect("compte administrateur créé");
+        sync_group_memberships(db, admin.id, &[ADMIN_GROUP_NAME.to_string()])
+            .await
+            .expect("appartenance au groupe admin");
+        let stores = miryad_core::lymaille::LymailleStores::new(db.clone(), "sub-admin");
+        stores
+            .profiles()
+            .put_profile(
+                &ModelProfile::new(
+                    "default".to_string(),
+                    "local".to_string(),
+                    "modele-test".to_string(),
+                )
+                .with_context_size(8192),
+            )
+            .await
+            .expect("le profil par défaut est semé");
+        stores
+            .providers()
+            .put_provider(
+                &Provider::new(
+                    "local".to_string(),
+                    "openai".to_string(),
+                    adresse.to_string(),
+                    None,
+                    ProviderLevel::User,
+                )
+                .expect("des références simples font un provider"),
+            )
+            .await
+            .expect("le fournisseur est semé");
+    }
+
+    /// Pose l'état de session (`Work`) lié au contexte — même motif que l'`inserer_session`
+    /// de miryad-core : `assemble_session` lit la liste des toolsets dans l'état persisté
+    /// (DEC-28), et le contexte stocké voyage jusqu'au run de sous-agent (issue #116).
+    async fn poser_etat_session(
+        db: &DatabaseConnection,
+        session: &lymaille::SessionId,
+        contexte: &str,
+    ) {
+        use lymaille::{AgentRef, SessionState, SessionStore as _};
+        let stores = miryad_core::lymaille::LymailleStores::new(db.clone(), "sub-ana");
+        let etat = SessionState::new(
+            session.clone(),
+            AgentRef::new("dev", "empreinte"),
+            contexte,
+            std::collections::BTreeMap::new(),
+            lymaille::Timestamp::from_millis(1_000_000),
+        )
+        .with_kind(lymaille::SessionKind::Work);
+        stores
+            .sessions()
+            .save(&etat)
+            .await
+            .expect("l'état de session se sauve");
+    }
+
+    /// Tâche `0.2.0 (DEC-21)` (`mod.sdd`) : un agent principal avec un sous-agent autorisé
+    /// voit le module `delegate` et le run aboutit avec un fournisseur scripté. Le verrou
+    /// porte sur le séam `deps_assemblage_des_sessions` — sans la table de délégation au
+    /// montage, le module `delegate` ne monte pas et le toolset qui le déclare est omis.
+    // Un seul Scenario (`mod.sdd`, tâche `0.2.0`) : semis, assemblage, vision du module
+    // `delegate` et run abouti dans un flux — le découper masquerait la couverture du
+    // Scenario (précédent `routes_de_bout_en_bout` de `../api/usage.rs`).
+    #[allow(clippy::too_many_lines)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn la_delegation_interactive_est_cablee() {
+        use lymaille::{
+            CancelHandle, Redactor, RunEnv, RunStatus, Scratchpad, ScriptErrorClass, SystemClock,
+        };
+        use miryad_core::lymaille::{
+            CallerPrincipal, Identity, interactive::assemble::assemble_session,
+        };
+
+        miryad_core::lymaille::install_crypto_provider();
+        let db = real_db().await;
+        let ana = miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé");
+
+        let fournisseur = FournisseurScripte::demarrer().await;
+        poser_toolset_delegation(&db).await;
+        poser_contexte_delegation(&db, ana.id).await;
+        poser_agents_delegation(&db).await;
+        semer_profil_sur_fournisseur(&db, fournisseur.adresse()).await;
+        let session = lymaille::SessionId::new("s-delegation-cablee")
+            .expect("l'identifiant de session est valide");
+        poser_etat_session(&db, &session, "moncontexte").await;
+
+        // Les dépendances d'assemblage par le séam de production — le SEUL constructeur
+        // des dépendances (`mod.sdd`), hôte fourni comme en production.
+        let hote: SharedHost = Arc::new(VnlLymailleHost::new(
+            db.clone(),
+            Arc::new(PorteurFactice::avec_project("ana", "p")),
+        ));
+        let assemble = deps_assemblage_des_sessions(Some(hote), db.clone(), None, None)
+            .expect("les dépendances d'assemblage se montent");
+        let caller: CallerPrincipal = Identity::new(db.clone())
+            .resolve("sub-ana")
+            .await
+            .expect("principal relu");
+        let assembled = assemble_session(
+            &assemble,
+            &caller,
+            lymaille::SessionKind::Work,
+            "dev",
+            &session,
+            None,
+            None,
+        )
+        .await
+        .expect("la session Work s'assemble");
+        assert!(
+            !assembled
+                .notices()
+                .iter()
+                .any(|avis| avis.contains("toolset omitted")),
+            "`G_del` n'est pas omis — le module `delegate` est monté, avis : {:?}",
+            assembled.notices()
+        );
+
+        let pad = Scratchpad::new(assembled.engine());
+        let clock = SystemClock::new();
+        let redactor = Redactor::default();
+        let env = RunEnv::new("dev", &redactor, &clock);
+
+        // DEC-32 : le module brut n'est jamais présenté au pad — l'appel direct échoue.
+        let brut = pad
+            .run("delegate::agents()", &CancelHandle::new(), &env)
+            .await;
+        assert!(
+            matches!(brut.status(), RunStatus::Failed(ScriptErrorClass::NotFound)),
+            "le module brut `delegate` n'est pas présenté au pad (DEC-32) : {:?}",
+            brut.status()
+        );
+
+        // L'agent principal voit `delegate` par le toolset qui le déclare : la liste des
+        // sous-agents autorisés lui est rendue.
+        let nombre = pad.run("G_del::nb()", &CancelHandle::new(), &env).await;
+        assert!(
+            matches!(nombre.status(), RunStatus::Ok),
+            "`delegate` répond via le toolset : {:?}",
+            nombre.status()
+        );
+        assert_eq!(
+            nombre.text().trim(),
+            "1",
+            "un sous-agent autorisé : {}",
+            nombre.text()
+        );
+        let nom = pad.run("G_del::nom(0)", &CancelHandle::new(), &env).await;
+        assert_eq!(nom.text().trim(), "relecteur", "le sous-agent est nommé");
+
+        // Le run : lancé par `delegate`, il aboutit avec le fournisseur scripté —
+        // `result::submit` conclut le collecteur, le run se termine valide.
+        let lance = pad
+            .run(
+                "G_del::lancer(\"relecteur\", \"inspecter la chose\")",
+                &CancelHandle::new(),
+                &env,
+            )
+            .await;
+        assert!(
+            matches!(lance.status(), RunStatus::Ok),
+            "`delegate::start` lance le run : {:?}",
+            lance.status()
+        );
+        let run = lance.text().trim().to_string();
+        assert!(!run.is_empty(), "`start` rend l'identifiant du run");
+        let bilan = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            pad.run(
+                &format!("G_del::bilan(\"{run}\")"),
+                &CancelHandle::new(),
+                &env,
+            ),
+        )
+        .await
+        .expect("le run aboutit dans le délai");
+        assert!(
+            matches!(bilan.status(), RunStatus::Ok),
+            "le résultat se lit : {:?}",
+            bilan.status()
+        );
+        assert_eq!(
+            bilan.text().trim(),
+            "valid:rapport-delegation",
+            "le run aboutit avec le fournisseur scripté et le rapport soumis"
         );
     }
 
