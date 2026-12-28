@@ -54,7 +54,8 @@ pub struct Model {
     /// Contexte attribué : nom d'un contexte personnel de l'auteur ou du catalogue (`G_…`),
     /// jamais `H_…` (`Must` — contrôle `VNL-APP-PCX-002`).
     pub context: String,
-    /// Instant de création — défaut de la base (migration), jamais posé par le hook.
+    /// Instant de création — posé par le hook à la création et gardé à la mise à jour (`Must` :
+    /// `./project_contexts.sdd`) ; la valeur envoyée par le client n'est jamais écrite.
     /// `#[serde(default)]` : les corps REST n'emportent pas ce champ serveur (même motif que
     /// `miryad_core::lymaille::definitions::user_context`, issue #128) — sans lui, un PUT
     /// complet hors `created_at` échouerait la désérialisation (422) avant tout contrôle.
@@ -124,8 +125,13 @@ async fn controler_contexte<C: sea_orm::ConnectionTrait>(
     auteur: i32,
     contexte: &str,
 ) -> Result<(), HookError> {
-    // Préfixe hôte (`H_…`, casse réservée) : jamais attribuable, sans requête.
-    if contexte.len() >= 2 && contexte[..2].eq_ignore_ascii_case("H_") {
+    // Préfixe hôte (`H_…`, casse réservée) : jamais attribuable, sans requête. Le nom n'est pas
+    // nécessairement ASCII : `get(..2)` vaut `None` dès que les deux premiers octets ne forment
+    // pas une frontière de caractère (`aé`) — le nom passe alors au contrôle en base.
+    if contexte
+        .get(..2)
+        .is_some_and(|prefixe| prefixe.eq_ignore_ascii_case("H_"))
+    {
         return Err(refus_contexte_inutilisable());
     }
     let prive = user_context::Entity::find()
@@ -157,11 +163,13 @@ async fn controler_contexte<C: sea_orm::ConnectionTrait>(
 
 /// Corps de [`MiryadResource::before_create`] : `slot` et `project` validés d'abord
 /// (`VNL-APP-PCX-001`, avant toute requête), puis le `context` contrôlé contre le catalogue et
-/// les contextes personnels de l'auteur (`VNL-APP-PCX-002` / `VNL-APP-PCX-003`). Un champ
-/// absent du corps vaut sa forme vide (`""`) — refusée par les contrôleurs.
+/// les contextes personnels de l'auteur (`VNL-APP-PCX-002` / `VNL-APP-PCX-003`), puis
+/// `created_at` posé à l'heure du serveur (`Must`) — un corps REST sans ce champ vaut l'époque
+/// Unix après désérialisation, jamais la valeur écrite. Un champ absent du corps vaut sa forme
+/// vide (`""`) — refusée par les contrôleurs.
 async fn valider_creation<C: sea_orm::ConnectionTrait>(
     db: &C,
-    active: ActiveModel,
+    mut active: ActiveModel,
     principal: &AuthPrincipal,
 ) -> Result<ActiveModel, HookError> {
     let slot = match &active.slot {
@@ -185,18 +193,23 @@ async fn valider_creation<C: sea_orm::ConnectionTrait>(
         controle_impossible(cause)
     })?;
     controler_contexte(db, auteur.user_id, &contexte).await?;
+    active.created_at = ActiveValue::Set(chrono::Utc::now());
     Ok(active)
 }
 
 /// Corps de [`MiryadResource::before_update`] : le `slot` et le `project` portés sont
 /// revalidés (`VNL-APP-PCX-001`), le `context` porté contrôlé comme à la création
 /// (`VNL-APP-PCX-002` / `VNL-APP-PCX-003`) ; un champ absent du corps n'est pas porté, donc
-/// pas revalidé.
+/// pas revalidé. `created_at` est remis non porté (`Must` : gardé à la mise à jour — la valeur
+/// envoyée par le client n'est jamais écrite).
 async fn valider_mise_a_jour<C: sea_orm::ConnectionTrait>(
     db: &C,
-    active: ActiveModel,
+    mut active: ActiveModel,
     principal: &AuthPrincipal,
 ) -> Result<ActiveModel, HookError> {
+    // `created_at` n'est jamais porté (`Must`) : remis non porté dès l'entrée, donc exclu de la
+    // clause `SET` quelle que soit la sortie du hook — y compris la sortie anticipée ci-dessous.
+    active.created_at = ActiveValue::NotSet;
     if let ActiveValue::Set(slot) | ActiveValue::Unchanged(slot) = &active.slot
         && slot != SLOT_PROJECT
         && slot != SLOT_SANDBOX
@@ -317,6 +330,13 @@ mod tests {
             .await
             .expect("compte créé")
             .id
+    }
+
+    /// Instant de l'époque Unix — la valeur que `#[serde(default)]` donne à `created_at` dans
+    /// un corps REST qui ne l'envoie pas, puis que `mark_all_set` (miryad-core `rest/core`)
+    /// marque `Set` : c'est ce que le hook doit remplacer, jamais ce qui est écrit.
+    fn epoque_unix() -> DateTimeUtc {
+        chrono::DateTime::from_timestamp(0, 0).expect("l'époque Unix est representable")
     }
 
     /// Pose un contexte personnel (`miryad_lymaille_user_contexts`) — le hook ne lit que
@@ -658,6 +678,101 @@ mod tests {
                 .await
                 .is_ok(),
             "mise à jour conforme acceptée"
+        );
+    }
+
+    /// Scenario: `nom accentué` — un contexte personnel au nom accentué (`bébé`) est accepté ;
+    /// un nom accentué inconnu (`aé`) est refusé `VNL-APP-PCX-002`. Le contrôle du préfixe hôte
+    /// ne doit jamais découper un nom au milieu d'un caractère (le `contexte[..2]` par octets
+    /// paniquait sur `aé` — « sans panique » du Scenario).
+    #[tokio::test]
+    async fn nom_accentue() {
+        let db = real_db().await;
+        let ana = utilisateur(&db, "ana").await;
+        contexte_personnel(&db, ana, "bébé", None).await;
+
+        Entity::before_create(&db, creation("p", "project", "bébé"), &principal_ana())
+            .await
+            .expect("le contexte personnel accentué d'Ana est accepté");
+
+        let refus = Entity::before_create(&db, creation("p", "project", "aé"), &principal_ana())
+            .await
+            .expect_err("le nom accentué inconnu est refusé");
+        assert_eq!(
+            refus.code.as_deref(),
+            Some("VNL-APP-PCX-002"),
+            "le nom accentué inconnu doit porter VNL-APP-PCX-002"
+        );
+    }
+
+    /// Scenario: `date posée par le serveur` — une écriture dont le corps ne porte pas
+    /// `created_at` (corps REST : `#[serde(default)]` → l'époque Unix, marquée `Set` par
+    /// `mark_all_set`) voit la ligne porter l'heure de sa création ; une mise à jour qui en
+    /// envoie une ne la change pas — la valeur du client n'est jamais écrite.
+    #[tokio::test]
+    async fn date_posee_par_le_serveur() {
+        let db = real_db().await;
+        let ana = utilisateur(&db, "ana").await;
+        contexte_personnel(&db, ana, "forge", None).await;
+
+        let avant = chrono::Utc::now();
+        let corps = ActiveModel {
+            created_at: Set(epoque_unix()),
+            ..creation("p", "project", "forge")
+        };
+        let pose = Entity::before_create(&db, corps, &principal_ana())
+            .await
+            .expect("création acceptée");
+        let attendu = match &pose.created_at {
+            ActiveValue::Set(instant) => *instant,
+            autre => panic!("created_at doit être Set après le hook, got {autre:?}"),
+        };
+        assert!(
+            attendu >= avant,
+            "created_at doit valoir l'heure posée par le hook, pas l'époque Unix : {attendu}"
+        );
+
+        let id = Entity::insert(pose)
+            .exec(&db)
+            .await
+            .expect("ligne écrite")
+            .last_insert_id;
+        let existante = Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .expect("lecture")
+            .expect("ligne posée");
+        assert_eq!(
+            existante.created_at, attendu,
+            "la ligne porte l'heure de sa création"
+        );
+
+        // Mise à jour qui envoie une `created_at` : ni le hook ni la ligne ne l'écrivent.
+        let portee = ActiveModel {
+            created_at: Set(epoque_unix()),
+            context: Set("forge".to_string()),
+            ..existante.clone().into_active_model()
+        };
+        let rendu = Entity::before_update(&db, portee, &existante, &principal_ana())
+            .await
+            .expect("mise à jour conforme acceptée");
+        assert!(
+            matches!(
+                rendu.created_at,
+                ActiveValue::NotSet | ActiveValue::Unchanged(_)
+            ),
+            "la created_at portée par le client ne doit pas être écrite : {:?}",
+            rendu.created_at
+        );
+        rendu.update(&db).await.expect("mise à jour écrite");
+        let relue = Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .expect("lecture")
+            .expect("ligne");
+        assert_eq!(
+            relue.created_at, attendu,
+            "created_at inchangée après une mise à jour qui en envoie une"
         );
     }
 }

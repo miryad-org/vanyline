@@ -11,39 +11,28 @@ use sea_orm::ActiveValue;
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
-// Constantes et helpers privés : la ressource n'est pas encore montée dans `main.rs`
-// (lot « Montage : ../../main.sdd ») — permis temporaire documenté (tooling.sdd), même motif
-// que `Model`/`Relation` ci-dessous.
 /// « Projet » (`./project_subagents.sdd` `Raises` — 422).
-#[allow(dead_code)]
 const CODE_PROJET: &str = "VNL-APP-PSA-001";
 /// « Agent inutilisable » (`./project_subagents.sdd` `Raises` — 422).
-#[allow(dead_code)]
 const CODE_AGENT_INUTILISABLE: &str = "VNL-APP-PSA-002";
 /// « Contrôle impossible » (`./project_subagents.sdd` `Raises` — 422).
-#[allow(dead_code)]
 const CODE_CONTROLE_IMPOSSIBLE: &str = "VNL-APP-PSA-003";
 /// Message fixe de `VNL-APP-PSA-001` — un projet absent ou vide est refusé (`Must`).
-#[allow(dead_code)]
 const MESSAGE_PROJET_VIDE: &str = "project must not be empty";
 /// Message fixe de `VNL-APP-PSA-002` — le même pour tout agent inutilisable : l'inexistant,
 /// l'interdit et l'agent principal ne se distinguent pas (`Must not`).
-#[allow(dead_code)]
 const MESSAGE_AGENT_INUTILISABLE: &str =
     "agent must name one of the author's personal subagents or a catalog subagent";
 /// Message fixe de `VNL-APP-PSA-003` — la cause (panne de base, auteur inconnu) est
 /// journalisée, jamais rendue au client.
-#[allow(dead_code)]
 const MESSAGE_CONTROLE_IMPOSSIBLE: &str = "subagent control could not be completed";
 /// Nature d'un sous-agent (`lymaille::AgentKind::Sub`) — seul `kind` admissible dans la liste
 /// (`Must` : chaque nom désigne un sous-agent ; un agent principal, `work` ou `config`, est
 /// inutilisable comme un interdit).
-#[allow(dead_code)]
 const NATURE_SUB: &str = "sub";
 
 // Consommateur de production : montage REST (`../../main.rs`) et registre MCP de
 // configuration (`../../main.rs`) — même lot.
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema, DeriveEntityModel)]
 #[schema(as = ProjectSubagents)]
 #[sea_orm(table_name = "vanyline_project_subagents")]
@@ -63,7 +52,8 @@ pub struct Model {
     /// délégation dans ce projet). Tableau JSON de noms — forme contrôlée par le hook
     /// (`VNL-APP-PSA-002`), même motif que `./screen_toolsets.rs`.
     pub agents: serde_json::Value,
-    /// Instant de création — défaut de la base (migration), jamais posé par le hook.
+    /// Instant de création — posé par le hook à la création et gardé à la mise à jour (`Must` :
+    /// `./project_subagents.sdd`) ; la valeur envoyée par le client n'est jamais écrite.
     /// `#[serde(default)]` : les corps REST n'emportent pas ce champ serveur (même motif que
     /// `miryad_core::lymaille::definitions::user_context`, issue #128) — sans lui, un PUT
     /// complet hors `created_at` échouerait la désérialisation (422) avant tout contrôle.
@@ -75,7 +65,6 @@ pub struct Model {
 /// Aucune relation `SeaORM` déclarée : les accès sont des filtres explicites. L'unicité
 /// (`owner_id`, `project`) est portée par l'index unique de la migration, pas par une relation.
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-#[allow(dead_code)]
 pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
@@ -85,9 +74,6 @@ impl ActiveModelBehavior for ActiveModel {}
 /// « contrôle impossible » (`VNL-APP-PSA-003`, échec fermé, cause journalisée) ; absent et
 /// interdit rendent le même refus `VNL-APP-PSA-002` (`Must not` : pas d'oracle d'existence —
 /// un agent principal, `work` ou `config`, est inutilisable comme un interdit).
-// Helpers des hooks : la ressource n'est pas encore montée dans `main.rs`
-// (lot « Montage : ../../main.sdd ») — permis temporaire documenté (tooling.sdd).
-#[allow(dead_code)]
 async fn controler_noms<C: sea_orm::ConnectionTrait>(
     db: &C,
     auteur: i32,
@@ -131,7 +117,6 @@ async fn controler_noms<C: sea_orm::ConnectionTrait>(
 /// élément non chaîne — ne désigne rien : refus `VNL-APP-PSA-002`, même message fixe que
 /// tout agent inutilisable (la spec ne contracte pas de code dédié à la forme : lecture
 /// élargie de « chaque nom », tracée au rapport d'implémentation).
-#[allow(dead_code)]
 fn noms_de(brut: &serde_json::Value) -> Result<Vec<String>, HookError> {
     let refus = || HookError::with_code(CODE_AGENT_INUTILISABLE, MESSAGE_AGENT_INUTILISABLE);
     let Some(liste) = brut.as_array() else {
@@ -147,7 +132,6 @@ fn noms_de(brut: &serde_json::Value) -> Result<Vec<String>, HookError> {
 
 /// Retire les doublons en conservant l'ordre de première occurrence (`Must` : « les doublons
 /// sont retirés »).
-#[allow(dead_code)]
 fn sans_doublons(liste: &[String]) -> Vec<String> {
     let mut vus: Vec<String> = Vec::with_capacity(liste.len());
     for nom in liste {
@@ -160,7 +144,6 @@ fn sans_doublons(liste: &[String]) -> Vec<String> {
 
 /// La liste dedupliquée en tableau JSON (`Must` : « les doublons sont retirés », ordre de
 /// première occurrence conservé) — réécriture du champ porté par le hook.
-#[allow(dead_code)]
 fn liste_json(noms: &[String]) -> serde_json::Value {
     serde_json::Value::Array(
         sans_doublons(noms)
@@ -173,9 +156,10 @@ fn liste_json(noms: &[String]) -> serde_json::Value {
 /// Corps de [`MiryadResource::before_create`] : `project` non vide (`VNL-APP-PSA-001`, avant
 /// toute requête — un `project` absent du corps vaut vide), puis la forme de la liste et
 /// chaque nom de `agents` contrôlés comme sous-agents lisibles par l'auteur
-/// (`VNL-APP-PSA-002` / `VNL-APP-PSA-003`) et doublons retirés. Une liste vide est permise :
-/// aucune délégation dans ce projet (`Must`).
-#[allow(dead_code)]
+/// (`VNL-APP-PSA-002` / `VNL-APP-PSA-003`) et doublons retirés, puis `created_at` posé à
+/// l'heure du serveur (`Must`) — un corps REST sans ce champ vaut l'époque Unix après
+/// désérialisation, jamais la valeur écrite. Une liste vide est permise : aucune délégation
+/// dans ce projet (`Must`).
 async fn valider_creation<C: sea_orm::ConnectionTrait>(
     db: &C,
     mut active: ActiveModel,
@@ -202,19 +186,23 @@ async fn valider_creation<C: sea_orm::ConnectionTrait>(
     })?;
     controler_noms(db, auteur.user_id, &liste).await?;
     active.agents = ActiveValue::Set(liste_json(&liste));
+    active.created_at = ActiveValue::Set(chrono::Utc::now());
     Ok(active)
 }
 
 /// Corps de [`MiryadResource::before_update`] : le `project` porté est revalidé non vide
 /// (`VNL-APP-PSA-001`), la forme de `agents` et chaque nom porté contrôlés comme à la
 /// création (`VNL-APP-PSA-002` / `VNL-APP-PSA-003`) et doublons retirés ; un champ absent du
-/// corps n'est pas porté, donc pas revalidé.
-#[allow(dead_code)]
+/// corps n'est pas porté, donc pas revalidé. `created_at` est remis non porté (`Must` : gardé à
+/// la mise à jour — la valeur envoyée par le client n'est jamais écrite).
 async fn valider_mise_a_jour<C: sea_orm::ConnectionTrait>(
     db: &C,
     mut active: ActiveModel,
     principal: &AuthPrincipal,
 ) -> Result<ActiveModel, HookError> {
+    // `created_at` n'est jamais porté (`Must`) : remis non porté dès l'entrée, donc exclu de la
+    // clause `SET` quelle que soit la sortie du hook — y compris la sortie anticipée ci-dessous.
+    active.created_at = ActiveValue::NotSet;
     if let ActiveValue::Set(projet) | ActiveValue::Unchanged(projet) = &active.project
         && projet.is_empty()
     {
@@ -329,6 +317,13 @@ mod tests {
             .await
             .expect("compte créé")
             .id
+    }
+
+    /// Instant de l'époque Unix — la valeur que `#[serde(default)]` donne à `created_at` dans
+    /// un corps REST qui ne l'envoie pas, puis que `mark_all_set` (miryad-core `rest/core`)
+    /// marque `Set` : c'est ce que le hook doit remplacer, jamais ce qui est écrit.
+    fn epoque_unix() -> DateTimeUtc {
+        chrono::DateTime::from_timestamp(0, 0).expect("l'époque Unix est representable")
     }
 
     /// Pose un agent privé (`miryad_lymaille_agents`) — le hook ne lit que `agent_id` et
@@ -638,5 +633,76 @@ mod tests {
             ),
             autre => panic!("agents doit être Set après le hook, got {autre:?}"),
         }
+    }
+
+    /// Scenario: `date posée par le serveur` — une écriture dont le corps ne porte pas
+    /// `created_at` (corps REST : `#[serde(default)]` → l'époque Unix, marquée `Set` par
+    /// `mark_all_set`) voit la ligne porter l'heure de sa création ; une mise à jour qui en
+    /// envoie une ne la change pas — la valeur du client n'est jamais écrite.
+    #[tokio::test]
+    async fn date_posee_par_le_serveur() {
+        let db = real_db().await;
+        let ana = utilisateur(&db, "ana").await;
+        agent_prive(&db, ana, "relecteur", "sub").await;
+
+        let avant = chrono::Utc::now();
+        let corps = ActiveModel {
+            created_at: Set(epoque_unix()),
+            ..creation("p", &["relecteur"])
+        };
+        let pose = Entity::before_create(&db, corps, &principal_ana())
+            .await
+            .expect("création acceptée");
+        let attendu = match &pose.created_at {
+            ActiveValue::Set(instant) => *instant,
+            autre => panic!("created_at doit être Set après le hook, got {autre:?}"),
+        };
+        assert!(
+            attendu >= avant,
+            "created_at doit valoir l'heure posée par le hook, pas l'époque Unix : {attendu}"
+        );
+
+        let id = Entity::insert(pose)
+            .exec(&db)
+            .await
+            .expect("ligne écrite")
+            .last_insert_id;
+        let existante = Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .expect("lecture")
+            .expect("ligne posée");
+        assert_eq!(
+            existante.created_at, attendu,
+            "la ligne porte l'heure de sa création"
+        );
+
+        // Mise à jour qui envoie une `created_at` : ni le hook ni la ligne ne l'écrivent.
+        let portee = ActiveModel {
+            created_at: Set(epoque_unix()),
+            agents: Set(serde_json::json!(["relecteur"])),
+            ..existante.clone().into_active_model()
+        };
+        let rendu = Entity::before_update(&db, portee, &existante, &principal_ana())
+            .await
+            .expect("mise à jour conforme acceptée");
+        assert!(
+            matches!(
+                rendu.created_at,
+                ActiveValue::NotSet | ActiveValue::Unchanged(_)
+            ),
+            "la created_at portée par le client ne doit pas être écrite : {:?}",
+            rendu.created_at
+        );
+        rendu.update(&db).await.expect("mise à jour écrite");
+        let relue = Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .expect("lecture")
+            .expect("ligne");
+        assert_eq!(
+            relue.created_at, attendu,
+            "created_at inchangée après une mise à jour qui en envoie une"
+        );
     }
 }
