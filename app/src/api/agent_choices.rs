@@ -243,17 +243,23 @@ fn emplacement(contexte: &str) -> Option<(&'static str, Option<String>)> {
 
 /// L'agent `agent` est-il utilisable par `subject` pour l'emplacement `slot` (`Must`) : un
 /// agent privé de l'utilisateur ou du catalogue, lisible par lui, de la nature de
-/// l'emplacement, et pas un sous-agent ? Toute lecture en échec compte « inutilisable »
-/// (échec fermé, même motif que `../sessions/host.sdd`) — le choix est ignoré, jamais
-/// effacé.
-async fn utilisable(db: &DatabaseConnection, subject: &str, agent: &str, slot: &str) -> bool {
+/// l'emplacement, et pas un sous-agent ? Une lecture en échec est une ERREUR propagée
+/// (`Must` : « Une panne de lecture est une erreur, jamais un choix ignoré en silence ») —
+/// seule l'absence (`Ok(None)`) compte « inutilisable » : le choix est alors ignoré, jamais
+/// effacé. La panne est mise au seau `VNL-DB-006` des pannes de base (`../error.sdd`).
+async fn utilisable(
+    db: &DatabaseConnection,
+    subject: &str,
+    agent: &str,
+    slot: &str,
+) -> Result<bool, AppError> {
     let stores = LymailleStores::new(db.clone(), subject.to_string());
     match stores.agents().get_agent(agent).await {
-        Ok(Some(definition)) => definition.kind() == nature_attendue(slot),
-        Ok(None) => false,
+        Ok(Some(definition)) => Ok(definition.kind() == nature_attendue(slot)),
+        Ok(None) => Ok(false),
         Err(erreur) => {
             tracing::warn!("lecture d'utilisabilité de l'agent {agent} échouée : {erreur}");
-            false
+            Err(AppError::InternalError(format!("VNL-DB-006: {erreur}")))
         }
     }
 }
@@ -421,7 +427,8 @@ async fn lire_agent_du_type_contexte(
 /// `H_sandbox_<owner>_<s>` → projet de la sandbox), puis agent par défaut du type du contexte
 /// attribué au projet (`../db/entities/project_contexts.sdd`, `dsd/app/sessions.md#DEC-20`),
 /// puis défaut de l'utilisateur, puis agent du catalogue de l'emplacement. Un choix
-/// inutilisable est ignoré (cité dans `fallback`), jamais effacé. Un changement ne vaut que
+/// inutilisable est ignoré (cité dans `fallback`), jamais effacé ; une panne de lecture est
+/// une erreur propagée, jamais un choix ignoré en silence. Un changement ne vaut que
 /// pour les sessions ouvertes ensuite : la résolution se fait à l'ouverture, ici.
 ///
 /// # Errors
@@ -475,7 +482,7 @@ pub async fn effective(
         None => None,
     };
     if let Some(agent) = choix_projet {
-        if utilisable(db, subject, &agent, slot).await {
+        if utilisable(db, subject, &agent, slot).await? {
             return Ok(Effective {
                 agent,
                 fallback: ecartes,
@@ -490,7 +497,7 @@ pub async fn effective(
     if let Some(projet) = projet.as_deref()
         && let Some(agent) = lire_agent_du_type_contexte(db, subject, projet, slot).await?
     {
-        if utilisable(db, subject, &agent, slot).await {
+        if utilisable(db, subject, &agent, slot).await? {
             return Ok(Effective {
                 agent,
                 fallback: ecartes,
@@ -500,7 +507,7 @@ pub async fn effective(
     }
     // 3. Le défaut de l'utilisateur.
     if let Some(agent) = choix(db, subject, "", slot).await? {
-        if utilisable(db, subject, &agent, slot).await {
+        if utilisable(db, subject, &agent, slot).await? {
             return Ok(Effective {
                 agent,
                 fallback: ecartes,
@@ -510,7 +517,7 @@ pub async fn effective(
     }
     // 4. L'agent du catalogue de l'emplacement — le défaut contractuel.
     let defaut = agent_par_defaut(slot);
-    if !utilisable(db, subject, defaut, slot).await {
+    if !utilisable(db, subject, defaut, slot).await? {
         // État impossible : le catalogue garantit l'agent par défaut. Il est rendu quand
         // même (dernier recours), les choix écartés étant déjà cités.
         tracing::warn!("l'agent du catalogue {defaut} est inutilisable pour {slot}");
@@ -627,7 +634,7 @@ async fn inscrire(
         return Ok(StatusCode::NO_CONTENT);
     };
     // 422 — agent inutilisable (`Must` : jamais d'agent inutilisable stocké).
-    if !utilisable(db, subject, agent, &corps.slot).await {
+    if !utilisable(db, subject, agent, &corps.slot).await? {
         return Err(AppError::InternalError(format!(
             "{CODE_AGENT_INUTILISABLE}: agent inutilisable pour l'emplacement {}",
             corps.slot
@@ -1681,36 +1688,131 @@ mod tests {
         );
     }
 
+    /// Dérivé du `Must` « Une panne de lecture est une erreur, jamais un choix ignoré en
+    /// silence » (pas de `Scenario` dédié) — la table des agents du catalogue est supprimée
+    /// (panne de base simulée par `DROP TABLE`, même motif que `main.rs`) : `effective` et le
+    /// `PUT` répondent l'erreur de base (`VNL-DB-006`), jamais le défaut en 200 ni un 422.
+    #[tokio::test]
+    async fn panne_de_lecture_de_l_agent_est_une_erreur() {
+        let db = real_db().await;
+        agents_du_catalogue(&db).await;
+        let state = etat(db.clone());
+        // Panne de base sur la table des agents du catalogue.
+        sea_orm::ConnectionTrait::execute_unprepared(
+            &db,
+            "DROP TABLE miryad_lymaille_catalog_agents",
+        )
+        .await
+        .expect("la table est supprimée");
+
+        // `effective` : la panne remonte, le défaut du catalogue n'est pas rendu en 200.
+        let erreur = effective(&db, "alice", G_HOME)
+            .await
+            .expect_err("une panne de lecture est une erreur, pas un choix ignoré en silence");
+        let AppError::InternalError(message) = erreur else {
+            panic!("la panne de base est rendue par AppError, pas {erreur:?}");
+        };
+        assert!(
+            message.contains("VNL-DB-006"),
+            "VNL-DB-006 attendu : {message}"
+        );
+
+        // Le `PUT` répond pareil : la panne n'est pas un « agent inutilisable » (422).
+        let (statut, corps) = rendu(
+            put(
+                State(state),
+                appelant("alice"),
+                Json(CorpsChoix {
+                    slot: "home".to_string(),
+                    project: None,
+                    agent: Some("G_home".to_string()),
+                }),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(
+            statut,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "panne de lecture au PUT : 500, pas 422"
+        );
+        assert!(
+            erreur_message(&corps).contains("VNL-DB-006"),
+            "VNL-DB-006 attendu : {}",
+            erreur_message(&corps)
+        );
+    }
+
     /// Dérivé du `Must` « Un utilisateur ne lit et n'écrit que ses choix » (pas de `Scenario`
-    /// dédié) — la ligne `vanyline_project_contexts` d'un AUTRE utilisateur, posée sur un projet
-    /// du MÊME nom, n'influence pas la résolution d'Alice : son propre défaut reste rendu.
+    /// dédié) — les lignes `vanyline_project_contexts` d'un AUTRE utilisateur ne filtent
+    /// jamais dans la résolution d'Alice : son propre défaut reste rendu, dans les deux
+    /// chemins de lecture filtrés par `owner_id` :
+    ///
+    /// - Cas 1 : la ligne de Bob (projet homonyme « p ») pointe un contexte du CATALOGUE
+    ///   (`G_…`) dont le type propose un agent utilisable par Alice — sans le filtre
+    ///   `owner_id` sur `vanyline_project_contexts`, Alice obtiendrait cet agent au lieu de
+    ///   son défaut.
+    /// - Cas 2 : Alice attribue à son projet le nom « forge » que seul Bob possède comme
+    ///   contexte PERSONNEL, dont le type propose un agent utilisable par Alice — sans le
+    ///   filtre `owner_id` sur la recherche du contexte personnel, Alice obtiendrait le
+    ///   contexte de Bob au lieu de son défaut.
     #[tokio::test]
     async fn la_ligne_d_un_autre_utilisateur_n_influence_pas() {
+        // Cas 1 — la ligne `project_contexts` de Bob, sur un projet du MÊME nom, pointe un
+        // contexte du catalogue dont le type propose un agent utilisable par Alice.
         let db = real_db().await;
         let alice = utilisateur(&db, "alice").await;
         let bob = utilisateur(&db, "bob").await;
         agent_prive(&db, alice, "a", AgentKind::Work).await;
-        agent_prive(&db, bob, "b", AgentKind::Work).await;
-        // Deux projets homonymes, un par utilisateur.
+        // Un agent du catalogue, utilisable par n'importe quel sujet.
+        agent_catalogue(&db, "G_outil", AgentKind::Work).await;
         projet(&db, alice, "p").await;
         projet(&db, bob, "p").await;
-        // Le défaut `project` d'Alice : a. Bob attribue à SON « p » un contexte dont le type
-        // propose b.
+        // Le défaut `project` d'Alice : a.
         choix(&db, "alice", "", "project", "a").await;
-        type_contexte(&db, "G_bob", "b").await;
-        contexte_personnel(&db, bob, "forge-bob", "G_bob").await;
-        contexte_attribue(&db, bob, "p", "project", "forge-bob").await;
+        // Le contexte du catalogue `G_forge` dont le type propose l'agent du catalogue
+        // `G_outil` ; Bob l'attribue à SON « p ».
+        type_contexte(&db, "G_forge_type", "G_outil").await;
+        contexte_catalogue(&db, "G_forge", "G_forge_type").await;
+        contexte_attribue(&db, bob, "p", "project", "G_forge").await;
 
         let effectif = effective(&db, "alice", "H_project_p")
             .await
             .expect("la résolution réussit");
         assert_eq!(
             effectif.agent, "a",
-            "la ligne du contexte attribué de Bob est invisible pour Alice"
+            "la ligne du contexte attribué de Bob (contexte du catalogue) est invisible pour Alice"
         );
         assert!(
             effectif.fallback.is_empty(),
             "aucun choix écarté : la lecture d'Alice ne touche aucune ligne de Bob"
+        );
+
+        // Cas 2 — Alice attribue le nom « forge » que seul Bob possède comme contexte
+        // personnel ; la recherche du contexte personnel est filtrée par `owner_id`.
+        let db = real_db().await;
+        let alice = utilisateur(&db, "alice").await;
+        let bob = utilisateur(&db, "bob").await;
+        agent_prive(&db, alice, "a", AgentKind::Work).await;
+        agent_catalogue(&db, "G_outil", AgentKind::Work).await;
+        projet(&db, alice, "p").await;
+        choix(&db, "alice", "", "project", "a").await;
+        // Le contexte personnel de Bob « forge », dont le type propose `G_outil`.
+        type_contexte(&db, "G_forge_type", "G_outil").await;
+        contexte_personnel(&db, bob, "forge", "G_forge_type").await;
+        // Alice attribue « forge » à SON projet : le nom ne désigne pas son contexte.
+        contexte_attribue(&db, alice, "p", "project", "forge").await;
+
+        let effectif = effective(&db, "alice", "H_project_p")
+            .await
+            .expect("la résolution réussit");
+        assert_eq!(
+            effectif.agent, "a",
+            "le contexte personnel « forge » de Bob est invisible pour Alice"
+        );
+        assert!(
+            effectif.fallback.is_empty(),
+            "aucun choix écarté : le nom attribué par Alice ne désigne aucun contexte d'Alice"
         );
     }
 
