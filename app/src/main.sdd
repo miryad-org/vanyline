@@ -75,7 +75,7 @@ Structure:
   `artifacts` (de l'app, passe artefacts 2026-12-17 — ./db/entities/artifacts.sdd) et
   `screen-toolsets` (de l'app, toolsets personnels 2026-12-17 — ./db/entities/screen_toolsets.sdd). `info` posé une
   seule fois sur le document final.
-  @mod tests (cfg(test)) — @openapi_spec_exposes_all_fourteen_resources_without_duplicate_security_scheme
+  @mod tests (cfg(test)) — @openapi_spec_exposes_all_seventeen_resources_without_duplicate_security_scheme
   (renommé aux passes artefacts et toolsets personnels — avant, « douze ») et les tests de
   cloisonnement `artifacts_invisibles_d_autrui_sur_le_montage_rest` et
   `screen_toolsets_invisibles_d_autrui_sur_le_montage_rest` ;
@@ -262,7 +262,7 @@ Returns:
     entités de configuration (les définitions lymaille, types de contexte privés compris, +
     project-contexts + project-subagents + workflow_triggers + app_settings +
     dashboards + screen-toolsets — toolsets personnels 2026-12-17 ; `artifacts` jamais ici) — CRUD de la configuration par MCP avec l'identité de l'appelant
-    (401 sans jeton, jamais 404 ; test `mcp_config_registre_expose_treize_entites_de_configuration` (le test cité en historique, `mcp_config_monte_et_authentifie`, a été retiré en C2 — le garde de registre et le 401 sans session sont repris par ce test et `routeur_de_production_assemble_sans_panique`)) ; sans collision
+    (401 sans jeton, jamais 404 ; test `mcp_config_registre_expose_dix_sept_entites_de_configuration` (le test cité en historique, `mcp_config_monte_et_authentifie`, a été retiré en C2 — le garde de registre et le 401 sans session sont repris par ce test et `routeur_de_production_assemble_sans_panique`)) ; sans collision
     avec `/mcp/domain` (chemins distincts, pas de préfixe partagé en service).
   - @merge(mcp_domain::@mcp_domain_router()) — monté M1 2026-10-11 (avant les deux
     @nest) ; le routeur interne porte @route(`"/mcp/domain"`, @post(@handle)) : MCP de
@@ -680,7 +680,7 @@ Scenario: routeur_de_production_assemble_sans_panique
 
 Scenario: openapi_spec fusionne les ressources avec un seul schéma de sécurité
   Given un appel direct à @openapi_spec() dans le module de test de ./main.rs (test
-    `openapi_spec_exposes_all_fourteen_resources_without_duplicate_security_scheme`)
+    `openapi_spec_exposes_all_seventeen_resources_without_duplicate_security_scheme`)
   When le document est inspecté
   Then les chemins `/api/v1/{resource}` et `/api/v1/{resource}/{id}` existent pour
     `lymaille_catalog_agents`, `lymaille_catalog_toolsets`, `lymaille_profiles`,

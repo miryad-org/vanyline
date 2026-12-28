@@ -84,3 +84,7 @@ Scenario: l'agent par défaut d'un type privé est proposé
   Given un contexte attribué au projet dont le type, désigné par un nom nu, est un type privé de l'appelant portant un agent par défaut
   When l'agent effectif du projet est demandé
   Then c'est cet agent, sous la même porte d'utilisabilité ; un nom en `G_` reste lu au catalogue
+
+Scenario: le type privé homonyme d'un autre n'est jamais lu
+  Given deux utilisateurs ayant chacun un type privé `mon-type` avec un agent par défaut différent
+  Then chacun obtient le sien

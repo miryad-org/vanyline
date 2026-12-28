@@ -220,3 +220,12 @@ Tasks:
   [x] Constaté 2026-12-17 : un toolset sans fonction (source commentaire seul, le cas de
     `G_vanyline_specdd`) est accepté à la publication et à l'assemblage — jamais omis
     (test `les_toolsets_sont_publies`, cinq publiés).
+
+Scenario: le skill dit ce que « sans cible » veut dire
+  Given le skill `vanyline-delegate` et le source de `G_delegate`
+  Then sans cible le sous-agent partage le contexte de la conversation : dans une conversation de sandbox il agit sur cette sandbox, dans une conversation de projet il n'a pas de sandbox ;
+    la cible se nomme par le nom d'une sandbox du projet, que le modèle ne sait pas lister : il la demande à l'utilisateur s'il ne la connaît pas
+
+Scenario: chaque fonction de G_delegate atteint le module
+  Given un run lancé par `G_delegate`, puis un autre avec une cible
+  Then chaque fonction publiée s'exécute sans « function not found », et le run avec cible travaille sur le contexte de cette sandbox et non sur celui de la conversation
