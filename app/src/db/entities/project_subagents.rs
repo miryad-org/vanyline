@@ -64,6 +64,10 @@ pub struct Model {
     /// (`VNL-APP-PSA-002`), même motif que `./screen_toolsets.rs`.
     pub agents: serde_json::Value,
     /// Instant de création — défaut de la base (migration), jamais posé par le hook.
+    /// `#[serde(default)]` : les corps REST n'emportent pas ce champ serveur (même motif que
+    /// `miryad_core::lymaille::definitions::user_context`, issue #128) — sans lui, un PUT
+    /// complet hors `created_at` échouerait la désérialisation (422) avant tout contrôle.
+    #[serde(default)]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: DateTimeUtc,
 }

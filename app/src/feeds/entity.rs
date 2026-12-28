@@ -319,15 +319,19 @@ mod tests {
     /// chaîne se termine par les flux, la migration de données
     /// `m20261222_000001_migrate_schedules_to_triggers` (dont le `down` est un no-op), les
     /// jetons personnels `m20261224_000001`, l'activité utilisateur `m20261226_000001`, les
-    /// choix d'agents `m20261227_000001` puis les sous-agents `m20261228_000002` : `down` de
-    /// SIX pas (sous-agents, choix d'agents, activité, jetons, planification, flux) puis
-    /// `up` : la table `vanyline_project_feeds` existe, disparaît, puis revient.
+    /// choix d'agents `m20261227_000001`, les contextes projet `m20261228_000001` puis les
+    /// sous-agents `m20261228_000002` : `down` de SEPT pas (sous-agents, contextes projet,
+    /// choix d'agents, activité, jetons, planification, flux) puis `up` : la table
+    /// `vanyline_project_feeds` existe, disparaît, puis revient.
     /// (2026-12-26 : « trois »→« quatre » pas — `m20261226_000001_create_vanyline_user_
     /// activity` ajoutée en fin de chaîne ; `./entity.sdd` doit être alignée par spec-dd.
     /// 2026-12-27 : « quatre »→« cinq » pas — `m20261227_000001_create_vanyline_agent_
     /// choices` ajoutée en fin de chaîne ; `./entity.sdd` doit être alignée par spec-dd.
     /// 2026-12-28 : « cinq »→« six » pas — `m20261228_000002_create_vanyline_project_
-    /// subagents` ajoutée en fin de chaîne ; `./entity.sdd` doit être alignée par spec-dd.)
+    /// subagents` ajoutée en fin de chaîne ; `./entity.sdd` doit être alignée par spec-dd.
+    /// 2026-12-28 : « six »→« sept » pas — `m20261228_000001_create_vanyline_project_
+    /// contexts` insérée AVANT `m20261228_000002` (ordre des timestamps, cf. ./mod.rs) ;
+    /// `./entity.sdd` doit être alignée par spec-dd.)
     #[tokio::test]
     async fn migration_reversible() {
         use sea_orm_migration::MigratorTrait;
@@ -338,8 +342,8 @@ mod tests {
             "témoin positif : la table existe après up"
         );
 
-        crate::migration::Migrator::down(&db, Some(6)).await.expect(
-            "six pas de down : les sous-agents, les choix d'agents, l'activité, les jetons, la planification (no-op), puis les flux",
+        crate::migration::Migrator::down(&db, Some(7)).await.expect(
+            "sept pas de down : les sous-agents, les contextes projet, les choix d'agents, l'activité, les jetons, la planification (no-op), puis les flux",
         );
         assert!(
             !table_existe(&db, TABLE).await,

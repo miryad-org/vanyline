@@ -2,9 +2,10 @@
 //! Ressource miryad-core `project-contexts` : au plus une ligne par (`owner_id`, `project`,
 //! `slot`) — index unique de la migration
 //! `../../migration/m20261228_000001_create_vanyline_project_contexts.rs`.
-//! Squelette TDD : les hooks sont des stubs à ce stade, les tests portent les Scenario.
 
 use miryad_core::auth::AuthPrincipal;
+use miryad_core::lymaille::definitions::{catalog_context, context_type, user_context};
+use miryad_core::lymaille::identity::caller_of;
 use miryad_core::resource::{AccessPolicy, HookError, MiryadResource};
 use sea_orm::ActiveValue;
 use sea_orm::entity::prelude::*;
@@ -16,6 +17,10 @@ const SLOT_PROJECT: &str = "project";
 const SLOT_SANDBOX: &str = "sandbox";
 /// « Emplacement ou projet » (`./project_contexts.sdd` `Raises` — 422).
 const CODE_EMPLACEMENT: &str = "VNL-APP-PCX-001";
+/// Message fixe de `VNL-APP-PCX-001` — `slot` hors {`project`, `sandbox`} ou `project` vide
+/// (`Must`).
+const MESSAGE_EMPLACEMENT: &str =
+    "slot must be one of: project, sandbox, and project must not be empty";
 /// « Contexte inutilisable » (`./project_contexts.sdd` `Raises` — 422).
 const CODE_CONTEXTE_INUTILISABLE: &str = "VNL-APP-PCX-002";
 /// « Contrôle impossible » (`./project_contexts.sdd` `Raises` — 422).
@@ -50,6 +55,10 @@ pub struct Model {
     /// jamais `H_…` (`Must` — contrôle `VNL-APP-PCX-002`).
     pub context: String,
     /// Instant de création — défaut de la base (migration), jamais posé par le hook.
+    /// `#[serde(default)]` : les corps REST n'emportent pas ce champ serveur (même motif que
+    /// `miryad_core::lymaille::definitions::user_context`, issue #128) — sans lui, un PUT
+    /// complet hors `created_at` échouerait la désérialisation (422) avant tout contrôle.
+    #[serde(default)]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: DateTimeUtc,
 }
@@ -61,6 +70,158 @@ pub struct Model {
 pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
+
+/// Refus fixe de `VNL-APP-PCX-002` — le même pour tout contexte inutilisable : l'inexistant,
+/// l'interdit, l'identifiant hôte et le contexte de nature `config` ne se distinguent pas
+/// (`Must not` : pas d'oracle d'existence).
+fn refus_contexte_inutilisable() -> HookError {
+    HookError::with_code(CODE_CONTEXTE_INUTILISABLE, MESSAGE_CONTEXTE_INUTILISABLE)
+}
+
+/// Panne de lecture ou de contrôle → « contrôle impossible » (`VNL-APP-PCX-003`, échec fermé :
+/// la cause — panne de base, auteur inconnu, type illisible — est journalisée, jamais rendue
+/// au client).
+fn controle_impossible(cause: impl std::fmt::Display) -> HookError {
+    tracing::warn!("contrôle du contexte impossible : {cause}");
+    HookError::with_code(CODE_CONTROLE_IMPOSSIBLE, MESSAGE_CONTROLE_IMPOSSIBLE)
+}
+
+/// `slot` vaut `project` ou `sandbox` et `project` est non vide (`Must` — contrôle
+/// `VNL-APP-PCX-001`). Synchrone : le refus tombe avant toute requête.
+fn valider_emplacement(slot: &str, projet: &str) -> Result<(), HookError> {
+    if (slot != SLOT_PROJECT && slot != SLOT_SANDBOX) || projet.is_empty() {
+        return Err(HookError::with_code(CODE_EMPLACEMENT, MESSAGE_EMPLACEMENT));
+    }
+    Ok(())
+}
+
+/// Nature « config » d'un type de contexte (`Must` : un contexte dont le type est de nature
+/// `config` est refusé) — la nature est lue dans la colonne `active` du type
+/// (`lymaille::ContextType::session_kind`), même chemin que `../sessions/catalog.rs`.
+async fn nature_config<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    reference: &str,
+) -> Result<bool, HookError> {
+    let ligne = context_type::Entity::find()
+        .filter(context_type::Column::Name.eq(reference))
+        .one(db)
+        .await
+        .map_err(controle_impossible)?;
+    let actif = ligne.and_then(|ligne| ligne.active).ok_or_else(|| {
+        controle_impossible(format!("type de contexte {reference} sans version active"))
+    })?;
+    let typ: lymaille::ContextType = serde_json::from_value(actif).map_err(controle_impossible)?;
+    Ok(typ.session_kind() == Some(lymaille::SessionKind::Config))
+}
+
+/// Contrôle du contexte porté (`Must` : contexte personnel de l'auteur ou du catalogue
+/// (`G_…`), jamais un identifiant `H_…`, jamais de nature `config`). Un projet inconnu n'est
+/// pas interrogé (`Must` : le hook n'interroge pas le cluster). Toute lecture en échec est un
+/// « contrôle impossible » (`VNL-APP-PCX-003`) ; absent et interdit rendent le même refus
+/// `VNL-APP-PCX-002` (`Must not` : pas d'oracle d'existence).
+async fn controler_contexte<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    auteur: i32,
+    contexte: &str,
+) -> Result<(), HookError> {
+    // Préfixe hôte (`H_…`, casse réservée) : jamais attribuable, sans requête.
+    if contexte.len() >= 2 && contexte[..2].eq_ignore_ascii_case("H_") {
+        return Err(refus_contexte_inutilisable());
+    }
+    let prive = user_context::Entity::find()
+        .filter(user_context::Column::OwnerId.eq(auteur))
+        .filter(user_context::Column::Name.eq(contexte))
+        .one(db)
+        .await
+        .map_err(controle_impossible)?;
+    let reference = if let Some(ligne) = prive {
+        ligne.context_type
+    } else {
+        let catalogue = catalog_context::Entity::find()
+            .filter(catalog_context::Column::Name.eq(contexte))
+            .one(db)
+            .await
+            .map_err(controle_impossible)?;
+        match catalogue {
+            Some(ligne) => ligne.context_type,
+            None => return Err(refus_contexte_inutilisable()),
+        }
+    };
+    if let Some(nom_type) = reference
+        && nature_config(db, &nom_type).await?
+    {
+        return Err(refus_contexte_inutilisable());
+    }
+    Ok(())
+}
+
+/// Corps de [`MiryadResource::before_create`] : `slot` et `project` validés d'abord
+/// (`VNL-APP-PCX-001`, avant toute requête), puis le `context` contrôlé contre le catalogue et
+/// les contextes personnels de l'auteur (`VNL-APP-PCX-002` / `VNL-APP-PCX-003`). Un champ
+/// absent du corps vaut sa forme vide (`""`) — refusée par les contrôleurs.
+async fn valider_creation<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    active: ActiveModel,
+    principal: &AuthPrincipal,
+) -> Result<ActiveModel, HookError> {
+    let slot = match &active.slot {
+        ActiveValue::Set(v) | ActiveValue::Unchanged(v) => v.as_str(),
+        ActiveValue::NotSet => "",
+    };
+    let projet = match &active.project {
+        ActiveValue::Set(v) | ActiveValue::Unchanged(v) => v.as_str(),
+        ActiveValue::NotSet => "",
+    };
+    valider_emplacement(slot, projet)?;
+    let contexte = match &active.context {
+        ActiveValue::Set(v) | ActiveValue::Unchanged(v) => v.clone(),
+        ActiveValue::NotSet => String::new(),
+    };
+    let auteur = caller_of(db, &principal.subject).await.map_err(|cause| {
+        tracing::warn!(
+            "résolution de l'auteur {} échouée : {cause}",
+            principal.subject
+        );
+        controle_impossible(cause)
+    })?;
+    controler_contexte(db, auteur.user_id, &contexte).await?;
+    Ok(active)
+}
+
+/// Corps de [`MiryadResource::before_update`] : le `slot` et le `project` portés sont
+/// revalidés (`VNL-APP-PCX-001`), le `context` porté contrôlé comme à la création
+/// (`VNL-APP-PCX-002` / `VNL-APP-PCX-003`) ; un champ absent du corps n'est pas porté, donc
+/// pas revalidé.
+async fn valider_mise_a_jour<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    active: ActiveModel,
+    principal: &AuthPrincipal,
+) -> Result<ActiveModel, HookError> {
+    if let ActiveValue::Set(slot) | ActiveValue::Unchanged(slot) = &active.slot
+        && slot != SLOT_PROJECT
+        && slot != SLOT_SANDBOX
+    {
+        return Err(HookError::with_code(CODE_EMPLACEMENT, MESSAGE_EMPLACEMENT));
+    }
+    if let ActiveValue::Set(projet) | ActiveValue::Unchanged(projet) = &active.project
+        && projet.is_empty()
+    {
+        return Err(HookError::with_code(CODE_EMPLACEMENT, MESSAGE_EMPLACEMENT));
+    }
+    let contexte = match &active.context {
+        ActiveValue::Set(v) | ActiveValue::Unchanged(v) => v.clone(),
+        ActiveValue::NotSet => return Ok(active),
+    };
+    let auteur = caller_of(db, &principal.subject).await.map_err(|cause| {
+        tracing::warn!(
+            "résolution de l'auteur {} échouée : {cause}",
+            principal.subject
+        );
+        controle_impossible(cause)
+    })?;
+    controler_contexte(db, auteur.user_id, &contexte).await?;
+    Ok(active)
+}
 
 impl MiryadResource for Entity {
     fn resource_name() -> &'static str {
@@ -76,31 +237,31 @@ impl MiryadResource for Entity {
         Some(Column::OwnerId)
     }
 
-    /// Squelette TDD : stub — le corps arrive avec l'implémentation (`./project_contexts.sdd`).
+    /// Voir [`valider_creation`].
     fn before_create<C>(
-        _db: &C,
+        db: &C,
         active: Self::ActiveModel,
-        _principal: &AuthPrincipal,
+        principal: &AuthPrincipal,
     ) -> impl std::future::Future<Output = Result<Self::ActiveModel, HookError>> + Send
     where
         C: sea_orm::ConnectionTrait,
         Self::ActiveModel: Send,
     {
-        std::future::ready(Ok(active))
+        valider_creation(db, active, principal)
     }
 
-    /// Squelette TDD : stub — le corps arrive avec l'implémentation (`./project_contexts.sdd`).
+    /// Voir [`valider_mise_a_jour`].
     fn before_update<C>(
-        _db: &C,
+        db: &C,
         active: Self::ActiveModel,
         _existing: &Self::Model,
-        _principal: &AuthPrincipal,
+        principal: &AuthPrincipal,
     ) -> impl std::future::Future<Output = Result<Self::ActiveModel, HookError>> + Send
     where
         C: sea_orm::ConnectionTrait,
         Self::ActiveModel: Send,
     {
-        std::future::ready(Ok(active))
+        valider_mise_a_jour(db, active, principal)
     }
 }
 
@@ -114,7 +275,6 @@ mod tests {
     use super::*;
     use crate::db::test_support::real_db;
     use miryad_core::lymaille::definitions::{catalog_context, context_type, user_context};
-    use sea_orm::ActiveModelTrait as _;
     use sea_orm::ActiveValue::NotSet;
     use sea_orm::ActiveValue::Set;
     use sea_orm::DatabaseConnection;
@@ -200,7 +360,11 @@ mod tests {
     /// Pose un type de contexte du catalogue (`miryad_lymaille_catalog_context_types`) avec
     /// une version active de la nature donnée — la colonne `active` porte le JSON d'un
     /// `lymaille::ContextType` (forme publiée par `../sessions/catalog.rs`).
-    async fn type_contexte(db: &DatabaseConnection, nom: &str, session_kind: lymaille::SessionKind) {
+    async fn type_contexte(
+        db: &DatabaseConnection,
+        nom: &str,
+        session_kind: lymaille::SessionKind,
+    ) {
         let active = serde_json::json!({
             "name": nom,
             "version": "1.0.0",
@@ -332,23 +496,20 @@ mod tests {
         contexte_catalogue(&db, "G_config_ctx", Some("G_nature_config")).await;
 
         let cas = [
-            "forge",       // contexte de Bob — introuvable sous Ana
-            "fantome",     // inexistant
-            "H_project_p", // identifiant hôte — jamais attribuable
-            "h_project_p", // casse de préfixe réservée — identifiant invalide
-            "config_ctx",  // de nature config (personnel)
+            "forge",        // contexte de Bob — introuvable sous Ana
+            "fantome",      // inexistant
+            "H_project_p",  // identifiant hôte — jamais attribuable
+            "h_project_p",  // casse de préfixe réservée — identifiant invalide
+            "config_ctx",   // de nature config (personnel)
             "G_config_ctx", // de nature config (catalogue)
-            "",            // vide — identifiant invalide
+            "",             // vide — identifiant invalide
         ];
         let mut reference: Option<String> = None;
         for contexte in cas {
-            let refus = Entity::before_create(
-                &db,
-                creation("p", "project", contexte),
-                &principal_ana(),
-            )
-            .await
-            .expect_err("contexte inutilisable refusé");
+            let refus =
+                Entity::before_create(&db, creation("p", "project", contexte), &principal_ana())
+                    .await
+                    .expect_err("contexte inutilisable refusé");
             assert_eq!(
                 refus.code.as_deref(),
                 Some("VNL-APP-PCX-002"),
@@ -357,8 +518,7 @@ mod tests {
             match &reference {
                 None => reference = Some(refus.message.clone()),
                 Some(attendu) => assert_eq!(
-                    &refus.message,
-                    attendu,
+                    &refus.message, attendu,
                     "inexistant et interdit doivent porter le même message fixe"
                 ),
             }
@@ -421,13 +581,10 @@ mod tests {
             preferred_username: None,
             source: miryad_core::auth::PrincipalSource::ApiToken { token_id: 1 },
         };
-        let refus = Entity::before_create(
-            &db,
-            creation("p", "project", "forge"),
-            &principal_inconnu,
-        )
-        .await
-        .expect_err("auteur inconnu → contrôle impossible");
+        let refus =
+            Entity::before_create(&db, creation("p", "project", "forge"), &principal_inconnu)
+                .await
+                .expect_err("auteur inconnu → contrôle impossible");
         assert_eq!(refus.code.as_deref(), Some("VNL-APP-PCX-003"));
     }
 

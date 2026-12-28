@@ -533,8 +533,9 @@ async fn touch_activite(
 
 /// Les ressources CRUD `resource_router` de miryad-core, montées en chemins complets
 /// `/api/v1/{resource}` (`main.sdd`, Exposes : ordre de merge — les dix définitions lymaille
-/// de miryad-core puis `app-settings`, `dashboards`, `artifacts`, `screen-toolsets` et
-/// `workflow_triggers`, depuis le retrait C3 des six entités de config maison).
+/// de miryad-core puis `app-settings`, `dashboards`, `artifacts`, `screen-toolsets`,
+/// `project-contexts`, `project-subagents` et `workflow_triggers`, depuis le retrait C3 des
+/// six entités de config maison).
 fn resources_router() -> Router<AppState> {
     use miryad_core::lymaille::definitions;
     Router::new()
@@ -573,6 +574,18 @@ fn resources_router() -> Router<AppState> {
             db::entities::screen_toolsets::Entity,
             AppState,
         >())
+        // Contexte attribué à l'un des projets de l'utilisateur
+        // (`../db/entities/project_contexts.sdd`) et sous-agents disponibles d'un projet
+        // (`../db/entities/project_subagents.sdd`) — montés « comme `screen-toolsets` » :
+        // REST, OpenAPI et registre MCP de configuration (`main.sdd`, Tasks).
+        .merge(resource_router::<
+            db::entities::project_contexts::Entity,
+            AppState,
+        >())
+        .merge(resource_router::<
+            db::entities::project_subagents::Entity,
+            AppState,
+        >())
         // Déclencheurs de workflow (miryad-core 0.7.0 / #145, `dsd/app/workflows.md#DEC-5`) :
         // ressource `workflow_triggers` de la crate (liaisons `schedule`/`event` vers une
         // définition du même propriétaire, `AccessPolicy::OwnerOnly` des deux côtés).
@@ -582,10 +595,12 @@ fn resources_router() -> Router<AppState> {
         >())
 }
 
-/// `POST /mcp` : CRUD de la configuration (les QUATORZE entités de configuration) par le
+/// `POST /mcp` : CRUD de la configuration (les SEIZE entités de configuration) par le
 /// serveur MCP générique de miryad-core, avec l'identité de l'appelant (`main.sdd`) : les
 /// dix définitions lymaille, `app-settings`, `dashboards`, `screen-toolsets`
-/// (`../db/entities/screen_toolsets.sdd`, monté « comme `app-settings` ») et
+/// (`../db/entities/screen_toolsets.sdd`, monté « comme `app-settings` »),
+/// `project-contexts` / `project-subagents`
+/// (`../db/entities/project_contexts.sdd`, `../db/entities/project_subagents.sdd`) et
 /// `workflow_triggers` (miryad-core 0.7.0 / #145) ; `artifacts`
 /// jamais ici — REST + `OpenAPI` seuls.
 pub(crate) fn mcp_config_router() -> Router<AppState> {
@@ -606,8 +621,13 @@ pub(crate) fn mcp_config_router() -> Router<AppState> {
         .register::<db::entities::app_settings::Entity>()
         .register::<miryad_core::dashboards::entity::Entity>()
         .register::<db::entities::screen_toolsets::Entity>()
+        // Contexte attribué à un projet et sous-agents disponibles d'un projet
+        // (`../db/entities/project_contexts.sdd`, `../db/entities/project_subagents.sdd`) :
+        // quinzième et seizième entités de configuration du registre.
+        .register::<db::entities::project_contexts::Entity>()
+        .register::<db::entities::project_subagents::Entity>()
         // Déclencheurs de workflow (miryad-core 0.7.0 / #145, `dsd/app/workflows.md#DEC-5`) :
-        // quatorzième entité de configuration du registre.
+        // dix-septième entité de configuration du registre.
         .register::<miryad_core::triggers::entity::Entity>();
     // Outils MCP des notifications (`notifications.sdd`, lot 14) — mêmes opérations que le
     // REST de la crate, avec l'identité de l'appelant ; aucune création (`FR-7`).
@@ -619,9 +639,10 @@ async fn health() -> &'static str {
     "ok"
 }
 
-/// Document `OpenAPI` combiné des 14 ressources `resource_router` — fusion par
-/// `OpenApi::merge` de QUATORZE fragments `resource_openapi` dans l'ordre d'Exposes (dix
-/// lymaille, puis `app-settings`, `dashboards`, `artifacts` et `screen-toolsets`), `info`
+/// Document `OpenAPI` combiné des 16 ressources `resource_router` — fusion par
+/// `OpenApi::merge` de SEIZE fragments `resource_openapi` dans l'ordre d'Exposes (dix
+/// lymaille, puis `app-settings`, `dashboards`, `artifacts`, `screen-toolsets`,
+/// `project-contexts` et `project-subagents`), `info`
 /// renseigné une seule fois sur le document final (les fragments n'en portent pas). Sert
 /// `GET /api/swagger-ui` (feature Cargo `swagger-ui` de miryad-core) et `/api/openapi.json`.
 fn openapi_spec() -> utoipa::openapi::OpenApi {
@@ -641,6 +662,8 @@ fn openapi_spec() -> utoipa::openapi::OpenApi {
     spec.merge(resource_openapi::<miryad_core::dashboards::entity::Entity>());
     spec.merge(resource_openapi::<db::entities::artifacts::Entity>());
     spec.merge(resource_openapi::<db::entities::screen_toolsets::Entity>());
+    spec.merge(resource_openapi::<db::entities::project_contexts::Entity>());
+    spec.merge(resource_openapi::<db::entities::project_subagents::Entity>());
     spec.info = utoipa::openapi::Info::new("vanyline", env!("CARGO_PKG_VERSION"));
     spec
 }
@@ -728,6 +751,19 @@ mod tests {
     fn openapi_spec_exposes_all_sixteen_resources_without_duplicate_security_scheme() {
         let spec = openapi_spec();
 
+        assert_chemins_seize_ressources_exposes(&spec);
+        assert_chemins_retires_c3_absents(&spec);
+
+        assert_eq!(spec.info.title, "vanyline");
+        assert_eq!(spec.info.version, env!("CARGO_PKG_VERSION"));
+
+        assert_schemas_union_des_seize_fragments(&spec);
+        assert_scheme_securite_deduplique_unique(&spec);
+    }
+
+    /// Aide du test ci-dessus — les seize ressources de l'union exposent leurs chemins
+    /// collection ET item (`main.sdd`, Exposes : ordre de merge).
+    fn assert_chemins_seize_ressources_exposes(spec: &utoipa::openapi::OpenApi) {
         for resource in [
             "lymaille_catalog_agents",
             "lymaille_catalog_toolsets",
@@ -759,8 +795,11 @@ mod tests {
                 "missing item path for {resource}"
             );
         }
+    }
 
-        // Retrait C3 du chantier lymaille : aucun chemin nu de la config maison ne subsiste.
+    /// Aide du test ci-dessus — Retrait C3 du chantier lymaille : aucun chemin nu de la
+    /// config maison ne subsiste.
+    fn assert_chemins_retires_c3_absents(spec: &utoipa::openapi::OpenApi) {
         for withdrawn in [
             "llm-providers",
             "mcp-servers",
@@ -782,12 +821,11 @@ mod tests {
                 "le chemin item {withdrawn}/{{id}} retiré en C3 ne doit plus apparaître"
             );
         }
+    }
 
-        assert_eq!(spec.info.title, "vanyline");
-        assert_eq!(spec.info.version, env!("CARGO_PKG_VERSION"));
-
-        // And du Scenario : les `schemas` du document sont l'union des fragments
-        // `resource_openapi` des seize entités (lymaille comme app).
+    /// Aide du test ci-dessus — And du Scenario : les `schemas` du document sont l'union
+    /// des fragments `resource_openapi` des seize entités (lymaille comme app).
+    fn assert_schemas_union_des_seize_fragments(spec: &utoipa::openapi::OpenApi) {
         let mut expected_schemas: Vec<String> = Vec::new();
         macro_rules! collect {
             ($($entity:ty),+ $(,)?) => {$(
@@ -832,17 +870,26 @@ mod tests {
         // miryad-core 0.5.0 : les `Model` des ressources ne se télescopent plus sous un nom
         // unique — chaque schéma porte son nom propre (AgentModel, ToolsetModel, …), déjà
         // couverts par l'union ci-dessus. (main.sdd, montée 0.5.0.)
+    }
 
-        // OpenApi::merge dédoublonne security_schemes/security par nom/égalité — les seize
-        // fragments déclarent le même schéma Bearer, il ne doit apparaître qu'une fois.
-        let components = spec.components.expect("components present");
+    /// Aide du test ci-dessus — `OpenApi::merge` dédoublonne `security_schemes`/`security`
+    /// par nom/égalité : les seize fragments déclarent le même schéma Bearer, il ne doit
+    /// apparaître qu'une fois.
+    fn assert_scheme_securite_deduplique_unique(spec: &utoipa::openapi::OpenApi) {
+        let components = spec.components.as_ref().expect("components present");
         assert_eq!(
             components.security_schemes.len(),
             1,
             "expected a single deduplicated security scheme, got {:?}",
             components.security_schemes.keys().collect::<Vec<_>>()
         );
-        assert_eq!(spec.security.expect("global security present").len(), 1);
+        assert_eq!(
+            spec.security
+                .as_ref()
+                .expect("global security present")
+                .len(),
+            1
+        );
     }
 
     /// Scenario: `invisible d'autrui` (`../db/entities/artifacts.sdd`) — Bob liste ou lit
