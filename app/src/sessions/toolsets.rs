@@ -1,5 +1,5 @@
 //! Les toolsets de catalogue par lesquels les agents de `app` agissent — contrat :
-//! `./toolsets.sdd`. Neuf toolsets : `G_resources` (dépendance
+//! `./toolsets.sdd`. Dix toolsets : `G_resources` (dépendance
 //! `resources`, tous les écrans, skill `vanyline-config`), `G_sandbox` (dépendance `sandbox`,
 //! écran sandbox seulement — source et skill `vanyline-sandbox` portés par `vanyline-lib`),
 //! `G_artifacts` (dépendance du module d'hôte `artifacts`, skill `vanyline-artifacts`),
@@ -10,9 +10,11 @@
 //! `G_feeds` (dépendance du module d'hôte `project_feeds` —
 //! `./feeds_module.sdd`, skill `vanyline-feeds`),
 //! `G_specdd` (aucune dépendance, deux skills embarqués —
-//! `dsd/app/planning.md#P-2`) et `G_authoring` (aucune dépendance ni fonction,
+//! `dsd/app/planning.md#P-2`), `G_authoring` (aucune dépendance ni fonction,
 //! skills `config-sessions` et `toolset-authoring` — Scenario « toolset d'écriture
-//! pour la configuration »).
+//! pour la configuration ») et `G_delegate` (dépendance du module brut `delegate` —
+//! `dsd/app/sessions.md#DEC-21`, skill `vanyline-delegate` ; nommé seulement par
+//! les contextes dont la liste de sous-agents du projet n'est pas vide — `host.sdd`).
 
 use lymaille::{RoleDecl, Toolset};
 use miryad_core::lymaille::store::publish::{Provenance, ensure_toolset};
@@ -58,6 +60,11 @@ pub(crate) const G_VANYLINE_FEEDS: &str = "G_feeds";
 /// (`config-sessions`, `toolset-authoring`), aucune fonction, aucune dépendance
 /// (`toolsets.sdd`, Scenario « toolset d'écriture pour la configuration »).
 pub(crate) const G_VANYLINE_AUTHORING: &str = "G_authoring";
+/// Identifiant du toolset de délégation — le seul accès des agents au module brut
+/// `delegate` de miryad-core (`toolsets.sdd`, `G_delegate` 0.2.0,
+/// `dsd/app/sessions.md#DEC-21`) ; nommé par les contextes dont la liste de
+/// sous-agents du projet n'est pas vide (`host.sdd`).
+pub(crate) const G_VANYLINE_DELEGATE: &str = "G_delegate";
 /// Version du contrat des fonctions du toolset des ressources (`toolsets.sdd` `Must`) :
 /// les sept fonctions du module `resources`, mêmes noms et mêmes arités.
 const VERSION_RESSOURCES: &str = "1.0.0";
@@ -109,6 +116,19 @@ const VERSION_AUTHORING: &str = "1.0.0";
 /// Description du toolset d'écriture — non blanche (une description blanche est
 /// refusée à la construction d'un `Toolset` lymaille).
 const DESCRIPTION_AUTHORING: &str = "Écriture pour la configuration : skills — relire l'historique des sessions et écrire un toolset et ses skills, inspecter sans rien exécuter, publier et essayer — sans aucune fonction ni dépendance.";
+/// Nom du module brut `delegate` de miryad-core — la dépendance déclarée par `G_delegate`
+/// (`toolsets.sdd`, `G_delegate` 0.2.0, `dsd/app/sessions.md#DEC-21`). DEC-32 : le module
+/// brut n'est jamais présenté au pad — ce nom n'est atteint que par le toolset qui le
+/// déclare ; miryad-core ne le monte que pour une session dont la liste de sous-agents est
+/// non vide.
+const DELEGATE_MODULE: &str = "delegate";
+/// Version du contrat des fonctions du toolset de délégation (`toolsets.sdd`,
+/// `G_delegate` 0.2.0) : les sept fonctions du module `delegate`, mêmes noms et mêmes
+/// arités (`start` existe en deux arités, comme le module).
+const VERSION_DELEGATE: &str = "1.0.0";
+/// Description du toolset de délégation — non blanche (une description blanche est
+/// refusée à la construction d'un `Toolset` lymaille).
+const DESCRIPTION_DELEGATE: &str = "Délégation aux sous-agents du projet : lister les sous-agents delegables, lancer un run (sans cible ou sur une sandbox désignée du projet), suivre et attendre son résultat, annuler un run et lire la capacité de délégation — seul le contenu commité sur la branche est visible d'une sandbox à l'autre.";
 
 /// Publie les toolsets du catalogue, de façon idempotente, avec la provenance du
 /// catalogue : mêmes règles que les agents (une ligne modifiée ou créée par un
@@ -146,6 +166,11 @@ pub(crate) async fn publier_toolsets(
     // fonction ni dépendance — nommé par le contexte `G_config`
     // (`catalog.sdd`, Scenario « aide de l'agent de configuration (0.1.1) »).
     let authoring = toolset_authoring()?;
+    // Le toolset de délégation enrobe le module brut `delegate` de miryad-core
+    // (`toolsets.sdd`, `G_delegate` 0.2.0, `dsd/app/sessions.md#DEC-21`) : une
+    // fonction par fonction du module, plus le skill `vanyline-delegate` —
+    // dépendance sans rôle (miryad-core le monte sous pilote de délégation).
+    let delegate = toolset_delegate()?;
     ensure_toolset(db, provenance, &ressources)
         .await
         .map(|_| ())
@@ -179,6 +204,10 @@ pub(crate) async fn publier_toolsets(
         .map(|_| ())
         .map_err(panne_crate)?;
     ensure_toolset(db, provenance, &authoring)
+        .await
+        .map(|_| ())
+        .map_err(panne_crate)?;
+    ensure_toolset(db, provenance, &delegate)
         .await
         .map(|_| ())
         .map_err(panne_crate)?;
@@ -1333,6 +1362,36 @@ fn toolset_feeds() -> Result<Toolset, crate::error::AppError> {
     .map_err(panne_crate)
 }
 
+/// Construit le toolset `G_delegate` : source `./delegate_toolset.rhai`, dépendance du
+/// module brut `delegate` de miryad-core (`toolsets.sdd`, `G_delegate` 0.2.0,
+/// `dsd/app/sessions.md#DEC-21`) — une fonction par fonction du module, mêmes noms et
+/// mêmes arités — plus le skill `vanyline-delegate` qui explique au modèle comment
+/// déléguer. Dépendance sans rôle : miryad-core monte le module sous pilote de délégation,
+/// ce n'est pas un serveur MCP à déclarer. DEC-32 : le module brut n'est jamais présenté
+/// au pad — seul ce toolset, qui le déclare, y donne accès. Consommé par
+/// [`publier_toolsets`].
+///
+/// # Errors
+///
+/// [`crate::error::AppError::InternalError`] citant `VNL-APP-SES-108` quand la
+/// construction est refusée — même fatalité que la publication.
+fn toolset_delegate() -> Result<Toolset, crate::error::AppError> {
+    Toolset::new(
+        G_VANYLINE_DELEGATE.to_string(),
+        DESCRIPTION_DELEGATE.to_string(),
+        vynil_core::Semver::parse(VERSION_DELEGATE).map_err(panne_crate)?,
+        include_str!("./delegate_toolset.rhai").to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_dependency(DELEGATE_MODULE.to_string())
+    .map_err(panne_crate)?
+    .with_skill(
+        lymaille::Skill::parse(include_str!("./skills/vanyline-delegate.md"))
+            .map_err(panne_crate)?,
+    )
+    .map_err(panne_crate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1636,8 +1695,8 @@ mod tests {
     }
 
     /// Scenario « les toolsets sont publiés » (`toolsets.sdd`) : une base vide, deux
-    /// exécutions, exactement les huit toolsets du catalogue (la tâche « alpha.21
-    /// (flux) » de `toolsets.sdd` adapte le comptage de sept à huit), gérés par
+    /// exécutions, exactement les dix toolsets du catalogue (la tâche 0.2.0 de
+    /// `toolsets.sdd` adapte le comptage de neuf à dix — `G_delegate`), gérés par
     /// `vanyline`, et la seconde exécution ne change rien.
     #[tokio::test]
     async fn les_toolsets_sont_publies() {
@@ -1668,13 +1727,16 @@ mod tests {
             // Scenario « toolset d'écriture pour la configuration » (`toolsets.sdd`,
             // 0.1.1) : le neuvième toolset, skills seuls.
             "G_authoring".to_string(),
+            // `G_delegate` (`toolsets.sdd`, 0.2.0, `dsd/app/sessions.md#DEC-21`) :
+            // le dixième toolset, dépendance du module brut `delegate`.
+            G_VANYLINE_DELEGATE.to_string(),
         ];
         expectes.sort();
         let mut observes = noms;
         observes.sort();
         assert_eq!(
             observes, expectes,
-            "exactement les neuf toolsets du catalogue, sans doublon"
+            "exactement les dix toolsets du catalogue, sans doublon"
         );
         for id in [
             &G_VANYLINE_RESOURCES,
@@ -1686,6 +1748,7 @@ mod tests {
             &G_VANYLINE_WORKFLOWS,
             &G_VANYLINE_FEEDS,
             &"G_authoring",
+            &G_VANYLINE_DELEGATE,
         ] {
             assert_eq!(
                 managed_by(&db, id).await.as_deref(),
@@ -1703,6 +1766,40 @@ mod tests {
         verifier_toolset_feeds(&db).await;
         verifier_toolset_specdd(&db).await;
         verifier_toolset_authoring(&db).await;
+        verifier_toolset_delegate(&db).await;
+    }
+
+    /// Le toolset de délégation (`toolsets.sdd`, `G_delegate` 0.2.0,
+    /// `dsd/app/sessions.md#DEC-21`) : dépendance du module brut `delegate`
+    /// (jamais présenté brute au modèle — DEC-32), sans rôle MCP, source =
+    /// `./delegate_toolset.rhai`, et le skill `vanyline-delegate` rattaché.
+    async fn verifier_toolset_delegate(db: &DatabaseConnection) {
+        let (_, brut) = ligne(db, G_VANYLINE_DELEGATE)
+            .await
+            .expect("le toolset de délégation est publié");
+        let delegate: Toolset =
+            serde_json::from_value(brut).expect("la colonne active relit un Toolset");
+        assert_eq!(
+            delegate.dependencies().iter().collect::<Vec<_>>(),
+            vec![&"delegate".to_string()],
+            "dépendance du module brut `delegate`"
+        );
+        assert!(
+            delegate.roles().is_empty(),
+            "`delegate` n'est pas un rôle MCP — miryad-core le monte sous pilote de délégation"
+        );
+        assert_eq!(
+            delegate.source(),
+            include_str!("./delegate_toolset.rhai"),
+            "le source publié est celui de `./delegate_toolset.rhai`"
+        );
+        let mut noms: Vec<&str> = delegate.skills().keys().map(String::as_str).collect();
+        noms.sort_unstable();
+        assert_eq!(
+            noms,
+            vec!["vanyline-delegate"],
+            "exactement le skill de délégation, rattaché à son toolset"
+        );
     }
 
     /// Scenario « toolset d'écriture pour la configuration » (`toolsets.sdd`) : la
@@ -2307,12 +2404,141 @@ mod tests {
         }
     }
 
-    /// Scenario « le skill de configuration est exact » (`toolsets.sdd`, tâche
-    /// « Skill `vanyline-config` ») : un `SKILL.md` lisible (`Skill::parse` —
-    /// frontmatter `name`/`description`) qui nomme les onze ressources par leur nom
-    /// exact, dit `describe()` d'abord, le format du tableau de bord (`screen`,
-    /// `kind`, `title`, `body`, `layout`, `widgets`, `columns`), la règle « RÉFÉRENCE »
-    /// des secrets (`VNL_SECRET_`) et l'erreur courante `invalid body`.
+    /// Le source de `G_delegate` (`toolsets.sdd`, `G_delegate` 0.2.0,
+    /// `dsd/app/sessions.md#DEC-21`) : une fonction par fonction du module `delegate`
+    /// de miryad-core, mêmes noms et mêmes arités — `agents` (0), `start` (2 et 3,
+    /// comme les deux arités du module), `status` (1), `wait` (1), `cancel` (1),
+    /// `capacity` (0) — chacune documentée par un commentaire `///`.
+    #[test]
+    fn le_source_delegate_declare_les_fonctions_du_module() {
+        let source = include_str!("./delegate_toolset.rhai");
+        let mut declarees: Vec<(String, usize)> = source
+            .lines()
+            .filter_map(|ligne| {
+                let declaration = ligne.trim().strip_prefix("fn ")?;
+                let (nom, apres) = declaration.split_once('(')?;
+                let params = apres.split(')').next().unwrap_or("");
+                let arity = params
+                    .split(',')
+                    .filter(|param| !param.trim().is_empty())
+                    .count();
+                Some((nom.trim().to_string(), arity))
+            })
+            .collect();
+        declarees.sort();
+        let mut attendues = vec![
+            ("agents".to_string(), 0usize),
+            ("cancel".to_string(), 1),
+            ("capacity".to_string(), 0),
+            ("start".to_string(), 2),
+            ("start".to_string(), 3),
+            ("status".to_string(), 1),
+            ("wait".to_string(), 1),
+        ];
+        attendues.sort();
+        assert_eq!(
+            declarees, attendues,
+            "une fonction par fonction du module `delegate`, mêmes noms et arités"
+        );
+        let lignes: Vec<&str> = source.lines().collect();
+        for (index, ligne) in lignes.iter().enumerate() {
+            if !ligne.trim().starts_with("fn ") {
+                continue;
+            }
+            let precedente = lignes[..index]
+                .iter()
+                .rev()
+                .find(|precedente| !precedente.trim().is_empty())
+                .copied()
+                .unwrap_or_default();
+            assert!(
+                precedente.trim_start().starts_with("///"),
+                "chaque fonction est documentée par un commentaire `///` : {precedente}"
+            );
+        }
+    }
+
+    /// Le skill `vanyline-delegate` (`toolsets.sdd`, `G_delegate` 0.2.0) : un
+    /// `SKILL.md` lisible (`Skill::parse` — frontmatter `name`/`description`) qui
+    /// explique au modèle COMMENT déléguer — lancer un sous-agent, suivre son
+    /// résultat, cible sandbox désignée du projet ou aucune (`FR-23`), et seul le
+    /// contenu commité sur la branche est visible d'une sandbox à l'autre
+    /// (`FR-24`).
+    #[test]
+    fn le_skill_vanyline_delegate_explique_la_delegation() {
+        let skill = lymaille::Skill::parse(include_str!("./skills/vanyline-delegate.md"))
+            .expect("un SKILL.md valide se lit");
+        assert_eq!(skill.name(), "vanyline-delegate", "le nom du frontmatter");
+        for attestation in [
+            // Les fonctions du toolset, nommées.
+            "agents",
+            "start",
+            "status",
+            "wait",
+            "cancel",
+            "capacity",
+            // Un exemple de script rhai.
+            "G_delegate::",
+            // La cible sandbox désignée du projet ou aucune (`FR-23`).
+            "sandbox",
+            "cible",
+            // Seul le contenu commité sur la branche est visible d'une sandbox à
+            // l'autre (`FR-24`).
+            "commité",
+            "branche",
+        ] {
+            assert!(
+                skill.body().contains(attestation),
+                "le corps du skill doit mentionner `{attestation}`"
+            );
+        }
+    }
+
+    /// Scenario « un agent d'une installation d'origine peut déléguer »
+    /// (`toolsets.sdd`, `G_delegate` 0.2.0), volet administration : une ligne
+    /// `G_delegate` posée hors gestion (administrateur) traverse une publication à
+    /// version supérieure inchangée — même motif que
+    /// `le_toolset_d_un_administrateur_reste_intact` pour `G_sandbox`.
+    #[tokio::test]
+    async fn le_toolset_delegate_d_un_administrateur_reste_intact() {
+        let db = real_db().await;
+        let admin = Toolset::new(
+            G_VANYLINE_DELEGATE.to_string(),
+            "redéfinition de l'administrateur".to_string(),
+            vynil_core::Semver::parse("0.1.0").expect("une version s'écrit"),
+            "fn ping() { 1 }".to_string(),
+        )
+        .expect("la définition de l'administrateur se construit");
+        toolset::Entity::insert(toolset::ActiveModel {
+            id: NotSet,
+            toolset_id: Set(G_VANYLINE_DELEGATE.to_string()),
+            version: Set("0.1.0".to_string()),
+            active: Set(Some(
+                serde_json::to_value(&admin).expect("la définition se sérialise"),
+            )),
+            draft: NotSet,
+            created_at: Set(chrono::Utc::now()),
+        })
+        .exec(&db)
+        .await
+        .expect("l'administrateur pose sa ligne avant la publication");
+        let avant = ligne(&db, G_VANYLINE_DELEGATE)
+            .await
+            .expect("la ligne est là");
+
+        publier_toolsets(&db, &provenance("99.0.0"))
+            .await
+            .expect("publication à version supérieure");
+
+        let apres = ligne(&db, G_VANYLINE_DELEGATE)
+            .await
+            .expect("la ligne de l'administrateur est toujours là");
+        assert_eq!(
+            avant, apres,
+            "la ligne `G_delegate` de l'administrateur est inchangée"
+        );
+    }
+
     #[test]
     fn le_skill_vanyline_config_est_exact() {
         let skill = lymaille::Skill::parse(include_str!("./skills/vanyline-config.md"))
@@ -2506,121 +2732,44 @@ mod tests {
         rhai::Shared::new(rhai::Module::new())
     }
 
-    /// Les neuf toolsets du catalogue, construits comme `publier_toolsets` le fait
-    /// (mêmes sources, mêmes dépendances, mêmes skills) — pour l'assemblage pur.
-    fn les_toolsets_du_catalogue() -> [Toolset; 9] {
-        let ressources = Toolset::new(
-            G_VANYLINE_RESOURCES.to_string(),
-            DESCRIPTION_RESSOURCES.to_string(),
-            vynil_core::Semver::parse(VERSION_RESSOURCES).expect("la version s'écrit"),
-            include_str!("./resources_toolset.rhai").to_string(),
-        )
-        .expect("le toolset se construit")
-        .with_dependency("resources".to_string())
-        .expect("la dépendance est distincte du nom du toolset")
-        .with_skill(
-            lymaille::Skill::parse(include_str!("./skills/vanyline-config.md"))
-                .expect("le skill de configuration se lit"),
-        )
-        .expect("le skill de configuration est accepté");
-        let sandbox = Toolset::new(
-            G_VANYLINE_SANDBOX.to_string(),
-            SANDBOX_TOOLSET_DESCRIPTION.to_string(),
-            vynil_core::Semver::parse(SANDBOX_TOOLSET_VERSION).expect("la version s'écrit"),
-            SANDBOX_TOOLSET_SOURCE.to_string(),
-        )
-        .expect("le toolset se construit")
-        .with_dependency(SANDBOX_DEPENDENCY.to_string())
-        .expect("la dépendance est distincte du nom du toolset")
-        .with_skill(
-            lymaille::Skill::parse(SANDBOX_SKILL_SOURCE).expect("le skill de la sandbox se lit"),
-        )
-        .expect("le skill de la sandbox est accepté");
-        let artefacts = Toolset::new(
-            G_VANYLINE_ARTIFACTS.to_string(),
-            DESCRIPTION_ARTEFACTS.to_string(),
-            vynil_core::Semver::parse(VERSION_ARTEFACTS).expect("la version s'écrit"),
-            include_str!("./artifacts_toolset.rhai").to_string(),
-        )
-        .expect("le toolset se construit")
-        .with_dependency(ARTIFACTS_MODULE.to_string())
-        .expect("la dépendance est distincte du nom du toolset")
-        .with_skill(
-            lymaille::Skill::parse(include_str!("./skills/vanyline-artifacts.md"))
-                .expect("le skill des artefacts se lit"),
-        )
-        .expect("le skill des artefacts est accepté");
-        let ui = Toolset::new(
-            G_VANYLINE_UI.to_string(),
-            DESCRIPTION_UI.to_string(),
-            vynil_core::Semver::parse(VERSION_UI).expect("la version s'écrit"),
-            include_str!("./ui_toolset.rhai").to_string(),
-        )
-        .expect("le toolset se construit")
-        .with_dependency(UI_MODULE.to_string())
-        .expect("la dépendance est distincte du nom du toolset")
-        .with_skill(
-            lymaille::Skill::parse(include_str!("./skills/vanyline-ui.md"))
-                .expect("le skill des interfaces se lit"),
-        )
-        .expect("le skill des interfaces est accepté");
-        let specdd = Toolset::new(
-            G_VANYLINE_SPECDD.to_string(),
-            DESCRIPTION_SPECDD.to_string(),
-            vynil_core::Semver::parse(VERSION_SPECDD).expect("la version s'écrit"),
-            include_str!("./specdd_toolset.rhai").to_string(),
-        )
-        .expect("le toolset se construit")
-        .with_skill(
-            lymaille::Skill::parse(include_str!("./skills/specdd.md"))
-                .expect("le skill `SpecDD` se lit"),
-        )
-        .expect("le skill `SpecDD` est accepté")
-        .with_skill(
-            lymaille::Skill::parse(include_str!("./skills/dsd.md")).expect("le skill DSD se lit"),
-        )
-        .expect("le skill DSD est accepté");
-        let domain = Toolset::new(
-            G_VANYLINE_DOMAIN.to_string(),
-            DESCRIPTION_DOMAIN.to_string(),
-            vynil_core::Semver::parse(VERSION_DOMAIN).expect("la version s'écrit"),
-            include_str!("./domain_toolset.rhai").to_string(),
-        )
-        .expect("le toolset se construit")
-        .with_dependency(DOMAIN_MODULE.to_string())
-        .expect("la dépendance est distincte du nom du toolset")
-        .with_skill(
-            lymaille::Skill::parse(include_str!("./skills/vanyline-domain.md"))
-                .expect("le skill du domaine se lit"),
-        )
-        .expect("le skill du domaine est accepté");
-        let workflows = toolset_workflows().expect("le toolset des workflows se construit");
-        let feeds = toolset_feeds().expect("le toolset des sources de veille se construit");
-        let authoring = toolset_authoring().expect("le toolset d'écriture se construit");
+    /// Les dix toolsets du catalogue, construits par les MÊMES helpers que
+    /// `publier_toolsets` (mêmes sources, mêmes dépendances, mêmes skills) — pour
+    /// l'assemblage pur.
+    fn les_toolsets_du_catalogue() -> [Toolset; 10] {
         [
-            ressources, sandbox, artefacts, ui, specdd, domain, workflows, feeds, authoring,
+            toolset_ressources().expect("le toolset ressources se construit"),
+            toolset_sandbox().expect("le toolset sandbox se construit"),
+            toolset_artefacts().expect("le toolset artefacts se construit"),
+            toolset_ui().expect("le toolset ui se construit"),
+            toolset_specdd().expect("le toolset specdd se construit"),
+            toolset_domain().expect("le toolset domain se construit"),
+            toolset_workflows().expect("le toolset des workflows se construit"),
+            toolset_feeds().expect("le toolset des sources de veille se construit"),
+            toolset_authoring().expect("le toolset d'écriture se construit"),
+            toolset_delegate().expect("le toolset de délégation se construit"),
         ]
     }
 
     /// Scenario « les sources s'assemblent » (`toolsets.sdd`) : un registre de
     /// capacités portant `resources` et des modules factices `sandbox`, `ui`,
-    /// `artifacts`, `domain`, `workflows` et `project_feeds` ; les neuf toolsets
-    /// assemblés — aucun n'est omis (failures vides), la présentation porte les
+    /// `artifacts`, `domain`, `workflows`, `project_feeds` et `delegate` ; les dix
+    /// toolsets assemblés — aucun n'est omis (failures vides), la présentation porte les
     /// modules et les skills `specdd`, `dsd`, `vanyline-domain`,
     /// `vanyline-workflows`, `vanyline-feeds`, `vanyline-config` (rattaché à
     /// `G_resources`, `toolsets.sdd` `Must`), `vanyline-sandbox` (rattaché à
-    /// `G_sandbox`, alpha.21), `vanyline-artifacts` (rattaché à `G_artifacts`) et
-    /// `vanyline-ui` (rattaché à `G_ui`) — « chaque toolset livré a un skill » —,
-    /// et `config-sessions` + `toolset-authoring` (rattachés à `G_authoring`,
+    /// `G_sandbox`, alpha.21), `vanyline-artifacts` (rattaché à `G_artifacts`),
+    /// `vanyline-ui` (rattaché à `G_ui`) et `vanyline-delegate` (rattaché à
+    /// `G_delegate`, 0.2.0) — « chaque toolset livré a un skill » —, et
+    /// `config-sessions` + `toolset-authoring` (rattachés à `G_authoring`,
     /// 0.1.1).
     ///
     /// Clause « la présentation porte les modules hôtes » : la présentation de
     /// lymaille nomme chaque module d'après son toolset (`Presentation::modules`)
-    /// — donc neuf modules nommés `G_*`, portant les sept modules hôtes
+    /// — donc dix modules nommés `G_*`, portant les huit modules hôtes
     /// (`resources`, `sandbox`, `ui`, `artifacts`, `domain`, `workflows`,
-    /// `project_feeds`) consommés par les sept toolsets enveloppants. Les deux
-    /// autres (`G_specdd`, `G_authoring`) ne consomment aucun module : ils portent
-    /// les skills.
+    /// `project_feeds`, `delegate`) consommés par les huit toolsets enveloppants.
+    /// Les deux autres (`G_specdd`, `G_authoring`) ne consomment aucun module : ils
+    /// portent les skills.
     #[test]
     fn les_sources_s_assemblent() {
         let capacites = Capabilities::compiled()
@@ -2637,6 +2786,8 @@ mod tests {
             .with_module(WORKFLOWS_MODULE, module_factice_vide())
             .expect("un nom frais au registre")
             .with_module(FEEDS_MODULE, module_factice_vide())
+            .expect("un nom frais au registre")
+            .with_module(DELEGATE_MODULE, module_factice_vide())
             .expect("un nom frais au registre");
         let contexte = ToolsetContext::new("ctx-test".to_owned(), ContextLevel::Session)
             .expect("un contexte valide se construit")
@@ -2650,7 +2801,7 @@ mod tests {
         );
         assert!(
             assemblage.failures().is_empty(),
-            "aucun des neuf toolsets n'est omis : {:?}",
+            "aucun des dix toolsets n'est omis : {:?}",
             assemblage.failures()
         );
         let presentation = assemblage.presentation();
@@ -2670,16 +2821,17 @@ mod tests {
             G_VANYLINE_WORKFLOWS,
             G_VANYLINE_FEEDS,
             "G_authoring",
+            G_VANYLINE_DELEGATE,
         ];
         attendus.sort_unstable();
         assert_eq!(
             modules, attendus,
-            "la présentation nomme chaque module d'après son toolset — les neuf"
+            "la présentation nomme chaque module d'après son toolset — les dix"
         );
         assert_eq!(
             presentation.toolsets().len(),
-            9,
-            "les neuf toolsets sont présentés"
+            10,
+            "les dix toolsets sont présentés"
         );
         let mut skills: Vec<(&str, Option<&str>)> = presentation
             .skills()
@@ -2696,15 +2848,17 @@ mod tests {
                 ("toolset-authoring", Some("G_authoring")),
                 ("vanyline-artifacts", Some(G_VANYLINE_ARTIFACTS)),
                 ("vanyline-config", Some(G_VANYLINE_RESOURCES)),
+                ("vanyline-delegate", Some(G_VANYLINE_DELEGATE)),
                 ("vanyline-domain", Some(G_VANYLINE_DOMAIN)),
                 ("vanyline-feeds", Some(G_VANYLINE_FEEDS)),
                 ("vanyline-sandbox", Some(G_VANYLINE_SANDBOX)),
                 ("vanyline-ui", Some(G_VANYLINE_UI)),
                 ("vanyline-workflows", Some(G_VANYLINE_WORKFLOWS)),
             ],
-            "les onze skills suivent leur toolset — `vanyline-config` au toolset des \
+            "les douze skills suivent leur toolset — `vanyline-config` au toolset des \
              ressources, `vanyline-sandbox` au toolset de la sandbox, \
              `vanyline-artifacts` et `vanyline-ui` à leurs toolsets, \
+             `vanyline-delegate` au toolset de délégation, \
              `config-sessions` et `toolset-authoring` à `G_authoring`"
         );
     }
@@ -2729,6 +2883,8 @@ mod tests {
             .with_module(WORKFLOWS_MODULE, module_factice_vide())
             .expect("un nom frais au registre")
             .with_module(FEEDS_MODULE, module_factice_vide())
+            .expect("un nom frais au registre")
+            .with_module(DELEGATE_MODULE, module_factice_vide())
             .expect("un nom frais au registre");
         let contexte = ToolsetContext::new("ctx-skills".to_owned(), ContextLevel::Session)
             .expect("un contexte valide se construit")
@@ -3681,9 +3837,10 @@ mod tests {
     // suivent le renommage » (`toolsets.sdd`) ─────────────────────────────────
 
     /// Scenario « noms courts (0.1.1) » : le catalogue publié s'appelle en noms courts —
-    /// toolsets `G_*`, agents `G_*`, et aucun nom ne porte plus `vanyline_`. Les neuf
-    /// toolsets livrés, `G_authoring` compris (Scenario « toolset d'écriture pour la
-    /// configuration », `toolsets.sdd`).
+    /// toolsets `G_*`, agents `G_*`, et aucun nom ne porte plus `vanyline_`. Les dix
+    /// toolsets livrés, `G_authoring` et `G_delegate` compris (`toolsets.sdd`,
+    /// Scénarios « toolset d'écriture pour la configuration » 0.1.1 et `G_delegate`
+    /// 0.2.0).
     #[tokio::test]
     async fn noms_cours_du_catalogue_publie() {
         use miryad_core::lymaille::definitions::{agent, catalog_context, context_type, toolset};
@@ -3707,6 +3864,7 @@ mod tests {
             vec![
                 "G_artifacts",
                 "G_authoring",
+                "G_delegate",
                 "G_domain",
                 "G_feeds",
                 "G_resources",
@@ -3715,7 +3873,7 @@ mod tests {
                 "G_ui",
                 "G_workflows",
             ],
-            "exactement les neuf toolsets du catalogue, en noms courts"
+            "exactement les dix toolsets du catalogue, en noms courts"
         );
 
         let mut agents: Vec<String> = agent::Entity::find()

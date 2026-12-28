@@ -1242,12 +1242,14 @@ mod tests {
     /// réel depuis l'adresse en base — le « fournisseur scripté » est donc un serveur
     /// local (motif : les tests `rig` de lymaille, le fournisseur simulé de
     /// `../api/probes.rs`).
-    struct FournisseurScripte {
+    // `pub(crate)` : les tests de `./host.rs` (run réel de délégation depuis la liste du
+    // projet) montent le même fourreau — même motif que `etat_de_test`.
+    pub(crate) struct FournisseurScripte {
         adresse: String,
     }
 
     impl FournisseurScripte {
-        async fn demarrer() -> Self {
+        pub(crate) async fn demarrer() -> Self {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
                 .await
                 .expect("un port local se lie");
@@ -1267,7 +1269,7 @@ mod tests {
         }
 
         /// L'adresse de base du fournisseur (comme la colonne `address` d'un provider).
-        fn adresse(&self) -> &str {
+        pub(crate) fn adresse(&self) -> &str {
             &self.adresse
         }
     }
@@ -1348,6 +1350,140 @@ mod tests {
         format!("data: {appel}\n\ndata: {fin}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
     }
 
+    /// Faux serveur MCP minimal (streamable HTTP) pour le run réel de `./host.rs`
+    /// (tâche `0.2.0`) : le montage du rôle MCP `sandbox` du contexte de la cible se
+    /// connecte pour réel à l'URL que l'hôte accorde (`resolve_mcp`, `mcp_mount`) —
+    /// l'endpoint est local, le protocole est réel. Il répond à `initialize` (version
+    /// héritée `2025-11-25` rendue), à la notification `notifications/initialized`
+    /// (`202`) et à `tools/list` (aucun outil — le sous-agent du run réel ne monte
+    /// aucun toolset : restriction vide de `relecteur`, `poser_agents_delegation`).
+    /// Motif : `FournisseurScripte` juste au-dessus — un endpoint local pour une
+    /// dépendance externe (les tests `rig` de lymaille, le fournisseur simulé de
+    /// `../api/probes.rs`).
+    pub(crate) struct ServeurMcpFactice {
+        adresse: String,
+    }
+
+    impl ServeurMcpFactice {
+        pub(crate) async fn demarrer() -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("un port local se lie");
+            let addr = listener
+                .local_addr()
+                .expect("un listener lié a une adresse");
+            tokio::spawn(async move {
+                while let Ok((connexion, _pair)) = listener.accept().await {
+                    tokio::spawn(async move {
+                        servir_requete_mcp(connexion).await;
+                    });
+                }
+            });
+            Self {
+                adresse: format!("http://{addr}/mcp"),
+            }
+        }
+
+        /// L'adresse du endpoint MCP — l'URL que l'hôte accorde au rôle `sandbox`
+        /// (`GatewayState::mcp_url` des tests de `./host.rs`).
+        pub(crate) fn adresse(&self) -> &str {
+            &self.adresse
+        }
+    }
+
+    /// Lit une requête HTTP (une seule par connexion, `connection: close` — même
+    /// motif que `servir_requete_fournisseur`) et répond au dialogue d'initialisation
+    /// MCP : `initialize` (result JSON), `tools/list` (result JSON, aucun outil),
+    /// toute notification sans identifiant (`202`), toute autre demande (erreur
+    /// JSON-RPC `-32601`). L'identifiant JSON-RPC de la réponse est celui de la
+    /// requête — le client corrèle par identifiant.
+    async fn servir_requete_mcp(mut connexion: tokio::net::TcpStream) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let mut tampon = Vec::new();
+        let mut morceau = [0u8; 4096];
+        let fin_tete: Option<usize> = loop {
+            if let Some(position) = tampon.windows(4).position(|fenetre| fenetre == b"\r\n\r\n") {
+                break Some(position);
+            }
+            match connexion.read(&mut morceau).await {
+                Ok(0) | Err(_) => break None,
+                Ok(lu) => tampon.extend_from_slice(&morceau[..lu]),
+            }
+        };
+        let Some(fin_tete) = fin_tete else {
+            return;
+        };
+        let entete = String::from_utf8_lossy(&tampon[..fin_tete]).into_owned();
+        let longueur: usize = entete
+            .lines()
+            .find_map(|ligne| {
+                let (nom, valeur) = ligne.split_once(':')?;
+                nom.trim()
+                    .eq_ignore_ascii_case("content-length")
+                    .then(|| valeur.trim().parse().ok())?
+            })
+            .unwrap_or(0);
+        let mut corps = tampon.split_at(fin_tete).1.get(4..).unwrap_or(&[]).to_vec();
+        while corps.len() < longueur {
+            match connexion.read(&mut morceau).await {
+                Ok(0) | Err(_) => return,
+                Ok(lu) => corps.extend_from_slice(&morceau[..lu]),
+            }
+        }
+        let Ok(message) = serde_json::from_slice::<serde_json::Value>(&corps) else {
+            return;
+        };
+        let methode = message
+            .get("method")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let identifiant = message.get("id").cloned();
+        let (statut, contenu) = match methode {
+            "initialize" => (
+                "200 OK",
+                Some(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": identifiant,
+                    "result": {
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "vanyline-sandbox-factrice", "version": "0.0.0"},
+                    },
+                })),
+            ),
+            "tools/list" => (
+                "200 OK",
+                Some(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": identifiant,
+                    "result": {"tools": []},
+                })),
+            ),
+            _ if identifiant.is_none() => ("202 Accepted", None),
+            _ => (
+                "200 OK",
+                Some(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": identifiant,
+                    "error": {"code": -32601, "message": "method not found"},
+                })),
+            ),
+        };
+        let avec_contenu = contenu.is_some();
+        let corps_texte = contenu.map(|valeur| valeur.to_string()).unwrap_or_default();
+        let type_contenu = if avec_contenu {
+            "content-type: application/json\r\n"
+        } else {
+            ""
+        };
+        let reponse = format!(
+            "HTTP/1.1 {statut}\r\n{type_contenu}content-length: {}\r\nconnection: close\r\n\r\n{corps_texte}",
+            corps_texte.len()
+        );
+        let _ = connexion.write_all(reponse.as_bytes()).await;
+        let _ = connexion.shutdown().await;
+    }
+
     /// Pose le toolset du catalogue `G_del`, en version active, déclarant `delegate` en
     /// dépendance — DEC-32 : le pad n'atteint le module brut que par un toolset qui le
     /// déclare. Pose directe hors hook, même motif que le `put_active_toolset` de
@@ -1407,7 +1543,9 @@ mod tests {
     /// sous-agent `relecteur` (nature `Sub`, schéma de sortie présent, restriction de
     /// toolsets vide — un run délégué ne monte AUCUN toolset, `G_del` ne serait pas
     /// compilé dans son moteur), tous deux privés d'Ana et sur le profil `default`.
-    async fn poser_agents_delegation(db: &DatabaseConnection) {
+    // `pub(crate)` : les tests de `./host.rs` (run réel de délégation depuis la liste du
+    // projet) posent les mêmes agents — même motif que `etat_de_test`.
+    pub(crate) async fn poser_agents_delegation(db: &DatabaseConnection) {
         use lymaille::AgentStore as _;
         let stores = miryad_core::lymaille::LymailleStores::new(db.clone(), "sub-ana");
         let principal = lymaille::AgentDefinition::new(
@@ -1442,7 +1580,10 @@ mod tests {
     /// `None` : aucune résolution de secret. Écriture de configuration réservée aux
     /// administrateurs (`miryad-core/store/catalog.rs`), même motif que
     /// `semer_configuration_modelle`.
-    async fn semer_profil_sur_fournisseur(db: &DatabaseConnection, adresse: &str) {
+    // `pub(crate)` : les tests de `./host.rs` (run réel de délégation depuis la liste du
+    // projet) sèment le même profil sur le fournisseur scripté — même motif que
+    // `etat_de_test`.
+    pub(crate) async fn semer_profil_sur_fournisseur(db: &DatabaseConnection, adresse: &str) {
         use lymaille::{
             ModelProfile, ProfileStore as _, Provider, ProviderLevel, ProviderStore as _,
         };
@@ -1486,7 +1627,9 @@ mod tests {
     /// Pose l'état de session (`Work`) lié au contexte — même motif que l'`inserer_session`
     /// de miryad-core : `assemble_session` lit la liste des toolsets dans l'état persisté
     /// (DEC-28), et le contexte stocké voyage jusqu'au run de sous-agent (issue #116).
-    async fn poser_etat_session(
+    // `pub(crate)` : les tests de `./host.rs` (run réel de délégation depuis la liste du
+    // projet) posent le même état de session — même motif que `etat_de_test`.
+    pub(crate) async fn poser_etat_session(
         db: &DatabaseConnection,
         session: &lymaille::SessionId,
         contexte: &str,

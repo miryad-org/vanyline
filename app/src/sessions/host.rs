@@ -611,6 +611,40 @@ impl VnlLymailleHost {
         }
         Some(utilisables)
     }
+
+    /// Nomme `G_delegate` dans le contexte `ctx` (motif `ajouter_toolsets_personnels`) —
+    /// seulement si la liste de sous-agents du projet de `context` n'est pas vide
+    /// (`host.sdd`, `G_delegate` 0.2.0, `dsd/app/sessions.md#DEC-21`) : même règle de
+    /// lecture que `delegation_subagents` — liste absente, illisible ou vide ⇒ pas de
+    /// `G_delegate`, donc aucun avis « toolset omitted » à l'assemblage (le module brut
+    /// `delegate` ne monte que pour une liste non vide). Une panne de cette lecture
+    /// n'empêche pas d'ouvrir l'écran : le contexte est rendu SANS `G_delegate`. Sur
+    /// refus de la crate toolsets, le clone est conservé — le nom est ignoré.
+    async fn nommer_delegate_si_liste(
+        &self,
+        ctx: lymaille::ToolsetContext,
+        context: &str,
+        caller: &CallerPrincipal,
+    ) -> lymaille::ToolsetContext {
+        // Liste absente, illisible, contexte hors portée ou panne : pas de `G_delegate`.
+        let Ok(Some(liste)) = self.delegation_subagents(context, caller).await else {
+            return ctx;
+        };
+        if liste.is_empty() {
+            return ctx;
+        }
+        // `with_toolset` consomme le contexte ; sur refus de la crate on conserve le clone.
+        if let Ok(suivant) = ctx
+            .clone()
+            .with_toolset(crate::sessions::toolsets::G_VANYLINE_DELEGATE.to_string())
+        {
+            return suivant;
+        }
+        tracing::debug!(
+            "VNL-APP-SES-105: hôte lymaille — `G_delegate` refusé par la crate toolsets, ignoré"
+        );
+        ctx
+    }
 }
 
 /// Étiquette DNS-1123 : minuscules, chiffres, `-` aux milieux, ≤ 63 — l'alphabet d'un nom
@@ -898,6 +932,11 @@ impl LymailleHost for VnlLymailleHost {
                 }
             };
             let ctx = project_context(id, &owner, &name, &entity)?;
+            // `G_delegate` seulement si la liste de sous-agents du projet n'est pas vide
+            // (`host.sdd`, `G_delegate` 0.2.0, `dsd/app/sessions.md#DEC-21`) — après les
+            // toolsets de l'application, avant le contexte attribué et les toolsets
+            // personnels.
+            let ctx = self.nommer_delegate_si_liste(ctx, id, caller).await;
             // Contexte attribué de l'APPELANT (`FR-25`, `DEC-20`) : ajouté après les toolsets
             // de l'application et avant les toolsets personnels — l'écran projet.
             let ctx = self
@@ -935,6 +974,10 @@ impl LymailleHost for VnlLymailleHost {
             }
         };
         let ctx = sandbox_context(id, &owner, &name, &entity)?;
+        // `G_delegate` seulement si la liste de sous-agents du projet de la sandbox n'est
+        // pas vide (`host.sdd`, `G_delegate` 0.2.0) — après les toolsets de l'application,
+        // avant le contexte attribué et les toolsets personnels.
+        let ctx = self.nommer_delegate_si_liste(ctx, id, caller).await;
         // Contexte attribué de l'APPELANT (`FR-25`, `DEC-20`) : pour le projet dont la
         // sandbox dépend (`spec.project`), emplacement `sandbox` — ajouté après les toolsets
         // de l'application et avant les toolsets personnels.
@@ -3776,6 +3819,28 @@ mod tests {
         .expect("la ligne de sous-agents se pose");
     }
 
+    /// Pose une ligne `project-subagents` dont la colonne `agents` n'est pas une liste —
+    /// fixture de pose directe hors hook (`host.sdd`, `FR-28`) : liste illisible, même règle
+    /// de lecture que `delegation_subagents` (trace `VNL-APP-SES-117`).
+    async fn poser_ligne_subagents_illisible(
+        db: &sea_orm::DatabaseConnection,
+        owner: i32,
+        project: &str,
+    ) {
+        crate::db::entities::project_subagents::Entity::insert(
+            crate::db::entities::project_subagents::ActiveModel {
+                id: NotSet,
+                owner_id: Set(owner),
+                project: Set(project.to_string()),
+                agents: Set(serde_json::json!("pas-une-liste")),
+                created_at: Set(chrono::Utc::now()),
+            },
+        )
+        .exec(db)
+        .await
+        .expect("la ligne de sous-agents illisible se pose");
+    }
+
     /// Scenario: `la liste du projet remplace celle de l'agent` (`host.sdd`, `FR-28`,
     /// `DEC-21`) : le projet dont la ligne nomme `relecteur` le rend ; le projet à liste
     /// vide rend la liste vide (aucune délégation) ; le projet sans ligne rend `None` (la
@@ -3988,6 +4053,338 @@ mod tests {
             .expect("la résolution réussit")
             .is_empty(),
             "une sandbox absente ne désigne rien"
+        );
+    }
+
+    /// Scenario: `le toolset de délégation suit la liste du projet` (`host.sdd`, 0.2.0,
+    /// `dsd/app/sessions.md#DEC-21`) : le projet dont la liste nomme un sous-agent nomme
+    /// `G_delegate` EN PLUS des autres toolsets, en contexte projet comme en contexte
+    /// sandbox ; le projet sans liste (liste vide, ligne illisible, sans ligne) ne le nomme
+    /// pas — donc aucun avis « toolset omitted » à l'assemblage (vérifié par le run réel
+    /// `un_run_reel_delegue_depuis_la_liste_puis_vers_une_sandbox`).
+    #[tokio::test]
+    async fn le_toolset_delegation_suit_la_liste_du_projet() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |g| {
+            for projet in ["p", "vide", "illisible", "sans-ligne"] {
+                g.projects.insert(("ana".to_string(), projet.to_string()));
+            }
+            g.sandboxes
+                .insert(("ana".to_string(), "web".to_string()), "p".to_string());
+            g.sandboxes.insert(
+                ("ana".to_string(), "vide-web".to_string()),
+                "vide".to_string(),
+            );
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        poser_sous_agent_prive(&db, ana, "relecteur").await;
+        poser_ligne_subagents(&db, ana, "p", &["relecteur"]).await;
+        poser_ligne_subagents(&db, ana, "vide", &[]).await;
+        poser_ligne_subagents_illisible(&db, ana, "illisible").await;
+        // "sans-ligne" : aucune ligne pour (ana, "sans-ligne").
+
+        let caller = caller_for(&ids, "sub-ana");
+        let projet_avec_liste = host
+            .resolve_context(&h_project_id("p"), &caller)
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte du projet se rend");
+        assert_eq!(
+            projet_avec_liste.toolset_names(),
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
+                crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                crate::sessions::toolsets::G_VANYLINE_DELEGATE,
+            ],
+            "le projet dont la liste nomme un sous-agent nomme `G_delegate` en plus des autres toolsets"
+        );
+
+        for projet in ["vide", "illisible", "sans-ligne"] {
+            let contexte = host
+                .resolve_context(&h_project_id(projet), &caller)
+                .await
+                .expect("la résolution réussit")
+                .expect("le contexte du projet se rend");
+            assert_eq!(
+                contexte.toolset_names(),
+                [
+                    crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                    crate::sessions::toolsets::G_VANYLINE_UI,
+                    crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                    crate::sessions::toolsets::G_VANYLINE_SPECDD,
+                    crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                    crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                ],
+                "le projet {projet} (liste vide, illisible ou sans ligne) ne nomme pas `G_delegate`"
+            );
+        }
+
+        let sandbox_avec_liste = host
+            .resolve_context(&h_sandbox_id("ana", "web"), &caller)
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte de la sandbox se rend");
+        assert_eq!(
+            sandbox_avec_liste.toolset_names(),
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_SANDBOX,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
+                crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_DELEGATE,
+            ],
+            "la sandbox du projet avec liste nomme `G_delegate` en plus des autres toolsets"
+        );
+        let sandbox_sans_liste = host
+            .resolve_context(&h_sandbox_id("ana", "vide-web"), &caller)
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte de la sandbox se rend");
+        assert_eq!(
+            sandbox_sans_liste.toolset_names(),
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_SANDBOX,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
+                crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+            ],
+            "la sandbox du projet sans liste ne nomme pas `G_delegate`"
+        );
+    }
+
+    /// Tâche `0.2.0` (`host.sdd`) : run réel — l'agent principal d'une session du projet
+    /// dont la liste nomme un sous-agent délègue DEPUIS LA LISTE (le toolset `G_delegate`
+    /// est nommé, le module `delegate` est monté, aucun avis « toolset omitted »), puis
+    /// VERS UNE SANDBOX désignée du projet ; la session du projet sans liste n'a aucun
+    /// avis « toolset omitted » (le contexte ne nomme pas `G_delegate`).
+    // Un seul Scenario (`host.sdd`, tâche `0.2.0`) : semis, assemblage, délégation depuis
+    // la liste et vers la cible sandbox dans un seul flux — le découper masquerait la
+    // couverture du Scenario (précédent `la_delegation_interactive_est_cablee` de `./mod.rs`).
+    #[allow(clippy::too_many_lines)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn un_run_reel_delegue_depuis_la_liste_puis_vers_une_sandbox() {
+        use lymaille::{CancelHandle, Redactor, RunEnv, RunStatus, Scratchpad, SystemClock};
+        use miryad_core::lymaille::Identity;
+        use miryad_core::lymaille::interactive::assemble::assemble_session;
+
+        miryad_core::lymaille::install_crypto_provider();
+        let db = real_db().await;
+        crate::sessions::catalog::ensure_catalog(&db)
+            .await
+            .expect("catalogue et toolsets publiés");
+        let ana = miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé");
+        owner_links::ActiveModel {
+            id: NotSet,
+            user_id: Set(ana.id),
+            k8s_owner_name: Set(Some("ana".to_string())),
+        }
+        .insert(&db)
+        .await
+        .expect("lien d'owner posé");
+
+        let fournisseur = crate::sessions::tests::FournisseurScripte::demarrer().await;
+        crate::sessions::tests::poser_agents_delegation(&db).await;
+        crate::sessions::tests::semer_profil_sur_fournisseur(&db, fournisseur.adresse()).await;
+        poser_ligne_subagents(&db, ana.id, "p", &["relecteur"]).await;
+        poser_ligne_subagents(&db, ana.id, "vide", &[]).await;
+
+        // Gateway : les projets `p` (liste) et `vide` (liste vide) ; la sandbox `web` du
+        // projet `p` — la cible désignée de la délégation (`delegation_targets`). L'URL
+        // MCP accordée au rôle `sandbox` de la cible est le endpoint local du faux
+        // serveur MCP : le montage du run réel se connecte pour réel (`mcp_mount`). Le
+        // jeton est non expiré — `resolve_role` (miryad-core) refuse un `Granted` expiré
+        // avant toute connexion ; le jeton par défaut de la fixture (2026-11-12, asserté
+        // par `utilisateur_lie_obtient_le_grant_sandbox`) est dans le passé.
+        let mcp = crate::sessions::tests::ServeurMcpFactice::demarrer().await;
+        let mut etat_gateway = GatewayState {
+            mcp_url: Ok(mcp.adresse().to_string()),
+            token: Ok(OwnerToken {
+                token: "jwt-du-sa-d-ana".to_string(),
+                expires_at: Utc.with_ymd_and_hms(2027, 1, 1, 0, 0, 0).unwrap(),
+            }),
+            ..Default::default()
+        };
+        etat_gateway
+            .projects
+            .insert(("ana".to_string(), "p".to_string()));
+        etat_gateway
+            .projects
+            .insert(("ana".to_string(), "vide".to_string()));
+        etat_gateway
+            .sandboxes
+            .insert(("ana".to_string(), "web".to_string()), "p".to_string());
+        let hote: miryad_core::lymaille::SharedHost = Arc::new(VnlLymailleHost::new(
+            db.clone(),
+            Arc::new(FakeGateway(Arc::new(Mutex::new(etat_gateway)))),
+        ));
+
+        // Dépendances montées comme en production (`mod.sdd`) : la table de délégation (le
+        // module `delegate` ne monte que par elle) et les modules d'hôte des écrans — sans
+        // eux `G_ui`, `G_workflows` et `G_feeds` nommés par le contexte `H_` seraient omis
+        // à l'assemblage.
+        let assemble = crate::sessions::deps_assemblage_des_sessions(
+            Some(Arc::clone(&hote)),
+            db.clone(),
+            Some(crate::sessions::tests::etat_de_test(db.clone())),
+            None,
+        )
+        .expect("les dépendances d'assemblage se montent");
+        let caller: miryad_core::lymaille::CallerPrincipal = Identity::new(db.clone())
+            .resolve("sub-ana")
+            .await
+            .expect("principal relu");
+
+        // Phase 1 — session du projet `p` (liste nommant `relecteur`) : la liste du projet
+        // est celle des sous-agents delegables, et le run délégué aboutit.
+        let session = lymaille::SessionId::new("s-delegation-liste")
+            .expect("l'identifiant de session est valide");
+        crate::sessions::tests::poser_etat_session(&db, &session, &h_project_id("p")).await;
+        let assembled = assemble_session(
+            &assemble,
+            &caller,
+            lymaille::SessionKind::Work,
+            "dev",
+            &session,
+            None,
+            None,
+        )
+        .await
+        .expect("la session Work s'assemble");
+        assert!(
+            !assembled
+                .notices()
+                .iter()
+                .any(|avis| avis.contains("toolset omitted")),
+            "aucun avis « toolset omitted » — `G_delegate` est monté, avis : {:?}",
+            assembled.notices()
+        );
+
+        let pad = Scratchpad::new(assembled.engine());
+        let clock = SystemClock::new();
+        let redactor = Redactor::default();
+        let env = RunEnv::new("dev", &redactor, &clock);
+
+        let liste = pad
+            .run("G_delegate::agents()", &CancelHandle::new(), &env)
+            .await;
+        assert!(
+            matches!(liste.status(), RunStatus::Ok),
+            "`G_delegate::agents` répond : {:?}",
+            liste.status()
+        );
+        assert!(
+            liste.text().contains("relecteur"),
+            "la liste du projet porte le sous-agent : {}",
+            liste.text()
+        );
+
+        // Délégation depuis la liste, sans cible : le run aboutit avec le fournisseur
+        // scripté (`result::submit` conclut le collecteur).
+        let lance = pad
+            .run(
+                "G_delegate::start(\"relecteur\", \"inspecter la chose\")",
+                &CancelHandle::new(),
+                &env,
+            )
+            .await;
+        assert!(
+            matches!(lance.status(), RunStatus::Ok),
+            "`G_delegate::start` lance le run : {:?}",
+            lance.status()
+        );
+        let run = lance.text().trim().to_string();
+        assert!(!run.is_empty(), "`start` rend l'identifiant du run");
+        let bilan = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            pad.run(
+                &format!("G_delegate::wait(\"{run}\")"),
+                &CancelHandle::new(),
+                &env,
+            ),
+        )
+        .await
+        .expect("le run aboutit dans le délai");
+        assert!(
+            matches!(bilan.status(), RunStatus::Ok),
+            "le résultat se lit : {:?}",
+            bilan.status()
+        );
+        assert!(
+            bilan.text().contains("valid") && bilan.text().contains("rapport-delegation"),
+            "le run aboutit avec le fournisseur scripté et le rapport soumis : {}",
+            bilan.text()
+        );
+
+        // Phase 2 — même session, cible sandbox désignée (`web`, du projet `p`) : le run
+        // mène sur le contexte de la cible et aboutit.
+        let lancee = pad
+            .run(
+                "G_delegate::start(\"relecteur\", \"inspecter sur la sandbox\", \"web\")",
+                &CancelHandle::new(),
+                &env,
+            )
+            .await;
+        assert!(
+            matches!(lancee.status(), RunStatus::Ok),
+            "`G_delegate::start` avec la cible `web` lance le run : {:?}",
+            lancee.status()
+        );
+        let run_cible = lancee.text().trim().to_string();
+        let bilan_cible = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            pad.run(
+                &format!("G_delegate::wait(\"{run_cible}\")"),
+                &CancelHandle::new(),
+                &env,
+            ),
+        )
+        .await
+        .expect("le run ciblé aboutit dans le délai");
+        assert!(
+            matches!(bilan_cible.status(), RunStatus::Ok),
+            "le résultat du run ciblé se lit : {:?}",
+            bilan_cible.status()
+        );
+        assert!(
+            bilan_cible.text().contains("valid")
+                && bilan_cible.text().contains("rapport-delegation"),
+            "le run sur la sandbox désignée aboutit : {}",
+            bilan_cible.text()
+        );
+
+        // Phase 3 — session du projet `vide` (liste vide) : le contexte ne nomme pas
+        // `G_delegate`, donc aucun avis « toolset omitted ».
+        let session_vide = lymaille::SessionId::new("s-delegation-vide")
+            .expect("l'identifiant de session est valide");
+        crate::sessions::tests::poser_etat_session(&db, &session_vide, &h_project_id("vide")).await;
+        let assemble_vide = assemble_session(
+            &assemble,
+            &caller,
+            lymaille::SessionKind::Work,
+            "dev",
+            &session_vide,
+            None,
+            None,
+        )
+        .await
+        .expect("la session du projet vide s'assemble");
+        assert!(
+            !assemble_vide
+                .notices()
+                .iter()
+                .any(|avis| avis.contains("toolset omitted")),
+            "le projet sans liste n'a aucun avis « toolset omitted » : {:?}",
+            assemble_vide.notices()
         );
     }
 
