@@ -170,6 +170,11 @@ pub async fn dispatch_fs_message(state: &AppState, raw: &str) -> serde_json::Val
     };
     match &op[..] {
         "read" => {
+            // fs.sdd Scenario « lecture binaire » : `encoding:"base64"` →
+            // lecture binaire ; toute autre valeur (ou absente) → texte.
+            if msg["encoding"].as_str() == Some("base64") {
+                return read_base64(&resolved).await;
+            }
             let offset = msg["offset"].as_u64().unwrap_or(0);
             let limit = msg["limit"].as_u64().unwrap_or(0);
             let raw = msg["raw"].as_bool().unwrap_or(false);
@@ -293,6 +298,113 @@ pub async fn dispatch_fs_message(state: &AppState, raw: &str) -> serde_json::Val
             }
         }
         _ => serde_json::json!({ "ok": false, "error": "unknown op" }),
+    }
+}
+
+/// Plafond de la lecture binaire `encoding:"base64"` (fs.sdd Scenario « lecture
+/// binaire ») : 10 Mio. Vérifié sur les metadata AVANT toute lecture du
+/// fichier — au-delà, refus `VNL-SBX-019` sans lire.
+const BINARY_READ_MAX_BYTES: u64 = 10_485_760; // 10 × 1024 × 1024
+
+/// Encodage base64 standard (RFC 4648 §4 : alphabet `A–Za–z0–9+/`, padding
+/// `=`) — fs.sdd Scenario « lecture binaire », op `read` `encoding:"base64"`.
+fn base64_encode(input: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3).saturating_mul(4));
+    for chunk in input.chunks(3) {
+        let mut n: u32 = u32::from(chunk[0]) << 16;
+        if chunk.len() > 1 {
+            n |= u32::from(chunk[1]) << 8;
+        }
+        if chunk.len() > 2 {
+            n |= u32::from(chunk[2]);
+        }
+        // Sextets masqués à 6 bits (≤ 63) avant indexage.
+        out.push(char::from(ALPHABET[((n >> 18) & 0x3f) as usize]));
+        out.push(char::from(ALPHABET[((n >> 12) & 0x3f) as usize]));
+        if chunk.len() > 1 {
+            out.push(char::from(ALPHABET[((n >> 6) & 0x3f) as usize]));
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(char::from(ALPHABET[(n & 0x3f) as usize]));
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Lecture binaire (`encoding:"base64"`, fs.sdd Scenario « lecture binaire ») :
+/// octets bruts du fichier encodés en base64. Refus au-delà de
+/// [`BINARY_READ_MAX_BYTES`] d'après les metadata (sans lire le fichier) ;
+/// dossier, fichier absent et erreurs d'E/S rendent les MÊMES erreurs que la
+/// lecture texte ; `offset`/`limit`/`raw` sont ignorés.
+async fn read_base64(resolved: &str) -> serde_json::Value {
+    let meta = tokio::fs::metadata(resolved).await;
+
+    // Garde de taille AVANT toute lecture : au-delà de 10 Mio, refus.
+    if let Ok(m) = &meta
+        && m.is_file()
+        && m.len() > BINARY_READ_MAX_BYTES
+    {
+        return serde_json::json!({
+            "ok": false,
+            "error": "VNL-SBX-019: file too large for binary read"
+        });
+    }
+
+    // Fichier régulier sous le plafond : octets bruts → base64.
+    if let Ok(m) = &meta
+        && m.is_file()
+    {
+        return match tokio::fs::read(resolved).await {
+            Ok(bytes) => serde_json::json!({
+                "ok": true,
+                "content": base64_encode(&bytes),
+                "encoding": "base64",
+                "size": bytes.len(),
+                "truncated": false,
+            }),
+            // Mêmes erreurs que la lecture texte (vocabulaire VNL-TLS).
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => serde_json::json!({
+                "ok": false,
+                "error": vanyline_tools::error::ToolsError::PermissionDenied(
+                    resolved.to_string()
+                )
+                .to_string()
+            }),
+            Err(e) => serde_json::json!({
+                "ok": false,
+                "error": vanyline_tools::error::ToolsError::Io {
+                    path: resolved.to_string(),
+                    source: e,
+                }
+                .to_string()
+            }),
+        };
+    }
+
+    // Dossier, fichier absent ou fichier spécial : la lecture texte rend
+    // exactement les mêmes erreurs (VNL-TLS-001/002/…) — délégation.
+    let opts = vanyline_tools::filesystem::ReadFileOptions {
+        path: resolved.to_string(),
+        offset: 0,
+        limit: 0,
+        raw: true,
+    };
+    match vanyline_tools::filesystem::read_file(opts).await {
+        Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }),
+        // Inatteignable pour un dossier ou un fichier absent ; défensif pour
+        // un fichier spécial lisible en UTF-8 (ex. périphérique vide).
+        Ok(text) => serde_json::json!({
+            "ok": true,
+            "content": base64_encode(text.as_bytes()),
+            "encoding": "base64",
+            "size": text.len(),
+            "truncated": false,
+        }),
     }
 }
 
@@ -910,5 +1022,127 @@ mod tests {
         assert_eq!(out["id"], 42, "un id de requête normal reste copié");
         assert!(handle.await.unwrap());
         assert_eq!(state.fs_flush.waiter_count(), 0);
+    }
+
+    // ── Scenario « lecture binaire » (fs.sdd, tâche 0.2.0) ───────────────────
+
+    /// Scenario `lecture_binaire` — Given un fichier non UTF-8 de moins de
+    /// 10 Mio ; When `{"op":"read","path":…,"encoding":"base64"}` ; Then
+    /// `{"ok":true,"content":<base64 des octets>,"encoding":"base64",
+    /// "size":<octets>,"truncated":false}`. Verrouille aussi les clauses du
+    /// Scenario : `offset`/`limit`/`raw` ignorés, et le chemin passé par
+    /// `confine_path` comme toute autre lecture (VNL-SBX-001 sur évasion).
+    #[tokio::test]
+    async fn lecture_binaire() {
+        let state = make_state("lecture_binaire");
+        // Octets non UTF-8 : la lecture texte échouerait en VNL-TLS-009.
+        let bytes: [u8; 4] = [0xDE, 0xAD, 0xBE, 0xEF];
+        std::fs::write(state.config.sandbox_root.join("bin.dat"), bytes).unwrap();
+
+        let resp = dispatch_fs_message(
+            &state,
+            r#"{"op":"read","path":"bin.dat","encoding":"base64"}"#,
+        )
+        .await;
+        assert!(ok(&resp), "la lecture binaire doit réussir, got: {resp}");
+        // Vecteur vérifié contre `base64` (RFC 4648 standard, padding `=`).
+        assert_eq!(
+            resp["content"], "3q2+7w==",
+            "content = base64 des octets du fichier"
+        );
+        assert_eq!(resp["encoding"], "base64");
+        assert_eq!(resp["size"], 4, "size porte le nombre d'octets");
+        assert_eq!(resp["truncated"], false, "jamais tronqué en base64");
+
+        // offset / limit / raw sont ignorés : réponse identique.
+        let resp2 = dispatch_fs_message(
+            &state,
+            r#"{"op":"read","path":"bin.dat","encoding":"base64","offset":2,"limit":1,"raw":true}"#,
+        )
+        .await;
+        assert_eq!(resp, resp2, "offset/limit/raw ignorés en encoding=base64");
+
+        // Le chemin passe par confine_path comme toute autre lecture.
+        let resp3 = dispatch_fs_message(
+            &state,
+            r#"{"op":"read","path":"../../etc/passwd","encoding":"base64"}"#,
+        )
+        .await;
+        assert!(!ok(&resp3));
+        assert!(
+            resp3["error"].as_str().unwrap().contains("VNL-SBX-001"),
+            "évasion rejetée VNL-SBX-001 en base64, got: {resp3}"
+        );
+    }
+
+    /// Scenario `lecture_binaire` (clause 10 Mio) — au-delà de 10 Mio, refus
+    /// `VNL-SBX-019: file too large for binary read` SANS lire le fichier
+    /// (le refus porte sur les metadata, avant tout read du contenu).
+    #[tokio::test]
+    async fn lecture_binaire_trop_grand_refuse() {
+        let state = make_state("lecture_binaire_trop_grand");
+        // Fichier « sparse » de 10 Mio + 1 octet : seule la taille compte.
+        let big = state.config.sandbox_root.join("big.dat");
+        let file = std::fs::File::create(&big).unwrap();
+        file.set_len(10 * 1024 * 1024 + 1).unwrap();
+
+        let resp = dispatch_fs_message(
+            &state,
+            r#"{"op":"read","path":"big.dat","encoding":"base64"}"#,
+        )
+        .await;
+        assert!(
+            !ok(&resp),
+            "au-delà de 10 Mio doit être refusé, got: {resp}"
+        );
+        let err = resp["error"].as_str().unwrap();
+        assert!(
+            err.contains("VNL-SBX-019") && err.contains("file too large for binary read"),
+            "refus VNL-SBX-019 attendu, got: {err}"
+        );
+    }
+
+    /// Scenario `lecture_binaire` (clause erreurs) — un dossier ou un fichier
+    /// absent rendent les MÊMES erreurs que la lecture texte (byte-exact).
+    /// Test de non-régression : il fige le contrat « mêmes erreurs » que
+    /// l'implémentation base64 doit préserver.
+    #[tokio::test]
+    async fn lecture_binaire_dossier_et_absent_comme_texte() {
+        let state = make_state("lecture_binaire_meme_erreurs");
+
+        for path in ["sub", "absent.dat"] {
+            let text =
+                dispatch_fs_message(&state, &format!(r#"{{"op":"read","path":"{path}"}}"#)).await;
+            let bin = dispatch_fs_message(
+                &state,
+                &format!(r#"{{"op":"read","path":"{path}","encoding":"base64"}}"#),
+            )
+            .await;
+            assert!(
+                !ok(&text) && !ok(&bin),
+                "les deux lectures doivent échouer sur {path}"
+            );
+            assert_eq!(
+                text["error"], bin["error"],
+                "mêmes erreurs qu'en lecture texte pour {path}"
+            );
+        }
+
+        // Marqueurs attendus : dossier → VNL-TLS-002, absent → VNL-TLS-001.
+        let dir =
+            dispatch_fs_message(&state, r#"{"op":"read","path":"sub","encoding":"base64"}"#).await;
+        assert!(
+            dir["error"].as_str().unwrap().contains("VNL-TLS-002"),
+            "dossier → VNL-TLS-002, got: {dir}"
+        );
+        let missing = dispatch_fs_message(
+            &state,
+            r#"{"op":"read","path":"absent.dat","encoding":"base64"}"#,
+        )
+        .await;
+        assert!(
+            missing["error"].as_str().unwrap().contains("VNL-TLS-001"),
+            "absent → VNL-TLS-001, got: {missing}"
+        );
     }
 }
