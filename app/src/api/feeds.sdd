@@ -53,7 +53,8 @@ Scenario: marquer lu
   Then 204 puis l'entrée n'y figure plus
 
 Tasks:
-  [ ] 0.2.0 `content` dans la liste des entrées ; test d'abord. La règle « la route ne ressert jamais le contenu HTML » ci-dessus est levée : le front l'affiche en texte.
+  [x] 0.2.0 `content` dans la liste des entrées ; test d'abord. La règle « la route ne ressert jamais le contenu HTML » ci-dessus est levée : le front l'affiche en texte.
+      Validé 2026-12-28 : validator Sonnet.
   [x] Tests d'abord, puis `feeds.rs` et le montage dans `mod.rs` ; spec `mod.sdd` : routeur, comptage des routes. Pas de fragment OpenAPI : `../main.sdd` fige quatorze fragments `@resource_openapi` et les routes sœurs (artifacts, schedules, memory) n'en ont pas (décision 2026-12-20).
 
 Scenario: le contenu d'une entrée est rendu

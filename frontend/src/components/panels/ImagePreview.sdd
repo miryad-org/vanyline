@@ -1,0 +1,44 @@
+Spec: ImagePreview — visualisation d'une image du workspace
+
+Platform: TypeScript/Vue 3
+
+Purpose:
+  Affiche dans un onglet de l'IDE une image du dépôt de la sandbox (`../ide.sdd`, Scenarios « visualiser une image » et « aperçu depuis
+  l'arborescence » pour le SVG).
+
+Owns:
+  ./ImagePreview.vue
+
+Can read:
+  ../../api/sandboxWs.ts
+  /sandbox/src/ws/fs.sdd
+
+Exposes:
+  ImagePreview — prop `path` ; lit le fichier par le client `/ws/fs` injecté (`sandbox-fs`) en base64.
+
+Handles:
+  L'image est rendue par un `<img>` dont la source est une URL `data:` au type MIME déduit de l'extension ; elle tient dans l'onglet sans déformation,
+  fond en damier pour la transparence, dimensions en pixels et taille en octets sous l'image. Le contenu est relu quand `path` change et quand la
+  sandbox signale `file-changed` sur ce chemin ; une réponse périmée est ignorée. Lecture en échec (fichier absent, trop gros, sandbox trop
+  ancienne qui ne connaît pas la lecture binaire) : message `role="alert"`.
+
+Must not:
+  Insérer le contenu du fichier dans le DOM autrement que comme source d'un `<img>` (un SVG n'exécute alors ni script ni requête).
+
+Scenario: image affichée
+  Given un PNG
+  When le composant est monté
+  Then un `<img>` de source `data:image/png;base64,…` avec le nom du fichier en texte alternatif
+
+Scenario: SVG piégé
+  Given un SVG contenant un `<script>`
+  When il est affiché
+  Then il n'est présent que dans la source de l'`<img>`, aucun élément issu du fichier dans la page
+
+Scenario: lecture en échec
+  Given une réponse d'erreur, ou une réponse sans `encoding: "base64"`
+  When le composant est monté
+  Then un message `role="alert"`, aucun `<img>`
+
+Tasks:
+  [ ] 0.2.0 composant et tests.

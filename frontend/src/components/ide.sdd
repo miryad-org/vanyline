@@ -393,7 +393,7 @@ Scenario: aperçu — liens encodés et liens piégés
 
 Scenario: aperçu — le focus reste à l'éditeur
   Given un éditeur, avec ou sans aperçu déjà ouvert, y compris quand le dernier groupe utilisé est celui où l'aperçu s'ouvre
-  When on demande l'aperçu par le bouton, le menu d'onglet (onglet actif ou non) ou le menu contextuel de l'arborescence
+  When on demande l'aperçu par le bouton ou le menu d'onglet (onglet actif ou non)
   Then l'éditeur concerné est visible et actif, le curseur y est, le fichier ouvert ensuite va dans SON groupe ; un aperçu déplacé dans le groupe de l'éditeur
     repart dans l'autre groupe
 
@@ -482,6 +482,7 @@ Scenario: un onglet modifié de l'IDE se déclare
   Then le déclarant `vanyline.unsavedInput` répond vrai tant qu'un document l'est, et il est retiré au démontage
 
 Tasks:
+  [ ] 0.2.0 aperçu seul depuis l'arborescence et visualisation des images (Scenario « aperçu depuis l'arborescence », « visualiser une image ») ; tests d'abord.
   [x] 0.2.0 terminal : glyphes « powerline » dessinés (addon WebGL de xterm, repli silencieux sur le rendu par défaut).
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] 0.2.0 `exit` ferme le terminal (Scenario « exit ferme le terminal »).
@@ -514,9 +515,15 @@ Tasks:
     ou le retirer de la spec ?
 
 Scenario: aperçu depuis l'arborescence
-  Given un fichier `.md` ou `.markdown` de l'arborescence, ouvert ou non
-  When son menu contextuel « Ouvrir l'aperçu à côté » est choisi
-  Then l'éditeur du fichier est ouvert (ou retrouvé) et son aperçu l'est dans l'autre groupe, comme par le bouton ; un autre fichier ou un dossier n'a pas cette entrée
+  Given un fichier `.md`, `.markdown` ou `.svg` de l'arborescence
+  When son menu contextuel « Ouvrir l'aperçu » est choisi
+  Then SEUL l'aperçu s'ouvre, aucun éditeur n'est créé ; sans éditeur ouvert sur ce chemin, il s'ouvre dans le dernier groupe utilisé et devient actif ;
+    avec un éditeur ouvert, il s'ouvre dans l'autre groupe comme par le bouton (`Scenario` « ouvrir l'aperçu à côté »)
+
+Scenario: visualiser une image
+  Given un fichier `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.bmp` ou `.ico`
+  When on l'ouvre (clic dans l'arborescence ou tout autre ouvreur de fichier)
+  Then un document `preview:<chemin>` l'affiche (`panels/ImagePreview.sdd`), aucun éditeur de texte n'est créé
 
 Scenario: le menu ne double pas la barre latérale
   Given l'IDE

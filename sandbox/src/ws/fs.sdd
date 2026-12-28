@@ -117,7 +117,7 @@ Accepts:
       aucun `path` requis ; testé AVANT l'extraction de `path`.
     `read` — `path` requis ; `offset` (défaut `0`), `limit` (défaut `0` =
       @output::READ_MAX_LINES `200` lignes et @output::READ_MAX_BYTES `16 KiB`), `raw`
-      (bool défaut `false`).
+      (bool défaut `false`), `encoding` (`"base64"` : lecture binaire, `Scenario` ci-dessous).
     `write` — `path` + `content` (string) requis.
     `edit` — `path` + `old_string` + `new_string` requis ; `replace_all` (bool défaut `false`).
     `delete` / `mkdir` — `path` requis, rien d'autre.
@@ -304,7 +304,15 @@ Must not:
   Authentifier, autoriser ou auditer quoi que ce soit dans ce fichier (la garde est en
     amont ; aucun niveau d'accès n'existe, ../auth.sdd).
 
+Scenario: lecture binaire
+  Given un fichier non UTF-8 de moins de 10 Mio
+  When `{"op":"read","path":…,"encoding":"base64"}` est reçu
+  Then `{"ok":true,"content":<base64 des octets>,"encoding":"base64","size":<octets>,"truncated":false}` ; le chemin passe par `confine_path` comme
+    toute autre lecture ; au-delà de 10 Mio, refus `VNL-SBX-019: file too large for binary read` sans lire le fichier ; un dossier ou un fichier
+    absent rendent les mêmes erreurs que la lecture texte ; `offset`, `limit` et `raw` sont ignorés
+
 Tasks:
+  [ ] 0.2.0 lecture binaire (`encoding: "base64"`) ; tests d'abord.
   [ ] Relecture par Sébastien — spec issue de reverse-engineering ; aucun comportement
     accidentel ne devient contrat avant relecture (.specdd/bootstrap.project.md).
   [ ] Cartographie de la couverture existante (à re-tagger par les titres de Scenario) :

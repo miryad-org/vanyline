@@ -499,7 +499,8 @@ Scenario: démarrage 0.1.1
     migrations (`./provisioning.sdd`)
 
 Tasks:
-  [ ] 0.2.0 `Cache-Control` de la SPA ; test d'abord.
+  [x] 0.2.0 `Cache-Control` de la SPA ; test d'abord.
+      Validé 2026-12-28 : validator Sonnet.
   [x] 0.2.0 filtre par défaut `warn,vanyline_app=debug` (Scenario « les avertissements des bibliothèques sortent ») ; test d'abord.
       Validé 2026-12-27 : validator Sonnet.
   [x] Ressources `project-contexts` (`./db/entities/project_contexts.sdd`) et `lymaille_context_types` (miryad-core 0.11.0) : REST, registre MCP, OpenAPI,

@@ -115,4 +115,5 @@ Tasks:
 Scenario: entrée d'aperçu des fichiers Markdown
   Given un fichier `.md`/`.markdown`, un autre fichier, un dossier
   When leur menu contextuel s'ouvre
-  Then seul le premier a « Ouvrir l'aperçu à côté » (action injectée `open-preview`, /frontend/src/components/ide.sdd)
+  Then seul le premier a « Ouvrir l'aperçu » (action injectée `open-preview`, /frontend/src/components/ide.sdd) ; un `.svg` l'a aussi, une image
+    matricielle non (le clic la montre déjà)

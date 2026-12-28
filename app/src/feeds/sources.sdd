@@ -83,6 +83,7 @@ Scenario: le contenu des entrées listées
   Then chaque entrée porte son `content` (lu par `get_entry`, borné à 64 Kio sur une frontière de caractère ; règle de rendu : `../api/feeds.sdd`) ; l'entrée purgée est rendue sans `content`, la liste n'échoue pas ; seules les entrées retenues après tri et limite sont lues
 
 Tasks:
-  [ ] 0.2.0 contenu des entrées listées ; test d'abord.
+  [x] 0.2.0 contenu des entrées listées ; test d'abord.
+      Validé 2026-12-28 : validator Sonnet.
   [x] Tests d'abord (scénarios sur base de test ; `subscribe` réel sur le banc PostgreSQL de la crate ou séam injecté, convention `../k8s.sdd`), puis `sources.rs` et le réconciliateur lancé après `identity` dans `../main.rs`.
   [x] Marquer l'origine d'un abonnement : la crate expose-t-elle un champ d'origine ou de métadonnée sur `miryad_feeds_subscriptions` ? Sinon, le réconciliateur ne supprime jamais (réabonne seulement) et un abonnement orphelin est toléré. RÉPONDU 2026-12-20 : la table d'abonnements de la crate n'a pas d'origine ; le réconciliateur réabonne et ne supprime jamais.
