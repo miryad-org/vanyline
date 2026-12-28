@@ -184,6 +184,7 @@ Raises:
   Panique amont observable ici : @confine_path est appelé SYNCHRONEMENT dans le thread
     d'exécution asynchrone (contrairement à la voie MCP qui passe par @spawn_blocking —
     ../tools_impl.rs `confine`) : I/O bloquant sur le worker tokio, cf. `Tasks` `[?]`.
+  La lecture binaire ajoute `VNL-SBX-019` (trop gros) et `VNL-SBX-020` (pas un fichier régulier).
 
 Handles:
   Cycle de vie de session : souscription `fs_events` APRÈS l'upgrade et APRÈS chaque
@@ -310,6 +311,8 @@ Scenario: lecture binaire
   Then `{"ok":true,"content":<base64 des octets>,"encoding":"base64","size":<octets>,"truncated":false}` ; le chemin passe par `confine_path` comme
     toute autre lecture ; au-delà de 10 Mio, refus `VNL-SBX-019: file too large for binary read` sans lire le fichier ; un dossier ou un fichier
     absent rendent les mêmes erreurs que la lecture texte ; `offset`, `limit` et `raw` sont ignorés
+  And un fichier spécial (FIFO, périphérique, socket) est refusé `VNL-SBX-020: not a regular file` SANS être ouvert en lecture bloquante
+  And la borne s'applique aux octets LUS et non à la taille annoncée : un fichier qui grossit pendant la lecture rend `VNL-SBX-019`
 
 Tasks:
   [ ] 0.2.0 lecture binaire (`encoding: "base64"`) ; tests d'abord.

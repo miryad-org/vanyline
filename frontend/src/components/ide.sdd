@@ -524,6 +524,7 @@ Scenario: visualiser une image
   Given un fichier `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.bmp` ou `.ico`
   When on l'ouvre (clic dans l'arborescence ou tout autre ouvreur de fichier)
   Then un document `preview:<chemin>` l'affiche (`panels/ImagePreview.sdd`), aucun éditeur de texte n'est créé
+  And un `.svg` n'est PAS une image matricielle : il s'ouvre dans l'éditeur de texte comme tout fichier ; son image s'obtient par « Ouvrir l'aperçu »
 
 Scenario: le menu ne double pas la barre latérale
   Given l'IDE
