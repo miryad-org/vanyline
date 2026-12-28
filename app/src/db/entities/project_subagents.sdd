@@ -31,8 +31,9 @@ Raises:
   422, message fixe et identifié `VNL-APP-PSA-001` (projet), `VNL-APP-PSA-002` (agent inutilisable), `VNL-APP-PSA-003` (contrôle impossible).
 
 Tasks:
-  [ ] Tests d'abord, puis ressource et migration (../../migration/m20261228_000002_create_vanyline_project_subagents.sdd). Montage : ../../main.sdd ; effet dans les
+  [x] Tests d'abord, puis ressource et migration (../../migration/m20261228_000002_create_vanyline_project_subagents.sdd). Montage : ../../main.sdd ; effet dans les
       sessions : ../../sessions/host.sdd.
+      Validé 2026-12-28 : validator Sonnet.
 
 Scenario: date posée par le serveur
   Given une écriture par REST sans `created_at`, puis une mise à jour qui en envoie une

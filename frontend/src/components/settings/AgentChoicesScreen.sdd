@@ -3,7 +3,7 @@ Spec: AgentChoicesScreen — choix des agents
 Platform: TypeScript/Vue 3
 
 Purpose:
-  Écran « Mes agents » de `/settings`, pour tout utilisateur (`dsd/app/sessions.md#FR-17`, `FR-18`). Fichier neuf.
+  Écran « Projets » de `/settings`, pour tout utilisateur (`dsd/app/sessions.md#FR-17`, `FR-18`). Fichier neuf.
 
 Owns:
   ./AgentChoicesScreen.vue
@@ -32,7 +32,8 @@ Must:
     contextes ; l'écran ne les édite pas.
 
 Tasks:
-  [ ] Listes de contexte par projet ; attend l'approbation des specs ; test d'abord.
+  [x] Listes de contexte par projet ; attend l'approbation des specs ; test d'abord.
+      Validé 2026-12-28 : validator Sonnet.
   [x] 0.2.0 regroupement par défaut / par projet (retour d'usage alpha.4) ; test d'abord.
       Validé 2026-12-27 : validator Sonnet.
   [x] Tests d'abord (un par `Scenario`), puis l'écran, son entrée de navigation (tous les utilisateurs) et le client d'API.

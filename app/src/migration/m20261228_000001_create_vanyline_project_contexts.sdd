@@ -12,7 +12,8 @@ Must:
   `up` crée la table et son unicité (`owner_id`, `project`, `slot`) ; `down` la retire. Aucune autre table touchée.
 
 Tasks:
-  [ ] Avec `../db/entities/project_contexts.sdd`.
+  [x] Avec `../db/entities/project_contexts.sdd`.
+      Validé 2026-12-28 : validator Sonnet.
 
 Scenario: montée et descente
   Given une base de la version précédente
