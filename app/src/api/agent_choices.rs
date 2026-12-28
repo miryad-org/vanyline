@@ -354,8 +354,22 @@ async fn reference_du_contexte(
     Ok(None)
 }
 
-/// Lectures de [`agent_du_type_contexte`] — erreurs de base propagées, l'appelant les rend
-/// « aucune proposition » (échec fermé).
+/// L'agent par défaut du type du contexte attribué au projet `projet` pour l'emplacement
+/// `slot` (`Must`, `../db/entities/project_contexts.sdd`, `dsd/app/sessions.md#DEC-20`) : la
+/// ligne (`owner_id`, `projet`, `slot`) de `vanyline_project_contexts` nomme un contexte
+/// personnel de l'appelant ou du catalogue ; son `context_type` référence un type du catalogue
+/// dont la version active (un `lymaille::ContextType`) porte l'agent par défaut. La liste
+/// `allowed_agents` du type ne restreint pas ces écrans (`DEC-20`) : seul l'agent par défaut
+/// est retenu, jugé ensuite par la même porte d'utilisabilité ([`utilisable`]).
+///
+/// # Errors
+///
+/// [`AppError`] — pannes de base : une panne de lecture est une erreur, jamais un choix ignoré
+/// en silence (`Must`) ; propagée comme les autres lectures de [`effective`].
+///
+/// `None` — l'absence n'est jamais une erreur (le type ne fait que proposer) : aucun contexte
+/// n'est attribué, le contexte est absent des deux tables ou ne référence aucun type, le type
+/// est absent ou sans version active lisible, ou le type ne porte pas d'agent par défaut.
 async fn lire_agent_du_type_contexte(
     db: &DatabaseConnection,
     subject: &str,
@@ -395,35 +409,6 @@ async fn lire_agent_du_type_contexte(
                 "la version active du type de contexte {reference} est illisible : {cause}"
             );
             Ok(None)
-        }
-    }
-}
-
-/// L'agent par défaut du type du contexte attribué au projet `projet` pour l'emplacement
-/// `slot` (`Must`, `../db/entities/project_contexts.sdd`, `dsd/app/sessions.md#DEC-20`) : la
-/// ligne (`owner_id`, `projet`, `slot`) de `vanyline_project_contexts` nomme un contexte
-/// personnel de l'appelant ou du catalogue ; son `context_type` référence un type du catalogue
-/// dont la version active (un `lymaille::ContextType`) porte l'agent par défaut. La liste
-/// `allowed_agents` du type ne restreint pas ces écrans (`DEC-20`) : seul l'agent par défaut
-/// est retenu, jugé ensuite par la même porte d'utilisabilité ([`utilisable`]). `None` quand
-/// aucun contexte n'est attribué, que le contexte est absent des deux tables ou ne référence
-/// aucun type, que le type est absent ou sans version active lisible, ou que le type ne porte
-/// pas d'agent par défaut — le type ne fait que proposer : l'absence n'est jamais une erreur.
-///
-/// Échec fermé (même motif que [`utilisable`]) : toute lecture en échec — table
-/// `vanyline_project_contexts` absente tant que sa migration n'est pas posée, panne de base —
-/// compte « aucune proposition » et est journalisée ; la résolution continue vers le défaut.
-async fn agent_du_type_contexte(
-    db: &DatabaseConnection,
-    subject: &str,
-    projet: &str,
-    slot: &str,
-) -> Option<String> {
-    match lire_agent_du_type_contexte(db, subject, projet, slot).await {
-        Ok(agent) => agent,
-        Err(erreur) => {
-            tracing::warn!("contexte attribué au projet {projet} illisible : {erreur}");
-            None
         }
     }
 }
@@ -503,7 +488,7 @@ pub async fn effective(
     //    défaut de l'utilisateur, sinon catalogue »). Un agent inutilisable est ignoré
     //    (cité dans `fallback`), jamais effacé.
     if let Some(projet) = projet.as_deref()
-        && let Some(agent) = agent_du_type_contexte(db, subject, projet, slot).await
+        && let Some(agent) = lire_agent_du_type_contexte(db, subject, projet, slot).await?
     {
         if utilisable(db, subject, &agent, slot).await {
             return Ok(Effective {
@@ -976,6 +961,26 @@ mod tests {
         .insert(db)
         .await
         .expect("le contexte personnel se pose");
+    }
+
+    /// Pose un contexte du catalogue (`miryad_lymaille_catalog_contexts`) référencant le type
+    /// de contexte `reference` — même fixture que [`contexte_personnel`] : le hook ne lit que
+    /// `name` et `context_type`, le JSON `context` est un placeholder.
+    async fn contexte_catalogue(db: &DatabaseConnection, nom: &str, reference: &str) {
+        use miryad_core::lymaille::definitions::catalog_context;
+        catalog_context::ActiveModel {
+            id: NotSet,
+            name: Set(nom.to_string()),
+            context: Set(serde_json::json!({"name": nom})),
+            context_type: Set(Some(reference.to_string())),
+            created_at: Set(chrono::Utc::now()),
+            managed_by: Set(None),
+            managed_version: Set(None),
+            managed_digest: Set(None),
+        }
+        .insert(db)
+        .await
+        .expect("le contexte du catalogue se pose");
     }
 
     /// Attribue le contexte `contexte` au projet `projet` pour l'emplacement `slot`
@@ -1647,5 +1652,93 @@ mod tests {
         .await
         .expect("le contexte d'Alice se résout");
         assert_eq!(effectif.agent, G_PROJECT);
+    }
+
+    /// Dérivé du `Must` « Une panne de lecture est une erreur, jamais un choix ignoré en
+    /// silence » (pas de `Scenario` dédié) — la table `vanyline_project_contexts` est supprimée
+    /// (panne de base simulée par `DROP TABLE`, même motif que `main.rs`) : `effective` sur un
+    /// projet répond l'erreur de base (`VNL-DB-006`), jamais le défaut en 200.
+    #[tokio::test]
+    async fn panne_de_lecture_du_contexte_attribue_est_une_erreur() {
+        let db = real_db().await;
+        let alice = utilisateur(&db, "alice").await;
+        agents_du_catalogue(&db).await;
+        projet(&db, alice, "p").await;
+        // Panne de base sur la lecture du contexte attribué au projet.
+        sea_orm::ConnectionTrait::execute_unprepared(&db, "DROP TABLE vanyline_project_contexts")
+            .await
+            .expect("la table est supprimée");
+
+        let erreur = effective(&db, "alice", "H_project_p")
+            .await
+            .expect_err("une panne de lecture est une erreur, pas un choix ignoré en silence");
+        let AppError::InternalError(message) = erreur else {
+            panic!("la panne de base est rendue par AppError, pas {erreur:?}");
+        };
+        assert!(
+            message.contains("VNL-DB-006"),
+            "VNL-DB-006 attendu : {message}"
+        );
+    }
+
+    /// Dérivé du `Must` « Un utilisateur ne lit et n'écrit que ses choix » (pas de `Scenario`
+    /// dédié) — la ligne `vanyline_project_contexts` d'un AUTRE utilisateur, posée sur un projet
+    /// du MÊME nom, n'influence pas la résolution d'Alice : son propre défaut reste rendu.
+    #[tokio::test]
+    async fn la_ligne_d_un_autre_utilisateur_n_influence_pas() {
+        let db = real_db().await;
+        let alice = utilisateur(&db, "alice").await;
+        let bob = utilisateur(&db, "bob").await;
+        agent_prive(&db, alice, "a", AgentKind::Work).await;
+        agent_prive(&db, bob, "b", AgentKind::Work).await;
+        // Deux projets homonymes, un par utilisateur.
+        projet(&db, alice, "p").await;
+        projet(&db, bob, "p").await;
+        // Le défaut `project` d'Alice : a. Bob attribue à SON « p » un contexte dont le type
+        // propose b.
+        choix(&db, "alice", "", "project", "a").await;
+        type_contexte(&db, "G_bob", "b").await;
+        contexte_personnel(&db, bob, "forge-bob", "G_bob").await;
+        contexte_attribue(&db, bob, "p", "project", "forge-bob").await;
+
+        let effectif = effective(&db, "alice", "H_project_p")
+            .await
+            .expect("la résolution réussit");
+        assert_eq!(
+            effectif.agent, "a",
+            "la ligne du contexte attribué de Bob est invisible pour Alice"
+        );
+        assert!(
+            effectif.fallback.is_empty(),
+            "aucun choix écarté : la lecture d'Alice ne touche aucune ligne de Bob"
+        );
+    }
+
+    /// Dérivé du `Must` (pas de `Scenario` dédié) — un contexte du CATALOGUE (nom `G_…`, ligne
+    /// `miryad_lymaille_catalog_contexts`) attribué à un projet propose bien l'agent par défaut
+    /// de son type, comme un contexte personnel.
+    #[tokio::test]
+    async fn un_contexte_du_catalogue_propose_son_agent() {
+        let db = real_db().await;
+        let alice = utilisateur(&db, "alice").await;
+        agent_prive(&db, alice, "b", AgentKind::Work).await;
+        projet(&db, alice, "p").await;
+        // Le type du catalogue `G_forge_type` (agent par défaut b) et le contexte du catalogue
+        // `G_forge` qui le référence ; Alice n'a NI défaut, NI choix de projet.
+        type_contexte(&db, "G_forge_type", "b").await;
+        contexte_catalogue(&db, "G_forge", "G_forge_type").await;
+        contexte_attribue(&db, alice, "p", "project", "G_forge").await;
+
+        let effectif = effective(&db, "alice", "H_project_p")
+            .await
+            .expect("la résolution réussit");
+        assert_eq!(
+            effectif.agent, "b",
+            "le contexte du catalogue attribué propose l'agent par défaut de son type"
+        );
+        assert!(
+            effectif.fallback.is_empty(),
+            "aucun choix écarté sans agent inutilisable"
+        );
     }
 }
