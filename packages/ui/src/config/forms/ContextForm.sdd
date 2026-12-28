@@ -72,3 +72,7 @@ Scenario: niveau selon l'espace
 Tasks:
   [x] Seconde passe (2026-12-11, tests d'abord) : `space`, nom figé en modification.
   [x] `ContextForm.vue` et ses tests (un test par Scenario).
+
+Scenario: l'aide du type de contexte
+  Given le formulaire d'un contexte personnel
+  Then le champ du type dit qu'on saisit `G_<nom>` (type du catalogue) ou le nom d'un type privé ; celui d'un contexte du catalogue ne change pas

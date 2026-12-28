@@ -53,3 +53,8 @@ Scenario: contexte inutilisable
   Given le contexte d'un autre utilisateur, un identifiant `H_project_p`, un contexte de nature `config`
   When chacun est attribué
   Then refus `VNL-APP-PCX-002`, sans distinguer l'inexistant de l'interdit
+
+Scenario: un contexte à type privé s'attribue
+  Given le type privé `mon-type` (nature `work`) de l'auteur et son contexte `forge` qui le désigne par ce nom nu
+  When il attribue `forge` à un projet
+  Then l'attribution est acceptée ; le type privé d'un autre utilisateur n'est jamais lu ; de nature `config`, il est refusé comme un type du catalogue

@@ -198,7 +198,13 @@ Scenario: référence de mémoire partagée
   When `shared_memory_reference` est appelée avec leurs contextes `H_project_<nom>` et `H_sandbox_<owner>_<nom>`, puis avec le contexte du projet hors portée, un contexte inconnu et un contexte vide
   Then le nom du projet pour les deux premiers ; `None` pour les trois autres (hors portée et inconnu indiscernables)
 
+Scenario: le toolset de délégation suit la liste du projet
+  Given un projet avec au moins un sous-agent dans sa liste, et un autre sans
+  When chacun ouvre un contexte projet ou sandbox
+  Then le premier nomme `G_delegate` en plus des autres toolsets, le second ne le nomme pas et n'a aucun avis « toolset omitted » ; liste illisible : pas de `G_delegate`
+
 Tasks:
+  [ ] 0.2.0 `G_delegate` nommé par les contextes projet et sandbox quand la liste de sous-agents du projet (`FR-28`) n'est pas vide, même règle de lecture que `delegation_subagents` ; test d'abord, avec un run réel : liste de projet puis cible sandbox.
   [x] La lecture en panne de l'agent effectif (`allows_agent`) est tracée `VNL-APP-SES-119` (renommé, `SES-116` désigne le contexte attribué).
   [x] Contexte attribué (`FR-25`) ; test d'abord. Validé 2026-12-28 : validator Sonnet.
   [x] 0.2.0 `allows_agent` (miryad-core 0.10.0) ; test d'abord.

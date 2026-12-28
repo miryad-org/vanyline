@@ -181,7 +181,18 @@ Scenario: l'aide de show_dashboard dit la forme de chaque config
     `markdown` : `text` ; `mermaid` : `title?`, `source` ; `timeseries` : `title?`, `unit?`, `series: [{name, points: [[t, v]]}]`), précise que
     `config` est une map et non une chaîne, et renvoie au skill `vanyline-ui`
 
+  `G_delegate` (0.2.0, `DEC-21`) : toolset du catalogue qui déclare la dépendance `delegate` de miryad-core (jamais présentée brute au modèle), publié comme les autres ; son source
+  déclare une fonction par fonction du module, mêmes noms et mêmes arités, chacune documentée par `///`, et le skill `vanyline-delegate` (./skills/vanyline-delegate.md) lui est rattaché :
+  lancer un sous-agent, suivre son résultat, cible sandbox désignée ou aucune (`FR-23`), seul le contenu commité sur la branche visible d'une sandbox à l'autre (`FR-24`).
+  Il n'est nommé que par les contextes qui ont des sous-agents (./host.sdd).
+
+Scenario: un agent d'une installation d'origine peut déléguer
+  Given les toolsets publiés par vanyline, un projet dont la liste nomme un sous-agent, et rien d'écrit à la main
+  When l'agent principal d'une conversation du projet lance ce sous-agent
+  Then le run aboutit ; une ligne `G_delegate` modifiée par un administrateur reste intacte
+
 Tasks:
+  [ ] 0.2.0 `G_delegate` et son skill ; adapter les comptes de toolsets publiés ; test d'abord.
   [ ] 0.2.0 le skill `vanyline-config` dit qu'un sous-agent travaille sans sandbox ou sur une sandbox désignée du projet (`FR-23`), et que d'une sandbox à l'autre seul le contenu commité sur la branche est visible (`FR-24`) ; test d'abord.
   [x] 0.1.1 aide de `show_dashboard` complète ; test d'abord.
   [x] 0.1.1 corrections de validation (mise à jour depuis 0.1.0) : ces trois Scenario, tests d'abord.
