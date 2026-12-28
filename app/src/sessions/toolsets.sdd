@@ -229,3 +229,9 @@ Scenario: le skill dit ce que « sans cible » veut dire
 Scenario: chaque fonction de G_delegate atteint le module
   Given un run lancé par `G_delegate`, puis un autre avec une cible
   Then chaque fonction publiée s'exécute sans « function not found », et le run avec cible travaille sur le contexte de cette sandbox et non sur celui de la conversation
+
+Scenario: un sous-agent sans restriction de toolsets démarre
+  Given un sous-agent réglé par défaut (aucune restriction), dans une conversation de projet puis vers une sandbox désignée
+  When l'agent principal le lance par `G_delegate`
+  Then le run aboutit ; les toolsets qu'un sous-agent ne peut pas monter (délégation, écrans) sont écartés avec un avis, les autres lui sont donnés (`miryad-core` 0.11.1)
+
