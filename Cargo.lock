@@ -4771,9 +4771,9 @@ dependencies = [
 
 [[package]]
 name = "miryad-core"
-version = "0.11.0"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "549a7cf00ddbc92cda421d1348724bd6d9689049f21d037c87fa8e7ecc91b231"
+checksum = "35d14fd1f4213e86f70e16a2f899a06de8e248011a132fa1f3cbf2975ac0659d"
 dependencies = [
  "ammonia",
  "async-trait",
