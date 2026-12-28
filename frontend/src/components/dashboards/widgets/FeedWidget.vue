@@ -196,6 +196,64 @@ async function retireSource(source: FeedSource): Promise<void> {
 /** État vide (`Exposes`) : aucune source déclarée pour le projet. */
 const sansSource = computed(() => sourcesState.value === 'ready' && sources.value.length === 0);
 
+// --- Dépliage du contenu d'une entrée (Scenario « déplier le contenu d'une entrée ») ---
+
+/** Entrées dépliées (identifiants) : le dépliage est un état local, par entrée. */
+const expanded = ref<Set<number>>(new Set());
+
+function toggleExpand(id: number): void {
+  const next = new Set(expanded.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  expanded.value = next;
+}
+
+/** Une entrée offre le dépliage seulement si son `content` est non vide (`FR-5` :
+ *  le résumé seul reste affiché tel quel, il n'est pas dépliable). */
+function hasContent(e: FeedEntry): boolean {
+  return e.content !== null && e.content !== '';
+}
+
+/** Éléments qui cassent une ligne à l'extraction du contenu. */
+const BLOCK_TAGS = new Set([
+  'P', 'DIV', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BR', 'UL', 'OL', 'TR',
+  'TABLE', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'PRE', 'HR',
+]);
+
+/** Contenu d'une entrée en LIGNES DE TEXTE : `DOMParser` (document inerte — aucun
+ *  élément du flux n'entre dans la page, aucune requête déclenchée par le contenu),
+ *  jamais `innerHTML` ni `v-html` (`FR-5`, Scenario « déplier le contenu d'une
+ *  entrée »). `script`/`style` sont ignorés ; les blocs cassent la ligne. */
+function contentLines(content: string): string[] {
+  const doc = new DOMParser().parseFromString(content, 'text/html');
+  const lines: string[] = [];
+  let current = '';
+  const flush = (): void => {
+    const text = current.trim();
+    if (text !== '') lines.push(text);
+    current = '';
+  };
+  const walk = (node: Node): void => {
+    for (const child of node.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        current += child.textContent ?? '';
+      } else if (child.nodeType === Node.ELEMENT_NODE) {
+        const el = child as Element;
+        if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE') continue;
+        if (el.tagName === 'BR') {
+          flush();
+          continue;
+        }
+        walk(el);
+        if (BLOCK_TAGS.has(el.tagName)) flush();
+      }
+    }
+  };
+  walk(doc.body);
+  flush();
+  return lines;
+}
+
 /** Action d'ajout de l'en-tête (« + », Scenario « en-tête et vide du bloc ») : ouvre la
  *  section « Sources » qui contient le formulaire « Ajouter une source ». */
 const sourcesDetails = ref<HTMLDetailsElement | null>(null);
@@ -253,6 +311,23 @@ function revealAddForm(): void {
               </p>
               <p class="fw-entry__meta" data-test="feed-meta">{{ e.source_label }} · {{ relativeDate(e.published_at) }}</p>
               <p v-if="e.summary !== null && e.summary !== ''" class="fw-entry__summary">{{ e.summary }}</p>
+              <!-- Dépliage du contenu (`FR-5` inchangée : le contenu est rendu en TEXTE,
+                   extrait par DOMParser — Scenario « déplier le contenu d'une entrée »).
+                   Une entrée sans résumé ni contenu n'offre pas de dépliage. -->
+              <template v-if="hasContent(e)">
+                <button
+                  type="button"
+                  data-test="feed-expand"
+                  class="fw-btn"
+                  :aria-expanded="expanded.has(e.id)"
+                  @click="toggleExpand(e.id)"
+                >
+                  {{ expanded.has(e.id) ? 'Masquer le contenu' : 'Voir le contenu' }}
+                </button>
+                <div v-if="expanded.has(e.id)" data-test="feed-content" class="fw-entry__content">
+                  {{ contentLines(e.content ?? '').join('\n') }}
+                </div>
+              </template>
               <button v-if="!e.read" type="button" data-test="mark-read" class="fw-btn" @click="markRead(e)">
                 Marquer lu
               </button>
@@ -403,6 +478,16 @@ function revealAddForm(): void {
   margin: 6px 0 0;
   color: var(--muted);
   font-size: 12px;
+}
+
+/* Contenu déplié : TEXTE sur des lignes distinctes (`white-space` pour que les
+   sauts de ligne de l'extraction s'affichent ; aucun HTML du flux). */
+.fw-entry__content {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .fw-btn {

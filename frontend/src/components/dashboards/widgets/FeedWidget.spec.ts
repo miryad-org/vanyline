@@ -26,6 +26,7 @@ function entry(overrides: Partial<FeedEntry> & { id: number }): FeedEntry {
     link: 'https://example.org/e/1',
     published_at: '2026-12-20T09:00:00Z',
     summary: null,
+    content: null,
     read: false,
     ...overrides,
   };
@@ -108,6 +109,52 @@ describe('FeedWidget', () => {
     expect(wrapper.get('[data-test="feed-entry"]').text()).toContain('<b>résumé</b>');
     expect(wrapper.find('img').exists()).toBe(false);
     expect(wrapper.find('a').exists()).toBe(false);
+  });
+
+  it('Scenario: déplier le contenu d\'une entrée — « Ajouts » puis « images » en TEXTE sur des lignes distinctes, aucun élément du flux, aucune requête', async () => {
+    mocks.listEntries.mockResolvedValue([
+      entry({
+        id: 1,
+        summary: null,
+        content: '<h2>Ajouts</h2><ul><li>images</li></ul><img src=x onerror=alert(1)>',
+      }),
+    ]);
+    mocks.listSources.mockResolvedValue([]);
+
+    const wrapper = mountWidget();
+    await flushPromises();
+
+    // Avant dépliage, le contenu n'est pas affiché ; l'entrée avec contenu offre un
+    // dépliage.
+    expect(wrapper.find('[data-test="feed-content"]').exists()).toBe(false);
+    await wrapper.get('[data-test="feed-expand"]').trigger('click');
+
+    const contenu = wrapper.get('[data-test="feed-content"]');
+    // Extraction par DOMParser en TEXTE : « Ajouts » puis « images » sur des lignes
+    // distinctes, et AUCUN élément issu du flux dans la page (pas d'img, pas de h2,
+    // aucun élément enfant : que du texte — donc aucune requête déclenchée par le
+    // contenu, contrairement à innerHTML/v-html).
+    const lignes = (contenu.element.textContent ?? '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l !== '');
+    expect(lignes).toEqual(['Ajouts', 'images']);
+    expect(contenu.element.children).toHaveLength(0);
+    expect(wrapper.find('img').exists()).toBe(false);
+    expect(wrapper.find('script').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('<h2>');
+    expect(wrapper.text()).not.toContain('<img');
+  });
+
+  it('Scenario: déplier le contenu d\'une entrée — une entrée sans résumé ni contenu n\'offre pas de dépliage', async () => {
+    mocks.listEntries.mockResolvedValue([entry({ id: 1, summary: null, content: null })]);
+    mocks.listSources.mockResolvedValue([]);
+
+    const wrapper = mountWidget();
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="feed-expand"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="feed-content"]').exists()).toBe(false);
   });
 
   it('Scenario: marquer lu — setEntryState(project, id, true) est appelé et l\'entrée perd son gras', async () => {

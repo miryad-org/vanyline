@@ -26,7 +26,8 @@ export interface NewFeedSource {
 
 /** Une entrée d'une source du projet (`GET /api/projects/{p}/feeds/entries`) : titre et
  *  résumé rendus TELS QUELS (texte — le widget les affiche en texte, jamais en HTML,
- *  `dsd/app/feeds.md#FR-5`). */
+ *  `dsd/app/feeds.md#FR-5`) ; `content` est le corps du billet, extrait en TEXTE par
+ *  dépliage (`FeedWidget.sdd`, Scenario « déplier le contenu d'une entrée »). */
 export interface FeedEntry {
   id: number;
   source_id: number;
@@ -35,6 +36,7 @@ export interface FeedEntry {
   link: string | null;
   published_at: string | null;
   summary: string | null;
+  content: string | null;
   read: boolean;
 }
 

@@ -79,7 +79,7 @@ describe('feedsClient — sources et entrées d\'un projet (app/src/api/feeds.sd
     expect(del?.url).toBe('/api/projects/demo/feeds/7');
   });
 
-  it('listEntries : les paramètres unread et limit ne partent que s\'ils sont posés', async () => {
+  it('listEntries : les paramètres unread et limit ne partent que s\'ils sont posés, et le champ content passe tel quel', async () => {
     const entrees = [
       {
         id: 11,
@@ -89,6 +89,7 @@ describe('feedsClient — sources et entrées d\'un projet (app/src/api/feeds.sd
         link: 'https://example.org/e/11',
         published_at: '2026-12-20T09:00:00Z',
         summary: null,
+        content: '<h2>Ajouts</h2><ul><li>images</li></ul>',
         read: false,
       },
     ];
