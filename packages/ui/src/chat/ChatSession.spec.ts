@@ -336,6 +336,43 @@ describe('ChatSession — branchement de la saisie', () => {
     expect(chat.sendMessage).toHaveBeenCalledWith({ text: 'bonjour' });
   });
 
+  // Scenario `coller une image` (images.sdd) : le message part avec ses
+  // images en parties `file` — URL `data:` construite depuis le base64 nu
+  // que porte `readImage`.
+  it('un message avec une image jointe part avec une partie file en data:', async () => {
+    const { wrapper, chat } = mountSession();
+    await flush();
+
+    const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const file = new File([bytes], 'capture.png', { type: 'image/png' });
+    const paste = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, 'clipboardData', { value: { files: [file] } });
+    wrapper.get('textarea').element.dispatchEvent(paste);
+    // FileReader (readImage) rend son résultat en macrotâche.
+    for (let round = 0; round < 3; round += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await nextTick();
+    }
+
+    const textarea = wrapper.get('textarea');
+    await textarea.setValue('regarde');
+    await textarea.trigger('keydown', { key: 'Enter' });
+    await flush();
+
+    expect(chat.sendMessage).toHaveBeenCalledTimes(1);
+    expect(chat.sendMessage).toHaveBeenCalledWith({
+      text: 'regarde',
+      files: [
+        {
+          type: 'file',
+          mediaType: 'image/png',
+          url: 'data:image/png;base64,iVBORw0KGgo=',
+          filename: 'capture.png',
+        },
+      ],
+    });
+  });
+
   it('pendant un tour le bouton est « Arrêter » et arrête le tour', async () => {
     const { wrapper, chat } = mountSession();
     await flush();

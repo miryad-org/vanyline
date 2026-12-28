@@ -164,6 +164,61 @@ describe('ChatMessageList — message_utilisateur_en_texte_brut', () => {
   });
 });
 
+// --- images.sdd : « ChatMessageList montre les vignettes dans le message de
+//     l'utilisateur » (Must) ---
+
+describe('ChatMessageList — vignettes du message utilisateur (images.sdd)', () => {
+  const DATA_URL = 'data:image/png;base64,iVBORw0KGgo=';
+
+  it('un message utilisateur avec une partie file image affiche une vignette dans sa bulle', () => {
+    const wrapper = mountList({
+      messages: [
+        message('user', [
+          { type: 'text', text: 'regarde' },
+          { type: 'file', mediaType: 'image/png', url: DATA_URL, filename: 'capture.png' },
+        ]),
+      ],
+    });
+    const images = wrapper.findAll('.chat-message-list__user img');
+    expect(images).toHaveLength(1);
+    expect(images[0]!.attributes('src')).toBe(DATA_URL);
+    expect(images[0]!.attributes('alt')).toBe('capture.png');
+  });
+
+  it('plusieurs images jointes : une vignette par partie file, dans l’ordre', () => {
+    const wrapper = mountList({
+      messages: [
+        message('user', [
+          { type: 'file', mediaType: 'image/png', url: DATA_URL, filename: 'a.png' },
+          { type: 'text', text: 'et' },
+          { type: 'file', mediaType: 'image/jpeg', url: 'data:image/jpeg;base64,/9j/', filename: 'b.jpeg' },
+        ]),
+      ],
+    });
+    const images = wrapper.findAll('.chat-message-list__user img');
+    expect(images).toHaveLength(2);
+    expect(images[0]!.attributes('src')).toBe(DATA_URL);
+    expect(images[1]!.attributes('src')).toBe('data:image/jpeg;base64,/9j/');
+  });
+
+  it('partie file malformée (sans url, ou non-image) : aucune vignette, aucune exception', () => {
+    let wrapper: VueWrapper | undefined;
+    expect(() => {
+      wrapper = mountList({
+        messages: [
+          message('user', [
+            { type: 'text', text: 'fin' },
+            { type: 'file', mediaType: 'image/png' },
+            { type: 'file', mediaType: 'application/pdf', url: 'data:application/pdf;base64,JVBER', filename: 'doc.pdf' },
+          ]),
+        ],
+      });
+    }).not.toThrow();
+    expect(wrapper!.findAll('.chat-message-list__user img')).toHaveLength(0);
+    expect(wrapper!.get('.chat-message-list__bubble').text()).toBe('fin');
+  });
+});
+
 // --- Scenario: attente_de_la_reponse ---
 
 describe('ChatMessageList — attente_de_la_reponse', () => {

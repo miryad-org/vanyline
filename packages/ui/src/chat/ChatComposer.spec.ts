@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import ChatComposer from './ChatComposer.vue';
+import { MAX_IMAGE_BYTES, type ImageAttachment } from './images';
 
 /** Interligne de repli du composant : `getComputedStyle` ne renvoie pas de
  *  `line-height` numérique sous jsdom, le composant retombe sur 20 px. Six
@@ -101,7 +102,7 @@ describe('ChatComposer — Entrée / Maj+Entrée', () => {
     const enter = pressEnter(wrapper);
     await nextTick();
     expect(enter.defaultPrevented).toBe(true);
-    expect(wrapper.emitted('submit')).toEqual([['ligne 1\nligne 2']]);
+    expect(wrapper.emitted('submit')).toEqual([['ligne 1\nligne 2', []]]);
     expect(input(wrapper).element.value).toBe('');
   });
 
@@ -124,7 +125,7 @@ describe('ChatComposer — Entrée / Maj+Entrée', () => {
     pressEnter(wrapper);
     await nextTick();
 
-    expect(wrapper.emitted('submit')).toEqual([['salut']]);
+    expect(wrapper.emitted('submit')).toEqual([['salut', []]]);
     expect(textarea.element.value).toBe('');
     expect(textarea.element.style.height).toBe('');
     expect(document.activeElement).toBe(textarea.element);
@@ -177,7 +178,7 @@ describe('ChatComposer — tour en cours', () => {
     expect(wrapper.find('button[aria-label="Envoyer"]').exists()).toBe(true);
     await input(wrapper).setValue('réessayons');
     pressEnter(wrapper);
-    expect(wrapper.emitted('submit')).toEqual([['réessayons']]);
+    expect(wrapper.emitted('submit')).toEqual([['réessayons', []]]);
   });
 });
 
@@ -195,5 +196,170 @@ describe('ChatComposer — croissance de la zone de saisie', () => {
     mockScrollHeight(wrapper, 600);
     await textarea.trigger('input');
     expect(textarea.element.style.height).toBe(`${MAX_HEIGHT_PX}px`);
+  });
+});
+
+// --- images.sdd : Scenarios `coller une image`, `image refusée`,
+//     `image sans texte` (+ Must : vignette et « Retirer », collage de texte
+//     inchangé, total borné, envoi suivi du vidage) ---
+
+/** Octets d'un PNG factice : `readImage` ne valide que le type et la taille. */
+const PNG_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 2, 3]);
+
+/** Base64 attendu de `PNG_BYTES` (épinglé : pas de `Buffer` sous `vue-tsc`). */
+const PNG_BASE64 = 'iVBORw0KGgoAAQID';
+
+function imageFile(
+  name: string,
+  type: string,
+  bytes: Uint8Array<ArrayBuffer> = PNG_BYTES,
+): File {
+  return new File([bytes], name, { type });
+}
+
+/** Laisse passer les macrotâches : `FileReader` (lecture base64 de
+ *  `readImage`) rend son résultat en tâche distincte d'un microtask. */
+async function settle(): Promise<void> {
+  for (let round = 0; round < 3; round += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextTick();
+  }
+}
+
+/** Colle des fichiers sur la saisie : événement `paste` avec un
+ *  `clipboardData` factice (jsdom ne construit pas ce champ). */
+function pasteFiles(wrapper: VueWrapper, files: File[]): Event {
+  const event = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', { value: { files } });
+  input(wrapper).element.dispatchEvent(event);
+  return event;
+}
+
+/** Dépose des fichiers sur la zone de saisie (le formulaire). */
+function dropFiles(wrapper: VueWrapper, files: File[]): void {
+  const event = new Event('drop', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'dataTransfer', { value: { files } });
+  wrapper.get('form').element.dispatchEvent(event);
+}
+
+function thumbnails(wrapper: VueWrapper) {
+  return wrapper.findAll('.chat-composer__thumb');
+}
+
+describe('ChatComposer — Scenario `coller une image` (images.sdd)', () => {
+  it('un PNG collé puis le message « regarde » envoyé : submit porte le texte et une image, la saisie est vide', async () => {
+    const wrapper = mountComposer();
+    pasteFiles(wrapper, [imageFile('capture.png', 'image/png')]);
+    await settle();
+
+    // Une vignette avec un bouton « Retirer » au nom accessible.
+    expect(thumbnails(wrapper)).toHaveLength(1);
+    const thumb = thumbnails(wrapper)[0]!;
+    const img = thumb.get('img');
+    expect(img.attributes('src')).toBe(`data:image/png;base64,${PNG_BASE64}`);
+    expect(thumb.get('button').attributes('aria-label')).toBe('Retirer capture.png');
+
+    await input(wrapper).setValue('regarde');
+    pressEnter(wrapper);
+    await nextTick();
+
+    const emitted = wrapper.emitted('submit');
+    expect(emitted).toHaveLength(1);
+    const [text, images] = emitted![0] as [string, ImageAttachment[]];
+    expect(text).toBe('regarde');
+    expect(images).toHaveLength(1);
+    expect(images[0]!.mediaType).toBe('image/png');
+    expect(images[0]!.name).toBe('capture.png');
+    expect(images[0]!.data).toBe(PNG_BASE64);
+    expect(images[0]!.id).not.toBe('');
+
+    // Après l'envoi, images et texte sont vidés.
+    expect(input(wrapper).element.value).toBe('');
+    expect(thumbnails(wrapper)).toHaveLength(0);
+  });
+
+  it('déposer un fichier sur la zone de saisie le joint aussi (vignette présente)', async () => {
+    const wrapper = mountComposer();
+    dropFiles(wrapper, [imageFile('photo.jpeg', 'image/jpeg')]);
+    await settle();
+    expect(thumbnails(wrapper)).toHaveLength(1);
+  });
+
+  it('coller du texte (pas de fichier) reste inchangé : ni vignette ni refus, l’événement n’est pas consommé', () => {
+    const wrapper = mountComposer();
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: { files: [] } });
+    input(wrapper).element.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(thumbnails(wrapper)).toHaveLength(0);
+    expect(wrapper.findAll('.chat-composer__rejection')).toHaveLength(0);
+  });
+
+  it('le bouton « Retirer » d’une vignette retire cette image sans toucher aux autres', async () => {
+    const wrapper = mountComposer();
+    pasteFiles(wrapper, [imageFile('a.png', 'image/png'), imageFile('b.png', 'image/png')]);
+    await settle();
+    expect(thumbnails(wrapper)).toHaveLength(2);
+
+    await wrapper.get('button[aria-label="Retirer a.png"]').trigger('click');
+    expect(thumbnails(wrapper)).toHaveLength(1);
+
+    await input(wrapper).setValue('voie');
+    pressEnter(wrapper);
+    await nextTick();
+    const [, images] = wrapper.emitted('submit')![0] as [string, ImageAttachment[]];
+    expect(images.map((image) => image.name)).toEqual(['b.png']);
+  });
+});
+
+describe('ChatComposer — Scenario `image refusée` (images.sdd)', () => {
+  it('un GIF, puis un PNG de 5 Mio déposés : deux messages de refus, aucun ajout, texte intact', async () => {
+    const wrapper = mountComposer();
+    await input(wrapper).setValue('texte en cours');
+
+    dropFiles(wrapper, [imageFile('anim.gif', 'image/gif')]);
+    await settle();
+    dropFiles(wrapper, [imageFile('photo.png', 'image/png', new Uint8Array(5 * 1024 * 1024))]);
+    await settle();
+
+    const refusals = wrapper.findAll('.chat-composer__rejection');
+    expect(refusals).toHaveLength(2);
+    expect(refusals[0]!.text()).toContain('anim.gif');
+    expect(refusals[1]!.text()).toContain('photo.png');
+    expect(thumbnails(wrapper)).toHaveLength(0);
+    expect(input(wrapper).element.value).toBe('texte en cours');
+  });
+
+  it('une image qui ferait dépasser le total de 23 Mio est refusée, les précédentes restent', async () => {
+    const wrapper = mountComposer();
+    // Six images à la borne haute : 5 × 4 Mio = 20 Mio jointes, la 6e ferait
+    // 24 Mio > 23 Mio — refusée, les cinq autres restent.
+    const full = new Uint8Array(MAX_IMAGE_BYTES);
+    for (let index = 0; index < 6; index += 1) {
+      pasteFiles(wrapper, [imageFile(`grosse-${index}.png`, 'image/png', full)]);
+      await settle();
+    }
+
+    expect(thumbnails(wrapper)).toHaveLength(5);
+    const refusals = wrapper.findAll('.chat-composer__rejection');
+    expect(refusals).toHaveLength(1);
+    expect(refusals[0]!.text()).toContain('grosse-5.png');
+  });
+});
+
+describe('ChatComposer — Scenario `image sans texte` (images.sdd)', () => {
+  it('une image jointe et aucun texte : l’envoi est désactivé avec l’explication', async () => {
+    const wrapper = mountComposer();
+    pasteFiles(wrapper, [imageFile('capture.png', 'image/png')]);
+    await settle();
+
+    expect(wrapper.get('button[aria-label="Envoyer"]').attributes('disabled')).toBeDefined();
+    const hint = wrapper.get('.chat-composer__hint');
+    expect(hint.text()).toContain('texte');
+
+    // Avec du texte, l'envoi redevient possible et l'explication disparaît.
+    await input(wrapper).setValue('regarde');
+    expect(wrapper.get('button[aria-label="Envoyer"]').attributes('disabled')).toBeUndefined();
+    expect(wrapper.find('.chat-composer__hint').exists()).toBe(false);
   });
 });

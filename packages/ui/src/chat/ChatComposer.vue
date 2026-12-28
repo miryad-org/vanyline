@@ -7,8 +7,20 @@
  *  tour (`submitted`/`streaming`) la saisie reste utilisable mais n'envoie pas
  *  et le bouton d'envoi devient « Arrêter » (émet `stop`). Couleurs
  *  exclusivement par les jetons de `frontend/src/theme.css` (Must `chat.sdd`).
- *  Rien n'est journalisé. */
+ *  Rien n'est journalisé. Images jointes (`images.sdd`) : coller (presse-papiers)
+ *  ou déposer sur la zone de saisie joint les images — chacune a une vignette et
+ *  un bouton « Retirer » au nom accessible ; un fichier refusé (type, taille,
+ *  total) affiche un message de refus sans toucher au texte en cours ni aux
+ *  images déjà jointes. Coller du texte reste inchangé. Le texte reste
+ *  obligatoire : avec des images et sans texte, l'envoi est désactivé et une
+ *  explication s'affiche. `submit` porte `(text, images)` ; après l'envoi,
+ *  images et texte sont vidés. */
 import { computed, ref } from 'vue';
+import {
+  readImage,
+  MAX_IMAGES_TOTAL_BYTES,
+  type ImageAttachment,
+} from './images';
 
 /** Interligne de repli quand `getComputedStyle` ne renvoie pas de valeur
  *  numérique (tests jsdom) ; la borne de croissance vaut 6 × cet interligne. */
@@ -23,14 +35,40 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  /** Envoi du texte, déjà `trim()`é et non blanc. */
-  submit: [text: string];
+  /** Envoi du texte, déjà `trim()`é et non blanc, avec les images jointes. */
+  submit: [text: string, images: ImageAttachment[]];
   /** Demande d'arrêt du tour en cours. */
   stop: [];
 }>();
 
 const text = ref('');
 const input = ref<HTMLTextAreaElement | null>(null);
+
+/** Image en attente d'envoi, avec sa taille d'origine en octets (la borne du
+ *  total `MAX_IMAGES_TOTAL_BYTES` porte sur les octets des fichiers, pas sur
+ *  le base64 rendu). */
+interface PendingImage {
+  /** Pièce jointe lue par `readImage`. */
+  attachment: ImageAttachment;
+  /** Taille du fichier d'origine, en octets. */
+  bytes: number;
+}
+
+/** Images jointes au prochain message, dans l'ordre de jointure. */
+const images = ref<PendingImage[]>([]);
+/** Messages de refus (`images.sdd`) : un par fichier refusé, dans l'ordre. */
+const rejections = ref<string[]>([]);
+
+/** Somme des octets des images déjà jointes. */
+const totalBytes = computed(() =>
+  images.value.reduce((sum, pending) => sum + pending.bytes, 0),
+);
+
+/** Le texte reste obligatoire (`images.sdd`) : avec des images et sans texte,
+ *  l'envoi est désactivé et la zone le dit. */
+const needsTextHint = computed(
+  () => images.value.length > 0 && text.value.trim() === '',
+);
 
 const turnInProgress = computed(
   () => props.status === 'submitted' || props.status === 'streaming',
@@ -60,11 +98,69 @@ function onKeydown(event: KeyboardEvent): void {
   send();
 }
 
+/** Joint les fichiers donnés (`images.sdd`) : chaque fichier est lu par
+ *  `readImage` ou refusé avec un message — le texte en cours et les images
+ *  déjà jointes restent intacts dans les deux cas. Un fichier qui ferait
+ *  dépasser le total de 23 Mio est refusé avant lecture. */
+async function addFiles(files: File[]): Promise<void> {
+  for (const file of files) {
+    if (totalBytes.value + file.size > MAX_IMAGES_TOTAL_BYTES) {
+      rejections.value.push(
+        `« ${file.name} » : le total des images jointes dépasserait 23 Mio.`,
+      );
+      continue;
+    }
+    try {
+      const attachment = await readImage(file);
+      images.value.push({ attachment, bytes: file.size });
+    } catch (error) {
+      rejections.value.push(
+        error instanceof Error
+          ? error.message
+          : `« ${file.name} » : image refusée.`,
+      );
+    }
+  }
+}
+
+/** Collage (`images.sdd`) : des fichiers dans le presse-papiers sont joints ;
+ *  un collage de texte (aucun fichier) reste inchangé — l'événement n'est pas
+ *  consommé. */
+function onPaste(event: Event): void {
+  const files = Array.from(
+    (event as ClipboardEvent).clipboardData?.files ?? [],
+  );
+  if (files.length === 0) return;
+  event.preventDefault();
+  void addFiles(files);
+}
+
+/** Dépôt sur la zone de saisie (`images.sdd`) : les fichiers déposés sont
+ *  joints ; le dépôt n'est jamais laissé au navigateur (il ouvrirait le
+ *  fichier). */
+function onDrop(event: DragEvent): void {
+  event.preventDefault();
+  const files = Array.from(event.dataTransfer?.files ?? []);
+  if (files.length > 0) void addFiles(files);
+}
+
+/** Retire une image jointe par son identifiant (bouton « Retirer »). */
+function removeImage(id: string): void {
+  images.value = images.value.filter(
+    (pending) => pending.attachment.id !== id,
+  );
+}
+
 function send(): void {
   const trimmed = text.value.trim();
   if (trimmed === '' || turnInProgress.value) return;
-  emit('submit', trimmed);
+  emit(
+    'submit',
+    trimmed,
+    images.value.map((pending) => pending.attachment),
+  );
   text.value = '';
+  images.value = [];
   if (input.value !== null) {
     input.value.style.height = '';
     input.value.focus();
@@ -73,7 +169,50 @@ function send(): void {
 </script>
 
 <template>
-  <form class="chat-composer" @submit.prevent="send">
+  <form
+    class="chat-composer"
+    @submit.prevent="send"
+    @dragover.prevent
+    @drop="onDrop"
+  >
+    <!-- Bandeau des pièces jointes et des refus (`images.sdd`) : pleine
+         largeur au-dessus de la saisie. -->
+    <div
+      v-if="images.length > 0 || rejections.length > 0 || needsTextHint"
+      class="chat-composer__extras"
+    >
+      <div v-if="images.length > 0" class="chat-composer__thumbs">
+        <div
+          v-for="pending in images"
+          :key="pending.attachment.id"
+          class="chat-composer__thumb"
+        >
+          <img
+            class="chat-composer__thumb-img"
+            :src="`data:${pending.attachment.mediaType};base64,${pending.attachment.data}`"
+            :alt="pending.attachment.name"
+          />
+          <button
+            type="button"
+            class="chat-composer__remove"
+            :aria-label="`Retirer ${pending.attachment.name}`"
+            @click="removeImage(pending.attachment.id)"
+          >
+            Retirer
+          </button>
+        </div>
+      </div>
+      <p
+        v-for="(message, index) in rejections"
+        :key="index"
+        class="chat-composer__rejection"
+      >
+        {{ message }}
+      </p>
+      <p v-if="needsTextHint" class="chat-composer__hint">
+        Ajoutez un texte pour envoyer l'image jointe.
+      </p>
+    </div>
     <textarea
       ref="input"
       class="chat-composer__input"
@@ -84,6 +223,7 @@ function send(): void {
       :disabled="props.disabled"
       @input="onInput"
       @keydown="onKeydown"
+      @paste="onPaste"
     />
     <button
       v-if="turnInProgress"
@@ -132,9 +272,12 @@ function send(): void {
 <style scoped>
 /* Coquille (Handles « Saisie » de chat.sdd) : bord --border, rayon 8 px, fond
    --surface-2, focus-within → bordure --accent. Hauteur au repos ≤ 44 px :
-   1 ligne de 20 px + 2 × 10 px de padding + 2 × 1 px de bordure = 42 px. */
+   1 ligne de 20 px + 2 × 10 px de padding + 2 × 1 px de bordure = 42 px.
+   `flex-wrap` laisse le bandeau des pièces jointes (`images.sdd`) prendre la
+   pleine largeur au-dessus de la saisie sans changer la hauteur au repos. */
 .chat-composer {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: 8px;
   margin: 8px;
@@ -146,6 +289,71 @@ function send(): void {
 
 .chat-composer:focus-within {
   border-color: var(--accent);
+}
+
+/* Bandeau des vignettes, refus et explication (`images.sdd`) : pleine
+   largeur, au-dessus de la saisie. Couleurs par les jetons uniquement. */
+.chat-composer__extras {
+  flex: 0 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 8px 0 12px;
+}
+
+.chat-composer__thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chat-composer__thumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.chat-composer__thumb-img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.chat-composer__remove {
+  padding: 2px 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chat-composer__remove:hover {
+  color: var(--text);
+}
+
+.chat-composer__remove:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.chat-composer__rejection {
+  margin: 0;
+  color: var(--err);
+  font-size: 12px;
+}
+
+.chat-composer__hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .chat-composer__input {

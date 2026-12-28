@@ -43,6 +43,7 @@ import { useChat } from '@ai-sdk/vue';
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui';
 import type { UIMessageChunk } from 'ai';
 import type { ChatTransport, UIMessage, ChatBackend } from '../ports';
+import type { ImageAttachment } from './images';
 import ChatMessageList from './ChatMessageList.vue';
 import ChatComposer from './ChatComposer.vue';
 
@@ -414,9 +415,24 @@ onMounted(async () => {
   }
 });
 
-/** Envoi de la saisie (`ChatComposer` émet un texte déjà `trim()`é). */
-function onSubmit(text: string): void {
-  void sendMessage({ text });
+/** Envoi de la saisie (`ChatComposer` émet un texte déjà `trim()`é et les
+ *  images jointes — `images.sdd`) : chaque image part en partie `file` avec
+ *  une URL `data:` construite depuis le base64 nu que porte `readImage`.
+ *  Sans image, le message part tel quel (pas de champ `files`). */
+function onSubmit(text: string, images: ImageAttachment[]): void {
+  if (images.length === 0) {
+    void sendMessage({ text });
+    return;
+  }
+  void sendMessage({
+    text,
+    files: images.map((image) => ({
+      type: 'file' as const,
+      mediaType: image.mediaType,
+      url: `data:${image.mediaType};base64,${image.data}`,
+      filename: image.name,
+    })),
+  });
 }
 
 /** Arrêt du tour en cours (bouton « Arrêter » de `ChatComposer`). */

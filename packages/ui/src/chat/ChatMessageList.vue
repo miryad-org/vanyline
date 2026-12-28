@@ -105,6 +105,41 @@ function userText(msg: UIMessage): string {
   return text;
 }
 
+/** Vignette d'une image jointe à un message utilisateur (`images.sdd`) :
+ *  partie `file` de type image dont l'URL est un `data:`. */
+interface UserImage {
+  /** URL `data:` de la vignette. */
+  src: string;
+  /** Nom du fichier d'origine, ou chaîne vide. */
+  name: string;
+}
+
+/** Images jointes d'un message utilisateur, dans l'ordre des parties.
+ *  Déensif : une partie malformée (sans URL, non-image, `file` sans
+ *  `mediaType` image) est ignorée, jamais une exception. */
+function userImages(msg: UIMessage): UserImage[] {
+  if (!Array.isArray(msg.parts)) return [];
+  const images: UserImage[] = [];
+  for (const part of msg.parts) {
+    if (part === null || typeof part !== 'object') continue;
+    const record = part as {
+      type?: unknown;
+      mediaType?: unknown;
+      url?: unknown;
+      filename?: unknown;
+    };
+    if (record.type !== 'file') continue;
+    if (typeof record.mediaType !== 'string' || !record.mediaType.startsWith('image/'))
+      continue;
+    if (typeof record.url !== 'string' || !record.url.startsWith('data:')) continue;
+    images.push({
+      src: record.url,
+      name: typeof record.filename === 'string' ? record.filename : '',
+    });
+  }
+  return images;
+}
+
 /** Blocs d'un message assistant (`groupParts`, `chatRender.sdd`) : une partie
  *  malformée donne un bloc vide, jamais une exception. */
 function blocksOf(msg: UIMessage) {
@@ -178,7 +213,20 @@ defineExpose({ scrollToBottom });
         class="chat-message-list__message"
       >
         <div v-if="msg.role === 'user'" class="chat-message-list__user">
-          <div class="chat-message-list__bubble">{{ userText(msg) }}</div>
+          <div class="chat-message-list__bubble">
+            <!-- Vignettes des images jointes (`images.sdd`) : dans la bulle
+                 de l'utilisateur, avant le texte. -->
+            <div v-if="userImages(msg).length > 0" class="chat-message-list__thumbs">
+              <img
+                v-for="(image, imageIndex) in userImages(msg)"
+                :key="imageIndex"
+                class="chat-message-list__thumb"
+                :src="image.src"
+                :alt="image.name"
+              />
+            </div>
+            {{ userText(msg) }}
+          </div>
         </div>
         <div v-else class="chat-message-list__assistant">
           <template v-for="(block, blockIdx) in blocksOf(msg)" :key="blockIdx">
@@ -309,6 +357,23 @@ defineExpose({ scrollToBottom });
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Vignettes des images jointes (`images.sdd`) : rangée dans la bulle
+   utilisateur, au-dessus du texte. Couleurs par les jetons uniquement. */
+.chat-message-list__thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.chat-message-list__thumb {
+  max-width: 160px;
+  max-height: 160px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  object-fit: cover;
 }
 
 /* Message assistant : sans bulle, pleine largeur de la colonne. Colonne flex à
