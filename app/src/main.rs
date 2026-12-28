@@ -495,9 +495,40 @@ fn build_router(
             touch_activite,
         ))
         .with_state(state)
+        // Fichiers statiques de la SPA (`main.sdd`, Scenario
+        // « l'interface n'est pas servie d'un cache périmé ») : la couche
+        // `spa_cache_control` ne porte QUE sur ce service de fallback — les routes
+        // `/api` sont matchées avant et ne sont jamais concernées.
         .fallback_service(
-            ServeDir::new(static_dir).fallback(ServeFile::new(format!("{static_dir}/index.html"))),
+            Router::new()
+                .fallback_service(
+                    ServeDir::new(static_dir)
+                        .fallback(ServeFile::new(format!("{static_dir}/index.html"))),
+                )
+                .layer(axum::middleware::from_fn(spa_cache_control)),
         ))
+}
+
+/// Directives `Cache-Control` des fichiers statiques (`main.sdd`, Scenario
+/// « l'interface n'est pas servie d'un cache périmé ») : `index.html` — et toute route de
+/// la SPA qui y tombe — est revalidé à chaque chargement (`no-cache`) ; les fichiers sous
+/// `/assets/`, nommés par empreinte, sont immuables un an (`public,
+/// max-age=31536000, immutable`). La couche ne porte QUE sur le service de fallback de la
+/// SPA : `/api` n'est jamais concerné.
+async fn spa_cache_control(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let directive = if request.uri().path().starts_with("/assets/") {
+        axum::http::header::HeaderValue::from_static("public, max-age=31536000, immutable")
+    } else {
+        axum::http::header::HeaderValue::from_static("no-cache")
+    };
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert(axum::http::header::CACHE_CONTROL, directive);
+    response
 }
 
 /// Estampille d'activité (`main.sdd`, scénarios `metriques_hors_du_port_utilisateur` et
@@ -2274,5 +2305,120 @@ mod tests {
                 < 60,
             "activité estampillée à l'instant"
         );
+    }
+
+    /// Scenario: `l'interface n'est pas servie d'un cache périmé` (`main.sdd`) — Given un
+    /// navigateur qui a déjà chargé une version antérieure, When il demande `/` ou une route
+    /// de la SPA, Then `index.html` est rendu avec `Cache-Control: no-cache` (revalidation à
+    /// chaque chargement) ; les fichiers sous `/assets/`, nommés par empreinte, portent
+    /// `public, max-age=31536000, immutable` ; `/api` n'est pas concerné.
+    #[tokio::test]
+    async fn interface_pas_servie_d_un_cache_perime() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        // Répertoire statique de test : `index.html` + un asset nommé par empreinte.
+        let dir =
+            std::env::temp_dir().join(format!("vanyline-cache-control-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("assets")).expect("arborescence de test créée");
+        std::fs::write(dir.join("index.html"), "<html>index</html>").expect("index.html écrit");
+        std::fs::write(dir.join("assets/app-abc123.js"), "console.log(1)")
+            .expect("asset nommé par empreinte écrit");
+        let static_dir = dir.to_str().expect("chemin UTF-8").to_string();
+
+        let state = test_state().await;
+        let montage = montage_de(&state).await;
+        let app = build_router(state, &static_dir, montage).expect("le routeur complet s'assemble");
+
+        // `/` : index.html revalidé à chaque chargement.
+        let racine = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur répond");
+        assert_eq!(racine.status(), StatusCode::OK, "`/` sert l'index");
+        assert_eq!(
+            racine
+                .headers()
+                .get(axum::http::header::CACHE_CONTROL)
+                .and_then(|valeur| valeur.to_str().ok()),
+            Some("no-cache"),
+            "`/` doit être revalidé à chaque chargement"
+        );
+
+        // Route de la SPA (inconnue des routes API) : même revalidation.
+        let spa = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/projets/mon-projet")
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur répond");
+        assert_eq!(
+            spa.status(),
+            StatusCode::OK,
+            "une route de SPA tombe sur l'index"
+        );
+        assert_eq!(
+            spa.headers()
+                .get(axum::http::header::CACHE_CONTROL)
+                .and_then(|valeur| valeur.to_str().ok()),
+            Some("no-cache"),
+            "une route de SPA doit être revalidée à chaque chargement"
+        );
+
+        // Asset nommé par empreinte : immuable un an.
+        let asset = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/app-abc123.js")
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur répond");
+        assert_eq!(asset.status(), StatusCode::OK, "l'asset est servi");
+        assert_eq!(
+            asset
+                .headers()
+                .get(axum::http::header::CACHE_CONTROL)
+                .and_then(|valeur| valeur.to_str().ok()),
+            Some("public, max-age=31536000, immutable"),
+            "un asset nommé par empreinte est immuable un an"
+        );
+
+        // `/api` n'est pas concerné : aucune directive de cache sur sa réponse.
+        let api = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/app-settings")
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur répond");
+        assert_eq!(
+            api.status(),
+            StatusCode::UNAUTHORIZED,
+            "l'API répond 401 sans authentification"
+        );
+        assert!(
+            api.headers()
+                .get(axum::http::header::CACHE_CONTROL)
+                .is_none(),
+            "/api n'est pas concerné par les directives de la SPA"
+        );
+
+        std::fs::remove_dir_all(&dir).expect("répertoire de test nettoyé");
     }
 }
