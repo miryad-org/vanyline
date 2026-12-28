@@ -63,6 +63,12 @@ Scenario: image refusée
   When un GIF, puis un PNG de 5 Mio, sont déposés
   Then deux messages de refus, aucun ajout, texte intact
 
+Scenario: le même fichier refusé deux fois
+  Given un premier dépôt de `anim.gif`, refusé
+  When on dépose `anim.gif` et `ok.png`
+  Then une vignette et un message de refus pour `anim.gif`
+  And un troisième dépôt d'un autre fichier refusé ne laisse que son message
+
 Scenario: image sans texte
   Given une image jointe et aucun texte
   Then l'envoi est désactivé avec l'explication
