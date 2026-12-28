@@ -21,7 +21,7 @@ Exposes:
 Handles:
   Champs : `name`, `provider` (liste des fournisseurs), `model` (liste issue de « Lister les modèles » du fournisseur quand disponible, texte libre
   sinon), `context_size`, `max_response`, `tools` (oui/non/défaut), `sampling` (`temperature`, `top_p`, `top_k`), `tokenization_hint`,
-  `concurrency`, `replay` (`none` | `intra_turn` | `all_turns`), `reasoning_events` (plafond en caractères du texte de raisonnement,
+  `vision` (case « Voit les images », décochée par défaut : cochée = `vision: true`, décochée = `vision: null` ; sans elle un envoi d'image est refusé), `concurrency`, `replay` (`none` | `intra_turn` | `all_turns`), `reasoning_events` (plafond en caractères du texte de raisonnement,
   `{ cap_chars }` ; champ vide = `null` = réglage par défaut de l'amont, actif ; `0` est accepté et supprime tout le texte de raisonnement). Réservé à l'administrateur. Une taille de contexte inconnue est signalée : lymaille
   refuse d'ouvrir une session sans elle.
   Le nom n'est pas modifiable après la création (le serveur le refuse).
@@ -51,6 +51,11 @@ Scenario: décimales libres
   Given la température et le « Top p »
   When on saisit `0.95` ou `0.125`
   Then le navigateur accepte la valeur (aucun pas imposé) et elle est enregistrée telle quelle
+
+Scenario: modèle qui voit les images
+  Given un profil sans `vision`
+  When l'administrateur coche « Voit les images » et enregistre
+  Then la requête porte `vision: true` ; décochée ensuite et enregistrée, elle porte `vision: null`
 
 Scenario: taille de contexte absente
   Given un profil sans `context_size`
@@ -88,6 +93,7 @@ Scenario: effort de raisonnement
   Then la requête porte `sampling.extra.reasoning_effort: "high"`, les autres clés de `extra` intactes ; revenu à vide, la clé est retirée (jamais `null` dans `extra`)
 
 Tasks:
+  [ ] 0.2.0 case « Voit les images » (`vision`) ; test d'abord.
   [x] 0.1.1 champ « Effort de raisonnement » (2026-12-24), porté par `sampling.extra.reasoning_effort` que lymaille transmet déjà ; test d'abord.
   [x] Champ `reasoning_events` (miryad-core 0.7.0, 2026-12-22) : tests d'abord (3 Scenarios ci-dessus), puis `ProfileForm.vue`.
   [x] Seconde passe (2026-12-11, tests d'abord) : champs numériques, `sampling.extra` conservé, nom figé.
