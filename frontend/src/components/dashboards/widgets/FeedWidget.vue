@@ -214,10 +214,13 @@ function hasContent(e: FeedEntry): boolean {
   return e.content !== null && e.content !== '';
 }
 
-/** Éléments qui cassent une ligne à l'extraction du contenu. */
+/** Éléments qui cassent une ligne à l'extraction du contenu : un bloc coupe la ligne
+ *  AVANT comme APRÈS (le texte qui le précède reste sur sa propre ligne), et les
+ *  cellules d'un tableau (TD/TH) ne se collent pas (`FeedWidget.sdd`, Scenario
+ *  « déplier le contenu d'une entrée », dernier And). */
 const BLOCK_TAGS = new Set([
   'P', 'DIV', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BR', 'UL', 'OL', 'TR',
-  'TABLE', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'PRE', 'HR',
+  'TABLE', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'PRE', 'HR', 'TD', 'TH',
 ]);
 
 /** Contenu d'une entrée en LIGNES DE TEXTE : `DOMParser` (document inerte — aucun
@@ -244,8 +247,12 @@ function contentLines(content: string): string[] {
           flush();
           continue;
         }
+        // Un bloc coupe AUSSI la ligne du texte qui le PRÉCÈDE : on vide avant et
+        // après le bloc (Scenario « déplier le contenu d'une entrée », dernier And).
+        const block = BLOCK_TAGS.has(el.tagName);
+        if (block) flush();
         walk(el);
-        if (BLOCK_TAGS.has(el.tagName)) flush();
+        if (block) flush();
       }
     }
   };

@@ -157,6 +157,42 @@ describe('FeedWidget', () => {
     expect(wrapper.find('[data-test="feed-content"]').exists()).toBe(false);
   });
 
+  it('Scenario: déplier le contenu d\'une entrée — un bloc est séparé aussi du texte qui le PRÉCÈDE (« Intro », « images »)', async () => {
+    mocks.listEntries.mockResolvedValue([
+      entry({ id: 1, summary: null, content: '<div>Intro<ul><li>images</li></ul></div>' }),
+    ]);
+    mocks.listSources.mockResolvedValue([]);
+
+    const wrapper = mountWidget();
+    await flushPromises();
+    await wrapper.get('[data-test="feed-expand"]').trigger('click');
+
+    const contenu = wrapper.get('[data-test="feed-content"]');
+    const lignes = (contenu.element.textContent ?? '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l !== '');
+    expect(lignes).toEqual(['Intro', 'images']);
+  });
+
+  it('Scenario: déplier le contenu d\'une entrée — les cellules d\'un tableau ne se collent pas', async () => {
+    mocks.listEntries.mockResolvedValue([
+      entry({ id: 1, summary: null, content: '<table><tr><td>a</td><td>b</td></tr></table>' }),
+    ]);
+    mocks.listSources.mockResolvedValue([]);
+
+    const wrapper = mountWidget();
+    await flushPromises();
+    await wrapper.get('[data-test="feed-expand"]').trigger('click');
+
+    const contenu = wrapper.get('[data-test="feed-content"]');
+    const lignes = (contenu.element.textContent ?? '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l !== '');
+    expect(lignes).toEqual(['a', 'b']);
+  });
+
   it('Scenario: marquer lu — setEntryState(project, id, true) est appelé et l\'entrée perd son gras', async () => {
     mocks.listEntries.mockResolvedValue([entry({ id: 42, read: false })]);
     mocks.listSources.mockResolvedValue([]);
