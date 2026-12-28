@@ -160,6 +160,48 @@ describe('ProfileForm', () => {
     expect(sampling).toHaveProperty('extra', { min_p: 0.1 });
   });
 
+  // Scenario « modèle qui voit les images » (tâche 0.2.0) : case « Voit les images »
+  // (vision), décochée par défaut — cochée ⇒ vision: true ; décochée et enregistrée ⇒
+  // vision: null (clé présente).
+  it('modèle qui voit les images : cocher porte vision true, décocher et enregistrer porte vision null', async () => {
+    const repo = fakeRepo();
+    vi.mocked(repo.update).mockResolvedValue({});
+    updateMock = vi.mocked(repo.update);
+    const row = profileRow(); // sans vision
+
+    const wrapper = monter(repo, { row });
+    await flushPromises();
+
+    const caseVisible = wrapper.get('#profile-vision');
+    expect((caseVisible.element as HTMLInputElement).type).toBe('checkbox');
+    expect((caseVisible.element as HTMLInputElement).checked, 'la case est décochée par défaut').toBe(false);
+
+    await caseVisible.setValue(true);
+    await wrapper.get('form').trigger('submit');
+
+    const patch = updateMock.mock.calls[0][2] as { profile?: Record<string, unknown> };
+    expect(patch.profile).toHaveProperty('vision', true);
+
+    // Décochée ensuite et enregistrée : la requête porte vision null (clé présente).
+    await caseVisible.setValue(false);
+    await wrapper.get('form').trigger('submit');
+
+    const patch2 = updateMock.mock.calls[1][2] as { profile?: Record<string, unknown> };
+    expect(patch2.profile).toHaveProperty('vision', null);
+    expect('vision' in (patch2.profile as object)).toBe(true);
+  });
+
+  it('modèle qui voit les images : un profil déjà déclarant vision affiche la case cochée', async () => {
+    const repo = fakeRepo();
+    const row = profileRow({ vision: true });
+
+    const wrapper = monter(repo, { row });
+    await flushPromises();
+
+    const caseVisible = wrapper.get('#profile-vision');
+    expect((caseVisible.element as HTMLInputElement).checked).toBe(true);
+  });
+
   it('nom figé en modification : le champ nom est verrouillé (le serveur le refuse)', async () => {
     const repo = fakeRepo();
     const wrapper = monter(repo, { row: profileRow() });

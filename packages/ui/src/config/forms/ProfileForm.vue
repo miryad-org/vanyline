@@ -44,6 +44,9 @@ const maxResponse = ref<string | number>(prof0.max_response === undefined || pro
 const toolsChoice = ref<'yes' | 'no' | ''>(
   prof0.tools === true ? 'yes' : prof0.tools === false ? 'no' : '',
 );
+/** Case « Voit les images » (`vision`), décochée par défaut : cochée ⇒ `vision: true`,
+ *  décochée ⇒ `vision: null` ; sans elle un envoi d'image est refusé par lymaille. */
+const vision = ref(prof0.vision === true);
 const temperature = ref<string | number>(sampling0.temperature === undefined || sampling0.temperature === null ? '' : String(sampling0.temperature));
 const topP = ref<string | number>(sampling0.top_p === undefined || sampling0.top_p === null ? '' : String(sampling0.top_p));
 const topK = ref<string | number>(sampling0.top_k === undefined || sampling0.top_k === null ? '' : String(sampling0.top_k));
@@ -157,6 +160,8 @@ function buildEditedProfile(): Record<string, unknown> {
     context_size: optionalNumber(contextSize.value),
     max_response: optionalNumber(maxResponse.value),
     tools: toolsChoice.value === '' ? null : toolsChoice.value === 'yes',
+    // Vision : cochée ⇒ true ; décochée ⇒ null (clé présente, le modèle ne voit pas les images).
+    vision: vision.value ? true : null,
     sampling,
     tokenization_hint: optionalNumber(tokenizationHint.value),
     concurrency: optionalNumber(concurrency.value),
@@ -238,6 +243,14 @@ async function save(): Promise<void> {
       </select>
     </Field>
 
+    <Field label="Vision">
+      <span class="checkbox-row">
+        <input id="profile-vision" v-model="vision" type="checkbox" />
+        Voit les images
+      </span>
+      <p class="hint">Sans elle, un envoi d'image est refusé (lymaille).</p>
+    </Field>
+
     <Field label="Température">
       <input id="profile-temperature" v-model="temperature" class="field-input" type="number" step="any" />
     </Field>
@@ -315,6 +328,11 @@ async function save(): Promise<void> {
   display: flex;
   gap: 8px;
   align-items: start;
+}
+.checkbox-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 .model-row > :first-child {
   flex: 1;
