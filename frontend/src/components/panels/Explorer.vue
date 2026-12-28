@@ -6,7 +6,7 @@ import type { Ref } from 'vue';
 import ContextMenu, { type ContextMenuEntry } from '../ContextMenu.vue';
 import { iconForPath } from './fileIcon';
 import { gitClient } from '../../api/gitClient';
-import { isMarkdownPath } from '../ideDocuments';
+import { isMarkdownPath, isSvgPath } from '../ideDocuments';
 
 interface FsNode {
   id: string;        // chemin relatif (unique dans l'arbre)
@@ -127,7 +127,7 @@ function onNodeClick(data: FsNode) {
  *  - dossier (non racine) : Nouveau fichier, Nouveau dossier, Copier les chemins,
  *    Renommer, Supprimer ;
  *  - fichier : Copier les chemins, Renommer, Supprimer — un fichier
- *    `.md`/`.markdown` porte en plus « Ouvrir l'aperçu » (Scenario
+ *    `.md`/`.markdown`/`.svg` porte en plus « Ouvrir l'aperçu » (Scenario
  *    « entrée d'aperçu des fichiers Markdown », Explorer.sdd). */
 function entriesForNode(node: FsNode): ContextMenuEntry[] {
   const entries: ContextMenuEntry[] = [];
@@ -141,11 +141,13 @@ function entriesForNode(node: FsNode): ContextMenuEntry[] {
     entries.push({ label: 'Copier le chemin absolu', action: () => copyAbsolutePath(node) });
     entries.push({ sep: true });
     // Scenario « entrée d'aperçu des fichiers Markdown » (Explorer.sdd) :
-    // seul un fichier `.md`/`.markdown` a cette entrée — l'action injectée
-    // `open-preview` (IdeShell) ouvre SEUL l'aperçu du fichier dans un
-    // onglet du centre, sans créer d'éditeur (ide.sdd, Scenario « aperçu
-    // depuis l'arborescence »).
-    if (node.leaf && isMarkdownPath(node.path)) {
+    // un fichier `.md`/`.markdown` ou `.svg` a cette entrée — l'action
+    // injectée `open-preview` (IdeShell) ouvre SEUL l'aperçu du fichier dans
+    // un onglet du centre, sans créer d'éditeur (ide.sdd, Scenario « aperçu
+    // depuis l'arborescence »). Une image matricielle n'en a pas : le clic
+    // la montre déjà (l'ouvreur `open-file` route vers l'aperçu, ide.sdd,
+    // Scenario « visualiser une image »).
+    if (node.leaf && (isMarkdownPath(node.path) || isSvgPath(node.path))) {
       entries.push({
         label: "Ouvrir l'aperçu",
         action: () => openPreview(node.path),

@@ -49,6 +49,19 @@ interface FsFrame {
   event?: string;
 }
 
+/** Réponse d'une lecture base64 (`read` avec `encoding: "base64"` — contrat
+ *  `sandbox/src/ws/fs.sdd`) : contenu base64 des octets, encoding déclaré,
+ *  taille en octets. `encoding` est optionnel côté typage : une réponse sans
+ *  (ou avec un autre) est rejetée par `readBase64`. */
+interface FsBase64Frame {
+  ok: boolean;
+  content: string;
+  encoding?: string;
+  size: number;
+  truncated?: boolean;
+  error?: string;
+}
+
 /** Requête en vol — la queue sérialisée en garantit au plus UNE. La
  *  résolution livre la frame entière (le générique `T` de `request` est une
  *  promesse de l'appelant ; le runtime ne valide pas la forme). */
@@ -110,6 +123,26 @@ export class SandboxFsClient {
       });
     this.queue = this.queue.then(run, run);
     return this.queue as Promise<T>;
+  }
+
+  /** Lecture d'un fichier en base64 (op `read` avec `encoding: "base64"` —
+   *  contrat `sandbox/src/ws/fs.sdd`, Scenario « lecture binaire ») : contenu
+   *  base64 + taille en octets. Rejette si la réponse ne déclare pas
+   *  `encoding: "base64"` — un serveur qui ne connaît pas la lecture binaire
+   *  répond du texte : mieux vaut une erreur lisible qu'un binaire corrompu.
+   *  Au-delà de 10 Mio, le serveur refuse (`VNL-SBX-019`). Consommée par
+   *  `panels/ImagePreview.vue` (aperçu d'images de l'IDE). */
+  async readBase64(path: string): Promise<{ content: string; size: number }> {
+    const frame = await this.request<FsBase64Frame>('read', {
+      path,
+      encoding: 'base64',
+    });
+    if (frame.encoding !== 'base64') {
+      throw new Error(
+        `read ${path} : réponse sans encoding "base64" (sandbox trop ancienne ?)`,
+      );
+    }
+    return { content: frame.content, size: frame.size };
   }
 
   /** Dispatch de toute frame texte : parse tolérant (non-JSON → ignoré),

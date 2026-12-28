@@ -316,3 +316,80 @@ describe('SandboxFsClient', () => {
     expect(await p2).toEqual({ ok: true, content: 'c', id: 2 });
   });
 });
+
+// Lecture binaire (contrat `sandbox/src/ws/fs.sdd`, Scenario « lecture
+// binaire ») : op `read` avec `encoding: "base64"` — réponse
+// `{"ok":true,"content":<base64>,"encoding":"base64","size":<octets>,
+// "truncated":false}` ; au-delà de 10 Mio, refus `VNL-SBX-019`. Consommée
+// par `panels/ImagePreview.vue` (aperçu d'images de l'IDE).
+describe('readBase64 (lecture binaire — contrat sandbox/src/ws/fs.sdd)', () => {
+  let ws: FakeWebSocket;
+
+  beforeEach(() => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('envoie {op:"read", id, path, encoding:"base64"} et résout content + size', async () => {
+    ws = new FakeWebSocket('wss://example.com/ws/fs');
+    const client = new SandboxFsClient(ws as unknown as WebSocket);
+
+    const p = client.readBase64('docs/logo.png');
+    await flushQueue();
+
+    // La requête porte le paramètre `encoding: "base64"` (op `read`).
+    expect(ws.sent[0]).toBe(
+      '{"op":"read","id":1,"path":"docs/logo.png","encoding":"base64"}',
+    );
+
+    // Réponse serveur conforme au contrat : contenu base64, `encoding`
+    // déclaré, taille en octets.
+    ws.emitMessage(
+      '{"ok":true,"content":"aGk=","encoding":"base64","size":2,"truncated":false,"id":1}',
+    );
+
+    expect(await p).toEqual({ content: 'aGk=', size: 2 });
+  });
+
+  it('rejette quand la réponse ne porte pas encoding:"base64" (sandbox trop ancienne)', async () => {
+    // Un serveur qui ne connaît pas la lecture binaire répond du texte SANS
+    // champ `encoding` : mieux vaut une erreur lisible qu'un binaire corrompu
+    // (Scenario « lecture en échec » d'ImagePreview.sdd).
+    ws = new FakeWebSocket('wss://example.com/ws/fs');
+    const client = new SandboxFsClient(ws as unknown as WebSocket);
+
+    const p = client.readBase64('docs/logo.png');
+    await flushQueue();
+    ws.emitMessage('{"ok":true,"content":"texte","id":1}');
+
+    await expect(p).rejects.toThrow();
+  });
+
+  it('rejette quand la réponse déclare un autre encoding', async () => {
+    ws = new FakeWebSocket('wss://example.com/ws/fs');
+    const client = new SandboxFsClient(ws as unknown as WebSocket);
+
+    const p = client.readBase64('docs/logo.png');
+    await flushQueue();
+    ws.emitMessage('{"ok":true,"content":"…","encoding":"utf-8","size":3,"id":1}');
+
+    await expect(p).rejects.toThrow();
+  });
+
+  it('rejette sur une réponse d\'erreur (fichier trop gros, absent)', async () => {
+    // Contrat fs.sdd : au-delà de 10 Mio, refus sans lire le fichier.
+    ws = new FakeWebSocket('wss://example.com/ws/fs');
+    const client = new SandboxFsClient(ws as unknown as WebSocket);
+
+    const p = client.readBase64('docs/huge.png');
+    await flushQueue();
+    ws.emitMessage(
+      '{"ok":false,"error":"VNL-SBX-019: file too large for binary read","id":1}',
+    );
+
+    await expect(p).rejects.toThrow('VNL-SBX-019');
+  });
+});

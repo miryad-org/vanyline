@@ -6,7 +6,13 @@
  * réordonnancement).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isMarkdownPath, useIdeDocuments } from './ideDocuments';
+import {
+  imageMimeForPath,
+  isImageOrSvgPath,
+  isMarkdownPath,
+  isSvgPath,
+  useIdeDocuments,
+} from './ideDocuments';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -812,5 +818,161 @@ describe('isMarkdownPath (ide.sdd, Scenario « ouvrir l\'aperçu à côté »)',
     expect(isMarkdownPath('docs/md')).toBe(false);
     expect(isMarkdownPath('md')).toBe(false);
     expect(isMarkdownPath('a.md.txt')).toBe(false);
+  });
+});
+
+// --- Aperçu d'images (ide.sdd, Scenarios « visualiser une image » et
+//     « aperçu depuis l'arborescence » ; panels/ImagePreview.sdd) --------------
+
+describe('isImageOrSvgPath / imageMimeForPath (ide.sdd, Scenario « visualiser une image »)', () => {
+  it('les huit extensions matricielles + .svg (insensible à la casse)', () => {
+    const images = [
+      'logo.png',
+      'photo.jpg',
+      'photo.jpeg',
+      'anim.gif',
+      'img.webp',
+      'img.avif',
+      'img.bmp',
+      'icon.ico',
+      'assets/logo.svg',
+    ];
+    for (const path of images) {
+      expect(isImageOrSvgPath(path), `${path} doit être une image`).toBe(true);
+    }
+    expect(isImageOrSvgPath('docs/LOGO.PNG')).toBe(true);
+    expect(isImageOrSvgPath('docs/Logo.Svg')).toBe(true);
+  });
+
+  it("pas une image : autre fichier, extension partielle, sans extension", () => {
+    const notImages = [
+      'src/main.rs',
+      'README.txt',
+      'sans-extension',
+      'docs/guide.md',
+      'docs/notes.markdown',
+      'rapport.pdf',
+      'photo.pngx',
+      'a.svg.txt',
+    ];
+    for (const path of notImages) {
+      expect(isImageOrSvgPath(path), `${path} n'est pas une image`).toBe(false);
+    }
+  });
+
+  it('imageMimeForPath : le MIME de l\'extension (source de l\'URL data), null autrement', () => {
+    expect(imageMimeForPath('a.png')).toBe('image/png');
+    expect(imageMimeForPath('a.jpg')).toBe('image/jpeg');
+    expect(imageMimeForPath('a.jpeg')).toBe('image/jpeg');
+    expect(imageMimeForPath('a.gif')).toBe('image/gif');
+    expect(imageMimeForPath('a.webp')).toBe('image/webp');
+    expect(imageMimeForPath('a.avif')).toBe('image/avif');
+    expect(imageMimeForPath('a.bmp')).toBe('image/bmp');
+    expect(imageMimeForPath('a.ico')).toBe('image/x-icon');
+    expect(imageMimeForPath('a.svg')).toBe('image/svg+xml');
+    expect(imageMimeForPath('a.PNG')).toBe('image/png');
+    expect(imageMimeForPath('a.txt')).toBeNull();
+    expect(imageMimeForPath('sans-extension')).toBeNull();
+  });
+
+  it('isSvgPath : .svg seulement (entrée « Ouvrir l\'aperçu » de l\'arborescence)', () => {
+    expect(isSvgPath('assets/logo.svg')).toBe(true);
+    expect(isSvgPath('assets/LOGO.SVG')).toBe(true);
+    expect(isSvgPath('a.png')).toBe(false);
+    expect(isSvgPath('a.md')).toBe(false);
+    expect(isSvgPath('a.svg.txt')).toBe(false);
+  });
+});
+
+// Scenario « visualiser une image » (ide.sdd) : « un fichier .png, .jpg,
+// .jpeg, .gif, .webp, .avif, .bmp ou .ico — on l'ouvre (clic dans
+// l'arborescence ou tout autre ouvreur de fichier) : un document
+// preview:<chemin> l'affiche (panels/ImagePreview.sdd), aucun éditeur de
+// texte n'est créé ». `openFile` est l'ouvreur de fichier de l'IDE (clic
+// d'arborescence, lien markdown relatif, paramètre `?file=`).
+describe('openFile (ide.sdd, Scenario « visualiser une image »)', () => {
+  it('chaque extension d\'image : document preview:<chemin>, aucun éditeur de texte', () => {
+    const docs = useIdeDocuments();
+    const images = [
+      'logo.png',
+      'photo.jpg',
+      'photo.jpeg',
+      'anim.gif',
+      'img.webp',
+      'img.avif',
+      'img.bmp',
+      'icon.ico',
+    ];
+    for (const path of images) {
+      docs.openFile(path);
+    }
+
+    expect(docs.documents.value.map((d) => d.id)).toEqual(
+      images.map((path) => `preview:${path}`),
+    );
+    for (const doc of docs.documents.value) {
+      expect(doc.kind).toBe('preview');
+      expect(doc.title).toBe(`Aperçu · ${doc.path?.split('/').pop()}`);
+    }
+  });
+
+  it('un SVG passe aussi par l\'aperçu (Scenario « aperçu depuis l\'arborescence »)', () => {
+    const docs = useIdeDocuments();
+    docs.openFile('assets/logo.svg');
+
+    expect(docs.documents.value.map((d) => d.id)).toEqual(['preview:assets/logo.svg']);
+    expect(docs.documents.value[0]?.kind).toBe('preview');
+  });
+
+  it('rouvrir une image ne fait pas de doublon', () => {
+    const docs = useIdeDocuments();
+    docs.openFile('logo.png');
+    docs.openFile('logo.png');
+
+    expect(docs.documents.value).toHaveLength(1);
+    expect(docs.activeId.value).toBe('preview:logo.png');
+  });
+
+  it('un autre fichier ouvre toujours l\'éditeur', () => {
+    const docs = useIdeDocuments();
+    docs.openFile('src/main.rs');
+    docs.openFile('README.txt');
+
+    expect(docs.documents.value.map((d) => d.id)).toEqual([
+      'editor:src/main.rs',
+      'editor:README.txt',
+    ]);
+  });
+});
+
+// Le garde d'`openPreview` couvre désormais markdown, SVG et images
+// matricielles (mêmes extensions que `isImageOrSvgPath`) ; tout autre
+// chemin reste refusé (ni bouton ni entrée de menu).
+describe('openPreview étendu aux images et SVG (ide.sdd)', () => {
+  it('un .svg a un aperçu (entrée « Ouvrir l\'aperçu » de l\'arborescence)', () => {
+    const docs = useIdeDocuments();
+    docs.openPreview('assets/logo.svg');
+
+    expect(docs.documents.value.map((d) => d.id)).toEqual(['preview:assets/logo.svg']);
+    expect(docs.documents.value[0]?.title).toBe('Aperçu · logo.svg');
+  });
+
+  it('une image matricielle a un aperçu (aucun éditeur de texte créé)', () => {
+    const docs = useIdeDocuments();
+    docs.openPreview('docs/logo.png');
+
+    expect(docs.documents.value.map((d) => d.id)).toEqual(['preview:docs/logo.png']);
+    expect(docs.documents.value[0]?.kind).toBe('preview');
+  });
+
+  // Non-régression du garde étendu : les chemins sans aperçu (markdown ni
+  // image) restent refusés — passe d'emblée, c'est son rôle.
+  it('un fichier sans aperçu (ni markdown ni image) : toujours aucun document', () => {
+    const docs = useIdeDocuments();
+    docs.openPreview('src/main.rs');
+    docs.openPreview('README.txt');
+    docs.openPreview('sans-extension');
+
+    expect(docs.documents.value).toEqual([]);
   });
 });

@@ -69,6 +69,7 @@ import WorkflowEditor from './workflows/WorkflowEditor.vue';
 import MemoryEditor from './panels/MemoryEditor.vue';
 import MarkdownPreview from './panels/MarkdownPreview.vue';
 import type { PreviewTextSource } from './panels/MarkdownPreview.vue';
+import ImagePreview from './panels/ImagePreview.vue';
 import ErrorCard from './common/ErrorCard.vue';
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu.vue';
 import { openSandboxWs, SandboxFsClient } from '../api/sandboxWs';
@@ -79,7 +80,7 @@ import type { MemoryEntry } from '../api/memoryClient';
 import { createWorkflowsClient } from '../api/workflowsClient';
 import { makeFileChangedHandler, makeFlushRequestHandler } from './panels/editorAutosave';
 import { dirRootUri } from './panels/editorLanguage';
-import { isMarkdownPath, useIdeDocuments } from './ideDocuments';
+import { isImageOrSvgPath, isMarkdownPath, useIdeDocuments } from './ideDocuments';
 import type { IdeDocument, IdeDocumentGroup, IdeOpenFn, IdeOpenKind } from './ideDocuments';
 import type { IdeBottomTab, IdeSidebarTab } from './ideLayoutState';
 import { UNSAVED_INPUT_KEY, type DeclarerSaisie } from '../uiActions';
@@ -152,6 +153,7 @@ const {
   documentsIn,
   activeIdIn,
   openEditor,
+  openFile,
   openDiff,
   openPreview,
   openTerminal,
@@ -196,7 +198,10 @@ provide('get-lsp-client', (toolchain: string, path: string) =>
   getLspClient(props.sandboxName, toolchain, dirRootUri(path), openEditor));
 // Handler fourni à Explorer : ouvre (ou active) l'onglet du fichier — un
 // document `editor:<chemin>` par fichier, jamais de doublon (ideDocuments.ts).
-provide('open-file', openEditor);
+// Une image (matricielle ou SVG) ouvre son APERÇU — document
+// `preview:<chemin>`, aucun éditeur de texte (ide.sdd, Scenario « visualiser
+// une image ») ; les liens markdown relatifs passent par le même ouvreur.
+provide('open-file', openFile);
 // Handler fourni à Explorer : ferme l'éditeur ET la diff d'un chemin s'il est
 // ouvert (renommage/suppression côté Explorer — sans confirmation).
 provide('close-file', closeByPath);
@@ -497,7 +502,10 @@ watch(
 
     const line = parseLineParam(query.line);
     revealLine.value = line !== null ? { path, line } : null;
-    openEditor(path);
+    // Tout ouvreur de fichier : une image (matricielle ou SVG) ouvre son
+    // aperçu, jamais un éditeur (ide.sdd, Scenario « visualiser une image ») ;
+    // un autre fichier ouvre l'éditeur (la position `line` ne le concerne pas).
+    openFile(path);
     // L'éditeur lit la prop à sa création (ou à son changement) : on la retire
     // une fois rendue — la position est une commande à usage unique, pas un
     // état persistant.
@@ -1240,6 +1248,19 @@ defineExpose({ closeFile: closeByPath, openDiff });
                 <div v-else-if="doc.kind === 'health'" class="ide-health-doc">
                   <CodeHealthWidget :sandbox="resourceKey(doc)" />
                 </div>
+
+                <!-- L'aperçu d'une image du workspace (ide.sdd, Scenario «
+                     visualiser une image ») : PNG/JPEG/…/SVG lus en base64
+                     dans la sandbox et rendus par un `<img>` en URL `data:` —
+                     jamais dans un éditeur de texte (panels/ImagePreview.sdd). -->
+                <ImagePreview
+                  v-else-if="
+                    doc.kind === 'preview' &&
+                    doc.path !== undefined &&
+                    isImageOrSvgPath(doc.path)
+                  "
+                  :path="doc.path"
+                />
 
                 <!-- L'aperçu Markdown d'un fichier (Scenario « ouvrir l'aperçu
                      à côté ») : rendu à côté de l'éditeur, alimenté par son

@@ -94,21 +94,28 @@ export interface IdeDocuments {
   targetGroup: ComputedRef<IdeCenterGroup>;
   /** Ouvre (ou active) l'éditeur d'un chemin — jamais de doublon. */
   openEditor(path: string): void;
+  /** Ouvre un chemin depuis un ouvreur de fichier (clic d'arborescence, lien
+   *  markdown relatif, paramètre `?file=`) : une image (matricielle ou SVG —
+   *  `ide.sdd`, Scenario « visualiser une image ») ouvre son APERÇU
+   *  (`preview:<chemin>`, aucun éditeur de texte), tout autre fichier ouvre
+   *  l'éditeur. */
+  openFile(path: string): void;
   /** Ouvre (ou active) la diff d'un chemin ; un `staged` différent met à jour
    *  la diff existante — jamais de doublon. */
   openDiff(path: string, staged?: boolean): void;
-  /** Ouvre (ou active) l'aperçu Markdown d'un chemin dans l'AUTRE groupe du
-   *  centre (`ide.sdd`, Scenarios « ouvrir l'aperçu à côté », « aperçu — le
-   *  focus reste à l'éditeur » et « aperçu depuis l'arborescence ») : le
-   *  groupe opposé à celui de l'éditeur du fichier ; SANS éditeur ouvert sur
-   *  le chemin (entrée « Ouvrir l'aperçu » de l'arborescence), le DERNIER
-   *  groupe utilisé, et l'aperçu y devient actif — aucun éditeur n'est créé.
-   *  La demande avec éditeur ouvert ne fait JAMAIS de l'aperçu le document
-   *  actif ni le dernier groupe : c'est l'éditeur concerné qui est activé
-   *  (visible, curseur, ouvertures suivantes dans SON groupe) ; un aperçu
-   *  déplacé dans le groupe de l'éditeur repart dans l'autre. Sans effet pour
-   *  un chemin qui n'est pas markdown (`isMarkdownPath`) — ni bouton ni
-   *  entrée de menu pour les autres types. Jamais de doublon. */
+  /** Ouvre (ou active) l'aperçu d'un chemin dans l'AUTRE groupe du centre
+   *  (`ide.sdd`, Scenarios « ouvrir l'aperçu à côté », « aperçu — le focus
+   *  reste à l'éditeur » et « aperçu depuis l'arborescence ») : le groupe
+   *  opposé à celui de l'éditeur du fichier ; SANS éditeur ouvert sur le
+   *  chemin (entrée « Ouvrir l'aperçu » de l'arborescence), le DERNIER groupe
+   *  utilisé, et l'aperçu y devient actif — aucun éditeur n'est créé. La
+   *  demande avec éditeur ouvert ne fait JAMAIS de l'aperçu le document actif
+   *  ni le dernier groupe : c'est l'éditeur concerné qui est activé (visible,
+   *  curseur, ouvertures suivantes dans SON groupe) ; un aperçu déplacé dans
+   *  le groupe de l'éditeur repart dans l'autre. Ont un aperçu : markdown
+   *  (`isMarkdownPath`), SVG et images matricielles (`isImageOrSvgPath`) —
+   *  sans effet pour tout autre chemin, ni bouton ni entrée de menu pour
+   *  ceux-là. Jamais de doublon. */
   openPreview(path: string): void;
   /** Ouvre (ou laisse ouvert) un terminal dans le panneau inférieur — jamais
    *  de doublon. Le sous-onglet actif du panneau inférieur reste la décision
@@ -177,6 +184,66 @@ function diffId(path: string): string {
  *  Scenario « ouvrir l'aperçu à côté »). */
 export function isMarkdownPath(path: string): boolean {
   return /\.(md|markdown)$/i.test(path);
+}
+
+/** Extensions d'image matricielle (`ide.sdd`, Scenario « visualiser une
+ *  image ») : ouvertes dans un document `preview:<chemin>` affiché par
+ *  `panels/ImagePreview.vue`, jamais dans un éditeur de texte. */
+const IMAGE_EXTENSIONS: readonly string[] = [
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'avif',
+  'bmp',
+  'ico',
+];
+
+/** MIME par extension d'image — source de l'URL `data:` de
+ *  `panels/ImagePreview.vue`. Table unique avec `IMAGE_EXTENSIONS` + `svg` :
+ *  les deux listes d'extensions ne peuvent pas diverger. */
+const IMAGE_MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  svg: 'image/svg+xml',
+};
+
+/** Extension (en minuscules) d'un chemin, `''` si aucune. */
+function pathExtension(path: string): string {
+  const match = /\.([A-Za-z0-9]+)$/.exec(path);
+  if (match === null) return '';
+  return (match[1] ?? '').toLowerCase();
+}
+
+/** Un chemin est SVG quand son extension est `.svg` (insensible à la casse) :
+ *  l'aperçu l'affiche comme une image (`panels/ImagePreview.sdd`) et son menu
+ *  contextuel porte « Ouvrir l'aperçu » (Explorer.sdd, Scenario « entrée
+ *  d'aperçu des fichiers Markdown »). */
+export function isSvgPath(path: string): boolean {
+  return pathExtension(path) === 'svg';
+}
+
+/** Un chemin est une image quand son extension est l'une des huit
+ *  matricielles (`ide.sdd`, Scenario « visualiser une image ») ou `.svg` :
+ *  ouvert dans un document `preview:<chemin>` affiché par
+ *  `panels/ImagePreview.vue`, jamais dans un éditeur de texte. */
+export function isImageOrSvgPath(path: string): boolean {
+  const extension = pathExtension(path);
+  return extension === 'svg' || IMAGE_EXTENSIONS.includes(extension);
+}
+
+/** MIME de l'image d'un chemin (source de l'URL `data:` de
+ *  `panels/ImagePreview.vue`), `null` si le chemin n'est pas une image. */
+export function imageMimeForPath(path: string): string | null {
+  const mime = IMAGE_MIME[pathExtension(path)];
+  return mime === undefined ? null : mime;
 }
 
 /** Nom de base : dernier segment après `/`. */
@@ -300,6 +367,18 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
     pushInCenter({ id, kind: 'editor', path, title: baseName(path) });
   }
 
+  /** Ouvre un chemin depuis un ouvreur de fichier : une image (matricielle ou
+   *  SVG) ouvre son aperçu — `preview:<chemin>`, aucun éditeur de texte
+   *  (`ide.sdd`, Scenario « visualiser une image ») —, tout autre fichier
+   *  ouvre l'éditeur. */
+  function openFile(path: string): void {
+    if (isImageOrSvgPath(path)) {
+      openPreview(path);
+      return;
+    }
+    openEditor(path);
+  }
+
   function openDiff(path: string, staged?: boolean): void {
     const id = diffId(path);
     const existing = documents.value.find((d) => d.id === id);
@@ -323,8 +402,11 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
    *  focus reste à l'éditeur »). */
   function openPreview(path: string): void {
     // Ni bouton ni entrée de menu pour un autre type de fichier : le modèle
-    // refuse également (garde unique pour tous les points d'entrée).
-    if (!isMarkdownPath(path)) return;
+    // refuse également (garde unique pour tous les points d'entrée). Ont un
+    // aperçu : markdown (`isMarkdownPath`), SVG et images matricielles
+    // (`isImageOrSvgPath` — ide.sdd, Scenarios « aperçu depuis l'arborescence »
+    // et « visualiser une image ») ; tout autre chemin est refusé.
+    if (!isMarkdownPath(path) && !isImageOrSvgPath(path)) return;
     const id = `preview:${path}`;
     const editor = documents.value.find((d) => d.id === editorId(path));
     const editorGroup: IdeCenterGroup | undefined =
@@ -482,6 +564,7 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
     activeIdIn,
     targetGroup,
     openEditor,
+    openFile,
     openDiff,
     openPreview,
     openTerminal,

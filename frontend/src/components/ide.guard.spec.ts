@@ -85,6 +85,7 @@ const IDE_COLOR_FILES: readonly string[] = [
   'components/panels/editorTheme.ts',
   'components/panels/MemoryEditor.vue',
   'components/panels/MarkdownPreview.vue',
+  'components/panels/ImagePreview.vue',
   'style.css',
 ];
 
@@ -163,6 +164,7 @@ describe('garde plus_de_dockview (ide.sdd)', () => {
       'panels/DiffView.vue',
       'panels/MemoryEditor.vue',
       'panels/MarkdownPreview.vue',
+      'panels/ImagePreview.vue',
     ];
     const offenders: string[] = [];
     for (const name of files) {

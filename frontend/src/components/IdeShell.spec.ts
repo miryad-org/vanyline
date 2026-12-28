@@ -33,6 +33,7 @@ import AssistantPanel from './shell/AssistantPanel.vue';
 // qui porte l'édition d'une mémoire — plus `common/MemoryFormDialog.vue`.
 import MemoryEditor from './panels/MemoryEditor.vue';
 import MarkdownPreview from './panels/MarkdownPreview.vue';
+import ImagePreview from './panels/ImagePreview.vue';
 import ArtifactView from './artifacts/ArtifactView.vue';
 import RunDetail from './workflows/RunDetail.vue';
 import WorkflowEditor from './workflows/WorkflowEditor.vue';
@@ -146,6 +147,9 @@ const captured = vi.hoisted(() => ({
     | undefined,
   /** Chemin reçu par le stub de MarkdownPreview (dernier onglet aperçu monté). */
   previewPath: undefined as string | undefined,
+  /** Chemin reçu par le stub d'ImagePreview (ide.sdd, Scenario « visualiser
+   *  une image » — dernier aperçu d'image monté). */
+  imagePreviewPath: undefined as string | undefined,
   /** Chemins dont IdeShell a demandé le retour de focus DOM à l'éditeur
    *  (journalisé par le stub d'Editor à chaque incrémentation du jeton
    *  `focusToken`) — Scenario « aperçu — le focus reste à l'éditeur » : les
@@ -379,6 +383,26 @@ vi.mock('./panels/MarkdownPreview.vue', async () => {
   };
 });
 
+// Aperçu d'images (ide.sdd, Scenario « visualiser une image ») : IdeShell
+// teste le CÂBLAGE (un document `preview:<chemin>` d'image ou de SVG monte
+// `panels/ImagePreview.vue` plutôt que `panels/MarkdownPreview.vue`), pas le
+// rendu — propre spec `panels/ImagePreview.spec.ts`.
+vi.mock('./panels/ImagePreview.vue', async () => {
+  const { defineComponent: dc, h: hj } = await import('vue');
+  return {
+    default: dc({
+      name: 'ImagePreviewStub',
+      props: {
+        path: { type: String, required: true },
+      },
+      setup(props: { path: string }) {
+        captured.imagePreviewPath = props.path;
+        return () => hj('div', { class: 'image-preview-stub' });
+      },
+    }),
+  };
+});
+
 vi.mock('./panels/MemoryEditor.vue', async () => {
   const { defineComponent: dc, h: hj } = await import('vue');
   return {
@@ -555,6 +579,7 @@ beforeEach(() => {
   captured.editorLineValues.length = 0;
   captured.previewTextSource = undefined;
   captured.previewPath = undefined;
+  captured.imagePreviewPath = undefined;
   captured.focusedEditorPaths.length = 0;
   terminalMounts.count = 0;
   sandboxPhases.value = new Map();
@@ -2930,6 +2955,88 @@ describe('IdeShell — aperçu Markdown : points d\'entrée et texte vivant (ide
     expect(ideShellSource).toMatch(
       /\.ide-shell__document:has\(\.cm-panel\.cm-search\) \.ide-shell__preview-button \{[^}]*display: none;/,
     );
+  });
+});
+
+// Scenario « visualiser une image » (ide.sdd) : « un fichier .png, .jpg,
+// .jpeg, .gif, .webp, .avif, .bmp ou .ico — on l'ouvre (clic dans
+// l'arborescence ou tout autre ouvreur de fichier) : un document
+// preview:<chemin> l'affiche (panels/ImagePreview.sdd), aucun éditeur de
+// texte n'est créé ». Les ouvriers de fichier d'IdeShell : l'action injectée
+// `open-file` (clic d'arborescence, lien markdown relatif) et le paramètre
+// `?file=` de la requête. Le rendu du composant est testé dans
+// `panels/ImagePreview.spec.ts`.
+describe('IdeShell — visualiser une image (ide.sdd, Scenario « visualiser une image »)', () => {
+  it('open-file sur un PNG : document preview:<chemin> monté par ImagePreview, aucun éditeur', async () => {
+    const wrapper = await mountShell();
+    captured.openFile!('docs/logo.png');
+    await flush();
+
+    // Un seul document, l'aperçu — l'onglet porte « Aperçu · <nom> ».
+    const tabs = wrapper.findComponent(IdeTabs);
+    expect((tabs.props('documents') as IdeDocument[]).map((d) => d.id)).toEqual([
+      'preview:docs/logo.png',
+    ]);
+    expect(tabs.findAll('.tab-title').map((t) => t.text())).toEqual(['Aperçu · logo.png']);
+
+    // Aucun éditeur de texte : ImagePreview est monté, pas MarkdownPreview.
+    expect(wrapper.findComponent(Editor).exists()).toBe(false);
+    expect(wrapper.findComponent(MarkdownPreview).exists()).toBe(false);
+    const preview = wrapper.findComponent(ImagePreview);
+    expect(preview.exists()).toBe(true);
+    expect(preview.props('path')).toBe('docs/logo.png');
+    expect(captured.imagePreviewPath).toBe('docs/logo.png');
+  });
+
+  it('open-file sur un SVG : même aperçu (Scenario « aperçu depuis l\'arborescence »)', async () => {
+    const wrapper = await mountShell();
+    captured.openFile!('assets/logo.svg');
+    await flush();
+
+    const tabs = wrapper.findComponent(IdeTabs);
+    expect((tabs.props('documents') as IdeDocument[]).map((d) => d.id)).toEqual([
+      'preview:assets/logo.svg',
+    ]);
+    expect(wrapper.findComponent(Editor).exists()).toBe(false);
+    expect(wrapper.findComponent(MarkdownPreview).exists()).toBe(false);
+    expect(wrapper.findComponent(ImagePreview).exists()).toBe(true);
+    expect(captured.imagePreviewPath).toBe('assets/logo.svg');
+  });
+
+  it('?file= sur une image : document preview:<chemin>, aucun éditeur (tout ouvreur de fichier)', async () => {
+    // Même montage que « ouvrir à une position » : la requête porte `file`,
+    // la navigation étant achevée avant le montage.
+    const router = testRouter();
+    await router.push({ path: '/p/demo/s/foo', query: { file: 'docs/logo.png' } });
+    current = mount(IdeShell, {
+      props: { sandboxName: 'foo', projectName: 'demo' },
+      global: { plugins: [router] },
+    });
+    await flush();
+    const wrapper = current!;
+
+    const tabs = wrapper.findComponent(IdeTabs);
+    expect((tabs.props('documents') as IdeDocument[]).map((d) => d.id)).toEqual([
+      'preview:docs/logo.png',
+    ]);
+    expect(wrapper.findComponent(Editor).exists()).toBe(false);
+    expect(wrapper.findComponent(ImagePreview).exists()).toBe(true);
+    expect(captured.imagePreviewPath).toBe('docs/logo.png');
+    // L'URL ne porte plus le paramètre (un rechargement ne le rejoue pas).
+    expect(router.currentRoute.value.query).toEqual({});
+  });
+
+  it('un autre fichier ouvre toujours l\'éditeur (non-régression du routage)', async () => {
+    const wrapper = await mountShell();
+    captured.openFile!('src/main.rs');
+    await flush();
+
+    const tabs = wrapper.findComponent(IdeTabs);
+    expect((tabs.props('documents') as IdeDocument[]).map((d) => d.id)).toEqual([
+      'editor:src/main.rs',
+    ]);
+    expect(wrapper.findComponent(Editor).exists()).toBe(true);
+    expect(wrapper.findComponent(ImagePreview).exists()).toBe(false);
   });
 });
 

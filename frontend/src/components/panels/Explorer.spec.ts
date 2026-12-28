@@ -648,12 +648,11 @@ describe('Explorer.vue — CRUD arbre', () => {
       expect((dirEntries[7] as { label?: string }).label).toBe('Supprimer');
     });
 
-    it("entrée d'aperçu des fichiers Markdown : seul un .md/.markdown a « Ouvrir l'aperçu », qui appelle l'action injectée `open-preview` (Scenario « entrée d'aperçu des fichiers Markdown »)", async () => {
+    it("entrée d'aperçu : un .md/.markdown ou .svg a « Ouvrir l'aperçu » (qui appelle l'action injectée `open-preview`), une image matricielle non (Scenario « entrée d'aperçu des fichiers Markdown »)", async () => {
       // Scenario Explorer.sdd : « seul le premier a « Ouvrir l'aperçu »
-      // (action injectée `open-preview`, ide.sdd) » — l'entrée ouvre SEUL
+      // (action injectée `open-preview`, ide.sdd) ; un `.svg` l'a aussi, une
+      // image matricielle non (le clic la montre déjà) » — l'entrée ouvre SEUL
       // l'aperçu, sans créer d'éditeur (câblage testé dans IdeShell).
-      // NOTE : le Scenario mentions aussi un `.svg` — exclu de cette
-      // session sur consigne explicite (images et SVG non traités).
       const openPreviewSpy = vi.fn();
       const wrapper = mount(Explorer, {
         global: {
@@ -702,6 +701,19 @@ describe('Explorer.vue — CRUD arbre', () => {
         "l'entrée doit exister pour un .markdown",
       ).toBe(true);
 
+      // Fichier .svg : l'entrée existe aussi (Scenario Explorer.sdd) —
+      // l'aperçu l'affiche comme une image (panels/ImagePreview.sdd).
+      const svgEntries = entriesForNode({
+        id: 'assets/logo.svg',
+        label: 'logo.svg',
+        path: 'assets/logo.svg',
+        leaf: true,
+      });
+      const svgPreview = svgEntries.find((e) => e.label === "Ouvrir l'aperçu");
+      expect(svgPreview, "l'entrée doit exister pour un .svg").toBeDefined();
+      svgPreview!.action!();
+      expect(openPreviewSpy).toHaveBeenCalledWith('assets/logo.svg');
+
       // Un autre fichier : pas d'entrée.
       const pyEntries = entriesForNode({
         id: 'a.py',
@@ -712,6 +724,20 @@ describe('Explorer.vue — CRUD arbre', () => {
       expect(
         pyEntries.some((e) => e.label === "Ouvrir l'aperçu"),
         "un autre fichier n'a pas d'entrée d'aperçu",
+      ).toBe(false);
+
+      // Image matricielle : pas d'entrée — le clic la montre déjà (l'ouvreur
+      // `open-file` route vers l'aperçu, ide.sdd Scenario « visualiser une
+      // image »).
+      const pngEntries = entriesForNode({
+        id: 'docs/logo.png',
+        label: 'logo.png',
+        path: 'docs/logo.png',
+        leaf: true,
+      });
+      expect(
+        pngEntries.some((e) => e.label === "Ouvrir l'aperçu"),
+        "une image matricielle n'a pas d'entrée d'aperçu",
       ).toBe(false);
 
       // Un dossier : pas d'entrée.
@@ -725,7 +751,7 @@ describe('Explorer.vue — CRUD arbre', () => {
         dirEntries.some((e) => e.label === "Ouvrir l'aperçu"),
         "un dossier n'a pas d'entrée d'aperçu",
       ).toBe(false);
-      expect(openPreviewSpy).toHaveBeenCalledTimes(1);
+      expect(openPreviewSpy).toHaveBeenCalledTimes(2);
     });
 
     it('renommer envoie rename, ferme l\'onglet du fichier et rafraîchit', async () => {
