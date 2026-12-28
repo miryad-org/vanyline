@@ -520,7 +520,9 @@ fn build_router(
 /// max-age=31536000, immutable`). La couche ne porte QUE sur le service de fallback de la
 /// SPA : `/api` n'est jamais concerné. Une réponse NON servie (404 d'un chunk absent, par
 /// exemple) ne porte AUCUNE directive : du HTML ou une erreur ne doit jamais être marqué
-/// immuable sous l'URL d'un script.
+/// immuable sous l'URL d'un script. Un 304 `NOT_MODIFIED` (revalidation conditionnelle
+/// `If-Modified-Since`) RÉPÈTE la directive qui aurait accompagné le 200 (RFC 9110
+/// §15.4.5) : un 304 muet ferait oublier au navigateur ses directives de cache.
 async fn spa_cache_control(
     request: axum::extract::Request,
     next: axum::middleware::Next,
@@ -531,7 +533,8 @@ async fn spa_cache_control(
         axum::http::header::HeaderValue::from_static("no-cache")
     };
     let mut response = next.run(request).await;
-    if response.status().is_success() {
+    let statut = response.status();
+    if statut.is_success() || statut == axum::http::StatusCode::NOT_MODIFIED {
         response
             .headers_mut()
             .insert(axum::http::header::CACHE_CONTROL, directive);
@@ -2485,6 +2488,88 @@ mod tests {
             cache_control.as_deref(),
             Some("public, max-age=31536000, immutable"),
             "un chunk absent ne doit pas être marqué immuable"
+        );
+
+        std::fs::remove_dir_all(&dir).expect("répertoire de test nettoyé");
+    }
+
+    /// RFC 9110 §15.4.5 (`main.sdd`, Scenario « l'interface n'est pas servie d'un cache
+    /// périmé ») — une revalidation conditionnelle (`If-Modified-Since`) qui donne
+    /// 304 `NOT_MODIFIED` DOIT répéter la directive `Cache-Control` qui aurait accompagné le
+    /// 200 : le navigateur conserve ses directives de cache jusqu'à la prochaine
+    /// revalidation, et un 304 muet les ferait oublier.
+    #[tokio::test]
+    async fn la_revalidation_conditionnelle_repete_cache_control_sur_304() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        // Répertoire statique de test : `index.html` + un asset nommé par empreinte.
+        let dir =
+            std::env::temp_dir().join(format!("vanyline-cache-control-304-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("assets")).expect("arborescence de test créée");
+        std::fs::write(dir.join("index.html"), "<html>index</html>").expect("index.html écrit");
+        std::fs::write(dir.join("assets/app-abc123.js"), "console.log(1)")
+            .expect("asset nommé par empreinte écrit");
+        let static_dir = dir.to_str().expect("chemin UTF-8").to_string();
+
+        let state = test_state().await;
+        let montage = montage_de(&state).await;
+        let app = build_router(state, &static_dir, montage).expect("le routeur complet s'assemble");
+
+        // Date postérieure aux fichiers : la revalidation rend 304 NOT_MODIFIED.
+        let revalidation = "Mon, 01 Jan 2035 00:00:00 GMT";
+
+        // Route de la SPA : le 304 répète `Cache-Control: no-cache`.
+        let racine = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .header("If-Modified-Since", revalidation)
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur répond");
+        assert_eq!(
+            racine.status(),
+            StatusCode::NOT_MODIFIED,
+            "un If-Modified-Since satisfait rend 304"
+        );
+        assert_eq!(
+            racine
+                .headers()
+                .get(axum::http::header::CACHE_CONTROL)
+                .and_then(|valeur| valeur.to_str().ok()),
+            Some("no-cache"),
+            "le 304 répète Cache-Control (RFC 9110 §15.4.5)"
+        );
+
+        // Asset nommé par empreinte : le 304 répète sa directive d'immutabilité.
+        let asset = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/app-abc123.js")
+                    .header("If-Modified-Since", revalidation)
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur répond");
+        assert_eq!(
+            asset.status(),
+            StatusCode::NOT_MODIFIED,
+            "un If-Modified-Since satisfait rend 304 sur l'asset"
+        );
+        assert_eq!(
+            asset
+                .headers()
+                .get(axum::http::header::CACHE_CONTROL)
+                .and_then(|valeur| valeur.to_str().ok()),
+            Some("public, max-age=31536000, immutable"),
+            "le 304 de l'asset répète sa directive Cache-Control"
         );
 
         std::fs::remove_dir_all(&dir).expect("répertoire de test nettoyé");
