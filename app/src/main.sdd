@@ -499,6 +499,7 @@ Scenario: démarrage 0.1.1
     migrations (`./provisioning.sdd`)
 
 Tasks:
+  [ ] 0.2.0 `Cache-Control` de la SPA ; test d'abord.
   [x] 0.2.0 filtre par défaut `warn,vanyline_app=debug` (Scenario « les avertissements des bibliothèques sortent ») ; test d'abord.
       Validé 2026-12-27 : validator Sonnet.
   [x] Ressources `project-contexts` (`./db/entities/project_contexts.sdd`) et `lymaille_context_types` (miryad-core 0.11.0) : REST, registre MCP, OpenAPI,
@@ -763,3 +764,8 @@ Scenario: module_prometheus_declare
   Given le binaire
   Then les modules `metrics` et `prometheus` sont déclarés ; `prometheus` n'est utilisé que par
     ./api/usage.sdd
+
+Scenario: l'interface n'est pas servie d'un cache périmé
+  Given un navigateur qui a déjà chargé une version antérieure
+  When il demande `/` ou une route de la SPA
+  Then `index.html` est rendu avec `Cache-Control: no-cache` (revalidation à chaque chargement) ; les fichiers sous `/assets/`, nommés par empreinte, portent `public, max-age=31536000, immutable` ; `/api` n'est pas concerné

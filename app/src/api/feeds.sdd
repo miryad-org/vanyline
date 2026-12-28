@@ -18,7 +18,7 @@ Exposes:
   `GET /projects/{project}/feeds` — `[{ id, url, label, kind, created_at }]`.
   `POST /projects/{project}/feeds` — corps `{ url, label, kind }` ; 201 `{ id, url, label, kind, created_at }`.
   `DELETE /projects/{project}/feeds/{id}` — 204.
-  `GET /projects/{project}/feeds/entries` — paramètres `unread` (booléen, défaut faux) et `limit` (≤ 100, défaut 30) ; `[{ id, source_id, source_label, title, link, published_at, summary, read }]`.
+  `GET /projects/{project}/feeds/entries` — paramètres `unread` (booléen, défaut faux) et `limit` (≤ 100, défaut 30) ; `[{ id, source_id, source_label, title, link, published_at, summary, content, read }]`.
   `PUT /projects/{project}/feeds/entries/{entry}/state` — corps `{ read: bool }` ; 204.
 
 Raises:
@@ -26,7 +26,7 @@ Raises:
   409 (`VNL-APP-FDS-013`) source déjà déclarée ; 422 (`VNL-APP-FDS-012`) abonnement refusé par la crate (cause lisible dans `message`) ; 503 (`VNL-APP-FDS-014`) flux éteints (moteur absent).
 
 Must:
-  `summary` et `title` sont rendus TELS QUELS (texte) : la route n'assainit rien et ne ressert jamais le contenu HTML brut d'une entrée ; le front les affiche en texte (`FR-5`).
+  `summary` et `title` sont rendus TELS QUELS (texte) : la route n'assainit rien ; `content` est celui assaini par miryad-core ; le front les affiche en texte (`FR-5`).
   Les corps inconnus sont refusés (`deny_unknown_fields`) ; aucune URL complète dans les messages d'erreur d'un refus de garde réseau.
 
 Must not:
@@ -53,4 +53,10 @@ Scenario: marquer lu
   Then 204 puis l'entrée n'y figure plus
 
 Tasks:
+  [ ] 0.2.0 `content` dans la liste des entrées ; test d'abord. La règle « la route ne ressert jamais le contenu HTML » ci-dessus est levée : le front l'affiche en texte.
   [x] Tests d'abord, puis `feeds.rs` et le montage dans `mod.rs` ; spec `mod.sdd` : routeur, comptage des routes. Pas de fragment OpenAPI : `../main.sdd` fige quatorze fragments `@resource_openapi` et les routes sœurs (artifacts, schedules, memory) n'en ont pas (décision 2026-12-20).
+
+Scenario: le contenu d'une entrée est rendu
+  Given une entrée de flux avec un contenu HTML et aucun résumé
+  When les entrées du projet sont listées
+  Then chaque entrée porte aussi `content` : le HTML déjà assaini à l'ingestion par miryad-core, `null` s'il n'y en a pas ; borné à 64 Kio, coupé sur une frontière de caractère
