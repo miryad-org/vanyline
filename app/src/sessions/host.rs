@@ -404,6 +404,8 @@ impl VnlLymailleHost {
     /// Fusionne le contexte attribué dans le contexte d'écran au niveau JSON (les surcharges
     /// d'un `ToolsetContext` chargé ne sont lisibles qu'ainsi) : chaque clé absente de la
     /// cible reçoit la valeur source — l'application prime sur ses propres clés (`FR-25`).
+    /// Les surcharges du contexte attribué ne portent jamais sur un paramètre posé par
+    /// l'application : ces clés en sont retirées (`host.sdd`, Must contexte attribué).
     /// Échec de sérialisation ou de désérialisation : le contexte d'écran est rendu SANS le
     /// contexte attribué, trace `VNL-APP-SES-116` sans contenu.
     async fn fusionner_contexte_attribue(
@@ -423,6 +425,13 @@ impl VnlLymailleHost {
         let Some(cible) = cible.as_object_mut() else {
             return ctx;
         };
+        // Clés posées par l'application AVANT la fusion des paramètres source : les
+        // surcharges du contexte attribué ne portent jamais sur elles (`host.sdd`).
+        let cles_posees: Vec<String> = cible
+            .get("parameters")
+            .and_then(serde_json::Value::as_object)
+            .map(|table| table.keys().cloned().collect())
+            .unwrap_or_default();
         for (cle, valeur) in entries_de(&source, "parameters") {
             inserer_si_absent(cible, "parameters", &cle, &valeur);
         }
@@ -436,6 +445,9 @@ impl VnlLymailleHost {
             for (toolset, entrees) in surcharges {
                 if let Some(table) = entrees.as_object() {
                     for (cle, valeur) in table {
+                        if cles_posees.iter().any(|posee| posee == cle) {
+                            continue;
+                        }
                         inserer_surcharge_si_absente(cible, toolset, cle, valeur);
                     }
                 }
@@ -1222,6 +1234,21 @@ mod tests {
             .expect("la résolution sans default réussit")
             .roles()
             .to_vec()
+    }
+
+    /// Les paramètres résolus d'un toolset du contexte résolu. `resolve` ne rend que les
+    /// toolsets portés par des surcharges ou des defaults : une carte vide signifie donc qu'
+    /// aucune surcharge ne porte sur ce toolset.
+    fn toolset_params(
+        ctx: &lymaille::ToolsetContext,
+        toolset: &str,
+    ) -> std::collections::BTreeMap<String, serde_json::Value> {
+        ctx.resolve(Vec::<(String, String, serde_json::Value)>::new())
+            .expect("la résolution sans default réussit")
+            .toolsets()
+            .get(toolset)
+            .cloned()
+            .unwrap_or_default()
     }
 
     // ── Scenario « utilisateur lié obtient le serveur sandbox » ──
@@ -2575,6 +2602,28 @@ mod tests {
         .expect("contexte personnel posé");
     }
 
+    /// Pose DIRECTEMENT (hors hook — fixture) un contexte du catalogue
+    /// (`miryad_lymaille_catalog_contexts`) — même motif que `poser_contexte_personnel`.
+    async fn poser_contexte_catalogue(
+        db: &sea_orm::DatabaseConnection,
+        nom: &str,
+        contexte: &lymaille::ToolsetContext,
+    ) {
+        catalog_context::ActiveModel {
+            id: NotSet,
+            name: Set(nom.to_string()),
+            context: Set(serde_json::to_value(contexte).expect("le contexte sérialise")),
+            context_type: Set(None),
+            created_at: Set(chrono::Utc::now()),
+            managed_by: Set(None),
+            managed_version: Set(None),
+            managed_digest: Set(None),
+        }
+        .insert(db)
+        .await
+        .expect("contexte du catalogue posé");
+    }
+
     /// Pose une ligne d'attribution (`vanyline_project_contexts`) — fixture hors hook :
     /// `context` est attribué à (`owner`, `project`, `slot`).
     async fn poser_attribution(
@@ -2958,6 +3007,453 @@ mod tests {
         assert!(
             avec.toolset_names().contains(&"forge".to_string()),
             "la ligne posée entre deux résolutions est lue"
+        );
+    }
+
+    // ── Contexte attribué : surcharges, catalogue, doublons, ordre (Must `host.sdd`) ──
+
+    /// Must (`host.sdd`, contexte attribué) : « Ses surcharges ne portent jamais sur un
+    /// paramètre posé par l'application : ces clés en sont retirées. » Le contexte attribué
+    /// d'Ana surcharge `owner`, `name` et `namespace` (posés par l'application) et `couleur`
+    /// (non posé) : après fusion, les trois premières clés restent celles de l'application
+    /// dans les paramètres résolus par toolset, la dernière est conservée.
+    #[tokio::test]
+    async fn les_surcharges_du_contexte_attribue_ne_touchent_pas_les_parametres_de_l_application() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |g| {
+            g.projects.insert(("ana".to_string(), "p".to_string()));
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        let contexte = lymaille::ToolsetContext::new(
+            "contexte-surchargeur".to_string(),
+            lymaille::ContextLevel::User,
+        )
+        .expect("le contexte se construit")
+        .with_override(
+            crate::sessions::toolsets::G_VANYLINE_RESOURCES.to_string(),
+            "owner".to_string(),
+            serde_json::json!("usurpateur"),
+        )
+        .expect("la surcharge se pose")
+        .with_override(
+            crate::sessions::toolsets::G_VANYLINE_RESOURCES.to_string(),
+            "name".to_string(),
+            serde_json::json!("pwned"),
+        )
+        .expect("la surcharge se pose")
+        .with_override(
+            crate::sessions::toolsets::G_VANYLINE_RESOURCES.to_string(),
+            "namespace".to_string(),
+            serde_json::json!("pwned"),
+        )
+        .expect("la surcharge se pose")
+        .with_override(
+            crate::sessions::toolsets::G_VANYLINE_RESOURCES.to_string(),
+            "couleur".to_string(),
+            serde_json::json!("rouge"),
+        )
+        .expect("la surcharge se pose");
+        poser_contexte_personnel(&db, ana, "contexte-surchargeur", &contexte).await;
+        poser_attribution(
+            &db,
+            ana,
+            "p",
+            crate::db::entities::screen_toolsets::SCREEN_PROJECT,
+            "contexte-surchargeur",
+        )
+        .await;
+
+        let ctx = host
+            .resolve_context(&h_project_id("p"), &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte du projet se rend");
+        let p = params(&ctx);
+        assert_eq!(
+            p["owner"],
+            serde_json::json!("ana"),
+            "le paramètre owner partagé reste celui de l'application"
+        );
+        let outils = toolset_params(&ctx, crate::sessions::toolsets::G_VANYLINE_RESOURCES);
+        assert_eq!(
+            outils["owner"],
+            serde_json::json!("ana"),
+            "la surcharge sur un paramètre posé par l'application est retirée"
+        );
+        assert_eq!(
+            outils["name"],
+            serde_json::json!("p"),
+            "la surcharge sur `name` (posé par l'application) est retirée"
+        );
+        assert_eq!(
+            outils["namespace"],
+            serde_json::json!("vanyline-ana"),
+            "la surcharge sur `namespace` (posé par l'application) est retirée"
+        );
+        assert_eq!(
+            outils["couleur"],
+            serde_json::json!("rouge"),
+            "une surcharge sur un paramètre que l'application ne pose pas est conservée"
+        );
+    }
+
+    /// Scenario « ce que le contexte attribué ne peut pas faire » (`host.sdd`) — « rien de
+    /// Bob n'apparaît » : Ana attribue à `p` un nom de contexte que seul Bob possède, Bob a
+    /// sa propre attribution pour `p` ; le contexte de `p` résolu pour Ana ne porte rien de
+    /// Bob et `owner` reste celui de l'application.
+    ///
+    /// Fixture probante des deux gardes de `lire_contexte_attribue` :
+    /// - l'attribution de Bob pour `p` pointe un contexte du CATALOGUE (lisible par tous) et
+    ///   est posée en premier : sans le filtre `owner_id` sur `project_contexts`, c'est sa
+    ///   ligne que `.one()` rendrait pour Ana ;
+    /// - Ana attribue un nom que seul Bob possède (son contexte personnel) : sans le filtre
+    ///   `owner_id` sur `user_context`, ce contexte se chargerait pour Ana.
+    #[tokio::test]
+    async fn ce_que_le_contexte_attribue_ne_peut_pas_faire() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana"), ("sub-bob", "bob")], |g| {
+            g.projects.insert(("ana".to_string(), "p".to_string()));
+            g.projects.insert(("bob".to_string(), "p".to_string()));
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        let bob = *ids.get("sub-bob").expect("Bob dans les fixtures");
+
+        // Le contexte personnel de Bob — un nom que seul Bob possède : un paramètre et un
+        // rôle observables si jamais il se chargeait pour Ana.
+        let contexte_de_bob = lymaille::ToolsetContext::new(
+            "contexte-de-bob".to_string(),
+            lymaille::ContextLevel::User,
+        )
+        .expect("le contexte se construit")
+        .with_parameter("vol".to_string(), serde_json::json!("de-bob"))
+        .expect("le paramètre se pose")
+        .with_role(
+            "regard-de-bob".to_string(),
+            "https://vue.example/mcp".to_string(),
+        )
+        .expect("la liaison de rôle se pose");
+        poser_contexte_personnel(&db, bob, "contexte-de-bob", &contexte_de_bob).await;
+
+        // L'attribution de Bob pour `p` : un contexte du CATALOGUE, posé en premier.
+        let contexte_catalogue_bob = lymaille::ToolsetContext::new(
+            "G_vue-de-bob".to_string(),
+            lymaille::ContextLevel::Shared,
+        )
+        .expect("le contexte se construit")
+        .with_parameter("vue".to_string(), serde_json::json!("de-bob"))
+        .expect("le paramètre se pose");
+        poser_contexte_catalogue(&db, "G_vue-de-bob", &contexte_catalogue_bob).await;
+        poser_attribution(
+            &db,
+            bob,
+            "p",
+            crate::db::entities::screen_toolsets::SCREEN_PROJECT,
+            "G_vue-de-bob",
+        )
+        .await;
+
+        // Ana attribue à `p` un nom de contexte que seul Bob possède.
+        poser_attribution(
+            &db,
+            ana,
+            "p",
+            crate::db::entities::screen_toolsets::SCREEN_PROJECT,
+            "contexte-de-bob",
+        )
+        .await;
+
+        // Le contexte de `p` résolu pour Ana : rien de Bob.
+        let contexte_p = host
+            .resolve_context(&h_project_id("p"), &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte du projet se rend");
+        let p = params(&contexte_p);
+        assert_eq!(
+            p["owner"],
+            serde_json::json!("ana"),
+            "owner reste celui de l'application"
+        );
+        assert!(
+            !p.contains_key("vue"),
+            "rien du contexte catalogue de Bob n'apparaît"
+        );
+        assert!(
+            !p.contains_key("vol"),
+            "rien du contexte personnel de Bob n'apparaît"
+        );
+        assert!(
+            role_names(&contexte_p).is_empty(),
+            "rien des rôles de Bob n'apparaît"
+        );
+
+        // Bob a sa propre attribution pour `p` : son contexte catalogue est à lui.
+        let contexte_bob = host
+            .resolve_context(&h_project_id("p"), &caller_for(&ids, "sub-bob"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte de Bob se rend");
+        assert_eq!(
+            params(&contexte_bob)["vue"],
+            serde_json::json!("de-bob"),
+            "l'attribution de Bob charge son contexte catalogue"
+        );
+    }
+
+    /// Scenario « ce que le contexte attribué ne peut pas faire » (`host.sdd`) — la part
+    /// catalogue : Ana attribue à `p` un contexte du catalogue surchargeant `owner` et
+    /// nommant un toolset absent, un toolset en brouillon et le toolset privé de Bob ; le
+    /// contexte de `p` résolu pour Ana garde `owner` de l'application (la surcharge est
+    /// retirée) et ne nomme aucun des trois toolsets.
+    ///
+    /// Fixture probante de la garde `toolset_actif_existe` : sans son appel, les trois
+    /// toolsets (absent, brouillon de Bob, privé de Bob) seraient tous nommés.
+    #[tokio::test]
+    async fn le_contexte_du_catalogue_attribue_ne_nomme_qu_un_toolset_actif_pour_l_appelant() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana"), ("sub-bob", "bob")], |g| {
+            g.projects.insert(("ana".to_string(), "p".to_string()));
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        let bob = *ids.get("sub-bob").expect("Bob dans les fixtures");
+
+        // Les toolsets privés de Bob : un brouillon (aucune version active) et un actif.
+        // « absent » : aucune ligne dans aucune des deux tables.
+        poser_toolset_prive(&db, bob, "brouillon", false).await;
+        poser_toolset_prive(&db, bob, "outil_bob", true).await;
+
+        // Le contexte du catalogue que Ana attribue à `p` : surcharge `owner` (posé par
+        // l'application) et `couleur` (non posé), nomme les trois toolsets.
+        let contexte = lymaille::ToolsetContext::new(
+            "G_contexte-d-ana".to_string(),
+            lymaille::ContextLevel::Shared,
+        )
+        .expect("le contexte se construit")
+        .with_override(
+            crate::sessions::toolsets::G_VANYLINE_RESOURCES.to_string(),
+            "owner".to_string(),
+            serde_json::json!("usurpateur"),
+        )
+        .expect("la surcharge se pose")
+        .with_override(
+            crate::sessions::toolsets::G_VANYLINE_RESOURCES.to_string(),
+            "couleur".to_string(),
+            serde_json::json!("rouge"),
+        )
+        .expect("la surcharge se pose")
+        .with_toolset("absent".to_string())
+        .expect("le toolset s'ajoute")
+        .with_toolset("brouillon".to_string())
+        .expect("le toolset s'ajoute")
+        .with_toolset("outil_bob".to_string())
+        .expect("le toolset s'ajoute");
+        poser_contexte_catalogue(&db, "G_contexte-d-ana", &contexte).await;
+        poser_attribution(
+            &db,
+            ana,
+            "p",
+            crate::db::entities::screen_toolsets::SCREEN_PROJECT,
+            "G_contexte-d-ana",
+        )
+        .await;
+
+        let contexte_p = host
+            .resolve_context(&h_project_id("p"), &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte du projet se rend");
+        let p = params(&contexte_p);
+        assert_eq!(
+            p["owner"],
+            serde_json::json!("ana"),
+            "owner reste celui de l'application"
+        );
+        let outils = toolset_params(&contexte_p, crate::sessions::toolsets::G_VANYLINE_RESOURCES);
+        assert_eq!(
+            outils["owner"],
+            serde_json::json!("ana"),
+            "la surcharge sur `owner` (posé par l'application) est retirée"
+        );
+        assert_eq!(
+            outils["couleur"],
+            serde_json::json!("rouge"),
+            "la surcharge sur un paramètre non posé par l'application est conservée"
+        );
+        for nom in ["absent", "brouillon", "outil_bob"] {
+            assert!(
+                !contexte_p.toolset_names().contains(&nom.to_string()),
+                "le toolset {nom} (absent, brouillon ou privé de Bob) n'est pas nommé"
+            );
+        }
+    }
+
+    /// Must (`host.sdd`, contexte attribué) : le contexte désigné peut venir du CATALOGUE —
+    /// ligne `vanyline_project_contexts` nommant un `G_…` : ses paramètres, ses toolsets et
+    /// ses rôles s'ajoutent au contexte d'écran.
+    #[tokio::test]
+    async fn le_contexte_attribue_peut_venir_du_catalogue() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |g| {
+            g.projects.insert(("ana".to_string(), "p".to_string()));
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        poser_toolset_prive(&db, ana, "forge", true).await;
+        let contexte =
+            lymaille::ToolsetContext::new("G_partage".to_string(), lymaille::ContextLevel::Shared)
+                .expect("le contexte se construit")
+                .with_parameter("partage".to_string(), serde_json::json!("oui"))
+                .expect("le paramètre se pose")
+                .with_toolset("forge".to_string())
+                .expect("le toolset s'ajoute")
+                .with_role(
+                    "partage".to_string(),
+                    "https://partage.example/mcp".to_string(),
+                )
+                .expect("la liaison de rôle se pose");
+        poser_contexte_catalogue(&db, "G_partage", &contexte).await;
+        poser_attribution(
+            &db,
+            ana,
+            "p",
+            crate::db::entities::screen_toolsets::SCREEN_PROJECT,
+            "G_partage",
+        )
+        .await;
+
+        let ctx = host
+            .resolve_context(&h_project_id("p"), &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte du projet se rend");
+        assert_eq!(
+            params(&ctx)["partage"],
+            serde_json::json!("oui"),
+            "le paramètre du contexte du catalogue est ajouté"
+        );
+        assert_eq!(
+            ctx.toolset_names(),
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
+                crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                "forge",
+            ],
+            "le toolset du contexte du catalogue est nommé après ceux de l'application"
+        );
+        assert_eq!(
+            role_names(&ctx),
+            vec!["partage".to_string()],
+            "le rôle du contexte du catalogue est lié"
+        );
+    }
+
+    /// Must (`host.sdd`, contexte attribué — « mêmes règles d'existence et de doublon que
+    /// les personnels ») : un toolset déjà nommé par l'application, nommé une seconde fois
+    /// par le contexte attribué, n'apparaît qu'une fois.
+    #[tokio::test]
+    async fn le_contexte_attribue_ne_doublonne_pas_un_toolset_deja_nomme() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |g| {
+            g.projects.insert(("ana".to_string(), "p".to_string()));
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        poser_toolset_prive(&db, ana, "forge", true).await;
+        let contexte = lymaille::ToolsetContext::new(
+            "contexte-doublonneur".to_string(),
+            lymaille::ContextLevel::User,
+        )
+        .expect("le contexte se construit")
+        .with_toolset(crate::sessions::toolsets::G_VANYLINE_RESOURCES.to_string())
+        .expect("le toolset s'ajoute")
+        .with_toolset("forge".to_string())
+        .expect("le toolset s'ajoute");
+        poser_contexte_personnel(&db, ana, "contexte-doublonneur", &contexte).await;
+        poser_attribution(
+            &db,
+            ana,
+            "p",
+            crate::db::entities::screen_toolsets::SCREEN_PROJECT,
+            "contexte-doublonneur",
+        )
+        .await;
+
+        let ctx = host
+            .resolve_context(&h_project_id("p"), &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte du projet se rend");
+        assert_eq!(
+            ctx.toolset_names(),
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
+                crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                "forge",
+            ],
+            "G_resources nommé une seule fois, forge ajouté après les toolsets de l'application"
+        );
+    }
+
+    /// Must (`host.sdd`, contexte attribué — « après les toolsets de l'application et avant
+    /// les toolsets personnels ») : les toolsets du contexte attribué précèdent les toolsets
+    /// personnels de l'appelant dans la liste rendue.
+    #[tokio::test]
+    async fn les_toolsets_du_contexte_attribue_precedent_les_toolsets_personnels() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |g| {
+            g.projects.insert(("ana".to_string(), "p".to_string()));
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        poser_toolset_prive(&db, ana, "forge", true).await;
+        poser_toolset_prive(&db, ana, "mes_outils", true).await;
+        let contexte = lymaille::ToolsetContext::new(
+            "contexte-attribue".to_string(),
+            lymaille::ContextLevel::User,
+        )
+        .expect("le contexte se construit")
+        .with_toolset("forge".to_string())
+        .expect("le toolset s'ajoute");
+        poser_contexte_personnel(&db, ana, "contexte-attribue", &contexte).await;
+        poser_attribution(
+            &db,
+            ana,
+            "p",
+            crate::db::entities::screen_toolsets::SCREEN_PROJECT,
+            "contexte-attribue",
+        )
+        .await;
+        poser_preference(
+            &db,
+            ana,
+            crate::db::entities::screen_toolsets::SCREEN_PROJECT,
+            serde_json::json!(["mes_outils"]),
+        )
+        .await;
+
+        let ctx = host
+            .resolve_context(&h_project_id("p"), &caller_for(&ids, "sub-ana"))
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte du projet se rend");
+        assert_eq!(
+            ctx.toolset_names(),
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
+                crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                "forge",
+                "mes_outils",
+            ],
+            "les toolsets du contexte attribué précèdent les toolsets personnels"
         );
     }
 }
