@@ -78,8 +78,8 @@ l'autre. Si le travail doit être partagé, committe-le sur la branche.
 ## Règles
 
 - N'appelle `start` qu'avec un nom rendu par `agents()`.
-- Sans besoin d'un workspace, lance sans cible ; avec un workspace, désigne la
-  sandbox du projet par son nom.
+- Sans cible, le sous-agent travaille dans le contexte de la conversation ; pour le
+  faire travailler sur une autre sandbox du projet, désigne-la par son nom.
 - `wait` bloque jusqu'à la fin du run : préfère `status` pour un état rapide,
   `wait` pour attendre le résultat.
 - La délégation n'est nommée QUE par les contextes dont la liste de sous-agents

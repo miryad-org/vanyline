@@ -192,8 +192,8 @@ Scenario: un agent d'une installation d'origine peut déléguer
   Then le run aboutit ; une ligne `G_delegate` modifiée par un administrateur reste intacte
 
 Tasks:
-  [ ] 0.2.0 `G_delegate` et son skill ; adapter les comptes de toolsets publiés ; test d'abord.
-  [ ] 0.2.0 le skill `vanyline-config` dit qu'un sous-agent travaille sans sandbox ou sur une sandbox désignée du projet (`FR-23`), et que d'une sandbox à l'autre seul le contenu commité sur la branche est visible (`FR-24`) ; test d'abord.
+  [x] 0.2.0 `G_delegate` et son skill ; adapter les comptes de toolsets publiés ; test d'abord. Validé 2026-12-28 : validator Sonnet.
+  [x] 0.2.0 le skill `vanyline-config` dit qu'un sous-agent travaille dans le contexte de la conversation ou sur une sandbox désignée du projet (`FR-23`), et que d'une sandbox à l'autre seul le contenu commité sur la branche est visible (`FR-24`) ; test d'abord. Validé 2026-12-28 : validator Sonnet.
   [x] 0.1.1 aide de `show_dashboard` complète ; test d'abord.
   [x] 0.1.1 corrections de validation (mise à jour depuis 0.1.0) : ces trois Scenario, tests d'abord.
   [x] 0.1.1 noms courts des toolsets ET des agents, migration des définitions et références avant @publier_toolsets, skills (2026-12-24) : tests d'abord.

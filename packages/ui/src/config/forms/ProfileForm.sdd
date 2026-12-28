@@ -93,7 +93,7 @@ Scenario: effort de raisonnement
   Then la requête porte `sampling.extra.reasoning_effort: "high"`, les autres clés de `extra` intactes ; revenu à vide, la clé est retirée (jamais `null` dans `extra`)
 
 Tasks:
-  [ ] 0.2.0 case « Voit les images » (`vision`) ; test d'abord.
+  [x] 0.2.0 case « Voit les images » (`vision`) ; test d'abord. Validé 2026-12-28 : validator Sonnet.
   [x] 0.1.1 champ « Effort de raisonnement » (2026-12-24), porté par `sampling.extra.reasoning_effort` que lymaille transmet déjà ; test d'abord.
   [x] Champ `reasoning_events` (miryad-core 0.7.0, 2026-12-22) : tests d'abord (3 Scenarios ci-dessus), puis `ProfileForm.vue`.
   [x] Seconde passe (2026-12-11, tests d'abord) : champs numériques, `sampling.extra` conservé, nom figé.
