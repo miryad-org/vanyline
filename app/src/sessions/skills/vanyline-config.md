@@ -1,6 +1,6 @@
 ---
 name: vanyline-config
-description: Configurer vanyline avec le toolset G_resources — fournisseurs de modèles, profils, agents, toolsets, serveurs MCP, contextes, tableaux de bord, contextes et sous-agents par projet ; l'ordre de création, les noms exacts des ressources, le format d'un tableau de bord et les erreurs courantes.
+description: Configurer vanyline avec le toolset G_resources — fournisseurs de modèles, profils, agents, toolsets, serveurs MCP, types de contexte, contextes, tableaux de bord, contextes et sous-agents par projet ; l'ordre de création, les noms exacts des ressources, le format d'un tableau de bord et les erreurs courantes.
 ---
 
 # Configurer vanyline
@@ -27,9 +27,9 @@ G_resources::get("lymaille_providers", 1)
 | `lymaille_catalog_agents` / `lymaille_agents` | un agent (partagé / personnel) : son profil, ses instructions, ses toolsets |
 | `lymaille_catalog_toolsets` / `lymaille_toolsets` | un toolset (partagé / personnel) : fonctions Rhai et skills mis à disposition des agents |
 | `lymaille_mcp_servers` | un serveur MCP joignable par le réseau interne |
-| `lymaille_catalog_context_types` | un type de contexte (accueil, configuration, projet, sandbox) |
+| `lymaille_catalog_context_types` | un type de contexte du catalogue (accueil, configuration, projet, sandbox — voir « Types de contexte ») |
 | `lymaille_catalog_contexts` | un contexte publié : quel agent et quels toolsets pour un écran |
-| `lymaille_contexts` | un contexte personnel de l'utilisateur |
+| `lymaille_contexts` | un contexte personnel de l'utilisateur ; son champ `context_type` désigne son type (voir « Types de contexte ») |
 | `dashboards` | un tableau de bord personnalisé ou complémentaire (voir plus bas) |
 | `project-contexts` | le contexte attribué à un projet (voir plus bas) |
 | `project-subagents` | les sous-agents disponibles dans les conversations d'un projet (voir plus bas) |
@@ -53,6 +53,27 @@ Pour modifier, lis d'abord (`get`), change les seuls champs voulus, puis `update
 avec la ressource complète : un `update` partiel peut être refusé.
 Ne supprime rien sans que l'utilisateur l'ait demandé nommément, et dis
 exactement ce que tu supprimes.
+
+## Types de contexte
+
+Un contexte s'ouvre avec un **type de contexte** : un type du catalogue
+(`lymaille_catalog_context_types` — accueil, configuration, projet, sandbox) ou
+un type **privé** que l'utilisateur crée pour lui-même (ressource
+`lymaille_context_types` ; un type privé ne donne aucun droit de script).
+
+Le champ `context_type` d'un contexte personnel (`lymaille_contexts`) désigne
+son type, et la désignation dépend de la nature du type :
+
+- un type du catalogue se désigne par `G_<nom>` — par exemple `G_home` ;
+- un type privé se désigne par son nom seul — par exemple `mon-type`.
+
+Un identifiant `H_…` et une casse réservée (`g_…`, `h_…`) sont refusés.
+Attention : un contexte qui désignait un type du catalogue par son nom seul ne
+s'ouvre plus — écrire `G_<nom>`.
+
+La ressource `lymaille_context_types` (types privés) n'est pas parmi celles que
+`G_resources` lit et écrit : tu ne désignes des types privés que dans le champ
+`context_type` d'un contexte.
 
 ## Les tableaux de bord (`dashboards`)
 
