@@ -1,0 +1,214 @@
+import { mount } from '@vue/test-utils';
+import { nextTick } from 'vue';
+import { describe, expect, it } from 'vitest';
+import type { Widget } from '@vanyline/protocol';
+import DashboardGridEditor from './DashboardGridEditor.vue';
+import { MAX_WIDGETS } from './gridLayout';
+
+// Scenarios de DashboardGridEditor.sdd, tâche « DashboardGridEditor.vue : gestes à la
+// souris, au doigt et au clavier, ajout, retrait, config ; tests d'abord ». Le glisser
+// est piloté par des événements pointeur (souris ET tactile : même canal) ; la
+// vérification dans un vrai navigateur reste la tâche suivante de la spec (jsdom ne
+// prouve pas le glisser rendu). La géométrie du geste : une colonne = largeur de la
+// grille / 12 (stubée à 1200 px → 100 px), une rangée = 96 px (`Handles`).
+
+function tuile(id: string, champs: Partial<Widget> = {}): Widget {
+  return { id, type: 'markdown', config: {}, x: 0, y: 0, w: 6, h: 2, ...champs };
+}
+
+/** Événement pointeur : `MouseEvent` porte `clientX`/`clientY` et déclenche les
+ *  écouteurs `pointerdown`/`pointermove`/`pointerup` (jsdom n'a pas de constructeur
+ *  `PointerEvent` fiable). */
+function pointer(type: string, x: number, y: number): Event {
+  return new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+}
+
+function key(type: string, init: KeyboardEventInit = {}): KeyboardEvent {
+  return new KeyboardEvent(type, { bubbles: true, cancelable: true, ...init });
+}
+
+function chevauchent(a: Widget, b: Widget): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+function editor(widgets: Widget[]) {
+  const wrapper = mount(DashboardGridEditor, { props: { widgets } });
+  // jsdom ne fait pas de mise en page : la largeur de la grille est stubée pour que
+  // le geste traduise les pixels en colonnes (1200 px / 12 = 100 px par colonne).
+  const surface = wrapper.get('[data-test="grid-surface"]').element;
+  Object.defineProperty(surface, 'clientWidth', { value: 1200, configurable: true });
+  return wrapper;
+}
+
+function tile(wrapper: ReturnType<typeof editor>, id: string) {
+  return wrapper.get(`[data-test="grid-tile"][data-widget-id="${id}"]`);
+}
+
+/** Élément HTML d'une tuile (typage : `.element` est un `VueNode`). */
+function tileEl(wrapper: ReturnType<typeof editor>, id: string): HTMLElement {
+  return tile(wrapper, id).element as HTMLElement;
+}
+
+function head(wrapper: ReturnType<typeof editor>, id: string): Element {
+  return tile(wrapper, id).get('[data-test="grid-tile-head"]').element;
+}
+
+function handle(wrapper: ReturnType<typeof editor>, id: string): Element {
+  return tile(wrapper, id).get('[data-test="grid-tile-resize"]').element;
+}
+
+/** Sélection : appui sur le corps de la tuile (l'en-tête, lui, lance un geste). */
+async function selectTile(wrapper: ReturnType<typeof editor>, id: string): Promise<void> {
+  tile(wrapper, id).element.dispatchEvent(pointer('pointerdown', 100, 100));
+  await nextTick();
+}
+
+function pressed(wrapper: ReturnType<typeof editor>): Widget[][] {
+  const emitted = wrapper.emitted('update:widgets');
+  expect(emitted, 'au moins un update:widgets').toBeTruthy();
+  return emitted!.map((call) => call[0] as Widget[]);
+}
+
+describe('DashboardGridEditor', () => {
+  it('Scenario: déplacer — la tuile glissée prend la place, la recouverte descend sous elle, aucune ne chevauche', () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2 });
+    const b = tuile('b', { x: 6, y: 0, w: 6, h: 2, config: { titre: 'B' } });
+    const wrapper = editor([a, b]);
+    // Glisser l'en-tête de `a` de 6 colonnes à droite (600 px), même rangée.
+    head(wrapper, 'a').dispatchEvent(pointer('pointerdown', 100, 50));
+    window.dispatchEvent(pointer('pointermove', 700, 50));
+    window.dispatchEvent(pointer('pointerup', 700, 50));
+    const emits = pressed(wrapper);
+    expect(emits).toHaveLength(1);
+    const apres = emits[0];
+    expect(apres.map((t) => ({ id: t.id, x: t.x, y: t.y }))).toEqual([
+      { id: 'a', x: 6, y: 0 },
+      { id: 'b', x: 6, y: 2 },
+    ]);
+    expect(chevauchent(apres[0], apres[1])).toBe(false);
+    // Must : seule la géométrie change — `id`, `type` et `config` sont repris tels quels.
+    expect(apres[0]).toMatchObject({ id: 'a', type: 'markdown', config: {} });
+    expect(apres[1]).toMatchObject({ id: 'b', type: 'markdown', config: { titre: 'B' } });
+  });
+
+  it('Scenario: redimensionner dans les bornes — élargie au-delà du bord droit, `w` reste 4 ; réduite au-delà de zéro, `w` vaut 1', () => {
+    const a = tuile('a', { x: 8, y: 0, w: 4, h: 2 });
+    const wrapper = editor([a]);
+    // Poignée du coin bas droit : +10 colonnes demandées (x 8 + 14 > 12) → `w` reste 4.
+    handle(wrapper, 'a').dispatchEvent(pointer('pointerdown', 900, 100));
+    window.dispatchEvent(pointer('pointermove', 1900, 100));
+    window.dispatchEvent(pointer('pointerup', 1900, 100));
+    // Réduite au-delà de zéro (−10 colonnes) : `w` vaut 1, jamais 0.
+    handle(wrapper, 'a').dispatchEvent(pointer('pointerdown', 900, 100));
+    window.dispatchEvent(pointer('pointermove', -100, 100));
+    window.dispatchEvent(pointer('pointerup', -100, 100));
+    const emits = pressed(wrapper);
+    expect(emits).toHaveLength(2);
+    expect(emits[0][0]).toMatchObject({ x: 8, y: 0, w: 4, h: 2 });
+    expect(emits[1][0]).toMatchObject({ x: 8, w: 1, h: 2 });
+  });
+
+  it('Scenario: annuler un geste — Échap pendant le glissement, la tuile reprend sa place, aucun update:widgets', async () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2 });
+    const wrapper = editor([a]);
+    head(wrapper, 'a').dispatchEvent(pointer('pointerdown', 100, 50));
+    window.dispatchEvent(pointer('pointermove', 500, 200));
+    window.dispatchEvent(key('keydown', { key: 'Escape' }));
+    await nextTick();
+    expect(wrapper.emitted('update:widgets')).toBeUndefined();
+    // La tuile reprend sa place : le rendu ne porte plus le prévisualisé du geste.
+    const element = tileEl(wrapper, 'a');
+    expect(element.style.gridColumn).toBe('1 / span 6');
+    expect(element.style.gridRow).toBe('1 / span 2');
+    // Le geste est bien terminé : un nouveau glissement fonctionne.
+    head(wrapper, 'a').dispatchEvent(pointer('pointerdown', 100, 50));
+    window.dispatchEvent(pointer('pointermove', 200, 50));
+    window.dispatchEvent(pointer('pointerup', 200, 50));
+    expect(pressed(wrapper)[0][0]).toMatchObject({ x: 1, y: 0 });
+  });
+
+  it('Scenario: au clavier — tuile sélectionnée, `→` puis `Maj`+`↓` : `x` augmente de 1, puis `h` de 1', async () => {
+    const a = tuile('a', { x: 2, y: 3, w: 6, h: 2 });
+    const wrapper = editor([a]);
+    await selectTile(wrapper, 'a');
+    const element = tile(wrapper, 'a').element;
+    element.dispatchEvent(key('keydown', { key: 'ArrowRight' }));
+    // Le composant est piloté par ses props : le parent reporte la place avant le
+    // second appui (comme le fera l'écran hôte).
+    await wrapper.setProps({ widgets: pressed(wrapper)[0] });
+    element.dispatchEvent(key('keydown', { key: 'ArrowDown', shiftKey: true }));
+    const emits = pressed(wrapper);
+    expect(emits).toHaveLength(2);
+    expect(emits[0][0]).toMatchObject({ x: 3, y: 3, w: 6, h: 2 });
+    expect(emits[1][0]).toMatchObject({ x: 3, y: 3, w: 6, h: 3 });
+  });
+
+  it('Scenario: au clavier — `Suppr` retire la tuile sélectionnée', async () => {
+    const a = tuile('a', { x: 0, y: 0 });
+    const b = tuile('b', { x: 6, y: 0 });
+    const wrapper = editor([a, b]);
+    await selectTile(wrapper, 'a');
+    tile(wrapper, 'a').element.dispatchEvent(key('keydown', { key: 'Suppr' }));
+    const emits = pressed(wrapper);
+    expect(emits[0]).toHaveLength(1);
+    expect(emits[0][0]).toEqual(b);
+  });
+
+  it('Scenario: ajouter et retirer — à 24 tuiles l\'ajout est désactivé avec la raison ; après un retrait, il est de nouveau possible', async () => {
+    const pleins = Array.from({ length: MAX_WIDGETS }, (_, i) => tuile(`w${i}`, { y: i * 2 }));
+    const wrapper = editor(pleins);
+    const bouton = wrapper.get('[data-test="grid-add"]');
+    expect((bouton.element as HTMLButtonElement).disabled).toBe(true);
+    expect(wrapper.find('[data-test="grid-add-reason"]').exists()).toBe(true);
+    // Retrait d'une tuile : l'ajout redevient possible.
+    tile(wrapper, 'w0').get('[data-test="grid-tile-remove"]').trigger('click');
+    const retire = pressed(wrapper);
+    expect(retire[0]).toHaveLength(MAX_WIDGETS - 1);
+    await wrapper.setProps({ widgets: retire[0] });
+    expect((wrapper.get('[data-test="grid-add"]').element as HTMLButtonElement).disabled).toBe(false);
+    // Ajout d'un type du registre : la tuile arrive sous les autres (`x` 0, `w` 6,
+    // `h` 2, `config` {}, identifiant neuf et unique).
+    const choix = wrapper.get('[data-test="grid-add-type"]');
+    (choix.element as HTMLSelectElement).value = 'code-health';
+    choix.element.dispatchEvent(new Event('change'));
+    await wrapper.get('[data-test="grid-add"]').trigger('click');
+    const ajoutees = pressed(wrapper);
+    expect(ajoutees).toHaveLength(2);
+    const ajouteesListe = ajoutees[1];
+    expect(ajouteesListe).toHaveLength(MAX_WIDGETS);
+    const nouveau = ajouteesListe[ajouteesListe.length - 1];
+    expect(nouveau).toMatchObject({ type: 'code-health', x: 0, w: 6, h: 2, config: {} });
+    expect(nouveau.id).toBeTruthy();
+    expect(ajouteesListe.slice(0, -1).some((t) => t.id === nouveau.id)).toBe(false);
+  });
+
+  it('config — un JSON illisible est signalé et n\'est pas reporté ; un JSON valide ne change que le `config`', async () => {
+    const a = tuile('a', { x: 1, y: 2, w: 6, h: 2, config: { titre: 'A' } });
+    const wrapper = editor([a]);
+    await selectTile(wrapper, 'a');
+    const zone = wrapper.get('[data-test="grid-config"]').element as HTMLTextAreaElement;
+    expect(zone.value).toBe(JSON.stringify({ titre: 'A' }, null, 2));
+    // JSON illisible : signalé, aucun report.
+    zone.value = '{ pas du JSON';
+    zone.dispatchEvent(new Event('input'));
+    await nextTick();
+    expect(wrapper.emitted('update:widgets')).toBeUndefined();
+    expect(wrapper.find('[data-test="grid-config-error"]').exists()).toBe(true);
+    // JSON valide : reporté, seule la géométrie d'origine bouge — pas elle.
+    zone.value = '{"titre":"B"}';
+    zone.dispatchEvent(new Event('input'));
+    await nextTick();
+    expect(wrapper.find('[data-test="grid-config-error"]').exists()).toBe(false);
+    const emits = pressed(wrapper);
+    expect(emits).toHaveLength(1);
+    expect(emits[0]).toEqual([{ ...a, config: { titre: 'B' } }]);
+  });
+
+  it('une tuile affiche son type et le titre de son config', () => {
+    const a = tuile('a', { type: 'bar', config: { title: 'Ventes' } });
+    const wrapper = editor([a]);
+    const texte = tile(wrapper, 'a').text();
+    expect(texte).toContain('bar');
+    expect(texte).toContain('Ventes');
+  });
+});
