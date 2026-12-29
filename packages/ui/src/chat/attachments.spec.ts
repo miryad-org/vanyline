@@ -174,6 +174,101 @@ describe('attachments.ts — borne de 128 Kio par message (Must)', () => {
   });
 });
 
+describe('attachments.ts — Scenario « budget du message saturé » (Must « aucune pièce n\'est perdue »)', () => {
+  it('huit pièces de 32 Kio : composées + en attente font exactement les huit, message borné à 128 Kio', () => {
+    const registry = createAttachments();
+    const ids: string[] = [];
+    for (let index = 0; index < 8; index += 1) {
+      ids.push(
+        registry.attach({
+          kind: 'k',
+          label: `piece-${index}`,
+          text: 'a'.repeat(MAX_ATTACHMENT_BYTES),
+        }),
+      );
+    }
+
+    const composed = registry.takeMessage('');
+
+    // Le message ne dépasse pas 128 Kio.
+    expect(utf8Bytes(composed)).toBeLessThanOrEqual(MAX_MESSAGE_BYTES);
+
+    // Relecture : les pièces composées se relisent.
+    const parsed = parseMessage(composed);
+    expect(parsed.typed).toBe('');
+
+    // Aucune pièce perdue : les pièces composées et les pièces restées en
+    // attente font exactement les huit — et les pièces restées en attente
+    // sont la fin de la liste (l'ordre de jointure est conservé).
+    expect(parsed.attachments.length + registry.pending.value.length).toBe(8);
+    expect(registry.pending.value.map((piece) => piece.id)).toEqual(
+      ids.slice(8 - registry.pending.value.length),
+    );
+    expect(registry.pending.value.length).toBeGreaterThan(0);
+  });
+
+  it('un texte tapé qui sature seul le budget : aucune pièce composée, toutes restent en attente puis partent au tour suivant', () => {
+    const registry = createAttachments();
+    registry.attach({ kind: 'k', label: 'a', text: 'x' });
+    registry.attach({ kind: 'k', label: 'b', text: 'y' });
+    const typed = 'q'.repeat(MAX_MESSAGE_BYTES + 1);
+
+    const composed = registry.takeMessage(typed);
+
+    // Sans pièce composable, le texte tapé est rendu tel quel (Must : un
+    // message sans pièce est rendu à l'identique) et TOUTES les pièces
+    // restent en attente.
+    expect(composed).toBe(typed);
+    expect(registry.pending.value.map((piece) => piece.label)).toEqual([
+      'a',
+      'b',
+    ]);
+
+    // Restées en attente, elles sont composées au prochain message.
+    const next = registry.takeMessage('question ?');
+    const parsed = parseMessage(next);
+    expect(parsed.typed).toBe('question ?');
+    expect(parsed.attachments.map((piece) => piece.text)).toEqual(['x', 'y']);
+    expect(registry.pending.value).toHaveLength(0);
+  });
+});
+
+describe('attachments.ts — Scenario « plusieurs pièces sans texte »', () => {
+  it('quatre pièces et aucun texte tapé : le texte relu est vide, sans retour à la ligne résiduel', () => {
+    const registry = createAttachments();
+    for (let index = 0; index < 4; index += 1) {
+      registry.attach({
+        kind: 'k',
+        label: `piece-${index}`,
+        text: `tome-${index}`,
+      });
+    }
+
+    const composed = registry.takeMessage('');
+    const parsed = parseMessage(composed);
+
+    expect(parsed.typed).toBe('');
+    expect(parsed.attachments.map((piece) => piece.text)).toEqual([
+      'tome-0',
+      'tome-1',
+      'tome-2',
+      'tome-3',
+    ]);
+  });
+
+  it('de une à cinq pièces sans texte : le texte relu reste vide, quel que soit le nombre de blocs', () => {
+    for (let count = 1; count <= 5; count += 1) {
+      const registry = createAttachments();
+      for (let index = 0; index < count; index += 1) {
+        registry.attach({ kind: 'k', label: `piece-${index}`, text: 'x' });
+      }
+      const parsed = parseMessage(registry.takeMessage(''));
+      expect(parsed.typed).toBe('');
+      expect(parsed.attachments).toHaveLength(count);
+    }
+  });
+});
+
 describe('attachments.ts — message sans pièce (Must)', () => {
   it('un message sans pièce est rendu à l\'identique', () => {
     const registry = createAttachments();

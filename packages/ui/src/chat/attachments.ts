@@ -35,8 +35,10 @@ export interface AttachmentsRegistry {
   remove(id: string): void;
   /** Les pièces en attente (réactif). */
   readonly pending: Ref<PendingAttachment[]>;
-  /** Compose le message envoyé (pièces jointes + `typed`) et VIDE la liste
-   *  en attente. Sans pièce, `typed` est rendu à l'identique
+  /** Compose le message envoyé (pièces jointes + `typed`). Seules les pièces
+   *  composées quittent la liste en attente : celles qui ne tiennent plus dans
+   *  le budget du message y RESTENT (`attachments.sdd`, Must « aucune pièce
+   *  n'est perdue »). Sans pièce, `typed` est rendu à l'identique
    *  (`attachments.sdd`, Must). */
   takeMessage(typed: string): string;
 }
@@ -154,15 +156,27 @@ function footerLine(id: string): string {
   return `[fin de pièce jointe ${id}]`;
 }
 
+/** Message composé : son contenu et le nombre de pièces composées — les
+ *  pièces suivantes de la liste en attente ne tiennent plus dans le budget du
+ *  message et y RESTENT (`attachments.sdd`, Must « aucune pièce n'est perdue »
+ *  ; la composition suit l'ordre de jointure, les pièces composées forment un
+ *  préfixe). */
+interface ComposedMessage {
+  content: string;
+  composed: number;
+}
+
 /** Compose le message : chaque pièce en un bloc borné (32 Kio par pièce,
  *  128 Kio par message — `attachments.sdd`, Must), sur une frontière de
- *  caractère, la coupe étant dite dans le bloc ; puis le texte tapé. Une
- *  pièce dont le bloc ne tient plus dans le budget du message est abandonnée
- *  (cas non spécifié : le budget est saturé). */
+ *  caractère, la coupe étant dite dans le bloc ; puis le texte tapé. Dès qu'une
+ *  pièce ne tient plus dans le budget du message, la composition s'arrête :
+ *  cette pièce et les suivantes restent en attente (Must « aucune pièce n'est
+ *  perdue ») — le budget ne faisant que décroître, aucune pièce suivante ne
+ *  tiendrait non plus. */
 function composeMessage(
   pieces: readonly PendingAttachment[],
   typed: string,
-): string {
+): ComposedMessage {
   const blocks: string[] = [];
   let used = 0;
   const tailBytes = typed !== '' ? utf8Length(SEPARATOR + typed) : 0;
@@ -175,7 +189,9 @@ function composeMessage(
       2;
     const room = MAX_MESSAGE_BYTES - used - separator - tailBytes - skeleton;
     if (room < 0) {
-      continue;
+      // La pièce ne tient plus dans le budget : elle reste en attente, et il
+      // en est de même de toutes les suivantes (budget décroissant).
+      break;
     }
     let text = piece.text;
     let note: string | null = null;
@@ -185,7 +201,9 @@ function composeMessage(
       const noteBytes = utf8Length(note) + 1;
       const textRoom = limit - noteBytes;
       if (textRoom < 0) {
-        continue;
+        // Même sans texte, la mention de coupe ne tient pas : la pièce reste
+        // en attente (les suivantes ont moins de place).
+        break;
       }
       text = cutAtBytes(text, textRoom);
     }
@@ -199,9 +217,12 @@ function composeMessage(
     used += separator + utf8Length(block);
   }
   if (blocks.length === 0) {
-    return typed;
+    return { content: typed, composed: 0 };
   }
-  return blocks.join(SEPARATOR) + (typed !== '' ? SEPARATOR + typed : '');
+  return {
+    content: blocks.join(SEPARATOR) + (typed !== '' ? SEPARATOR + typed : ''),
+    composed: blocks.length,
+  };
 }
 
 /** Lit la ligne d'ouverture d'un bloc ; `null` si la ligne n'est pas une
@@ -251,7 +272,6 @@ export function parseMessage(content: string): {
   const lines = content.split('\n');
   const attachments: Attachment[] = [];
   const rest: string[] = [];
-  let blocks = 0;
   let index = 0;
   while (index < lines.length) {
     const meta = parseOpening(lines[index]);
@@ -282,17 +302,17 @@ export function parseMessage(content: string): {
       ...(meta.source === '' ? {} : { source: meta.source }),
       text: body.join('\n'),
     });
-    blocks += 1;
     index = end + 1;
+    // La composition sépare chaque bloc du bloc suivant (et du texte tapé)
+    // par `\n\n` : une ligne vide. Le bloc refermé, cette ligne de
+    // séparation est consommée — le texte relu ne porte aucun retour à la
+    // ligne résiduel, y compris quand aucun texte n'a été tapé (Scenario
+    // « plusieurs pièces sans texte »).
+    if (index < lines.length && lines[index] === '') {
+      index += 1;
+    }
   }
-  let typed = rest.join('\n');
-  // La composition sépare chaque bloc (et le texte tapé) par `\n\n` : une
-  // fois les blocs retirés, il reste `blocks` retours à la ligne avant le
-  // texte tapé.
-  if (blocks > 0 && typed.startsWith('\n'.repeat(blocks))) {
-    typed = typed.slice(blocks);
-  }
-  return { typed, attachments };
+  return { typed: rest.join('\n'), attachments };
 }
 
 /** Crée le registre de pièces jointes d'un chat (`attachments.sdd`,
@@ -316,9 +336,12 @@ export function createAttachments(): AttachmentsRegistry {
       if (pending.value.length === 0) {
         return typed;
       }
-      const composed = composeMessage(pending.value, typed);
-      pending.value = [];
-      return composed;
+      const { content, composed } = composeMessage(pending.value, typed);
+      // Seules les pièces composées quittent la liste : celles qui ne tiennent
+      // plus dans le budget du message y restent, visibles dans la saisie
+      // (`attachments.sdd`, Must « aucune pièce n'est perdue »).
+      pending.value = pending.value.slice(composed);
+      return content;
     },
   };
 }
