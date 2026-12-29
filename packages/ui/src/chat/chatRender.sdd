@@ -276,4 +276,4 @@ Tasks:
     aucune dépendance ajoutée (`codemirror` et `@codemirror/*` sont déjà dans `packages/ui` et `frontend`).
   [x] Fournir `vanyline.codeHighlighter` depuis le frontend (à côté de `vanyline.chatBackend`, dans `ContextChat.vue` ou la racine) : alias de fences → `languageExtensionForPath`, mode `shell` ajouté ;
     `@codemirror/language` déjà présent côté `packages/ui`, `@codemirror/view` et `@codemirror/legacy-modes` à ajouter à `packages/ui/package.json` si l'import direct y est nécessaire.
-  [ ] 0.2.0 diagrammes mermaid rendus dans le chat (Scenario « diagramme_mermaid… ») ; tests d'abord.
+  [x] 0.2.0 diagrammes mermaid rendus dans le chat (Scenario « diagramme_mermaid… ») ; tests d'abord.
