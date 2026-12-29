@@ -149,11 +149,22 @@ describe('App', () => {
     }
   });
 
-  it('vue de sandbox : la barre inférieure du shell est retirée sous md (barre à onglets propre)', async () => {
+  // Scenario « vue_de_sandbox_garde_la_barre » (layout.sdd) : la vue de sandbox
+  // n'a pas de barre propre — AppNav y est affichée comme sur les autres routes,
+  // aucune classe de coquille ne la masque (la feuille plein écran de l'assistant
+  // s'arrête au-dessus d'elle via --nav-h ; cf. shell.guard.spec.ts).
+  it('Scenario: vue_de_sandbox_garde_la_barre — la vue de sandbox garde AppNav, aucune classe ne la masque', async () => {
     const wrapper = mountApp();
     await wrapper.vm.$router.push('/p/foo/s/bar/overview');
-    expect(wrapper.find('.shell-app').classes()).toContain('shell-app--own-bar');
+    expect(wrapper.findComponent(AppNav).exists()).toBe(true);
+    expect(wrapper.find('nav[aria-label="Navigation principale"]').exists()).toBe(true);
+    expect(
+      wrapper.find('.shell-app').classes(),
+      'aucune classe de coquille ne masque la barre sur cette route',
+    ).not.toContain('shell-app--own-bar');
+    // Comparaison avec une autre route hors IDE : même rendu de barre.
     await wrapper.vm.$router.push('/');
+    expect(wrapper.findComponent(AppNav).exists()).toBe(true);
     expect(wrapper.find('.shell-app').classes()).not.toContain('shell-app--own-bar');
   });
 

@@ -88,6 +88,22 @@ describe('layout — le_chat_contextuel_occupe_le_reste_de_la_colonne', () => {
   });
 });
 
+describe('layout — vue_de_sandbox_garde_la_barre', () => {
+  // Scenario « vue_de_sandbox_garde_la_barre » (layout.sdd) : aucune classe ni
+  // règle de la coquille ne masque AppNav sur la route `sandbox-overview`. Le
+  // rendu est couvert par App.spec.ts ; ici on fige l'absence de règle CSS.
+  const app = readFileSync(join(FRONTEND_SRC, 'App.vue'), 'utf8');
+
+  it('App.vue ne porte aucune classe masquant la barre (shell-app--own-bar)', () => {
+    expect(app).not.toMatch(/shell-app--own-bar/);
+    expect(app).not.toMatch(/ownsBottomBar/);
+  });
+
+  it('aucune règle ne masque .app-nav (display: none ciblant la nav)', () => {
+    expect(app).not.toMatch(/\.app-nav[^{}]*\{[^}]*display\s*:\s*none/);
+  });
+});
+
 describe('layout — fond_via_theme', () => {
   const css = readFileSync(STYLE_CSS, 'utf8');
   const app = readFileSync(join(FRONTEND_SRC, 'App.vue'), 'utf8');

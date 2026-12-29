@@ -36,8 +36,6 @@ const screenKey = computed(() => {
 // Plus de "media-station" en dur : la barre d'état lit elle-même la sandbox de la
 // route (`GET /api/sandboxes/<nom>`), plus de prop `workspace` (ide.sdd, Scenario
 // « barre d'état sans valeur factice »).
-/** La vue de sandbox porte sa propre barre d'onglets mobile : celle du shell est retirée sous md. */
-const ownsBottomBar = computed(() => route.name === 'sandbox-overview');
 
 // --- Actions d'interface (`uiActions.sdd`) --------------------------------------------
 
@@ -99,7 +97,7 @@ onMounted(() => {
     </div>
     <!-- Hors IDE : shell commun (cf. components/shell/shell.sdd). La page ne défile jamais ;
          seule la région de contenu défile. -->
-    <div v-else class="shell shell-app" :class="{ 'shell-app--own-bar': ownsBottomBar }">
+    <div v-else class="shell shell-app">
       <AppNav :projects="navProjects" :sandboxes="navSandboxes" />
       <div class="app-main">
         <div class="ctx-bar">
@@ -236,9 +234,6 @@ onMounted(() => {
 }
 
 @media (max-width: 767px) {
-  .shell-app--own-bar :deep(.app-nav) {
-    display: none;
-  }
   .shell-app {
     /* La nav est en premier dans le DOM : column-reverse la place en bas. */
     flex-direction: column-reverse;
