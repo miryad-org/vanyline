@@ -79,6 +79,25 @@ const settle = async (rounds = 6): Promise<void> => {
   for (let i = 0; i < rounds; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
+/** Port simulé : chaque déclaration ajoute une entrée, chaque retrait la retire. */
+function fauxPort() {
+  const actifs = new Set<{ modifie: boolean }>();
+  const port = vi.fn((estModifie: boolean) => {
+    const entree = { modifie: estModifie };
+    actifs.add(entree);
+    return () => {
+      actifs.delete(entree);
+    };
+  });
+  return { port, actifs };
+}
+
+/** Au moins une entrée déclarée vraie ? */
+function declare(actifs: Set<{ modifie: boolean }>): boolean {
+  for (const entree of actifs) if (entree.modifie) return true;
+  return false;
+}
+
 /** Ouvre le mode « Expert » (la grille est le mode par défaut) : l'éditeur JSON de
  *  CodeMirror apparaît. */
 async function ouvrirExpert(wrapper: ReturnType<typeof mount>): Promise<void> {
@@ -404,25 +423,6 @@ describe('DashboardEditor — pas un tableau de widgets', () => {
 // l'annulation, et il est retiré au démontage. Clé reprise de
 // `frontend/src/uiActions.sdd`.
 describe('DashboardEditor — saisie non enregistrée', () => {
-  /** Port simulé : chaque déclaration ajoute une entrée, chaque retrait la retire. */
-  function fauxPort() {
-    const actifs = new Set<{ modifie: boolean }>();
-    const port = vi.fn((estModifie: boolean) => {
-      const entree = { modifie: estModifie };
-      actifs.add(entree);
-      return () => {
-        actifs.delete(entree);
-      };
-    });
-    return { port, actifs };
-  }
-
-  /** Au moins une entrée déclarée vraie ? */
-  function declare(actifs: Set<{ modifie: boolean }>): boolean {
-    for (const entree of actifs) if (entree.modifie) return true;
-    return false;
-  }
-
   it('Scenario: un tableau en cours d\'édition se déclare — champ modifié : vrai jusqu\'à l\'enregistrement ou l\'annulation, retiré au démontage', async () => {
     setupFetch((method, url) => {
       if (method === 'POST' && url === '/api/v1/dashboards') {
@@ -508,5 +508,97 @@ describe('DashboardEditor — saisie non enregistrée', () => {
 
     expect(port).toHaveBeenCalledWith(true);
     expect(declare(actifs)).toBe(true);
+  });
+});
+
+// Scenario « configuration illisible » (DashboardGridEditor.sdd) et la ligne du
+// brouillon dans `Handles` : un brouillon de configuration illisible est une saisie
+// non enregistrée (prop d'émission `invalid(boolean)` vers `DashboardEditor`), reste
+// attaché à sa tuile quand on en change, et empêche d'enregistrer ou de passer en
+// expert — les deux actions sont refusées avec la raison.
+describe('DashboardEditor — brouillon de configuration illisible', () => {
+  it('Scenario: configuration illisible — le brouillon reste attaché à sa tuile, le mode expert et l\'enregistrement sont refusés avec la raison, la saisie est déclarée', async () => {
+    const spy = setupFetch(() => undefined);
+    const { port, actifs } = fauxPort();
+    const wrapper = mount(DashboardEditor, {
+      props: { view: view({ widgets: [tuile('a'), tuile('b', { x: 6 })] }) },
+      global: { provide: { 'vanyline.unsavedInput': port } },
+    });
+    const surface = wrapper.get('[data-test="grid-surface"]').element;
+    Object.defineProperty(surface, 'clientWidth', { value: 1200, configurable: true });
+
+    // Une tuile dont le JSON de configuration est illisible : sélection de la tuile,
+    // puis saisie d'un JSON illisible dans le champ de configuration (brouillon).
+    wrapper
+      .get('[data-test="grid-tile"][data-widget-id="a"]')
+      .element.dispatchEvent(pointer('pointerdown', 100, 100));
+    await nextTick();
+    const zone = wrapper.get('[data-test="grid-config"]').element as HTMLTextAreaElement;
+    zone.value = '{ pas du JSON';
+    zone.dispatchEvent(new Event('input'));
+    await nextTick();
+
+    // La saisie est déclarée non enregistrée (le déclarant répond vrai).
+    expect(port).toHaveBeenCalledWith(true);
+    expect(declare(actifs)).toBe(true);
+
+    // On sélectionne une autre tuile puis revient : le brouillon est toujours là.
+    wrapper
+      .get('[data-test="grid-tile"][data-widget-id="b"]')
+      .element.dispatchEvent(pointer('pointerdown', 700, 100));
+    await nextTick();
+    wrapper
+      .get('[data-test="grid-tile"][data-widget-id="a"]')
+      .element.dispatchEvent(pointer('pointerdown', 100, 100));
+    await nextTick();
+    expect((wrapper.get('[data-test="grid-config"]').element as HTMLTextAreaElement).value).toBe(
+      '{ pas du JSON',
+    );
+
+    // On demande le mode expert : refusé avec la raison, on reste en grille.
+    await wrapper.get('[data-test="editor-mode-expert"]').trigger('click');
+    await settle();
+    expect(wrapper.find('[data-test="dashboard-grid-editor"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="widgets-editor"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="editor-error"]').text()).toContain('illisible');
+
+    // On demande l'enregistrement : refusé avec la raison, aucune requête d'écriture.
+    await wrapper.get('[data-test="editor-save"]').trigger('click');
+    await settle();
+    expect(wrapper.get('[data-test="editor-error"]').text()).toContain('illisible');
+    expect(
+      spy.mock.calls.filter(([, init]) => (init?.method ?? 'GET') !== 'GET'),
+      'aucune requête d\'écriture',
+    ).toHaveLength(0);
+    expect(wrapper.emitted('saved')).toBeUndefined();
+  });
+
+  it('le brouillon résolu (JSON relu) débloque le passage en mode expert', async () => {
+    const wrapper = mount(DashboardEditor, {
+      props: { view: view({ widgets: [tuile('a')] }) },
+    });
+    wrapper
+      .get('[data-test="grid-tile"][data-widget-id="a"]')
+      .element.dispatchEvent(pointer('pointerdown', 100, 100));
+    await nextTick();
+    const zone = wrapper.get('[data-test="grid-config"]').element as HTMLTextAreaElement;
+    zone.value = '{ pas du JSON';
+    zone.dispatchEvent(new Event('input'));
+    await nextTick();
+    // Tant que le brouillon est illisible : le mode expert est refusé.
+    await wrapper.get('[data-test="editor-mode-expert"]').trigger('click');
+    await settle();
+    expect(wrapper.find('[data-test="widgets-editor"]').exists()).toBe(false);
+    // JSON relu : le brouillon est résolu, le passage en mode expert passe, la raison
+    // de refus n'est plus affichée.
+    zone.value = '{"titre":"C"}';
+    zone.dispatchEvent(new Event('input'));
+    await nextTick();
+    await wrapper.get('[data-test="editor-mode-expert"]').trigger('click');
+    await settle();
+    expect(wrapper.find('[data-test="widgets-editor"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="editor-error"]').exists()).toBe(false);
+    const def = JSON.parse(editorDoc(wrapper)) as Widget[];
+    expect(def[0]).toMatchObject({ id: 'a', config: { titre: 'C' } });
   });
 });

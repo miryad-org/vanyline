@@ -309,3 +309,85 @@ describe('DashboardGridEditor', () => {
     expect(texte).toContain('Ventes');
   });
 });
+
+// Scenario « configuration illisible » (DashboardGridEditor.sdd) et la ligne du
+// brouillon dans `Handles` : « un brouillon de configuration illisible est une saisie
+// non enregistrée (prop d'émission `invalid(boolean)` vers `DashboardEditor`), reste
+// attaché à sa tuile quand on en change, et empêche d'enregistrer ou de passer en
+// expert ». Le refus lui-même (enregistrement, mode expert) appartient à
+// `DashboardEditor` — voir son fichier de tests.
+describe('DashboardGridEditor — brouillon de configuration illisible', () => {
+  /** La zone de configuration, relue à chaque fois (le nœud peut changer). */
+  function zone(wrapper: ReturnType<typeof editor>): HTMLTextAreaElement {
+    return wrapper.get('[data-test="grid-config"]').element as HTMLTextAreaElement;
+  }
+
+  function saisieConfig(wrapper: ReturnType<typeof editor>, texte: string): void {
+    zone(wrapper).value = texte;
+    zone(wrapper).dispatchEvent(new Event('input'));
+  }
+
+  it('Scenario: configuration illisible — le brouillon reste attaché à sa tuile quand on en change de sélection', async () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2, config: { titre: 'A' } });
+    const b = tuile('b', { x: 6, y: 0, w: 6, h: 2 });
+    const wrapper = editor([a, b]);
+    await selectTile(wrapper, 'a');
+    // JSON illisible : signalé, non reporté, et la saisie est déclarée invalide.
+    saisieConfig(wrapper, '{ pas du JSON');
+    await nextTick();
+    expect(wrapper.emitted('update:widgets')).toBeUndefined();
+    expect(wrapper.emitted('invalid')).toEqual([[true]]);
+    expect(wrapper.find('[data-test="grid-config-error"]').exists()).toBe(true);
+    // On sélectionne une autre tuile : pas de brouillon là, champ relu depuis le config.
+    await selectTile(wrapper, 'b');
+    expect(zone(wrapper).value).toBe('{}');
+    expect(wrapper.find('[data-test="grid-config-error"]').exists()).toBe(false);
+    // On revient : le brouillon est toujours là, avec sa raison.
+    await selectTile(wrapper, 'a');
+    expect(zone(wrapper).value).toBe('{ pas du JSON');
+    expect(wrapper.find('[data-test="grid-config-error"]').exists()).toBe(true);
+    // Le brouillon n'a pas bougé : la saisie reste déclarée invalide (pas de faux faux).
+    expect(wrapper.emitted('invalid')).toEqual([[true]]);
+  });
+
+  it('Scenario: configuration illisible — un JSON relu résout le brouillon et retire la déclaration', async () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2, config: { titre: 'A' } });
+    const b = tuile('b', { x: 6, y: 0, w: 6, h: 2 });
+    const wrapper = editor([a, b]);
+    await selectTile(wrapper, 'a');
+    saisieConfig(wrapper, '{ pas du JSON');
+    await nextTick();
+    expect(wrapper.emitted('invalid')).toEqual([[true]]);
+    // JSON relu : reporté (seul le config change), le brouillon est oublié.
+    saisieConfig(wrapper, '{"titre":"C"}');
+    await nextTick();
+    expect(wrapper.emitted('invalid')).toEqual([[true], [false]]);
+    const emits = pressed(wrapper);
+    expect(emits).toHaveLength(1);
+    expect(emits[0]).toEqual([{ ...a, config: { titre: 'C' } }, b]);
+    // Le parent applique le report : en revenant sur la tuile, plus de brouillon.
+    await wrapper.setProps({ widgets: emits[0] });
+    await selectTile(wrapper, 'b');
+    await selectTile(wrapper, 'a');
+    expect(zone(wrapper).value).toBe(JSON.stringify({ titre: 'C' }, null, 2));
+    expect(wrapper.find('[data-test="grid-config-error"]').exists()).toBe(false);
+    expect(wrapper.emitted('invalid')).toEqual([[true], [false]]);
+  });
+
+  it('Scenario: configuration illisible — retirer la tuile au brouillon retire la déclaration', async () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2 });
+    const b = tuile('b', { x: 6, y: 0, w: 6, h: 2 });
+    const wrapper = editor([a, b]);
+    await selectTile(wrapper, 'a');
+    saisieConfig(wrapper, '{ pas du JSON');
+    await nextTick();
+    expect(wrapper.emitted('invalid')).toEqual([[true]]);
+    // Retrait de la tuile : le brouillon part avec elle quand le parent applique.
+    tile(wrapper, 'a').get('[data-test="grid-tile-remove"]').trigger('click');
+    await wrapper.setProps({ widgets: [b] });
+    expect(wrapper.emitted('invalid')).toEqual([[true], [false]]);
+    // La tuile restante n'a pas de brouillon.
+    await selectTile(wrapper, 'b');
+    expect(wrapper.find('[data-test="grid-config-error"]').exists()).toBe(false);
+  });
+});

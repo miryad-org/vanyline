@@ -76,6 +76,21 @@ function effaceSaisie(): void {
   retirerSaisie = null;
 }
 
+// --- Brouillon de configuration illisible (DashboardGridEditor.sdd, Handles) ----------
+
+/** La grille signale un brouillon de configuration illisible (prop d'émission
+ *  `invalid(boolean)`) : saisie non enregistrée, il reste attaché à sa tuile et
+ *  empêche d'enregistrer ou de passer en mode expert — les deux actions sont
+ *  refusées avec la raison tant qu'il existe. */
+const configInvalid = ref(false);
+
+function surBrouillonInvalide(invalide: boolean): void {
+  configInvalid.value = invalide;
+  // Un brouillon illisible est une saisie non enregistrée (`Handles`) : le déclarant
+  // répond vrai jusqu'à l'enregistrement ou l'annulation.
+  if (invalide) marqueSaisie();
+}
+
 /** Annulation : la saisie est jetée — la déclaration est retirée avant l'annonce. */
 function onCancel(): void {
   effaceSaisie();
@@ -194,9 +209,17 @@ function detruireEditeur(): void {
   view = undefined;
 }
 
-/** Passage en mode « Expert » : le JSON de la définition en cours d'édition apparaît. */
+/** Passage en mode « Expert » : le JSON de la définition en cours d'édition apparaît.
+ *  Un brouillon de configuration illisible empêche le passage (`Handles` de
+ *  `DashboardGridEditor.sdd`) : refusé avec la raison, on reste en grille. */
 async function versExpert(): Promise<void> {
   if (mode.value === 'expert') return;
+  if (configInvalid.value) {
+    error.value =
+      'JSON illisible : une configuration de tuile est en cours d\'édition — corrigez-la ou retirez la tuile avant de passer en mode expert.';
+    return;
+  }
+  error.value = null;
   mode.value = 'expert';
   await nextTick();
   creerEditeur();
@@ -231,6 +254,13 @@ function serverText(err: DashboardError | ResourceError): string {
 }
 
 async function save(): Promise<void> {
+  // Un brouillon de configuration illisible empêche l'enregistrement (`Handles` de
+  // `DashboardGridEditor.sdd`) : refusé avec la raison, aucune requête n'est faite.
+  if (configInvalid.value) {
+    error.value =
+      'JSON illisible : une configuration de tuile est en cours d\'édition — corrigez-la ou retirez la tuile avant d\'enregistrer.';
+    return;
+  }
   error.value = null;
   let widgetsDef: Widget[];
   if (mode.value === 'expert') {
@@ -326,6 +356,7 @@ async function save(): Promise<void> {
         class="dashboard-editor__grid"
         :widgets="widgets"
         @update:widgets="surWidgetsGrille"
+        @invalid="surBrouillonInvalide"
       />
       <div v-else ref="host" data-test="widgets-editor" class="dashboard-editor__cm" />
       <aside data-test="editor-help" class="dashboard-editor__help">

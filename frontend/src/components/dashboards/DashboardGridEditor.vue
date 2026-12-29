@@ -18,6 +18,11 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** Le tableau après un geste, un ajout ou un retrait. */
   'update:widgets': [widgets: Widget[]];
+  /** Existe-t-il un brouillon de configuration illisible sur une tuile ?
+   *  (`Handles`) : saisie non enregistrée vers `DashboardEditor` — le brouillon
+   *  reste attaché à sa tuile quand on en change, et empêche d'enregistrer ou de
+   *  passer en mode expert. */
+  invalid: [invalid: boolean];
 }>();
 
 /** Hauteur fixe d'une rangée (`Handles` : une unité de `y`/`h` = 96 px). La largeur
@@ -171,6 +176,20 @@ function removeTile(id: string): void {
 
 // --- Configuration JSON de la tuile sélectionnée ------------------------------------------
 
+/** Un brouillon de configuration illisible, attaché à sa tuile (`Handles` : « reste
+ *  attaché à sa tuile quand on en change »). Seuls les brouillons ILLISIBLES sont
+ *  gardés : un JSON lisible est reporté (`update:widgets`) dès la frappe. La carte
+ *  n'est pas rendue directement — le champ affiche `configText`/`configError`, relu
+ *  depuis le brouillon à chaque changement de sélection. */
+interface Brouillon {
+  /** Le texte saisi, tel quel. */
+  texte: string;
+  /** La raison du refus — non nulle tant que le brouillon est illisible. */
+  raison: string;
+}
+
+const brouillons = new Map<string, Brouillon>();
+
 const configText = ref('');
 const configError = ref<string | null>(null);
 
@@ -179,21 +198,41 @@ const selected = computed<Widget | undefined>(() =>
 );
 
 watch(selectedId, (id) => {
-  const widget = id === null ? undefined : props.widgets.find((t) => t.id === id);
+  if (id === null) {
+    configText.value = '';
+    configError.value = null;
+    return;
+  }
+  // Le brouillon illisible de la tuile est toujours là (`Handles`) : il reprend la
+  // place du champ, sinon le champ est relu depuis le `config` de la tuile.
+  const brouillon = brouillons.get(id);
+  if (brouillon !== undefined) {
+    configText.value = brouillon.texte;
+    configError.value = brouillon.raison;
+    return;
+  }
+  const widget = props.widgets.find((t) => t.id === id);
   configText.value = widget === undefined ? '' : JSON.stringify(widget.config, null, 2);
   configError.value = null;
 });
 
-// Tuile retirée (ou remplacée par le parent) : la sélection et son champ tombent.
+// Tuile retirée (ou remplacée par le parent) : la sélection et son champ tombent, et
+// le brouillon de la tuile retirée part avec elle (`Handles` : il lui est attaché) —
+// la déclaration d'invalidité suit.
 watch(
   () => props.widgets,
   (widgets) => {
     if (selectedId.value !== null && !widgets.some((t) => t.id === selectedId.value)) selectedId.value = null;
+    const retires = [...brouillons.keys()].filter((id) => !widgets.some((t) => t.id === id));
+    for (const id of retires) brouillons.delete(id);
+    if (retires.length > 0) emit('invalid', brouillons.size > 0);
   },
 );
 
 /** JSON relu sans jamais l'exécuter ni l'évaluer (`Must`) : illisible, le champ le
- *  signale et ne reporte rien ; valide, seul le `config` de la tuile change. */
+ *  signale, le brouillon reste attaché à sa tuile et la saisie est déclarée
+ *  invalide (`invalid`) ; valide, seul le `config` de la tuile change et le
+ *  brouillon tombe. */
 function onConfigInput(event: Event): void {
   const id = selectedId.value;
   if (id === null) return;
@@ -202,18 +241,33 @@ function onConfigInput(event: Event): void {
   try {
     parsed = JSON.parse(configText.value);
   } catch {
-    configError.value = 'JSON illisible : la configuration n\'est pas reportée.';
+    garderBrouillon(id, 'JSON illisible : la configuration n\'est pas reportée.');
     return;
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    configError.value = 'La configuration doit être un objet JSON.';
+    garderBrouillon(id, 'La configuration doit être un objet JSON.');
     return;
   }
   configError.value = null;
+  oublierBrouillon(id);
   emit(
     'update:widgets',
     props.widgets.map((t) => (t.id === id ? { ...t, config: parsed } : t)),
   );
+}
+
+/** Le brouillon est gardé attaché à sa tuile et la saisie déclarée invalide
+ *  (`Handles`). */
+function garderBrouillon(id: string, raison: string): void {
+  configError.value = raison;
+  brouillons.set(id, { texte: configText.value, raison });
+  emit('invalid', true);
+}
+
+/** Le JSON est relu : le brouillon de la tuile tombe ; s'il n'y a plus de brouillon
+ *  illisible nulle part, la saisie n'est plus déclarée invalide. */
+function oublierBrouillon(id: string): void {
+  if (brouillons.delete(id)) emit('invalid', brouillons.size > 0);
 }
 
 /** Titre éventuel du `config` — chaîne uniquement, jamais interprétée (comme
