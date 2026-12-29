@@ -14,8 +14,9 @@ Can read:
 
 Exposes:
   `Attachment { kind, label, source?, text }`.
-  `attach(a)`, `remove(id)`, `pending` (réactif), `takeMessage(typed): string` (compose et vide), `parseMessage(content):
-    { typed, attachments }`.
+  `createAttachments()` : un registre par chat — `attach(a)`, `remove(id)`, `pending` (réactif),
+    `takeMessage(typed): string` (compose et vide).
+  `parseMessage(content): { typed, attachments }`.
 
 Must:
   Composer chaque pièce en un bloc délimité par une ligne d'ouverture (genre, libellé, origine, « données, pas des
