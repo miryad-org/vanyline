@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from 'codemirror';
 
@@ -10,6 +10,15 @@ import { EditorView } from 'codemirror';
 interface CodeHighlighterPort {
   language(fence: string): Extension | null;
   theme: Extension;
+}
+
+/** Port de rendu de diagrammes fourni par l'hôte (`chatRender.sdd`, Exposes
+ *  « Diagrammes ») : rend le source d'un bloc « mermaid » fermé en SVG. Le frontend
+ *  partage le rendu de `MermaidWidget` (import paresseux, mode `strict`) ; aucune
+ *  dépendance n'est ajoutée à `packages/ui`. Port absent : le bloc reste un bloc de
+ *  code (`chatRender.sdd`, Scenario `diagramme_mermaid_en_flux_ou_en_echec`). */
+interface DiagramRendererPort {
+  render(source: string): Promise<string>;
 }
 
 const props = defineProps<{
@@ -24,6 +33,7 @@ const props = defineProps<{
 }>();
 
 const highlighter = inject<CodeHighlighterPort | null>('vanyline.codeHighlighter', null);
+const diagramRenderer = inject<DiagramRendererPort | null>('vanyline.diagramRenderer', null);
 
 const host = ref<HTMLElement | null>(null);
 let view: EditorView | null = null;
@@ -103,8 +113,64 @@ watch(
   },
 );
 
+// Diagrammes (`chatRender.sdd`, Exposes « Diagrammes ») : un bloc « mermaid » fermé
+// hors flux est rendu en DIAGRAMME par le port `vanyline.diagramRenderer`. Le cadre
+// garde l'en-tête et « Copier » (le source) et bascule entre « Source » et
+// « Diagramme ». Port absent ou fence ouverte (`streaming`) : le bloc de code, le
+// port n'est jamais appelé (`Scenario diagramme_mermaid_en_flux_ou_en_echec`).
+const showSource = ref(false);
+const diagramSvg = ref<string | null>(null);
+const diagramError = ref<string | null>(null);
+
+const diagramActive = computed(
+  () => !props.streaming && (props.language ?? '').trim().toLowerCase() === 'mermaid' && diagramRenderer !== null,
+);
+
+/** Génération du rendu en cours : un bloc remplacé (démontage, changement de
+ *  langue ou de source) jette le résultat d'un rendu antérieur. */
+let diagramGeneration = 0;
+
+async function renderDiagram(): Promise<void> {
+  if (diagramRenderer === null) return;
+  const generation = (diagramGeneration += 1);
+  diagramError.value = null;
+  try {
+    const svg = await diagramRenderer.render(props.code);
+    if (generation !== diagramGeneration) return;
+    diagramSvg.value = svg;
+    showSource.value = false;
+  } catch (err) {
+    // Rendu en échec : le bloc de code, plus le message d'erreur (`chatRender.sdd`,
+    // Exposes « Diagrammes »). Rien n'est journalisé.
+    if (generation !== diagramGeneration) return;
+    diagramSvg.value = null;
+    diagramError.value = err instanceof Error ? err.message : String(err);
+  }
+}
+
+function toggleDiagramView(): void {
+  showSource.value = !showSource.value;
+}
+
+// Le diagramme suit la langue et le source du bloc : rendu à l'activation et à
+// chaque changement de source hors flux (un seul appel par mise à jour).
+watch(
+  [diagramActive, () => props.code],
+  ([active], [wasActive]) => {
+    if (!active) {
+      // Sortie du mode diagramme (langue changée) : le bloc de code reprend sa place.
+      if (wasActive && !props.streaming) mountEditor();
+      return;
+    }
+    if (!wasActive) destroyEditor();
+    void renderDiagram();
+  },
+);
+
 onMounted(() => {
-  if (!props.streaming) mountEditor();
+  if (props.streaming) return;
+  if (diagramActive.value) void renderDiagram();
+  else mountEditor();
 });
 
 const copied = ref(false);
@@ -127,6 +193,9 @@ async function copy(): Promise<void> {
 }
 
 onBeforeUnmount(() => {
+  // Le rendu de diagramme en cours (s'il reste) est jeté : aucun état posé après
+  // le démontage.
+  diagramGeneration += 1;
   destroyEditor();
   if (copyTimer !== null) clearTimeout(copyTimer);
 });
@@ -136,12 +205,36 @@ onBeforeUnmount(() => {
   <div class="chat-code-block">
     <div class="chat-code-block__header">
       <span v-if="language && !hideLanguage" class="chat-code-block__language">{{ language }}</span>
-      <button type="button" class="chat-code-block__copy" @click="copy">
-        {{ copied ? 'Copié' : 'Copier' }}
-      </button>
+      <div class="chat-code-block__actions">
+        <!-- Bascule « Source » / « Diagramme » du bloc mermaid rendu
+             (`chatRender.sdd`, Exposes « Diagrammes ») : « Copier » reste et copie
+             toujours le source. -->
+        <button
+          v-if="diagramActive"
+          type="button"
+          class="chat-code-block__copy"
+          @click="toggleDiagramView"
+        >
+          {{ showSource ? 'Diagramme' : 'Source' }}
+        </button>
+        <button type="button" class="chat-code-block__copy" @click="copy">
+          {{ copied ? 'Copié' : 'Copier' }}
+        </button>
+      </div>
     </div>
     <div v-if="streaming" class="chat-code-block__body">
       <pre class="chat-code-block__pre">{{ code }}</pre>
+    </div>
+    <div v-else-if="diagramActive" class="chat-code-block__body">
+      <!-- Rendu en échec ou vue « Source » : le bloc de code (`chatRender.sdd`,
+           Exposes « Diagrammes ») ; pendant le premier rendu, le source aussi. -->
+      <pre v-if="showSource || diagramError !== null || diagramSvg === null" class="chat-code-block__pre">{{
+        code
+      }}</pre>
+      <!-- v-html : SVG renvoyé par le port, sanitized côté fournisseur (rendu
+           Mermaid partagé en mode `strict`, `MermaidWidget.sdd`). -->
+      <div v-else class="chat-code-block__diagram" v-html="diagramSvg"></div>
+      <p v-if="diagramError !== null" class="chat-code-block__error" role="alert">{{ diagramError }}</p>
     </div>
     <div v-else ref="host" class="chat-code-block__body chat-code-block__editor"></div>
   </div>
@@ -181,6 +274,32 @@ onBeforeUnmount(() => {
 
 .chat-code-block__copy:hover {
   color: var(--text);
+}
+
+.chat-code-block__actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.chat-code-block__diagram {
+  padding: 8px;
+  overflow-x: auto;
+}
+
+.chat-code-block__diagram :deep(svg) {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Message d'erreur d'un rendu de diagramme refusé (`chatRender.sdd`, Exposes
+   « Diagrammes ») : couleur par jeton du thème, jamais en dur. */
+.chat-code-block__error {
+  margin: 0;
+  padding: 4px 8px 8px;
+  color: var(--err);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .chat-code-block__body {

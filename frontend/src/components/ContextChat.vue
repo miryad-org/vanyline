@@ -8,6 +8,7 @@ import {
   type LymailleChatPort,
 } from '@vanyline/ui';
 import { codeHighlighter } from './codeHighlighter';
+import { diagramRenderer } from './diagramRenderer';
 import { createApiClient } from '../api/client';
 import { createLymailleClient } from '../api/lymailleClient';
 import {
@@ -83,6 +84,9 @@ provide('vanyline.chatBackend', {
 /** Coloration des blocs de code du chat : mêmes langages et même thème que
  *  l'éditeur de l'IDE (`chatRender.sdd`, Exposes `ChatCodeBlock`). */
 provide('vanyline.codeHighlighter', codeHighlighter);
+/** Rendu des diagrammes mermaid du chat (`chatRender.sdd`, Exposes « Diagrammes ») :
+ *  le rendu partagé de `MermaidWidget` — fourni là où le port de coloration l'est. */
+provide('vanyline.diagramRenderer', diagramRenderer);
 provide('vanyline.chatTransport', {
   sendMessages: (options: Parameters<ChatTransport<UIMessage>['sendMessages']>[0]) => {
     const current = transport.value;

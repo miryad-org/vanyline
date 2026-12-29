@@ -6,6 +6,7 @@ import './assets/css/main.css';
 import App from './App.vue';
 import { router } from './router';
 import { codeHighlighter } from './components/codeHighlighter';
+import { diagramRenderer } from './components/diagramRenderer';
 import { registerServiceWorker } from './registerServiceWorker';
 
 const app = createApp(App);
@@ -13,6 +14,10 @@ const app = createApp(App);
 // écrans (réglages, chat) reçoivent le même colorant que l'éditeur de l'IDE, pas
 // seulement le chat (le `provide` de `ContextChat.vue` reste en place).
 app.provide('vanyline.codeHighlighter', codeHighlighter);
+// Le port de rendu des diagrammes mermaid du chat (`chatRender.sdd`, Exposes
+// « Diagrammes ») est fourni là où le port de coloration l'est : mêmes blocs
+// « mermaid » rendus partout (rendu partagé avec `MermaidWidget`).
+app.provide('vanyline.diagramRenderer', diagramRenderer);
 app.use(router).use(ui).mount('#app');
 
 // `@nuxt/ui/vue-plugin` pose son propre plugin de dark mode (`useDark()` de

@@ -165,4 +165,104 @@ describe('ChatCodeBlock', () => {
     expect(wrapper.get('.chat-code-block__language').text()).toBe('rust');
     expect(wrapper.get('button').text()).toBe('Copier');
   });
+
+  // Scenarios diagramme_mermaid et diagramme_mermaid_en_flux_ou_en_echec
+  // (`chatRender.sdd`, Exposes « Diagrammes ») : un bloc « mermaid » fermé hors
+  // flux est rendu en DIAGRAMME par le port injectable `vanyline.diagramRenderer`
+  // (`render(source)` → SVG), fourni par le frontend (rendu Mermaid partagé).
+  // `packages/ui` n'ajoute aucune dépendance : le port est injecté, jamais importé.
+
+  const MERMAID_SOURCE = 'graph TD;\n  A-->B';
+
+  /** Bouton du cadre portant ce libellé (« Source », « Diagramme », « Copier »). */
+  function buttonByLabel(wrapper: ReturnType<typeof mount>, label: string) {
+    return wrapper.findAll('button').find((b) => b.text() === label);
+  }
+
+  it('Scenario: diagramme_mermaid — le SVG rendu est affiché ; « Source » montre le code ; « Copier » copie le source', async () => {
+    vi.useFakeTimers();
+    const render = vi.fn(async (_source: string) => '<svg data-test="diagram"><g></g></svg>');
+    const wrapper = mount(ChatCodeBlock, {
+      props: { code: MERMAID_SOURCE, language: 'mermaid' },
+      global: { provide: { 'vanyline.diagramRenderer': { render } } },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Le port a rendu le source du bloc.
+    expect(render).toHaveBeenCalledWith(MERMAID_SOURCE);
+    // Le diagramme est affiché, pas le code.
+    expect(wrapper.find('svg').exists()).toBe(true);
+    expect(wrapper.find('pre').exists()).toBe(false);
+
+    // « Source » montre le code.
+    const sourceButton = buttonByLabel(wrapper, 'Source');
+    expect(sourceButton).toBeTruthy();
+    await sourceButton?.trigger('click');
+    expect(wrapper.get('pre').text()).toContain('graph TD');
+    expect(wrapper.find('svg').exists()).toBe(false);
+
+    // « Diagramme » revient au rendu.
+    const diagramButton = buttonByLabel(wrapper, 'Diagramme');
+    expect(diagramButton).toBeTruthy();
+    await diagramButton?.trigger('click');
+    expect(wrapper.find('svg').exists()).toBe(true);
+
+    // « Copier » copie le source (la prop `code`), jamais le contenu du DOM.
+    const copyButton = buttonByLabel(wrapper, 'Copier');
+    expect(copyButton).toBeTruthy();
+    await copyButton?.trigger('click');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writeText).toHaveBeenCalledWith(MERMAID_SOURCE);
+  });
+
+  it('Scenario: diagramme_mermaid_en_flux_ou_en_echec — en streaming, le rendu n\'est pas appelé tant que la fence est ouverte', async () => {
+    vi.useFakeTimers();
+    const render = vi.fn(async (_source: string) => '<svg></svg>');
+    const wrapper = mount(ChatCodeBlock, {
+      props: { code: 'graph TD;\n  A', language: 'mermaid', streaming: true },
+      global: { provide: { 'vanyline.diagramRenderer': { render } } },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Fence ouverte : `<pre>` simple, aucun appel au port.
+    expect(render).not.toHaveBeenCalled();
+    expect(wrapper.get('pre').text()).toContain('graph TD');
+    expect(wrapper.find('svg').exists()).toBe(false);
+
+    // Fence fermée (fin de flux) : le bloc est promu — le rendu a lieu alors.
+    await wrapper.setProps({ streaming: false, code: MERMAID_SOURCE });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(render).toHaveBeenCalledWith(MERMAID_SOURCE);
+    expect(wrapper.find('svg').exists()).toBe(true);
+  });
+
+  it("Scenario: diagramme_mermaid_en_flux_ou_en_echec — l'échec du port montre le code et le message d'erreur", async () => {
+    vi.useFakeTimers();
+    const render = vi.fn(async (_source: string): Promise<string> => {
+      throw new Error('Parse error on line 2');
+    });
+    const wrapper = mount(ChatCodeBlock, {
+      props: { code: MERMAID_SOURCE, language: 'mermaid' },
+      global: { provide: { 'vanyline.diagramRenderer': { render } } },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(render).toHaveBeenCalledWith(MERMAID_SOURCE);
+    // Aucun diagramme : le bloc de code, plus le message d'erreur.
+    expect(wrapper.find('svg').exists()).toBe(false);
+    expect(wrapper.get('pre').text()).toContain('graph TD');
+    expect(wrapper.text()).toContain('Parse error on line 2');
+  });
+
+  it('Scenario: diagramme_mermaid_en_flux_ou_en_echec — sans port, le bloc reste le code, sans erreur', async () => {
+    const wrapper = mount(ChatCodeBlock, {
+      props: { code: MERMAID_SOURCE, language: 'mermaid' },
+    });
+    // Port absent : même cadre et même EditorView, sans langage (monochrome).
+    expect(wrapper.get('.cm-content').attributes('contenteditable')).toBe('false');
+    expect(wrapper.find('svg').exists()).toBe(false);
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(buttonByLabel(wrapper, 'Source')).toBeUndefined();
+  });
 });
