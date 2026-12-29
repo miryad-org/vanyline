@@ -3,7 +3,7 @@ Spec: Artifacts Entity — les pages de planification d'un projet
 Platform: Rust/vanyline-app/sea-orm/miryad-core
 
 Purpose:
-  Entité de la table `vanyline_artifacts` : une page HTML autonome rattachée à un projet et rangée dans un groupe
+  Entité de la table `vanyline_artifacts` : une page HTML autonome ou un dessin SVG (`format`) rattachée à un projet et rangée dans un groupe
   nommé (`dsd/app/artifacts.md#FR-1`, `DEC-1`). Son contenu vient d'un LLM : l'application le stocke et ne
   l'interprète jamais.
 
@@ -16,14 +16,16 @@ References:
 
 Exposes:
   @Model — `utoipa::ToSchema` (nom `Artifact`) : `id`, `owner_id` (posé par miryad-core), `project_id: i32`,
-    `group: String`, `title: String`, `html: String`, `created_at`, `updated_at`.
+    `group: String`, `title: String`, `format: String` (`html` par défaut, ou `svg`), `html: String` (le contenu, quel
+    que soit le format : le nom de colonne est gardé), `created_at`, `updated_at`.
   `impl MiryadResource` : `resource_name() == "artifacts"`, lecture et écriture `AccessPolicy::OwnerOnly`, filtres
     `project_id` et `group`, tri `title`, `updated_at`.
 
 Raises:
   `HookError` (422) : `VNL-ART-001` groupe ou titre vide ou de plus de 200 octets ; `VNL-ART-002` `html` de plus de
     1 Mio ; `VNL-ART-003` projet inconnu de l'appelant ; `VNL-ART-004` déjà 200 artefacts dans le projet ;
-    `VNL-ART-005` `project_id` modifié.
+    `VNL-ART-005` `project_id` modifié ; `VNL-ART-006` `format` autre que `html` ou `svg`, ou contenu `svg` qui ne
+    commence pas (blancs, déclaration XML et commentaires passés) par `<svg`.
 
 Must:
   Vérifier à la création que le projet est à l'appelant.
@@ -59,3 +61,9 @@ Scenario: invisible d'autrui
 Tasks:
   [x] Tests d'abord, puis `artifacts.rs` ; montage REST dans `../../main.sdd` — FAIT 2026-12-17 (montée 0.6.0 faite, validateur Sonnet PASS).
   [x] Décidé 2026-12-18 (Sébastien) : `FR-6` (dix dernières versions) est reporté après la v1 ; une mise à jour écrase le contenu précédent.
+  [ ] 0.2.0 format `svg` (Scenario « un dessin SVG ») ; tests d'abord.
+
+Scenario: un dessin SVG
+  Given un projet
+  When on crée un artefact `format: "svg"` au contenu `<?xml ...?><svg>…</svg>`, puis un `svg` au contenu `<p>`, puis un `format: "pdf"`
+  Then le premier est créé ; les deux autres `VNL-ART-006` ; une mise à jour du contenu ou du format est revalidée de même

@@ -14,7 +14,7 @@ References:
   /dsd/app/artifacts.md — `FR-4`, `AC-1`
 
 Exposes:
-  ArtifactFrame — props `html: string`, `title: string`, `zoom?: number` (0,25 à 2).
+  ArtifactFrame — props `html: string` (le contenu), `format?: 'html' | 'svg'` (défaut `html`), `title: string`, `zoom?: number` (0,25 à 2).
 
 Handles:
   Un `iframe` dont l'attribut `sandbox` vaut exactement `allow-scripts`, alimenté par `srcdoc`, avec
@@ -22,6 +22,8 @@ Handles:
   Le `srcdoc` est une balise de politique suivie du `html` : `<meta http-equiv="Content-Security-Policy"
     content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;
     font-src data:">`.
+  Un contenu `svg` est rendu DANS LE MÊME cadre isolé (mêmes attributs, même politique) : `srcdoc` = la politique, une
+    feuille de style fixe qui fait tenir le dessin dans la largeur sans marge, puis le contenu. Jamais en `v-html`.
   Le zoom est une transformation CSS de l'`iframe` ; il ne modifie pas le document.
   Si l'`iframe` charge un second document (l'artefact a navigué), il est remplacé par un message « cet artefact a
     tenté de quitter sa page » et n'est pas rechargé.
@@ -56,3 +58,9 @@ Tasks:
   [?] La politique n'interdit pas à l'`iframe` de naviguer elle-même : une requête peut partir avant que le
     composant réagisse, et elle ne peut emporter que le contenu de l'artefact. La fermer demande un en-tête
     `Content-Security-Policy: frame-src` sur la page de l'application : à décider avec son serveur.
+  [ ] 0.2.0 rendu `svg` ; `ArtifactView` passe `format` au cadre, `ArtifactList` signale un dessin par un badge « SVG » ; tests d'abord.
+
+Scenario: un SVG
+  Given un artefact `svg` portant un `<script>`
+  When le composant est monté
+  Then `sandbox` vaut exactement `allow-scripts`, `srcdoc` commence par la politique et le dessin tient dans la largeur

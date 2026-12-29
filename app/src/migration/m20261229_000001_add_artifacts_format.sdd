@@ -1,0 +1,27 @@
+Spec: Migration — format des artefacts
+
+Platform: Rust/vanyline-app/sea-orm-migration
+
+Purpose:
+  Ajouter `format` à `vanyline_artifacts` sans toucher aux artefacts existants (`/vanyline.sdd` : mise à jour sans perte).
+
+Owns:
+  ./m20261229_000001_add_artifacts_format.rs
+
+Can modify:
+  ./mod.rs — l'enregistrement de cette migration seulement
+
+Can read:
+  ../db/entities/artifacts.sdd
+
+Must:
+  Colonne `format` texte, non nulle, défaut `html` : les lignes existantes valent `html`.
+  `down` retire la colonne.
+
+Scenario: artefacts existants
+  Given une base avec un artefact créé avant la migration
+  When elle s'applique
+  Then il vaut `format = html`, contenu inchangé
+
+Tasks:
+  [ ] 0.2.0 migration et test.

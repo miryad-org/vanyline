@@ -22,7 +22,7 @@ Can read:
 
 Exposes:
   Route (auth `AuthUser` de miryad-core ; chemin relatif à `/api`) :
-    `GET /projects/{project}/artifacts` — `[{ id, group, title, updated_at }]`, du plus récent (`updated_at`) au plus ancien, 200 lignes au plus
+    `GET /projects/{project}/artifacts` — `[{ id, group, title, format, updated_at }]`, du plus récent (`updated_at`) au plus ancien, 200 lignes au plus
       (la borne de `VNL-ART-004`) ; JAMAIS le champ `html`.
 
 Raises:
