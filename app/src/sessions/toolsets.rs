@@ -6589,6 +6589,188 @@ mod tests {
         }
     }
 
+    /// Scenario « un nom à la place de l'identifiant » (`toolsets.sdd`, 0.2.0) : quand
+    /// `G_resources::get`, `update` ou `delete` reçoit un texte comme identifiant, l'erreur
+    /// dit que l'identifiant est le champ numérique `id` rendu par `list`, jamais
+    /// « function not found ». Le toolset RÉEL (source `./resources_toolset.rhai`) est
+    /// assemblé avec le module `resources` réel — même construction que `moteur_g_resources`
+    /// : sans garde de type, un identifiant texte ne résout aucune surcharge de `get`/`update`/
+    /// `delete` (`id: i64`) et Rhai répond « function not found ».
+    #[tokio::test(flavor = "multi_thread")]
+    async fn un_nom_a_la_place_de_l_identifiant() {
+        use miryad_core::users::{ADMIN_GROUP_NAME, resolve_user, sync_group_memberships};
+
+        let db = real_db().await;
+        let admin = resolve_user(&db, "sub-admin", None)
+            .await
+            .expect("compte administrateur créé");
+        sync_group_memberships(&db, admin.id, &[ADMIN_GROUP_NAME.to_string()])
+            .await
+            .expect("appartenance au groupe admin");
+        let pad = Scratchpad::new(Arc::new(moteur_du_toolset_resources(db, "sub-admin")));
+        let redaction = Redactor::new();
+        let horloge = ManualClock::new(Timestamp::from_millis(0));
+        let annulation = CancelHandle::new();
+        let env = RunEnv::new("agent", &redaction, &horloge);
+        for script in [
+            "G_resources::get(\"lymaille_agents\", \"validateur\")",
+            "G_resources::update(\"lymaille_agents\", \"validateur\", #{})",
+            "G_resources::delete(\"lymaille_agents\", \"validateur\")",
+        ] {
+            let sortie = pad.run(script, &annulation, &env).await;
+            assert!(
+                matches!(sortie.status(), RunStatus::Failed(_)),
+                "`{script}` doit échouer sur un identifiant texte : {}",
+                sortie.text()
+            );
+            let texte = sortie.text();
+            assert!(
+                !texte.to_lowercase().contains("function not found"),
+                "`{script}` ne doit jamais répondre « function not found » : {texte}"
+            );
+            assert!(
+                texte.contains("numérique") && texte.contains("`id`") && texte.contains("`list`"),
+                "l'erreur de `{script}` doit dire que l'identifiant est le champ numérique \
+                 `id` rendu par `list` : {texte}"
+            );
+        }
+    }
+
+    /// Le toolset réel `G_resources` (source `./resources_toolset.rhai`), assemblé par
+    /// `lymaille::assemble` avec le module `resources` RÉEL (même construction que
+    /// `moteur_g_resources`), puis le moteur de session construit sur la présentation
+    /// rendue — même montage que `moteur_du_toolset_ui`.
+    fn moteur_du_toolset_resources(db: DatabaseConnection, sujet: &str) -> ScratchpadEngine {
+        let module = miryad_core::lymaille::resource_module::resources_module(
+            Arc::new(super::super::registre_des_sessions()),
+            db,
+            sujet.to_string(),
+            None,
+        );
+        let toolset = Toolset::new(
+            G_VANYLINE_RESOURCES.to_string(),
+            "Test : toolset des ressources assemblé sur le module réel.".to_string(),
+            vynil_core::Semver::parse("1.0.0").expect("la version s'écrit"),
+            include_str!("./resources_toolset.rhai").to_string(),
+        )
+        .expect("le toolset se construit")
+        .with_dependency("resources".to_string())
+        .expect("la dépendance est distincte du nom du toolset");
+        let capacites = Capabilities::compiled()
+            .with_module("resources", rhai::Shared::new(module))
+            .expect("un nom frais au registre");
+        let contexte = ToolsetContext::new("ctx-test".to_owned(), ContextLevel::Session)
+            .expect("un contexte valide se construit")
+            .resolve(Vec::<(String, String, serde_json::Value)>::new())
+            .expect("un contexte vide se résout");
+        let assemblage = assemble(&[toolset], &capacites, &contexte, &ScratchpadLimits::new());
+        assert!(
+            assemblage.failures().is_empty(),
+            "l'assemblage ne doit rien omettre : {:?}",
+            assemblage.failures()
+        );
+        ScratchpadEngine::builder(ScratchpadLimits::new(), assemblage.into_presentation())
+            .build()
+            .expect("le moteur se construit sur la présentation")
+    }
+
+    /// Scenario « le skill sous-agent donne un schéma de sortie » (`toolsets.sdd`,
+    /// 0.2.0) : le skill `vanyline-sous-agent` dit qu'un sous-agent sans `output_schema`
+    /// n'est jamais délégable (même listé par `agents()`), et son exemple de création en
+    /// porte un. L'exemple est exécuté contre le module `resources` des sessions pour un
+    /// utilisateur administrateur (même socle que `les_exemples_des_skills_s_executent`),
+    /// et le test vérifie que le sous-agent est DÉCLARÉ : sa définition est posée, de
+    /// nature `sub`, portant son schéma de sortie — et le projet la liste.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn le_skill_sous_agent_donne_un_schema_de_sortie() {
+        use crate::db::entities::project_subagents::{Column, Entity};
+        use lymaille::AgentStore as _;
+        use miryad_core::users::{ADMIN_GROUP_NAME, resolve_user, sync_group_memberships};
+
+        let contenu = include_str!("./skills/vanyline-sous-agent.md");
+        // Le skill dit la règle : sans `output_schema`, jamais délégable — même listé
+        // par `agents()`.
+        assert!(
+            contenu.contains("output_schema"),
+            "le skill nomme `output_schema`"
+        );
+        assert!(
+            contenu.contains("jamais délégable"),
+            "le skill dit qu'un sous-agent sans `output_schema` n'est jamais délégable"
+        );
+        assert!(
+            contenu.contains("agents()"),
+            "le skill dit qu'il n'est jamais délégable même listé par `agents()`"
+        );
+        // Son exemple de création en porte un.
+        let creations: Vec<String> = blocs_rhai(contenu)
+            .into_iter()
+            .filter(|bloc| bloc.contains("G_resources::create(\"lymaille_agents\""))
+            .collect();
+        assert!(
+            !creations.is_empty(),
+            "le skill porte un exemple de création `lymaille_agents`"
+        );
+        for bloc in &creations {
+            assert!(
+                bloc.contains("output_schema"),
+                "l'exemple de création porte un `output_schema` : --- bloc ---\n{bloc}"
+            );
+        }
+        // L'exemple s'exécute (chaque bloc `G_resources::` du skill, dans l'ordre du
+        // document) et le sous-agent est déclaré.
+        let db = real_db().await;
+        let admin = resolve_user(&db, "sub-admin", None)
+            .await
+            .expect("compte administrateur créé");
+        sync_group_memberships(&db, admin.id, &[ADMIN_GROUP_NAME.to_string()])
+            .await
+            .expect("appartenance au groupe admin");
+        let moteur = moteur_g_resources(db.clone(), "sub-admin");
+        let blocs: Vec<String> = blocs_rhai(contenu)
+            .into_iter()
+            .filter(|bloc| bloc.contains("G_resources::"))
+            .collect();
+        assert!(
+            !blocs.is_empty(),
+            "le skill cite `G_resources::` avec au moins un exemple"
+        );
+        for bloc in &blocs {
+            executer_bloc(&moteur, "vanyline-sous-agent", bloc);
+        }
+        // Le sous-agent est déclaré : sa définition est posée, de nature `sub`, portant
+        // son schéma de sortie.
+        let stores = miryad_core::lymaille::LymailleStores::new(db.clone(), "sub-admin");
+        let agent = stores
+            .agents()
+            .get_agent("validateur")
+            .await
+            .expect("la lecture de l'agent déclaré réussit")
+            .expect("le sous-agent est déclaré");
+        assert!(
+            matches!(agent.kind(), lymaille::AgentKind::Sub),
+            "l'agent déclaré est de nature `sub`"
+        );
+        assert!(
+            agent.output_schema().is_some(),
+            "le sous-agent est déclaré avec son schéma de sortie"
+        );
+        // Et le projet le liste.
+        let lignes = Entity::find()
+            .filter(Column::Project.eq("mon-projet"))
+            .all(&db)
+            .await
+            .expect("la lecture des lignes project-subagents réussit");
+        assert!(
+            lignes
+                .iter()
+                .any(|ligne| ligne.agents.as_array().is_some_and(|liste| liste
+                    .iter()
+                    .any(|valeur| valeur.as_str() == Some("validateur")))),
+            "le projet liste le sous-agent déclaré : {lignes:?}"
+        );
+    }
+
     /// Extrait les citations de fonction d'un texte de skill : les segments entre
     /// accents graves se terminant par `()` — convention des skills d'auteur
     /// (`rhai_prod_inspect()`, `G_resources::describe()`). Une citation avec

@@ -22,6 +22,9 @@ fn list(ressource, filtre, page, par_page) {
 
 /// Relit la `ressource` d'identifiant `id`.
 fn get(ressource, id) {
+    if type_of(id) == "string" {
+        throw "l'identifiant est le champ numérique `id` rendu par `list`, pas un nom"
+    }
     r::get(ressource, id)
 }
 
@@ -32,10 +35,16 @@ fn create(ressource, body) {
 
 /// Met à jour la `ressource` d'identifiant `id` depuis le corps `body` (map).
 fn update(ressource, id, body) {
+    if type_of(id) == "string" {
+        throw "l'identifiant est le champ numérique `id` rendu par `list`, pas un nom"
+    }
     r::update(ressource, id, body)
 }
 
 /// Supprime la `ressource` d'identifiant `id`.
 fn delete(ressource, id) {
+    if type_of(id) == "string" {
+        throw "l'identifiant est le champ numérique `id` rendu par `list`, pas un nom"
+    }
     r::delete(ressource, id)
 }

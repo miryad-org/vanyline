@@ -12,16 +12,30 @@ Deux écritures. Le nom du projet : demande-le à l'utilisateur, tu ne peux pas 
 ## Étape 1 — l'agent
 
 `kind` vaut `"sub"`. Le `prompt` dit ce que l'agent vérifie et ce qu'il doit répondre.
+Un sous-agent porte un `output_schema` : c'est la forme du résultat qu'il soumet à la fin
+de son run.
 
 ```rhai
 G_resources::create("lymaille_agents", #{
     definition: #{
         id: "validateur",
         kind: "sub",
-        prompt: "Tu vérifies le travail demandé. Lis les fichiers, lance les tests, puis réponds PASS ou FAIL avec la liste des écarts. Tu ne modifies rien."
+        prompt: "Tu vérifies le travail demandé. Lis les fichiers, lance les tests, puis soumets ton résultat : `verdict` vaut PASS ou FAIL, `ecarts` liste les écarts trouvés. Tu ne modifies rien.",
+        output_schema: #{
+            type: "object",
+            required: ["verdict", "ecarts"],
+            properties: #{
+                verdict: #{ type: "string", enum: ["PASS", "FAIL"] },
+                ecarts: #{ type: "array", items: #{ type: "string" } }
+            }
+        }
     }
 })
 ```
+
+**Un sous-agent sans `output_schema` n'est jamais délégable** — même listé par
+`G_delegate::agents()`, son lancement est refusé. Décris dans le schéma la forme exacte
+du résultat que tu attends de lui.
 
 Pour changer son modèle, ajoute `profile: "nom-du-profil"` dans `definition`.
 
