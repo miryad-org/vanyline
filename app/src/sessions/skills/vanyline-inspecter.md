@@ -19,3 +19,7 @@ Puis dans `rhai_prod_inspect` : `modules()`, `functions()`, `toolsets()`, `skill
 `modules()` montre aussi les modules qu'un toolset peut prendre en `dependencies` (dont `http`, réservé aux
 toolsets des administrateurs). Tu ne peux pas les
 appeler toi-même.
+
+`mcp server unavailable` : le serveur n'existe pas OU tu n'as pas le droit d'y accéder. Un serveur en mode `forward`
+(jeton de l'utilisateur) ne s'inspecte pas (`forward auth needs an interactive session`) : n'insiste pas, demande à
+l'utilisateur le nom des outils.
