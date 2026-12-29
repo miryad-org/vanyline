@@ -483,7 +483,7 @@ Scenario: un onglet modifié de l'IDE se déclare
 
 Tasks:
   [x] 0.2.0 aperçu seul depuis l'arborescence et visualisation des images (Scenario « aperçu depuis l'arborescence », « visualiser une image ») ; tests d'abord.
-  [ ] 0.2.0 sélection de l'éditeur envoyée à l'assistant (Scenario « envoyer la sélection à l'assistant ») ; tests d'abord.
+  [x] 0.2.0 sélection de l'éditeur envoyée à l'assistant (Scenario « envoyer la sélection à l'assistant ») ; tests d'abord.
   [x] 0.2.0 terminal : glyphes « powerline » dessinés (addon WebGL de xterm, repli silencieux sur le rendu par défaut).
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] 0.2.0 `exit` ferme le terminal (Scenario « exit ferme le terminal »).

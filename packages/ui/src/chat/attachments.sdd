@@ -27,7 +27,7 @@ Must:
     (donc visible dans la saisie), comme toutes les pièces si le texte tapé sature seul le budget.
 
 Tasks:
-  [ ] composition et relecture, tests d'abord
+  [x] composition et relecture, tests d'abord
 
 Scenario: aller-retour
   Given deux pièces et un texte tapé
