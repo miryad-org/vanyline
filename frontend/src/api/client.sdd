@@ -32,3 +32,21 @@ Scenario: erreur_typee
   Given une réponse `422` `{ "error": "VNL-LLM-008: …" }`
   When la requête est faite
   Then une `ApiError` de statut 422 et de code `VNL-LLM-008`
+
+Tasks:
+  [ ] 0.2.0 renouvellement de session sans rechargement (Scenario « un 401 rafraîchit la session ») ; tests d'abord.
+  [ ] 0.2.0 après une reconnexion, revenir à la page quittée (Scenario « la reconnexion ramène où l'on était ») ; tests d'abord.
+
+Scenario: la reconnexion ramène où l'on était
+  Given l'utilisateur sur `/#/p/demo/s/base` et une session expirée
+  When un appel rend 401, qu'il se reconnecte et que l'application recharge à l'accueil
+  Then avant de partir la route est gardée dans `sessionStorage` ; au démarrage elle est rétablie UNE fois puis effacée ;
+    une valeur de plus de 10 minutes, qui ne commence pas par `#/`, ou un démarrage ailleurs qu'à l'accueil, l'ignorent ;
+    un stockage refusé n'est pas une erreur
+
+Scenario: un 401 rafraîchit la session
+  Given trois appels en vol qui rendent 401
+  When `POST /auth/refresh` rend 204
+  Then un seul rafraîchissement est demandé, les trois appels sont rejoués une fois et aboutissent, aucune navigation ;
+    refresh refusé ou rejeu encore 401 : la route est gardée et on part vers `/auth/login`
+

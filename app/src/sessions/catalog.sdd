@@ -155,6 +155,7 @@ Scenario: aide de l'agent de configuration (0.1.1)
     `rhai_prod_inspect` (un petit modèle les appelait dans ce dernier, qui refuse tout sans cible : constaté le 2026-12-26)
 
 Tasks:
+  [ ] 0.2.0 consigne « chercher d'abord » dans le prompt de `G_config` ; test d'abord.
   [x] 0.1.1 contexte et prompt de configuration (2026-12-24) ; suppose miryad-core 0.9 pour `rhai_prod_inspect` ; test d'abord.
   [x] Retours UI 2026-12-24, lot H : consigne du point-virgule dans les prompts de `catalog.rs` ; test d'abord.
   [x] Montée 0.5.0 (2026-12-10) : tests des deux Scenario de toolsets, puis publication des toolsets et
@@ -169,3 +170,8 @@ Tasks:
   [x] B7 du chantier lymaille : code catalogue — publié, idempotent, `AC-4` vert, batterie
     validator verte 2026-11-12.
   [x] Consigne de mémoire (2026-12-23) : test du Scenario d'abord, puis les prompts de `catalog.rs`. — Validé 2026-12-23 (validator Sonnet PASS : batterie complète ; REST 0.8.0 sur client simulé, pas encore publiée).
+
+Scenario: l'agent de configuration cherche avant d'agir
+  When on lit le prompt de `G_config`
+  Then il dit de commencer toute demande par `find("mots de la demande")` dans `rhai_pad`, puis de lire les skills rendus,
+    avant d'écrire quoi que ce soit ; et, si une inspection est refusée ou échoue, de le dire à l'utilisateur sans réessayer

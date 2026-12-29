@@ -220,6 +220,8 @@ Scenario: le module http
     montrer les modules réels, dont `http`)
 
 Tasks:
+  [ ] 0.2.0 `G_resources` : identifiant non numérique expliqué ; skill sous-agent : `output_schema` obligatoire ; tests d'abord.
+  [ ] 0.2.0 skills : forme exacte d'un skill de toolset, types privés, chercher d'abord ; tests d'abord.
   [x] 0.2.0 le test des exemples assemble les toolsets créés ; test d'abord.
   [x] 0.2.0 un skill par action (Scenario « un skill par action », « les exemples des skills s'exécutent ») ; test d'abord.
   [x] 0.2.0 `G_delegate` et son skill ; adapter les comptes de toolsets publiés ; test d'abord. Validé 2026-12-28 : validator Sonnet.
@@ -265,3 +267,19 @@ Scenario: un sous-agent sans restriction de toolsets démarre
   When l'agent principal le lance par `G_delegate`
   Then le run aboutit ; les toolsets qu'un sous-agent ne peut pas monter (délégation, écrans) sont écartés avec un avis, les autres lui sont donnés (`miryad-core` 0.11.1)
 
+Scenario: les skills de configuration montrent les formes exactes
+  Given les skills `toolset-authoring`, `vanyline-config` et `vanyline-brancher-mcp`
+  Then `toolset-authoring` porte un exemple complet `G_resources::create("lymaille_toolsets", …)` avec un skill
+    (`skills` = carte nom → `#{ name, description, body, metadata: #{}, annexes: #{} }`), exécuté par un test et accepté ;
+    il dit que `SKILL.md` n'est pas la forme à écrire dans un toolset
+  And `vanyline-config` liste `lymaille_context_types` parmi les ressources avec un exemple de création exécuté par un test,
+    et ne dit plus qu'elle n'est pas écrivable
+  And chacun des trois commence par `find(…)` avant toute écriture
+
+Scenario: un nom à la place de l'identifiant
+  When `G_resources::get`, `update` ou `delete` reçoit un texte comme identifiant
+  Then l'erreur dit que l'identifiant est le champ numérique `id` rendu par `list`, jamais « function not found »
+
+Scenario: le skill sous-agent donne un schéma de sortie
+  Then `vanyline-sous-agent` dit qu'un sous-agent sans `output_schema` n'est jamais délégable (même listé par `agents()`),
+    et son exemple de création en porte un, exécuté par un test qui vérifie que le sous-agent est déclaré

@@ -18,7 +18,7 @@ References:
 Exposes:
   @ARTIFACTS_MODULE: `&str` = `"artifacts"`.
   @ArtifactsModule — `HostModule`, accès `Authenticated`, fonctions à un argument map :
-    `list(#{ project })` -> `[#{ id, group, title, updated_at }]` ;
+    `list(#{ project })` (`project` : le NOM du projet, comme partout ailleurs pour l'agent ; l'identifiant entier reste accepté) -> `[#{ id, group, title, updated_at }]` ;
     `read(#{ id })` -> `#{ id, project, group, title, format, html }` ;
     `create(#{ project, group, title, html, format? })` -> `#{ id }` (`format` : `html` par défaut, ou `svg`) ;
     `update(#{ id, title?, group?, html?, format? })` -> `#{ id }` ; `list` rend aussi `format`.
@@ -53,6 +53,7 @@ Scenario: trop gros
   Then `VNL-APP-ART-003`
 
 Tasks:
+  [ ] 0.2.0 `project` par son nom (Scenario « désigner le projet par son nom ») et exemples du skill exécutés ; tests d'abord.
   [x] Tests d'abord, puis `artifacts_module.rs` — FAIT 2026-12-17 (validateur Sonnet PASS). Montage sur les contextes de session : passe toolsets personnels (`host.sdd`).
   [x] Décidé 2026-12-18 (Sébastien) : le périmètre inter-projets du même utilisateur est conservé en v1. L'agent désigne le
     projet lui-même ; il peut écrire dans un autre projet DU MÊME utilisateur que celui de la session (aucune fuite entre
@@ -64,3 +65,15 @@ Scenario: créer un SVG
   Given un projet `web` de l'appelant
   When `create` avec `format: "svg"` puis `read`
   Then le format et le contenu sont relus ; un format inconnu rend `VNL-APP-ART-003` suivi de `VNL-ART-006`
+
+Scenario: désigner le projet par son nom
+  Given un projet `web` de l'appelant et un projet `web` d'un autre utilisateur
+  When `create` puis `list` avec `project: "web"`, puis `read`, puis un nom inconnu
+  Then l'artefact est créé dans le projet de l'appelant ; `read` rend `project: "web"` ; le nom inconnu rend
+    `VNL-APP-ART-002`
+
+Scenario: les exemples du skill s'exécutent
+  Given le skill `vanyline-artifacts` et un projet du nom qu'il emploie
+  When chacun de ses exemples est exécuté par le module
+  Then aucun n'échoue
+
