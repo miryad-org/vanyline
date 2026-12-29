@@ -32,7 +32,10 @@ export interface ApiClient {
   /** Requête brute rendant la `Response` telle quelle — y compris non-ok — pour la
    *  lecture en flux (SSE) et les corps d'erreur non JSON. Contrat :
    *  `lymailleClient.sdd` (lecture d'une réponse en flux). Les rejets de `fetch`
-   *  (réseau, `AbortError`) se propagent tels quels ; le 401 renvoie vers le login. */
+   *  (réseau, `AbortError`) se propagent tels quels ; un 401 déclenche le
+   *  rafraîchissement de session et le rejeu une fois (`client.sdd`) ; encore 401
+   *  après rejeu, ou refresh refusé : la route est gardée et on renvoie vers le
+   *  login. */
   open(path: string, init?: OpenOptions): Promise<Response>;
 }
 
@@ -71,13 +74,70 @@ export function createApiClient(baseUrl?: string): ApiClient {
         requestInit.signal = init.signal;
       }
       const url = baseUrl ? `${baseUrl}${path}` : path;
-      const response = await globalThis.fetch(url, requestInit);
+      let response = await globalThis.fetch(url, requestInit);
+      response = await refreshAndReplay(url, requestInit, response);
       if (response.status === 401) {
         redirectToLogin();
       }
       return response;
     },
   };
+}
+
+/** Rafraîchissement de session en vol (`client.sdd`, scenario « un 401 rafraîchit
+ *  la session ») : `null` quand aucun `POST /auth/refresh` n'est en vol, sinon la
+ *  promesse partagée par tous les appels concurrents en 401. */
+let refreshPromise: Promise<boolean> | null = null;
+
+/** Demande un rafraîchissement de session (`POST /auth/refresh`, cookie de session,
+ *  sans corps ni `Content-Type`). Un seul vol à la fois : les 401 concurrents
+ *  attendent la même promesse. Rend `true` si la session est renouvelée (2xx),
+ *  `false` si le refresh est refusé (statut non ok ou erreur réseau). */
+function refreshSession(): Promise<boolean> {
+  const existing = refreshPromise;
+  if (existing !== null) {
+    return existing;
+  }
+  const pending = doRefreshSession().finally(() => {
+    refreshPromise = null;
+  });
+  refreshPromise = pending;
+  return pending;
+}
+
+async function doRefreshSession(): Promise<boolean> {
+  try {
+    const response = await globalThis.fetch('/auth/refresh', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {},
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Sur 401 : demande un rafraîchissement de session et rejoue la requête une seule
+ *  fois si le refresh aboutit (`client.sdd`, scenario « un 401 rafraîchit la
+ *  session »). Rend la réponse finale — 401 compris : le rejeu qui rend encore 401
+ *  comme le refresh refusé relèvent de l'appelant (route gardée, départ vers le
+ *  login). Le rejeu n'est jamais re-refreshé. Hors 401, la réponse est rendue
+ *  telle quelle — la requête initiale reste attendue directement par l'appelant
+ *  (chemin de rejet `fetch` inchangé, tick à tick). */
+async function refreshAndReplay(
+  url: string,
+  init: RequestInit,
+  response: Response,
+): Promise<Response> {
+  if (response.status !== 401) {
+    return response;
+  }
+  const refreshed = await refreshSession();
+  if (!refreshed) {
+    return response;
+  }
+  return globalThis.fetch(url, init);
 }
 
 async function request<T>(
@@ -108,6 +168,7 @@ async function request<T>(
 
   try {
     response = await globalThis.fetch(url, init);
+    response = await refreshAndReplay(url, init, response);
   } catch {
     const msg = `Network error: ${path}`;
     throw new ApiError(0, undefined, msg);
@@ -172,7 +233,8 @@ async function requestVoid(
   const url = baseUrl ? `${baseUrl}${path}` : path;
 
   try {
-    const response = await globalThis.fetch(url, init);
+    let response = await globalThis.fetch(url, init);
+    response = await refreshAndReplay(url, init, response);
     if (response.status === 401) {
       redirectToLogin();
     }
@@ -205,9 +267,10 @@ async function requestVoid(
   }
 }
 
-/** Session cookie absente/expirée : seule issue possible côté SPA, on renvoie
- *  vers le flow OIDC (`app` redirige lui-même vers Authentik). Avant de partir,
- *  la route courante est gardée dans `sessionStorage` pour être rétablie au
+/** Session non renouvelée (`client.sdd`, scenario « un 401 rafraîchit la session » :
+ *  le 401 a d'abord tenté `POST /auth/refresh`, refusé ou rejeu encore 401) : on
+ *  renvoie vers le flow OIDC (`app` redirige lui-même vers Authentik). Avant de
+ *  partir, la route courante est gardée dans `sessionStorage` pour être rétablie au
  *  démarrage après la reconnexion (`client.sdd`, scenario « la reconnexion
  *  ramène où l'on était »). */
 function redirectToLogin(): void {

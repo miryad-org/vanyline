@@ -402,3 +402,193 @@ function seedReturnRoute(route: string, at: number): void {
   sessionStorage.setItem(RETURN_ROUTE_KEY, route);
   sessionStorage.setItem(RETURN_ROUTE_AT_KEY, String(at));
 }
+
+/** Scenario « un 401 rafraîchit la session » (`client.sdd`, tâche 0.2.0) : un 401
+ *  déclenche `POST /auth/refresh` — un seul vol, partagé entre les appels en vol — ;
+ *  si le refresh rend 2xx, chaque appel est rejoué une fois ; si le refresh est
+ *  refusé ou que le rejeu rend encore 401, la route est gardée et on part vers
+ *  `/auth/login`. Tous les chemins 401 de `client.ts` sont couverts : `request`
+ *  (get/post/put), `requestVoid` (delete) et `open`. */
+describe('un 401 rafraîchit la session (client.sdd)', () => {
+  const REFRESH_PATH = '/auth/refresh';
+
+  let fetchSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy.mockClear();
+    sessionStorage.clear();
+    vi.stubGlobal('location', { href: '', pathname: '/p/demo/s/base', search: '' });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  /** Nombre de requêtes fetch dont l'URL est `path` (toutes méthodes confondues). */
+  function callsTo(path: string): number {
+    return (fetchSpy as any).mock.calls.filter(
+      (call: unknown[]) => (typeof call[0] === 'string' ? call[0] : String(call[0])) === path,
+    ).length;
+  }
+
+  function expiredResponse(): Response {
+    return new Response(JSON.stringify({ error: 'VNL-AUTH-001: Session expirée' }), {
+      status: 401,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  it('trois appels en vol sur 401 : un seul refresh, les trois rejoués une fois et aboutissant, aucune navigation', async () => {
+    const attempts = new Map<string, number>();
+    (fetchSpy as any).mockImplementation(async (input: unknown, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const url = typeof input === 'string' ? input : String(input);
+      const key = `${method} ${url}`;
+      const attempt = (attempts.get(key) ?? 0) + 1;
+      attempts.set(key, attempt);
+      if (url === REFRESH_PATH) {
+        return new Response(null, { status: 204 });
+      }
+      if (attempt === 1) {
+        return expiredResponse();
+      }
+      return new Response(JSON.stringify({ ok: key }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    const client = createApiClient();
+
+    const results = await Promise.all([
+      client.get<{ ok: string }>('/api/a'),
+      client.post<{ ok: string }>('/api/b', { x: 1 }),
+      client.delete('/api/c'),
+    ]);
+
+    // Un seul rafraîchissement demandé, sans corps ni Content-Type, avec le cookie.
+    const refreshes = (fetchSpy as any).mock.calls.filter(
+      (call: unknown[]) => call[0] === REFRESH_PATH,
+    );
+    expect(refreshes).toHaveLength(1);
+    expect(refreshes[0][1].method).toBe('POST');
+    expect(refreshes[0][1].credentials).toBe('include');
+    expect(refreshes[0][1].body).toBeUndefined();
+    expect(refreshes[0][1].headers).toEqual({});
+
+    // Les trois appels rejoués une fois, et aboutissent.
+    expect(results[0]).toEqual({ ok: 'GET /api/a' });
+    expect(results[1]).toEqual({ ok: 'POST /api/b' });
+    expect(results[2]).toBeUndefined();
+    expect(attempts.get('GET /api/a')).toBe(2);
+    expect(attempts.get('POST /api/b')).toBe(2);
+    expect(attempts.get('DELETE /api/c')).toBe(2);
+
+    // Aucune navigation.
+    expect(window.location.href).toBe('');
+  });
+
+  it('refresh refusé : la route est gardée et on part vers /auth/login', async () => {
+    (fetchSpy as any).mockImplementation(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : String(input);
+      if (url === REFRESH_PATH) {
+        return new Response(null, { status: 401 });
+      }
+      return expiredResponse();
+    });
+    const client = createApiClient();
+
+    await expect(client.get('/api/me')).rejects.toBeInstanceOf(ApiError);
+
+    // Le refresh a bien été demandé (une seule fois) avant de partir.
+    expect(callsTo(REFRESH_PATH)).toBe(1);
+    expect(window.location.href).toBe('/auth/login');
+    expect(sessionStorage.getItem(RETURN_ROUTE_KEY)).toBe('#/p/demo/s/base');
+  });
+
+  it('rejeu encore 401 : la route est gardée et on part vers /auth/login', async () => {
+    const attempts = new Map<string, number>();
+    (fetchSpy as any).mockImplementation(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : String(input);
+      if (url === REFRESH_PATH) {
+        return new Response(null, { status: 204 });
+      }
+      const attempt = (attempts.get(url) ?? 0) + 1;
+      attempts.set(url, attempt);
+      return expiredResponse();
+    });
+    const client = createApiClient();
+
+    await expect(client.get('/api/me')).rejects.toBeInstanceOf(ApiError);
+
+    // Refresh demandé une fois, appel original rejoué une fois (deux tentatives).
+    expect(callsTo(REFRESH_PATH)).toBe(1);
+    expect(attempts.get('/api/me')).toBe(2);
+    expect(window.location.href).toBe('/auth/login');
+    expect(sessionStorage.getItem(RETURN_ROUTE_KEY)).toBe('#/p/demo/s/base');
+  });
+
+  it('refresh en erreur réseau : refusé — la route est gardée et on part vers /auth/login', async () => {
+    (fetchSpy as any).mockImplementation(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : String(input);
+      if (url === REFRESH_PATH) {
+        throw new TypeError('Failed to fetch');
+      }
+      return expiredResponse();
+    });
+    const client = createApiClient();
+
+    await expect(client.get('/api/me')).rejects.toBeInstanceOf(ApiError);
+
+    expect(callsTo(REFRESH_PATH)).toBe(1);
+    expect(window.location.href).toBe('/auth/login');
+    expect(sessionStorage.getItem(RETURN_ROUTE_KEY)).toBe('#/p/demo/s/base');
+  });
+
+  it('open sur 401 : refresh puis rejeu abouti — la réponse rejouée est rendue, aucune navigation', async () => {
+    const attempts = new Map<string, number>();
+    (fetchSpy as any).mockImplementation(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : String(input);
+      if (url === REFRESH_PATH) {
+        return new Response(null, { status: 204 });
+      }
+      const attempt = (attempts.get(url) ?? 0) + 1;
+      attempts.set(url, attempt);
+      if (attempt === 1) {
+        return new Response(null, { status: 401 });
+      }
+      return new Response(JSON.stringify({ events: [1, 2] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    const client = createApiClient();
+
+    const response = await client.open('/api/v1/lymaille/conversations/c1/events');
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ events: [1, 2] });
+    expect(callsTo(REFRESH_PATH)).toBe(1);
+    expect(attempts.get('/api/v1/lymaille/conversations/c1/events')).toBe(2);
+    expect(window.location.href).toBe('');
+  });
+
+  it('open sur 401 avec refresh refusé : la route est gardée, départ vers /auth/login, la réponse 401 est rendue', async () => {
+    (fetchSpy as any).mockImplementation(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : String(input);
+      if (url === REFRESH_PATH) {
+        return new Response(null, { status: 403 });
+      }
+      return expiredResponse();
+    });
+    const client = createApiClient();
+
+    const response = await client.open('/api/x');
+
+    expect(response.status).toBe(401);
+    expect(callsTo(REFRESH_PATH)).toBe(1);
+    expect(window.location.href).toBe('/auth/login');
+    expect(sessionStorage.getItem(RETURN_ROUTE_KEY)).toBe('#/p/demo/s/base');
+  });
+});
