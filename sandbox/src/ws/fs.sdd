@@ -315,7 +315,7 @@ Scenario: lecture binaire
   And la borne s'applique aux octets LUS et non à la taille annoncée : un fichier qui grossit pendant la lecture rend `VNL-SBX-019`
 
 Tasks:
-  [ ] 0.2.0 lecture binaire (`encoding: "base64"`) ; tests d'abord.
+  [x] 0.2.0 lecture binaire (`encoding: "base64"`) ; tests d'abord.
   [ ] Relecture par Sébastien — spec issue de reverse-engineering ; aucun comportement
     accidentel ne devient contrat avant relecture (.specdd/bootstrap.project.md).
   [ ] Cartographie de la couverture existante (à re-tagger par les titres de Scenario) :

@@ -41,4 +41,4 @@ Scenario: lecture en échec
   Then un message `role="alert"`, aucun `<img>`
 
 Tasks:
-  [ ] 0.2.0 composant et tests.
+  [x] 0.2.0 composant et tests.

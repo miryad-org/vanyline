@@ -220,8 +220,8 @@ Scenario: le module http
     montrer les modules réels, dont `http`)
 
 Tasks:
-  [ ] 0.2.0 le test des exemples assemble les toolsets créés ; test d'abord.
-  [ ] 0.2.0 un skill par action (Scenario « un skill par action », « les exemples des skills s'exécutent ») ; test d'abord.
+  [x] 0.2.0 le test des exemples assemble les toolsets créés ; test d'abord.
+  [x] 0.2.0 un skill par action (Scenario « un skill par action », « les exemples des skills s'exécutent ») ; test d'abord.
   [x] 0.2.0 `G_delegate` et son skill ; adapter les comptes de toolsets publiés ; test d'abord. Validé 2026-12-28 : validator Sonnet.
   [x] 0.2.0 le skill `vanyline-config` dit qu'un sous-agent travaille dans le contexte de la conversation ou sur une sandbox désignée du projet (`FR-23`), et que d'une sandbox à l'autre seul le contenu commité sur la branche est visible (`FR-24`) ; test d'abord. Validé 2026-12-28 : validator Sonnet.
   [x] 0.1.1 aide de `show_dashboard` complète ; test d'abord.
