@@ -69,7 +69,7 @@ Scenario: ajouter et retirer
 
 Tasks:
   [x] 0.2.0 `gridLayout.ts` (placement pur) et ses tests.
-  [ ] 0.2.0 `DashboardGridEditor.vue` : gestes à la souris, au doigt et au clavier, ajout, retrait, config ; tests d'abord.
+  [x] 0.2.0 `DashboardGridEditor.vue` : gestes à la souris, au doigt et au clavier, ajout, retrait, config ; tests d'abord.
   [x] 0.2.0 vérification dans un vrai navigateur (jsdom ne prouve pas le glisser).
 
 Scenario: la grille ne bouge pas à l'appui

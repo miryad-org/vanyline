@@ -159,6 +159,13 @@ Scenario: diagramme_recu_par_fragments
   Then le port de rendu n'est appelé qu'UNE fois, avec le source complet : il ne reçoit jamais que le contenu d'une fence
     FERMÉE dans le texte (en `streaming`) ; même chose pour une fence `~~~`, indentée dans une liste, et deux diagrammes
 
+Scenario: un_bloc_de_code_recu_en_flux_affiche_son_code
+  Given un message reçu en `streaming` puis terminé, portant : du code indenté sans fence, un bloc dans une citation, un bloc
+    dans une liste numérotée, un bloc indenté de 2 hors liste, ou des fins de ligne CRLF
+  When le flux se termine
+  Then chaque bloc montre son code ; l'attente d'une fence fermée ne concerne QUE les blocs « mermaid », les autres gardent
+    le comportement de `code_en_flux_inacheve`
+
 Scenario: html_brut_inerte
   Given un texte contenant `<script>alert(1)</script>` et `<img src=x onerror=y>`
   When il est rendu
