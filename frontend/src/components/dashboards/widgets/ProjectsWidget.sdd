@@ -21,6 +21,13 @@ Handles:
   Un projet en cours de clonage montre l'étape en cours ; la suppression passe par un menu de la carte. Création : formulaire (nom, dépôt, branche par défaut — `defaultBranch` envoyée, vide = `main`) ; un échec de suppression ou de création est affiché dans le widget (jamais dans une boîte fermée) ;
   après création réussie, le flux d'états est relancé (`reconnectNow()`). État vide explicite. Les états utilisent `--ok`/`--warn`/`--err` avec un libellé texte.
 
+  Groupes (personnels, `/app/src/db/entities/project_groups.sdd`, ressource `project-groups` par `resourceClient`) : les cartes
+    sont rangées sous le titre de leur groupe (ordre alphabétique, repliable, état mémorisé dans le navigateur), puis « Sans
+    groupe » ; sans aucun groupe, l'affichage actuel, sans titre. Le menu d'une carte offre « Ranger dans… » (groupes existants,
+    « Nouveau groupe… », « Aucun ») ; le menu d'un titre de groupe offre « Renommer » et « Supprimer le groupe » (les projets
+    restent). Un groupe sans projet existant n'est pas affiché. Un échec de la ressource laisse la liste des projets entière,
+    non groupée, avec le message.
+
 Must:
   Ne jamais afficher un état par la couleur seule.
   Rester utilisable à 360 px, sans défilement horizontal ; le défilement est interne au widget (`layout.sdd`).
@@ -63,6 +70,7 @@ Scenario: ouvrir un projet
     info-bulle ; absent, rien de plus.
 
 Tasks:
+  [ ] 0.2.0 groupes de projets (Scenario « ranger un projet », « groupes indisponibles ») ; tests d'abord.
   [x] 0.2.0 date du dernier fetch ; test d'abord.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] `ProjectsWidget.vue` et ses tests (un test par Scenario) — G6.
@@ -71,3 +79,15 @@ Scenario: dernier fetch affiché
   Given un projet cloné avec `lastFetch`, puis sans
   When la carte s'affiche
   Then « Cloné » suivi de l'âge avec la date complète en info-bulle, puis « Cloné » seul
+
+Scenario: ranger un projet
+  Given trois projets et un groupe « maison » contenant `a`
+  When on range `b` dans « maison », puis `c` dans un nouveau groupe « travail », puis `a` dans « Aucun »
+  Then « maison » montre `b`, « travail » montre `c`, `a` est sous « Sans groupe » ; un projet déplacé quitte son ancien groupe
+    avant d'entrer dans le nouveau
+
+Scenario: groupes indisponibles
+  Given la liste des groupes en erreur
+  When le widget s'affiche
+  Then tous les projets en cartes, sans titre de groupe, et le message
+

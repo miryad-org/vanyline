@@ -1,0 +1,23 @@
+Spec: migration — création de `vanyline_project_groups`
+
+Platform: Rust/vanyline-app/SeaORM
+
+Purpose:
+  Table des groupes de projets (`../db/entities/project_groups.sdd`). Additive.
+
+Owns:
+  ./m20261229_000002_create_vanyline_project_groups.rs
+
+Can modify:
+  ./mod.rs — l'enregistrement de cette migration seulement
+
+Must:
+  `up` crée la table et son unicité (`owner_id`, `name`) ; `down` la retire. Aucune autre table touchée.
+
+Scenario: montée et descente
+  Given une base de la version précédente
+  When `up` puis `down`
+  Then la table existe puis disparaît, le reste inchangé
+
+Tasks:
+  [ ] 0.2.0 avec `../db/entities/project_groups.sdd`.

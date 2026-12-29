@@ -1,0 +1,39 @@
+Spec: Project groups — les groupes de projets d'un utilisateur
+
+Platform: Rust/vanyline-app/SeaORM — ressource miryad-core
+
+Purpose:
+  Chacun range ses projets dans ses propres groupes, sans effet sur les autres (décision du développeur principal,
+  2026-12-29) : une table en base, rien sur les CR ni le controller. Fichier neuf.
+
+Owns:
+  ./project_groups.rs
+
+Can read:
+  ./project_subagents.sdd
+
+Exposes:
+  Ressource `project-groups`, table `vanyline_project_groups` : `id`, `owner_id`, `name: String`, `projects: liste de String`
+  (noms de projets), `created_at`. Lecture et écriture `OwnerOnly`, tri `name`.
+
+Must:
+  `name` non blanc, 100 octets au plus, unique par utilisateur. 100 noms de projets au plus, doublons retirés.
+  Un projet est dans UN groupe au plus : un nom déjà rangé dans un autre groupe de l'utilisateur est refusé.
+  Un nom de projet disparu est toléré (ignoré à l'affichage). `created_at` posé par le serveur, gardé à la mise à jour.
+
+Raises:
+  422 : `VNL-APP-PGR-001` nom (vide, trop long, déjà pris) ; `VNL-APP-PGR-002` projets (trop, ou déjà dans un autre groupe) ;
+  `VNL-APP-PGR-003` contrôle impossible.
+
+Scenario: ranger ses projets
+  Given un utilisateur
+  When il crée le groupe « maison » avec `["a","b"]`, puis un second « maison », puis « travail » avec `["b"]`
+  Then le premier est créé, le deuxième refusé `VNL-APP-PGR-001`, le troisième `VNL-APP-PGR-002`
+
+Scenario: invisible d'autrui
+  Given un groupe d'Ana
+  When Bob le liste ou le lit par son identifiant
+  Then rien et 404
+
+Tasks:
+  [ ] 0.2.0 ressource, migration (../../migration/m20261229_000002_create_vanyline_project_groups.sdd), montage REST ; tests d'abord.
