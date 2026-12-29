@@ -337,57 +337,76 @@ fn base64_encode(input: &[u8]) -> String {
 }
 
 /// Lecture binaire (`encoding:"base64"`, fs.sdd Scenario « lecture binaire ») :
-/// octets bruts du fichier encodés en base64. Refus au-delà de
-/// [`BINARY_READ_MAX_BYTES`] d'après les metadata (sans lire le fichier) ;
-/// dossier, fichier absent et erreurs d'E/S rendent les MÊMES erreurs que la
-/// lecture texte ; `offset`/`limit`/`raw` sont ignorés.
+/// octets bruts du fichier encodés en base64.
+///
+/// Ordre des gardes (fs.sdd) : tout ce qui n'est ni fichier régulier, ni
+/// dossier, ni absent est refusé `VNL-SBX-020: not a regular file` AVANT toute
+/// ouverture — ouvrir un FIFO en lecture bloquerait jusqu'à l'arrivée d'un
+/// écrivain. Dossier et fichier absent conservent les erreurs de la lecture
+/// texte (délégation). La borne 10 Mio s'applique d'abord aux metadata
+/// (refus sans lire le fichier), puis aux octets LUS (`take(MAX+1)`) : un
+/// fichier qui grossit pendant la lecture est coincé. `offset`/`limit`/`raw`
+/// sont ignorés.
 async fn read_base64(resolved: &str) -> serde_json::Value {
-    let meta = tokio::fs::metadata(resolved).await;
+    use tokio::io::AsyncReadExt;
 
-    // Garde de taille AVANT toute lecture : au-delà de 10 Mio, refus.
-    if let Ok(m) = &meta
-        && m.is_file()
-        && m.len() > BINARY_READ_MAX_BYTES
-    {
+    let meta = tokio::fs::metadata(resolved).await;
+    // Fichier absent (ou non stat-able) : mêmes erreurs que la lecture texte.
+    let Ok(m) = &meta else {
+        return read_base64_delegate(resolved).await;
+    };
+
+    if !m.is_file() {
+        if m.is_dir() {
+            // Dossier : mêmes erreurs que la lecture texte (VNL-TLS-002).
+            return read_base64_delegate(resolved).await;
+        }
+        // Fichier spécial (FIFO, périphérique, socket) : refus AVANT toute
+        // ouverture — une ouverture en lecture bloquerait.
+        return serde_json::json!({
+            "ok": false,
+            "error": "VNL-SBX-020: not a regular file"
+        });
+    }
+
+    // Garde de taille sur les metadata AVANT toute lecture : au-delà de la
+    // borne, refus sans lire le fichier.
+    if m.len() > BINARY_READ_MAX_BYTES {
         return serde_json::json!({
             "ok": false,
             "error": "VNL-SBX-019: file too large for binary read"
         });
     }
 
-    // Fichier régulier sous le plafond : octets bruts → base64.
-    if let Ok(m) = &meta
-        && m.is_file()
-    {
-        return match tokio::fs::read(resolved).await {
-            Ok(bytes) => serde_json::json!({
-                "ok": true,
-                "content": base64_encode(&bytes),
-                "encoding": "base64",
-                "size": bytes.len(),
-                "truncated": false,
-            }),
-            // Mêmes erreurs que la lecture texte (vocabulaire VNL-TLS).
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => serde_json::json!({
-                "ok": false,
-                "error": vanyline_tools::error::ToolsError::PermissionDenied(
-                    resolved.to_string()
-                )
-                .to_string()
-            }),
-            Err(e) => serde_json::json!({
-                "ok": false,
-                "error": vanyline_tools::error::ToolsError::Io {
-                    path: resolved.to_string(),
-                    source: e,
-                }
-                .to_string()
-            }),
-        };
+    // La borne vaut aussi pour les octets LUS, pas seulement la taille
+    // annoncée : `take(MAX+1)` arrête la lecture à un octet au-delà de la
+    // borne — un fichier qui grossit pendant la lecture le dépasse et rend
+    // VNL-SBX-019.
+    let file = match tokio::fs::File::open(resolved).await {
+        Ok(f) => f,
+        Err(e) => return read_base64_io_error(resolved, e),
+    };
+    let mut buf = Vec::new();
+    let limit = BINARY_READ_MAX_BYTES.saturating_add(1);
+    match file.take(limit).read_to_end(&mut buf).await {
+        Ok(_) if (buf.len() as u64) > BINARY_READ_MAX_BYTES => serde_json::json!({
+            "ok": false,
+            "error": "VNL-SBX-019: file too large for binary read"
+        }),
+        Ok(_) => serde_json::json!({
+            "ok": true,
+            "content": base64_encode(&buf),
+            "encoding": "base64",
+            "size": buf.len(),
+            "truncated": false,
+        }),
+        Err(e) => read_base64_io_error(resolved, e),
     }
+}
 
-    // Dossier, fichier absent ou fichier spécial : la lecture texte rend
-    // exactement les mêmes erreurs (VNL-TLS-001/002/…) — délégation.
+/// Délégation à la lecture texte pour le dossier et le fichier absent :
+/// mêmes erreurs que `read` (VNL-TLS-001/002/…), byte-exact.
+async fn read_base64_delegate(resolved: &str) -> serde_json::Value {
     let opts = vanyline_tools::filesystem::ReadFileOptions {
         path: resolved.to_string(),
         offset: 0,
@@ -396,8 +415,7 @@ async fn read_base64(resolved: &str) -> serde_json::Value {
     };
     match vanyline_tools::filesystem::read_file(opts).await {
         Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }),
-        // Inatteignable pour un dossier ou un fichier absent ; défensif pour
-        // un fichier spécial lisible en UTF-8 (ex. périphérique vide).
+        // Inatteignable pour un dossier ou un fichier absent ; défensif.
         Ok(text) => serde_json::json!({
             "ok": true,
             "content": base64_encode(text.as_bytes()),
@@ -406,6 +424,28 @@ async fn read_base64(resolved: &str) -> serde_json::Value {
             "truncated": false,
         }),
     }
+}
+
+/// Erreur d'E/S de la lecture binaire : mêmes erreurs que la lecture texte
+/// (VNL-TLS-004 permission, VNL-TLS-009 I/O).
+fn read_base64_io_error(resolved: &str, e: std::io::Error) -> serde_json::Value {
+    if e.kind() == std::io::ErrorKind::PermissionDenied {
+        return serde_json::json!({
+            "ok": false,
+            "error": vanyline_tools::error::ToolsError::PermissionDenied(
+                resolved.to_string()
+            )
+            .to_string()
+        });
+    }
+    serde_json::json!({
+        "ok": false,
+        "error": vanyline_tools::error::ToolsError::Io {
+            path: resolved.to_string(),
+            source: e,
+        }
+        .to_string()
+    })
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -1143,6 +1183,108 @@ mod tests {
         assert!(
             missing["error"].as_str().unwrap().contains("VNL-TLS-001"),
             "absent → VNL-TLS-001, got: {missing}"
+        );
+    }
+
+    /// Scenario `lecture_binaire` (`And` n° 1) — un fichier spécial (ici un
+    /// FIFO créé par `mkfifo`) est refusé `VNL-SBX-020: not a regular file`
+    /// SANS être ouvert en lecture bloquante : ouvrir un FIFO en lecture
+    /// bloque jusqu'à l'ouverture d'un écrivain. Le délai maximal du test
+    /// est la preuve du non-blocage — une ouverture bloquante le ferait
+    /// dépasser et l'`expect` ci-dessous échouerait.
+    #[tokio::test]
+    async fn lecture_binaire_fichier_special_refuse() {
+        let state = make_state("lecture_binaire_special");
+        let fifo = state.config.sandbox_root.join("special.fifo");
+        // Résidu d'une exécution précédente éventuelle (le répertoire de
+        // test n'est pas nettoyé entre exécutions).
+        let _ = std::fs::remove_file(&fifo);
+
+        // Pas d'équivalent sûr dans std : l'utilitaire `mkfifo` suffit.
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(status.success(), "mkfifo doit réussir");
+
+        let resp = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            dispatch_fs_message(
+                &state,
+                r#"{"op":"read","path":"special.fifo","encoding":"base64"}"#,
+            ),
+        )
+        .await;
+        let resp =
+            resp.expect("la lecture d'un FIFO ne doit pas bloquer : délai maximal de 5 s dépassé");
+        assert!(!ok(&resp), "un FIFO doit être refusé, got: {resp}");
+        let err = resp["error"].as_str().unwrap();
+        assert!(
+            err.contains("VNL-SBX-020") && err.contains("not a regular file"),
+            "refus VNL-SBX-020 attendu, got: {err}"
+        );
+
+        let _ = std::fs::remove_file(&fifo);
+    }
+
+    /// Scenario `lecture_binaire` (`And` n° 2) — la borne s'applique aux
+    /// octets LUS et non à la taille annoncée : un fichier qui grossit
+    /// pendant la lecture rend `VNL-SBX-019: file too large for binary
+    /// read`. Un écrivain concurrent grossit le fichier en continu (chunks
+    /// de 1 Mio, plafond 64 Mio) pendant le dispatch : la borne sur les
+    /// octets lus doit le coincer bien avant la fin du flux.
+    #[tokio::test]
+    async fn lecture_binaire_grossit_pendant_lecture_refuse() {
+        let state = make_state("lecture_binaire_grosse");
+        let path = state.config.sandbox_root.join("grow.dat");
+
+        // Fichier initial de 1 Mio : sous la borne au moment de la garde
+        // metadata (la taille annoncée ment alors que la lecture déborde).
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(1024 * 1024).unwrap();
+        drop(file);
+
+        // Écrivain concurrent : append en continu jusqu'au drapeau d'arrêt,
+        // le fichier dépasse largement la borne pendant la lecture.
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_writer = std::sync::Arc::clone(&stop);
+        let grow_path = path.clone();
+        let writer = std::thread::spawn(move || {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&grow_path)
+                .unwrap();
+            let chunk = vec![0u8; 1024 * 1024];
+            let mut total: u64 = 0;
+            while !stop_writer.load(std::sync::atomic::Ordering::Relaxed)
+                && total < 64 * 1024 * 1024
+            {
+                f.write_all(&chunk).unwrap();
+                total += chunk.len() as u64;
+            }
+        });
+
+        let resp = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            dispatch_fs_message(
+                &state,
+                r#"{"op":"read","path":"grow.dat","encoding":"base64"}"#,
+            ),
+        )
+        .await;
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let resp = resp.expect("la lecture bornée doit terminer en un délai raisonnable");
+        let _ = writer.join();
+
+        assert!(
+            !ok(&resp),
+            "un fichier qui grossit au-delà de la borne doit être refusé, got: {resp}"
+        );
+        let err = resp["error"].as_str().unwrap();
+        assert!(
+            err.contains("VNL-SBX-019") && err.contains("file too large for binary read"),
+            "refus VNL-SBX-019 attendu, got: {err}"
         );
     }
 }
