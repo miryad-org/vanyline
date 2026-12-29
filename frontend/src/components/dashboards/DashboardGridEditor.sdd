@@ -87,3 +87,9 @@ Scenario: configuration illisible
   When on sélectionne une autre tuile puis revient, puis demande le mode expert ou l'enregistrement
   Then le brouillon est toujours là, l'action est refusée avec la raison, et la saisie est déclarée non enregistrée
 
+Scenario: éditeur sur téléphone
+  Given un écran de 390 × 740, grille et aide l'une sous l'autre
+  When l'éditeur est ouvert
+  Then le corps de l'éditeur DÉFILE ; la grille garde une hauteur minimale (320 px au moins) et n'est jamais écrasée par l'aide
+    ni le panneau ; en mode expert l'éditeur de code a lui aussi toute la largeur
+

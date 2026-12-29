@@ -153,6 +153,12 @@ Scenario: liens_d_un_diagramme
   When il est rendu
   Then le premier lien a `target="_blank"` et `rel="noopener noreferrer"`, le second n'a plus d'adresse
 
+Scenario: diagramme_recu_par_fragments
+  Given un message en `streaming` dont le bloc « mermaid » s'allonge par fragments de quelques caractères, puis se ferme
+  When chaque fragment est appliqué (l'analyse markdown, asynchrone, est en retard sur le texte)
+  Then le port de rendu n'est appelé qu'UNE fois, avec le source complet : il ne reçoit jamais que le contenu d'une fence
+    FERMÉE dans le texte (en `streaming`) ; même chose pour une fence `~~~`, indentée dans une liste, et deux diagrammes
+
 Scenario: html_brut_inerte
   Given un texte contenant `<script>alert(1)</script>` et `<img src=x onerror=y>`
   When il est rendu
