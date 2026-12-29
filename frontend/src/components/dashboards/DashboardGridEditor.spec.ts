@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import { describe, expect, it } from 'vitest';
@@ -91,21 +94,24 @@ describe('DashboardGridEditor', () => {
     expect(apres[1]).toMatchObject({ id: 'b', type: 'markdown', config: { titre: 'B' } });
   });
 
-  it('Scenario: redimensionner dans les bornes — élargie au-delà du bord droit, `w` reste 4 ; réduite au-delà de zéro, `w` vaut 1', () => {
+  it('Scenario: redimensionner dans les bornes — élargie au-delà du bord droit, `w` reste 4 (rien ne change, rien n\'émet) ; réduite au-delà de zéro, `w` vaut 1', () => {
     const a = tuile('a', { x: 8, y: 0, w: 4, h: 2 });
     const wrapper = editor([a]);
     // Poignée du coin bas droit : +10 colonnes demandées (x 8 + 14 > 12) → `w` reste 4.
+    // Le rendu final du geste est identique aux tuiles d'origine : le geste ne change
+    // rien, il n'émet rien (`Handles` : « un geste qui ne change rien n'émet rien »).
     handle(wrapper, 'a').dispatchEvent(pointer('pointerdown', 900, 100));
     window.dispatchEvent(pointer('pointermove', 1900, 100));
     window.dispatchEvent(pointer('pointerup', 1900, 100));
-    // Réduite au-delà de zéro (−10 colonnes) : `w` vaut 1, jamais 0.
+    expect(wrapper.emitted('update:widgets')).toBeUndefined();
+    // Réduite au-delà de zéro (−10 colonnes) : `w` vaut 1, jamais 0 — le changement
+    // est réel, le geste est reporté.
     handle(wrapper, 'a').dispatchEvent(pointer('pointerdown', 900, 100));
     window.dispatchEvent(pointer('pointermove', -100, 100));
     window.dispatchEvent(pointer('pointerup', -100, 100));
     const emits = pressed(wrapper);
-    expect(emits).toHaveLength(2);
-    expect(emits[0][0]).toMatchObject({ x: 8, y: 0, w: 4, h: 2 });
-    expect(emits[1][0]).toMatchObject({ x: 8, w: 1, h: 2 });
+    expect(emits).toHaveLength(1);
+    expect(emits[0][0]).toMatchObject({ x: 8, y: 0, w: 1, h: 2 });
   });
 
   it('Scenario: annuler un geste — Échap pendant le glissement, la tuile reprend sa place, aucun update:widgets', async () => {
@@ -125,6 +131,97 @@ describe('DashboardGridEditor', () => {
     window.dispatchEvent(pointer('pointermove', 200, 50));
     window.dispatchEvent(pointer('pointerup', 200, 50));
     expect(pressed(wrapper)[0][0]).toMatchObject({ x: 1, y: 0 });
+  });
+
+  // Scenario « la grille ne bouge pas à l'appui » + `Handles` « la place du panneau de
+  // configuration est réservée en permanence » : la place est réservée dès le montage,
+  // donc un appui ne change pas la largeur de la grille.
+  it('Scenario: la grille ne bouge pas à l\'appui — le panneau était déjà présent (vide), la largeur de la grille est inchangée', async () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2 });
+    const wrapper = editor([a]);
+    // Aucune tuile sélectionnée : le panneau existe déjà et est vide.
+    const panneauAvant = wrapper.get('[data-test="grid-config-panel"]').element;
+    expect(panneauAvant.querySelector('textarea')).toBeNull();
+    expect(panneauAvant.querySelector('[data-test="grid-config-error"]')).toBeNull();
+    const surfaceAvant = wrapper.get('[data-test="grid-surface"]').element;
+    const largeurAvant = surfaceAvant.clientWidth;
+    // Appui sur l'en-tête d'une tuile.
+    head(wrapper, 'a').dispatchEvent(pointer('pointerdown', 100, 50));
+    await nextTick();
+    // Le panneau est le même nœud (jamais créé ni retiré à la sélection) et la grille
+    // est le même nœud : sa largeur n'a pas bougé.
+    expect(wrapper.get('[data-test="grid-config-panel"]').element).toBe(panneauAvant);
+    expect(wrapper.get('[data-test="grid-surface"]').element).toBe(surfaceAvant);
+    expect(surfaceAvant.clientWidth).toBe(largeurAvant);
+    // La sélection se lit dans le contenu du panneau, pas dans sa présence.
+    expect(wrapper.find('[data-test="grid-config"]').exists()).toBe(true);
+  });
+
+  // Scenario « geste interrompu » : `pointercancel` annule le geste comme `Échap`.
+  it('Scenario: geste interrompu — pointercancel annule le geste, la tuile reste à sa place et ne suit plus le pointeur', async () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2 });
+    const wrapper = editor([a]);
+    // Glissement tactile en cours (les événements de niveau geste sont lancés sur
+    // `window` : le montage de test est détaché de la fenêtre — convention du fichier).
+    head(wrapper, 'a').dispatchEvent(pointer('pointerdown', 100, 50));
+    window.dispatchEvent(pointer('pointermove', 500, 200));
+    // Interruption du geste (le canal tactile est repris par le système) : en navigateur
+    // réel, `pointercancel` part de la tuile et remonte à `window`, qui écoute.
+    window.dispatchEvent(pointer('pointercancel', 500, 200));
+    await nextTick();
+    expect(wrapper.emitted('update:widgets')).toBeUndefined();
+    // La tuile est à sa place d'origine.
+    const element = tileEl(wrapper, 'a');
+    expect(element.style.gridColumn).toBe('1 / span 6');
+    expect(element.style.gridRow).toBe('1 / span 2');
+    // La souris survole ensuite la grille : la tuile ne suit pas le pointeur.
+    window.dispatchEvent(pointer('pointermove', 900, 300));
+    await nextTick();
+    expect(tileEl(wrapper, 'a').style.gridColumn).toBe('1 / span 6');
+    expect(tileEl(wrapper, 'a').style.gridRow).toBe('1 / span 2');
+    expect(wrapper.emitted('update:widgets')).toBeUndefined();
+  });
+
+  // `Handles` « un geste qui ne change rien n'émet rien » : le rendu final du geste est
+  // comparé aux tuiles telles quelles — seul un changement réel est reporté.
+  it('Handles: un geste qui ne change rien n\'émet rien — retour à la même case, aucun update:widgets', () => {
+    const a = tuile('a', { x: 2, y: 1, w: 6, h: 2 });
+    const wrapper = editor([a]);
+    // Déplacement dans la même case (30 px, moins d'une demi-colonne de 100 px) : la
+    // place demandée est la place d'origine, rien ne change.
+    head(wrapper, 'a').dispatchEvent(pointer('pointerdown', 200, 100));
+    window.dispatchEvent(pointer('pointermove', 230, 120));
+    window.dispatchEvent(pointer('pointerup', 230, 120));
+    expect(wrapper.emitted('update:widgets')).toBeUndefined();
+    // Aller-retour : la tuile revient à sa place d'origine, rien ne change au total.
+    head(wrapper, 'a').dispatchEvent(pointer('pointerdown', 200, 100));
+    window.dispatchEvent(pointer('pointermove', 700, 100));
+    window.dispatchEvent(pointer('pointermove', 200, 100));
+    window.dispatchEvent(pointer('pointerup', 200, 100));
+    expect(wrapper.emitted('update:widgets')).toBeUndefined();
+    // Redimensionnement sans changement de case (poignée déplacée de moins d'une case) :
+    // la géométrie reste celle d'origine, rien ne change.
+    handle(wrapper, 'a').dispatchEvent(pointer('pointerdown', 900, 100));
+    window.dispatchEvent(pointer('pointermove', 930, 120));
+    window.dispatchEvent(pointer('pointerup', 930, 120));
+    expect(wrapper.emitted('update:widgets')).toBeUndefined();
+  });
+
+  // `Handles` « écran étroit (grille et panneau ne tiennent pas côte à côte) » : jsdom
+  // ne fait pas de mise en page ; le mécanisme CSS (corps enroulable, seuil de largeur
+  // de la grille, largeur fixe du panneau) est vérifié à la source — comme
+  // `shell.guard.spec.ts` — la vérification dans un vrai navigateur restant la tâche
+  // suivante de la spec.
+  it('Handles: écran étroit — le corps s\'enroule, la grille a un seuil de largeur, le panneau garde sa largeur fixe', () => {
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'DashboardGridEditor.vue'), 'utf8');
+    const corps = /\.dge__body \{([^}]*)\}/.exec(source)?.[1] ?? '';
+    expect(corps).toMatch(/flex-wrap: wrap;/);
+    const grille = /\.dge__grid \{([^}]*)\}/.exec(source)?.[1] ?? '';
+    // La grille porte un seuil de largeur (`flex-basis`) : sous seuil + interligne +
+    // panneau, le panneau s'enroule sous la grille, qui garde toute la largeur.
+    expect(grille).toMatch(/flex: 1 1 [1-9]\d*px;/);
+    const panneau = /\.dge__config \{([^}]*)\}/.exec(source)?.[1] ?? '';
+    expect(panneau).toMatch(/flex: 0 0 300px;/);
   });
 
   it('Scenario: au clavier — tuile sélectionnée, `→` puis `Maj`+`↓` : `x` augmente de 1, puis `h` de 1', async () => {

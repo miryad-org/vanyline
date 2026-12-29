@@ -58,6 +58,9 @@ function startGesture(event: MouseEvent, id: string, kind: Gesture['kind']): voi
   };
   window.addEventListener('pointermove', onGestureMove);
   window.addEventListener('pointerup', onGestureUp);
+  // `pointercancel` annule le geste comme `Échap` (`Handles`) : le canal est repris
+  // (geste système sur le tactile), la tuile reprend sa place, aucun report.
+  window.addEventListener('pointercancel', endGesture);
   window.addEventListener('keydown', onGestureKeydown);
 }
 
@@ -66,6 +69,7 @@ function endGesture(): void {
   preview.value = null;
   window.removeEventListener('pointermove', onGestureMove);
   window.removeEventListener('pointerup', onGestureUp);
+  window.removeEventListener('pointercancel', endGesture);
   window.removeEventListener('keydown', onGestureKeydown);
 }
 
@@ -86,9 +90,29 @@ function onGestureMove(event: Event): void {
 
 function onGestureUp(): void {
   const shown = preview.value;
-  // Un geste terminé est toujours reporté ; seul `Échap` (annulation) n'émet rien.
-  if (shown !== null) emit('update:widgets', shown);
+  // Un geste qui ne change rien n'émet rien (`Handles`) : le rendu final du geste est
+  // comparé aux tuiles telles quelles — seul un changement réel est reporté. `Échap`
+  // et `pointercancel` jettent le prévisualisé : ils n'arrivent jamais ici.
+  if (shown !== null && aChange(shown)) emit('update:widgets', shown);
   endGesture();
+}
+
+/** Le rendu final du geste diffère-t-il des tuiles telles quelles ? Même nombre de
+ *  tuiles et même géométrie (`x`, `y`, `w`, `h`) pour chaque tuile, dans l'ordre :
+ *  le geste n'a rien changé. */
+function aChange(shown: Widget[]): boolean {
+  if (shown.length !== props.widgets.length) return true;
+  return shown.some((tuile, index) => {
+    const actuelle = props.widgets[index];
+    return (
+      actuelle === undefined ||
+      actuelle.id !== tuile.id ||
+      actuelle.x !== tuile.x ||
+      actuelle.y !== tuile.y ||
+      actuelle.w !== tuile.w ||
+      actuelle.h !== tuile.h
+    );
+  });
 }
 
 /** `Échap` annule le geste en cours : la tuile reprend sa place, aucun report. */
@@ -259,21 +283,26 @@ function tileTitle(widget: Widget): string | null {
         </div>
       </div>
 
-      <aside v-if="selected !== undefined" data-test="grid-config-panel" class="dge__config">
-        <label class="dge__config-field">
-          Configuration (JSON) — {{ selected.type }}
-          <textarea
-            :value="configText"
-            data-test="grid-config"
-            class="dge__config-text"
-            rows="12"
-            spellcheck="false"
-            @input="onConfigInput"
-          />
-        </label>
-        <p v-if="configError !== null" data-test="grid-config-error" class="dge__config-error" role="alert">
-          {{ configError }}
-        </p>
+      <!-- La place du panneau est réservée en permanence (`Handles`) : la grille ne
+           change JAMAIS de largeur quand une tuile est sélectionnée — le panneau est
+           là dès le montage, vide tant qu'aucune tuile n'est sélectionnée. -->
+      <aside data-test="grid-config-panel" class="dge__config">
+        <template v-if="selected !== undefined">
+          <label class="dge__config-field">
+            Configuration (JSON) — {{ selected.type }}
+            <textarea
+              :value="configText"
+              data-test="grid-config"
+              class="dge__config-text"
+              rows="12"
+              spellcheck="false"
+              @input="onConfigInput"
+            />
+          </label>
+          <p v-if="configError !== null" data-test="grid-config-error" class="dge__config-error" role="alert">
+            {{ configError }}
+          </p>
+        </template>
       </aside>
     </div>
   </div>
@@ -341,20 +370,26 @@ function tileTitle(widget: Widget): string | null {
   color: var(--muted);
 }
 
+/* Corps de l'éditeur : grille + panneau côte à côte. Écran étroit (`Handles` : grille
+   et panneau ne tiennent pas côte à côte), le corps s'enroule — le panneau passe sous
+   la grille, qui garde toute la largeur de sa rangée. */
 .dge__body {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   flex: 1;
   min-height: 0;
 }
 
 /* Rangées de hauteur fixe (une unité de `y`/`h` = 96 px) : la grille montre le
-   placement, pas le contenu. */
+   placement, pas le contenu. Le seuil de largeur (`flex-basis` 480 px) porte le
+   repli étroit : sous seuil + interligne + panneau (300 px), le panneau s'enroule
+   sous la grille, qui garde toute la largeur (`Handles`). */
 .dge__grid {
   display: grid;
   grid-template-columns: repeat(12, 1fr);
   grid-auto-rows: 96px;
-  flex: 1;
+  flex: 1 1 480px;
   min-width: 0;
   min-height: 0;
   overflow: auto;
