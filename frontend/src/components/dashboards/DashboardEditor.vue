@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue';
+import { inject, nextTick, onBeforeUnmount, ref, useTemplateRef } from 'vue';
 import { EditorView, basicSetup } from 'codemirror';
 import { EditorState } from '@codemirror/state';
 import { json } from '@codemirror/lang-json';
@@ -15,14 +15,17 @@ import {
 import { ResourceError } from '../../api/resourceClient';
 import { UNSAVED_INPUT_KEY, type DeclarerSaisie } from '../../uiActions';
 import { WIDGET_TYPES } from './widgetRegistry';
+import DashboardGridEditor from './DashboardGridEditor.vue';
 
-/** Éditeur textuel d'un tableau (`DashboardEditor.sdd`, `DEC-6`) : titre et JSON des
- *  widgets dans un éditeur de code (CodeMirror, JSON), envoyés à l'API qui valide.
- *  Le contenu d'un champ `config` — y compris le script d'un widget `scripted` — est
- *  une donnée de l'utilisateur : il n'est JAMAIS exécuté ni évalué ici, et rien n'est
- *  stocké hors de l'API. Une définition invalide est refusée par le serveur avec un
- *  code `MRD-DASHBOARDS-NNN` : le code et le message sont affichés tels quels, jamais
- *  corrigés en silence. */
+/** Édition d'un tableau (`DashboardEditor.sdd`, `DEC-6`) : deux modes — la grille
+ *  (`DashboardGridEditor.sdd`, mode par défaut) et le mode « Expert », le JSON des
+ *  widgets dans un éditeur de code (CodeMirror, JSON) — envoyés à l'API qui valide.
+ *  La bascule garde la même définition (`Handles`) : la grille écrit le JSON, le JSON
+ *  relu alimente la grille. Le contenu d'un champ `config` — y compris le script d'un
+ *  widget `scripted` — est une donnée de l'utilisateur : il n'est JAMAIS exécuté ni
+ *  évalué ici, et rien n'est stocké hors de l'API. Une définition invalide est refusée
+ *  par le serveur avec un code `MRD-DASHBOARDS-NNN` : le code et le message sont
+ *  affichés tels quels, jamais corrigés en silence. */
 const props = defineProps<{
   /** Le tableau courant (celui que l'écran rend) ; sa grille (`layout`) est reprise
    *  telle quelle à l'enregistrement. */
@@ -38,8 +41,15 @@ const emit = defineEmits<{
 
 const client: DashboardClient = createDashboardClient(createApiClient(), createResourceClient(createApiClient()));
 
+/** Les deux modes d'édition (`Purpose`) : la grille (par défaut) et le mode « Expert »
+ *  (le JSON des widgets dans CodeMirror). */
+type ModeEdition = 'grille' | 'expert';
+
+const mode = ref<ModeEdition>('grille');
 const title = ref(props.view.title);
-const initialWidgets = JSON.stringify(props.view.widgets, null, 2);
+/** La définition en cours d'édition : la grille la rend et l'édite (`update:widgets`),
+ *  le mode « Expert » écrit et relit le même JSON. */
+const widgets = ref<Widget[]>([...props.view.widgets]);
 const error = ref<string | null>(null);
 const saving = ref(false);
 
@@ -71,16 +81,50 @@ function onCancel(): void {
   emit('cancel');
 }
 
-// --- Éditeur CodeMirror (JSON) ----------------------------------------------------
+// --- Grille (mode par défaut) ---------------------------------------------------------
+
+/** La grille émet la définition après chaque geste (`update:widgets`) ; comme les autres
+ *  champs de l'éditeur, un geste est une saisie non enregistrée. */
+function surWidgetsGrille(nouveaux: Widget[]): void {
+  widgets.value = nouveaux;
+  marqueSaisie();
+}
+
+// --- Mode « Expert » : éditeur CodeMirror (JSON) --------------------------------------
 
 const hostRef = useTemplateRef<HTMLElement>('host');
 let view: EditorView | undefined;
 
-onMounted(() => {
-  if (hostRef.value === null) return;
+/** Le texte expert courant : le document CodeMirror s'il est monté, sinon la définition
+ *  en cours d'édition. */
+function texteExpert(): string {
+  return view?.state.doc.toString() ?? JSON.stringify(widgets.value, null, 2);
+}
+
+/** Relit le texte expert en tableau de widgets ; `null` si le JSON est illisible ou
+ *  n'est pas un tableau de widgets — la raison est affichée, le texte n'est jamais
+ *  perdu (`Handles` : sans rien perdre du texte). */
+function lireExpert(illisible: string, pasUnTableau: string): Widget[] | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(texteExpert());
+  } catch {
+    error.value = illisible;
+    return null;
+  }
+  if (!Array.isArray(parsed)) {
+    error.value = pasUnTableau;
+    return null;
+  }
+  return parsed as Widget[];
+}
+
+function creerEditeur(): void {
+  if (view !== undefined || hostRef.value === null) return;
   view = new EditorView({
     state: EditorState.create({
-      doc: initialWidgets,
+      // La grille écrit le JSON : l'éditeur expert naît de la définition en cours.
+      doc: JSON.stringify(widgets.value, null, 2),
       extensions: [
         basicSetup,
         json(),
@@ -92,17 +136,41 @@ onMounted(() => {
     }),
     parent: hostRef.value,
   });
-});
+}
 
-onBeforeUnmount(() => {
+function detruireEditeur(): void {
   view?.destroy();
   view = undefined;
+}
+
+/** Passage en mode « Expert » : le JSON de la définition en cours d'édition apparaît. */
+async function versExpert(): Promise<void> {
+  if (mode.value === 'expert') return;
+  mode.value = 'expert';
+  await nextTick();
+  creerEditeur();
+}
+
+/** Passage en mode grille : le JSON relu alimente la grille. Un JSON illisible ou qui
+ *  n'est pas un tableau de widgets empêche de quitter le mode expert : la raison est
+ *  affichée, le texte est conservé intact (`Handles`). */
+function versGrille(): void {
+  if (mode.value === 'grille') return;
+  const relus = lireExpert(
+    'JSON illisible : corrigez le texte des widgets pour revenir à la grille.',
+    'JSON illisible : les widgets forment un tableau [{ id, type, config, x, y, w, h }].',
+  );
+  if (relus === null) return;
+  widgets.value = relus;
+  error.value = null;
+  detruireEditeur();
+  mode.value = 'grille';
+}
+
+onBeforeUnmount(() => {
+  detruireEditeur();
   effaceSaisie();
 });
-
-function widgetsJson(): string {
-  return view?.state.doc.toString() ?? initialWidgets;
-}
 
 // --- Enregistrement ----------------------------------------------------------------
 
@@ -113,18 +181,19 @@ function serverText(err: DashboardError | ResourceError): string {
 
 async function save(): Promise<void> {
   error.value = null;
-  let widgets: Widget[];
-  try {
-    widgets = JSON.parse(widgetsJson()) as Widget[];
-  } catch {
-    error.value = 'JSON illisible : corrigez le texte des widgets avant d\'enregistrer.';
-    return;
+  let widgetsDef: Widget[];
+  if (mode.value === 'expert') {
+    // Un JSON illisible est signalé avant l'envoi, aucune requête n'est faite (`Handles`).
+    const relus = lireExpert(
+      'JSON illisible : corrigez le texte des widgets avant d\'enregistrer.',
+      'JSON illisible : les widgets forment un tableau [{ id, type, config, x, y, w, h }].',
+    );
+    if (relus === null) return;
+    widgetsDef = relus;
+  } else {
+    widgetsDef = widgets.value;
   }
-  if (!Array.isArray(widgets)) {
-    error.value = 'JSON illisible : les widgets forment un tableau [{ id, type, config, x, y, w, h }].';
-    return;
-  }
-  const def: DashboardDef = { title: title.value, layout: props.view.layout, widgets };
+  const def: DashboardDef = { title: title.value, layout: props.view.layout, widgets: widgetsDef };
   saving.value = true;
   try {
     // Un complémentaire se met à jour par sa ligne ; une personnalisation d'écran passe
@@ -158,6 +227,28 @@ async function save(): Promise<void> {
         Titre
         <input v-model="title" data-test="editor-title" class="dashboard-editor__title" @input="marqueSaisie" />
       </label>
+      <div class="dashboard-editor__modes" role="group" aria-label="Mode d'édition">
+        <button
+          type="button"
+          data-test="editor-mode-grille"
+          class="de-btn"
+          :class="{ 'de-btn--active': mode === 'grille' }"
+          :aria-pressed="mode === 'grille'"
+          @click="versGrille"
+        >
+          Grille
+        </button>
+        <button
+          type="button"
+          data-test="editor-mode-expert"
+          class="de-btn"
+          :class="{ 'de-btn--active': mode === 'expert' }"
+          :aria-pressed="mode === 'expert'"
+          @click="versExpert"
+        >
+          Expert
+        </button>
+      </div>
       <div class="dashboard-editor__actions">
         <button
           type="button"
@@ -179,7 +270,13 @@ async function save(): Promise<void> {
     </p>
 
     <div class="dashboard-editor__body">
-      <div ref="host" data-test="widgets-editor" class="dashboard-editor__cm" />
+      <DashboardGridEditor
+        v-if="mode === 'grille'"
+        class="dashboard-editor__grid"
+        :widgets="widgets"
+        @update:widgets="surWidgetsGrille"
+      />
+      <div v-else ref="host" data-test="widgets-editor" class="dashboard-editor__cm" />
       <aside data-test="editor-help" class="dashboard-editor__help">
         <h2>Types de widgets</h2>
         <ul>
@@ -244,6 +341,19 @@ async function save(): Promise<void> {
   gap: 8px;
 }
 
+/* Bascule des modes d'édition (`Purpose` : grille par défaut, « Expert » pour le JSON). */
+.dashboard-editor__modes {
+  display: flex;
+  gap: 4px;
+}
+
+/* La grille (composant enfant) remplit le corps comme l'éditeur JSON le faisait. */
+.dashboard-editor__grid {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
 .dashboard-editor__error {
   margin: 0;
   padding: 8px 12px;
@@ -294,5 +404,11 @@ async function save(): Promise<void> {
 
 .de-btn--primary {
   border-color: var(--accent, var(--border));
+}
+
+/* Mode en cours (`aria-pressed` relayé visuellement). */
+.de-btn--active {
+  border-color: var(--accent, var(--border));
+  background: var(--surface-2, var(--surface));
 }
 </style>

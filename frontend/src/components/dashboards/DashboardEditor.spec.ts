@@ -1,4 +1,5 @@
 import { mount } from '@vue/test-utils';
+import { nextTick } from 'vue';
 import { EditorView } from 'codemirror';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DashboardView, Widget } from '@vanyline/protocol';
@@ -28,6 +29,17 @@ const json = (body: unknown, status = 200): Response =>
 
 function widget(id: string): Widget {
   return { id, type: 'markdown', config: { text: `note ${id}` }, x: 0, y: 0, w: 6, h: 4 };
+}
+
+function tuile(id: string, champs: Partial<Widget> = {}): Widget {
+  return { id, type: 'markdown', config: {}, x: 0, y: 0, w: 6, h: 2, ...champs };
+}
+
+/** Événement pointeur : `MouseEvent` porte `clientX`/`clientY` et déclenche les
+ *  écouteurs `pointerdown`/`pointermove`/`pointerup` de la grille (jsdom n'a pas de
+ *  constructeur `PointerEvent` fiable — même recette que `DashboardGridEditor.spec.ts`). */
+function pointer(type: string, x: number, y: number): Event {
+  return new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
 }
 
 function view(fields: Partial<DashboardView> & { widgets: Widget[] }): DashboardView {
@@ -66,6 +78,19 @@ function setTitle(wrapper: ReturnType<typeof mount>, title: string): void {
 const settle = async (rounds = 6): Promise<void> => {
   for (let i = 0; i < rounds; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
 };
+
+/** Ouvre le mode « Expert » (la grille est le mode par défaut) : l'éditeur JSON de
+ *  CodeMirror apparaît. */
+async function ouvrirExpert(wrapper: ReturnType<typeof mount>): Promise<void> {
+  await wrapper.get('[data-test="editor-mode-expert"]').trigger('click');
+  await settle();
+}
+
+/** Tente de revenir au mode grille depuis le mode « Expert ». */
+async function versGrille(wrapper: ReturnType<typeof mount>): Promise<void> {
+  await wrapper.get('[data-test="editor-mode-grille"]').trigger('click');
+  await settle();
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -153,6 +178,8 @@ describe('DashboardEditor', () => {
     expect(error.text()).toContain('tableau : 25 widgets (maximum 24)');
     // Rien n'est corrigé en silence : le titre et le JSON d'origine sont intacts.
     expect(wrapper.get<HTMLInputElement>('[data-test="editor-title"]').element.value).toBe('Gardé');
+    // La grille est le mode par défaut : le JSON se lit en mode « Expert ».
+    await ouvrirExpert(wrapper);
     expect(editorDoc(wrapper)).toContain('"w1"');
   });
 
@@ -184,6 +211,8 @@ describe('DashboardEditor', () => {
     const wrapper = mount(DashboardEditor, {
       props: { view: view({ widgets: [widget('w1')] }) },
     });
+    // Le JSON des widgets vit en mode « Expert » (la grille est le mode par défaut).
+    await ouvrirExpert(wrapper);
     setEditorDoc(wrapper, '[ {oops');
     await wrapper.get('[data-test="editor-save"]').trigger('click');
     await settle();
@@ -208,7 +237,7 @@ describe('DashboardEditor', () => {
     expect(help.text()).toContain('12 colonnes');
   });
 
-  it('le contenu de config n\'est jamais exécuté : l\'éditeur ne rend que du texte', () => {
+  it('le contenu de config n\'est jamais exécuté : l\'éditeur ne rend que du texte', async () => {
     const wrapper = mount(DashboardEditor, {
       props: {
         view: view({
@@ -217,7 +246,98 @@ describe('DashboardEditor', () => {
       },
     });
     expect((globalThis as { __PWNED__?: unknown }).__PWNED__).toBeUndefined();
+    // Le JSON se lit en mode « Expert » ; le script n'y est que du texte.
+    await ouvrirExpert(wrapper);
     expect(editorDoc(wrapper)).toContain('globalThis.__PWNED__ = 1');
+  });
+});
+
+// Tâche « grille par défaut et mode « Expert » » (DashboardEditor.sdd) : la grille est
+// le mode par défaut, le JSON des widgets reste disponible en mode « Expert » ; la
+// bascule garde la même définition (`Handles`) : la grille écrit le JSON, le JSON relu
+// alimente la grille.
+describe('DashboardEditor — grille par défaut et mode « Expert »', () => {
+  it('Scenario: passer d\'un mode à l\'autre — déplacer une tuile puis passer en mode expert : le JSON porte la nouvelle place', async () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2 });
+    const b = tuile('b', { x: 6, y: 0, w: 6, h: 2 });
+    const wrapper = mount(DashboardEditor, {
+      props: { view: view({ widgets: [a, b] }) },
+    });
+
+    // Le tableau est ouvert sur la grille : c'est le mode par défaut, l'éditeur JSON
+    // n'est pas rendu.
+    expect(wrapper.find('[data-test="dashboard-grid-editor"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="widgets-editor"]').exists()).toBe(false);
+
+    // On déplace une tuile : glisser l'en-tête de `a` de 6 colonnes à droite
+    // (1200 px / 12 = 100 px par colonne).
+    const surface = wrapper.get('[data-test="grid-surface"]').element;
+    Object.defineProperty(surface, 'clientWidth', { value: 1200, configurable: true });
+    const head = wrapper.get('[data-test="grid-tile"][data-widget-id="a"] [data-test="grid-tile-head"]');
+    head.element.dispatchEvent(pointer('pointerdown', 100, 50));
+    window.dispatchEvent(pointer('pointermove', 700, 50));
+    window.dispatchEvent(pointer('pointerup', 700, 50));
+    await nextTick();
+
+    // Puis on passe en mode expert.
+    await ouvrirExpert(wrapper);
+
+    // Le JSON porte la nouvelle place : `a` à x 6, `b` descendue sous elle (y 2).
+    const def = JSON.parse(editorDoc(wrapper)) as Widget[];
+    expect(def).toEqual([
+      { ...a, x: 6, y: 0 },
+      { ...b, x: 6, y: 2 },
+    ]);
+  });
+
+  it('Scenario: passer d\'un mode à l\'autre — un JSON illisible retient en mode expert, texte intact', async () => {
+    const wrapper = mount(DashboardEditor, {
+      props: { view: view({ widgets: [tuile('a')] }) },
+    });
+    await ouvrirExpert(wrapper);
+    setEditorDoc(wrapper, '[ {oops');
+
+    // On tente de revenir à la grille avec un JSON illisible.
+    await versGrille(wrapper);
+
+    // Le mode expert est retenu : la grille n'est pas rendue, la raison est affichée,
+    // le texte est intact.
+    expect(wrapper.find('[data-test="dashboard-grid-editor"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="widgets-editor"]').exists()).toBe(true);
+    expect(wrapper.get('[data-test="editor-error"]').text()).toContain('JSON');
+    expect(editorDoc(wrapper)).toBe('[ {oops');
+  });
+
+  it('Scenario: passer d\'un mode à l\'autre — un JSON qui n\'est pas un tableau de widgets retient aussi en mode expert', async () => {
+    const wrapper = mount(DashboardEditor, {
+      props: { view: view({ widgets: [tuile('a')] }) },
+    });
+    await ouvrirExpert(wrapper);
+    const texte = JSON.stringify({ id: 'a', type: 'markdown', config: {}, x: 0, y: 0, w: 6, h: 2 });
+    setEditorDoc(wrapper, texte);
+
+    await versGrille(wrapper);
+
+    expect(wrapper.find('[data-test="dashboard-grid-editor"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="editor-error"]').text()).toContain('tableau');
+    expect(editorDoc(wrapper)).toBe(texte);
+  });
+
+  it('Scenario: passer d\'un mode à l\'autre — le JSON relu alimente la grille', async () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2 });
+    const wrapper = mount(DashboardEditor, {
+      props: { view: view({ widgets: [a] }) },
+    });
+    await ouvrirExpert(wrapper);
+    // On édite le JSON en mode expert, puis on revient à la grille.
+    setEditorDoc(wrapper, JSON.stringify([{ ...a, x: 3, y: 1 }], null, 2));
+    await versGrille(wrapper);
+
+    // La grille porte la définition relue : la tuile `a` à x 3, y 1.
+    expect(wrapper.find('[data-test="dashboard-grid-editor"]').exists()).toBe(true);
+    const tile = wrapper.get('[data-test="grid-tile"][data-widget-id="a"]').element as HTMLElement;
+    expect(tile.style.gridColumn).toBe('4 / span 6');
+    expect(tile.style.gridRow).toBe('2 / span 2');
   });
 });
 
@@ -267,7 +387,7 @@ describe('DashboardEditor — saisie non enregistrée', () => {
       global: { provide: { 'vanyline.unsavedInput': port } },
     });
 
-    // Rien au montage : aucune saisie.
+    // Rien au montage : aucune saisie (la grille est le mode par défaut).
     expect(port).not.toHaveBeenCalled();
 
     // Titre modifié : le déclarant répond vrai.
@@ -275,7 +395,8 @@ describe('DashboardEditor — saisie non enregistrée', () => {
     expect(port).toHaveBeenCalledWith(true);
     expect(declare(actifs)).toBe(true);
 
-    // Widgets modifiés (éditeur CodeMirror) : toujours vrai (une seule déclaration).
+    // Widgets modifiés (éditeur JSON du mode « Expert ») : toujours vrai (une seule déclaration).
+    await ouvrirExpert(wrapper);
     setEditorDoc(wrapper, '[]');
     expect(declare(actifs)).toBe(true);
 
@@ -303,9 +424,31 @@ describe('DashboardEditor — saisie non enregistrée', () => {
       props: { view: view({ widgets: [widget('w1')] }) },
     });
     setTitle(wrapper, 'Sans port');
+    await ouvrirExpert(wrapper);
     setEditorDoc(wrapper, '[]');
     // La saisie se fait normalement, aucune erreur.
     expect(wrapper.get<HTMLInputElement>('[data-test="editor-title"]').element.value).toBe('Sans port');
     expect(editorDoc(wrapper)).toBe('[]');
+  });
+
+  it('Scenario: un tableau en cours d\'édition se déclare — un geste sur la grille (mode par défaut) déclare', async () => {
+    setupFetch(() => undefined);
+    const { port, actifs } = fauxPort();
+    const wrapper = mount(DashboardEditor, {
+      props: { view: view({ widgets: [tuile('a'), tuile('b', { x: 6 })] }) },
+      global: { provide: { 'vanyline.unsavedInput': port } },
+    });
+
+    // La grille est la surface d'édition par défaut : déplacer une tuile est une saisie.
+    const surface = wrapper.get('[data-test="grid-surface"]').element;
+    Object.defineProperty(surface, 'clientWidth', { value: 1200, configurable: true });
+    const head = wrapper.get('[data-test="grid-tile"][data-widget-id="a"] [data-test="grid-tile-head"]');
+    head.element.dispatchEvent(pointer('pointerdown', 100, 50));
+    window.dispatchEvent(pointer('pointermove', 200, 50));
+    window.dispatchEvent(pointer('pointerup', 200, 50));
+    await nextTick();
+
+    expect(port).toHaveBeenCalledWith(true);
+    expect(declare(actifs)).toBe(true);
   });
 });
