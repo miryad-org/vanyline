@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import { EditorView } from 'codemirror';
@@ -254,6 +257,22 @@ describe('DashboardEditor', () => {
     expect(help.text()).toContain('24');
     expect(help.text()).toContain('64 Kio');
     expect(help.text()).toContain('12 colonnes');
+  });
+
+  // `Handles` de DashboardGridEditor.sdd « écran étroit » : l'aide de l'éditeur passe
+  // elle aussi dessous (à 390 px rien n'est à côté de la grille ni ne la chevauche).
+  // jsdom ne fait pas de mise en page : le mécanisme CSS (corps enroulable, seuil de
+  // largeur de la grille) est vérifié à la source — comme le « écran étroit » de
+  // DashboardGridEditor.spec.ts ; la vérification dans un vrai navigateur reste la
+  // référence.
+  it('Handles: écran étroit — le corps s\'enroule et la grille porte un seuil de largeur, l\'aide passe dessous', () => {
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'DashboardEditor.vue'), 'utf8');
+    const corps = /\.dashboard-editor__body \{([^}]*)\}/.exec(source)?.[1] ?? '';
+    expect(corps).toMatch(/flex-wrap: wrap;/);
+    const grille = /\.dashboard-editor__grid \{([^}]*)\}/.exec(source)?.[1] ?? '';
+    // La grille porte un seuil de largeur (`flex-basis`) : sous seuil + interligne +
+    // aide, l'aide s'enroule sous la grille, qui garde toute la largeur de sa rangée.
+    expect(grille).toMatch(/flex: 1 1 [1-9]\d*px;/);
   });
 
   it('le contenu de config n\'est jamais exécuté : l\'éditeur ne rend que du texte', async () => {

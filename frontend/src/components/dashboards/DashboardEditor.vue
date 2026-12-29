@@ -429,9 +429,13 @@ async function save(): Promise<void> {
   gap: 4px;
 }
 
-/* La grille (composant enfant) remplit le corps comme l'éditeur JSON le faisait. */
+/* La grille (composant enfant) remplit le corps comme l'éditeur JSON le faisait.
+   Écran étroit (`DashboardGridEditor.sdd`, `Handles`) : le corps s'enroule et la
+   grille porte un seuil de largeur (`flex-basis` 480 px, comme la grille interne
+   `.dge__grid`) — sous seuil + interligne + aide (260 px), l'aide passe dessous,
+   la grille garde toute la largeur de sa rangée (à 390 px rien n'est à côté). */
 .dashboard-editor__grid {
-  flex: 1;
+  flex: 1 1 480px;
   min-width: 0;
   min-height: 0;
 }
@@ -446,8 +450,13 @@ async function save(): Promise<void> {
   overflow-wrap: anywhere;
 }
 
+/* Corps de l'éditeur : grille (ou éditeur JSON) + aide. Écran étroit
+   (`DashboardGridEditor.sdd`, `Handles` : « l'aide de DashboardEditor passe elle
+   aussi dessous »), le corps s'enroule — l'aide passe sous la grille, qui garde
+   toute la largeur de sa rangée (seuil de largeur porté par `.dashboard-editor__grid`). */
 .dashboard-editor__body {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   flex: 1;
   min-height: 0;

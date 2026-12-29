@@ -141,12 +141,13 @@ function onTileKeydown(event: KeyboardEvent, widget: Widget): void {
   const delta = ARROWS[event.key];
   if (delta !== undefined) {
     event.preventDefault();
-    emit(
-      'update:widgets',
-      event.shiftKey
-        ? resize(props.widgets, widget.id, widget.w + delta[0], widget.h + delta[1])
-        : move(props.widgets, widget.id, widget.x + delta[0], widget.y + delta[1]),
-    );
+    const next = event.shiftKey
+      ? resize(props.widgets, widget.id, widget.w + delta[0], widget.h + delta[1])
+      : move(props.widgets, widget.id, widget.x + delta[0], widget.y + delta[1]);
+    // « Un geste qui ne change rien n'émet rien » vaut aussi au clavier
+    // (`Handles`) : une flèche en butée — la place demandée est bornée par la
+    // grille — ne change aucune géométrie et n'est pas reportée.
+    if (aChange(next)) emit('update:widgets', next);
     return;
   }
   if (event.key === 'Delete' || event.key === 'Suppr') {

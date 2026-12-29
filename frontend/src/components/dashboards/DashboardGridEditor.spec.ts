@@ -224,6 +224,37 @@ describe('DashboardGridEditor', () => {
     expect(panneau).toMatch(/flex: 0 0 300px;/);
   });
 
+  // `Handles` « « Un geste qui ne change rien n'émet rien » vaut aussi au clavier
+  // (flèche en butée) » : une flèche dont la place demandée est bornée par la grille
+  // (la tuile est en butée) ne change aucune géométrie — elle n'est pas reportée.
+  it('Handles: flèche en butée — une flèche qui ne change rien n\'émet rien (clavier)', async () => {
+    // Tuile dans les quatre butées : x 0 (← butée), y 0 (↑ butée), w 1 (Maj+← butée),
+    // h 1 (Maj+↑ butée).
+    const a = tuile('a', { x: 0, y: 0, w: 1, h: 1 });
+    const wrapper = editor([a]);
+    await selectTile(wrapper, 'a');
+    const element = tile(wrapper, 'a').element;
+    element.dispatchEvent(key('keydown', { key: 'ArrowLeft' }));
+    element.dispatchEvent(key('keydown', { key: 'ArrowUp' }));
+    element.dispatchEvent(key('keydown', { key: 'ArrowLeft', shiftKey: true }));
+    element.dispatchEvent(key('keydown', { key: 'ArrowUp', shiftKey: true }));
+    expect(wrapper.emitted('update:widgets')).toBeUndefined();
+    // Tuile collée au bord droit : x 8 + w 4 = 12, → est en butée.
+    const b = tuile('b', { x: 8, y: 0, w: 4, h: 2 });
+    const bord = editor([b]);
+    await selectTile(bord, 'b');
+    tile(bord, 'b').element.dispatchEvent(key('keydown', { key: 'ArrowRight' }));
+    expect(bord.emitted('update:widgets')).toBeUndefined();
+    // Non-régression : une flèche qui change vraiment la place est reportée.
+    const c = tuile('c', { x: 2, y: 3, w: 6, h: 2 });
+    const libre = editor([c]);
+    await selectTile(libre, 'c');
+    tile(libre, 'c').element.dispatchEvent(key('keydown', { key: 'ArrowRight' }));
+    const emits = pressed(libre);
+    expect(emits).toHaveLength(1);
+    expect(emits[0][0]).toMatchObject({ x: 3, y: 3, w: 6, h: 2 });
+  });
+
   it('Scenario: au clavier — tuile sélectionnée, `→` puis `Maj`+`↓` : `x` augmente de 1, puis `h` de 1', async () => {
     const a = tuile('a', { x: 2, y: 3, w: 6, h: 2 });
     const wrapper = editor([a]);
