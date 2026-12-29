@@ -44,8 +44,8 @@ ou plusieurs dépendances, zéro ou plusieurs skills.
 
 - le source déclare une fonction par besoin, chacune documentée par un
   commentaire `///`, et n'importe que des modules réellement déclarés :
-  un module de l'application dans `dependencies`, un serveur MCP comme RÔLE
-  dans `roles` (jamais dans `dependencies` — skill `vanyline-brancher-mcp`) ;
+  un module de l'application dans `dependencies` ; un serveur MCP comme RÔLE,
+  dont le nom va dans `roles` ET dans `dependencies` (skill `vanyline-brancher-mcp`) ;
 - un skill est un fichier `SKILL.md` : frontmatter `name` (minuscules et
   tirets) et `description`, puis un corps qui explique au modèle les formes
   exactes des arguments, les erreurs et leurs corrections, et un exemple

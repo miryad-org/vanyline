@@ -7,10 +7,11 @@ description: Donner à des agents l'accès à un serveur MCP (déclarer un tools
 
 Un nom de toolset, de contexte ou d'agent ne contient PAS de tiret : écris `mon_nom`.
 
-Un serveur MCP se branche par un RÔLE. Ce n'est PAS une dépendance (`dependencies` ne sert qu'aux modules de l'application).
+Un serveur MCP se branche par un RÔLE. Le nom du rôle s'écrit dans `roles` ET dans `dependencies` :
+sans `dependencies`, la création réussit mais le toolset est ignoré en session.
 Il faut TROIS choses, avec le MÊME nom de rôle partout (ici `obs`) :
 
-1. le toolset déclare le rôle (`roles`) et l'importe dans son source (`import "obs" as mcp;`) ;
+1. le toolset déclare le rôle (`roles` et `dependencies`) et l'importe dans son source (`import "obs" as mcp;`) ;
 2. le contexte lie le rôle au nom du serveur (`roles: #{ obs: "grafana" }`) ;
 3. le contexte nomme le toolset (`toolsets`).
 
@@ -20,7 +21,8 @@ Il faut TROIS choses, avec le MÊME nom de rôle partout (ici `obs`) :
 G_resources::list("lymaille_mcp_servers", "")
 ```
 
-Prends le champ `name`. Ici `grafana`. Pour voir ses outils : `inspect::open_mcp("grafana")` dans `rhai_pad`, puis
+Prends le champ `name`. Ici `grafana`. La liste des serveurs est réservée aux administrateurs : si elle est refusée,
+demande le nom à l'utilisateur. Pour voir ses outils : `inspect::open_mcp("grafana")` dans `rhai_pad`, puis
 `modules()` et `functions()` dans `rhai_prod_inspect` (skill `vanyline-inspecter`).
 
 ## Étape 2 — le toolset
@@ -43,7 +45,7 @@ fn chercher(texte) {
         requirements: #{},
         params: #{},
         roles: #{ obs: #{ name: "obs", required: true } },
-        dependencies: []
+        dependencies: ["obs"]
     }
 })
 ```

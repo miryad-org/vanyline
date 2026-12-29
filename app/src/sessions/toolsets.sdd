@@ -135,6 +135,8 @@ Scenario: les exemples des skills s'exécutent
   When on exécute, dans l'ordre du document, chaque bloc `rhai` contenant `G_resources::` de chaque skill d'action
   Then aucun n'échoue (chaque skill part d'une base neuve, sauf les objets que son texte dit préexistants, créés par le test)
   And un nom de ressource, de champ ou une forme qui change dans miryad-core ou lymaille fait échouer ce test
+  And chaque toolset créé par un exemple s'ASSEMBLE (`lymaille`) avec, pour chacun de ses rôles, un module factice : un import non déclaré dans
+    `dependencies` fait échouer le test
 
 Scenario: les types de widget du skill sont ceux du registre
   Given le skill `vanyline-config` et le registre des widgets de l'application (`crate::dashboards::registry::registre()`)
@@ -210,7 +212,15 @@ Scenario: un agent d'une installation d'origine peut déléguer
   When l'agent principal d'une conversation du projet lance ce sous-agent
   Then le run aboutit ; une ligne `G_delegate` modifiée par un administrateur reste intacte
 
+Scenario: le module http
+  Given la feature `http` de `lymaille` compilée
+  When un toolset dépend de `http`
+  Then un administrateur peut le déclarer ; un non-administrateur est refusé sur ses toolsets privés (module réservé) mais utilise un toolset du
+    catalogue qui en dépend. Les requêtes partent du pod de l'application, sans filtre de destination (arbitré le 2026-12-29 : l'inspection doit
+    montrer les modules réels, dont `http`)
+
 Tasks:
+  [ ] 0.2.0 le test des exemples assemble les toolsets créés ; test d'abord.
   [ ] 0.2.0 un skill par action (Scenario « un skill par action », « les exemples des skills s'exécutent ») ; test d'abord.
   [x] 0.2.0 `G_delegate` et son skill ; adapter les comptes de toolsets publiés ; test d'abord. Validé 2026-12-28 : validator Sonnet.
   [x] 0.2.0 le skill `vanyline-config` dit qu'un sous-agent travaille dans le contexte de la conversation ou sur une sandbox désignée du projet (`FR-23`), et que d'une sandbox à l'autre seul le contenu commité sur la branche est visible (`FR-24`) ; test d'abord. Validé 2026-12-28 : validator Sonnet.

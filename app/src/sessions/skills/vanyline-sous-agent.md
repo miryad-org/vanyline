@@ -25,6 +25,9 @@ G_resources::create("lymaille_agents", #{
 
 Pour changer son modèle, ajoute `profile: "nom-du-profil"` dans `definition`.
 
+Un sous-agent lancé depuis la conversation d'un projet, sans sandbox désignée, ne peut ni lire les fichiers ni lancer de
+commandes : écris un `prompt` adapté, ou délègue depuis une sandbox.
+
 ## Étape 2 — le déclarer sur le projet
 
 Regarde d'abord si le projet a déjà une ligne :

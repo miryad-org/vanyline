@@ -16,5 +16,6 @@ Rien n'est jamais exécuté : appeler une fonction dans `rhai_prod_inspect` rend
 
 Puis dans `rhai_prod_inspect` : `modules()`, `functions()`, `toolsets()`, `skills()`, `find("mots")`.
 
-`modules()` montre aussi les modules qu'un toolset peut prendre en `dependencies` (dont `http`). Tu ne peux pas les
+`modules()` montre aussi les modules qu'un toolset peut prendre en `dependencies` (dont `http`, réservé aux
+toolsets des administrateurs). Tu ne peux pas les
 appeler toi-même.
