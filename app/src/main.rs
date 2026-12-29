@@ -1153,6 +1153,221 @@ mod tests {
         assert_eq!(ligne.html, "<p>x</p>", "contenu stocké tel quel");
     }
 
+    /// Fixture (`../db/entities/artifacts.sdd`) — pose un artefact directement (hors hook)
+    /// et rend son identifiant.
+    async fn poser_artefact(
+        db: &sea_orm::DatabaseConnection,
+        owner: i32,
+        projet: i32,
+        titre: &str,
+        format: &str,
+        contenu: &str,
+    ) -> i32 {
+        use sea_orm::{ActiveValue::NotSet, EntityTrait, Set};
+        let maintenant = chrono::Utc::now();
+        crate::db::entities::artifacts::Entity::insert(
+            crate::db::entities::artifacts::ActiveModel {
+                id: NotSet,
+                owner_id: Set(owner),
+                project_id: Set(projet),
+                group: Set("plan".to_string()),
+                title: Set(titre.to_string()),
+                format: Set(format.to_string()),
+                html: Set(contenu.to_string()),
+                created_at: Set(maintenant),
+                updated_at: Set(maintenant),
+            },
+        )
+        .exec(db)
+        .await
+        .expect("artefact posé")
+        .last_insert_id
+    }
+
+    /// Corps d'un PUT d'artefact sans la clé `format` (contrat d'avant alpha.6) : le `Model`
+    /// complet hors `id`/`owner_id`/`format` (`#[serde(default)]` sur ces trois champs).
+    fn corps_put_sans_format(projet: i32, titre: &str, contenu: &str) -> serde_json::Value {
+        serde_json::json!({
+            "project_id": projet,
+            "group": "plan",
+            "title": titre,
+            "html": contenu,
+            "created_at": "2026-12-29T00:00:00Z",
+            "updated_at": "2026-12-29T00:00:00Z",
+        })
+    }
+
+    /// PUT sur le montage REST (`/api/v1/artifacts/{id}`) ; rend la réponse.
+    async fn put_artefact(
+        app: axum::Router<()>,
+        id: i32,
+        token: &str,
+        corps: serde_json::Value,
+    ) -> axum::response::Response {
+        use axum::body::Body;
+        use axum::http::Request;
+        use tower::ServiceExt;
+        app.oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/artifacts/{id}"))
+                .header("Authorization", format!("Bearer {token}"))
+                .header("Content-Type", "application/json")
+                .body(Body::from(corps.to_string()))
+                .expect("requête valide"),
+        )
+        .await
+        .expect("le routeur ne échoue pas")
+    }
+
+    /// PUT attendu réussi, puis relecture de la ligne : elle garde son format et porte le
+    /// titre porté (`../db/entities/artifacts.sdd`, Scenario « mise à jour REST sans format »).
+    async fn put_sans_format_puis_relever(
+        db: &sea_orm::DatabaseConnection,
+        app: axum::Router<()>,
+        id: i32,
+        token: &str,
+        corps: serde_json::Value,
+        format_attendu: &str,
+        titre_attendu: &str,
+    ) {
+        use sea_orm::EntityTrait;
+        let reponse = put_artefact(app, id, token, corps).await;
+        assert!(
+            reponse.status().is_success(),
+            "PUT réussi, got {}",
+            reponse.status()
+        );
+        let ligne = crate::db::entities::artifacts::Entity::find_by_id(id)
+            .one(db)
+            .await
+            .expect("relecture réussit")
+            .expect("ligne existe");
+        assert_eq!(ligne.format, format_attendu, "la ligne garde son format");
+        assert_eq!(ligne.title, titre_attendu, "le PUT s'applique");
+    }
+
+    /// Scenario: `mise à jour REST sans format` (`../db/entities/artifacts.sdd`) — un PUT
+    /// sur le montage REST sans la clé `format` (contrat d'avant alpha.6), puis avec
+    /// `format: ""`, laisse chaque ligne (`svg` puis `html`) avec son format : la chaîne
+    /// vide du `#[serde(default)]` n'est jamais écrite. Le contenu reste revalidé selon
+    /// le format conservé.
+    #[tokio::test]
+    async fn maj_rest_sans_format_sur_le_montage_rest() {
+        use axum::http::StatusCode;
+        use sea_orm::{ActiveValue::NotSet, EntityTrait, Set};
+
+        let db = crate::db::test_support::real_db().await;
+        let ana = miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé");
+        let projet = crate::db::entities::projects::Entity::insert(
+            crate::db::entities::projects::ActiveModel {
+                id: NotSet,
+                owner_id: Set(ana.id),
+                name: Set("web".to_string()),
+                missing_since: NotSet,
+                created_at: NotSet,
+            },
+        )
+        .exec(&db)
+        .await
+        .expect("projet d'Ana posé")
+        .last_insert_id;
+        let id_svg = poser_artefact(&db, ana.id, projet, "Dessin", "svg", "<svg></svg>").await;
+        let id_html = poser_artefact(&db, ana.id, projet, "Page", "html", "<p>x</p>").await;
+
+        let state = state_sur(db.clone());
+        let token = miryad_core::auth::issue_token(
+            &state.auth.db,
+            "sub-ana",
+            "test",
+            None,
+            crate::auth::test_support::TEST_TOKEN_PEPPER,
+        )
+        .await
+        .expect("jeton d'Ana émis")
+        .token;
+        let app = resources_router().with_state(state);
+
+        // Ligne `svg` — PUT sans la clé `format` : la ligne garde `svg`, le PUT s'applique.
+        put_sans_format_puis_relever(
+            &db,
+            app.clone(),
+            id_svg,
+            &token,
+            corps_put_sans_format(projet, "Dessin v2", "<svg></svg>"),
+            "svg",
+            "Dessin v2",
+        )
+        .await;
+
+        // Puis avec `format: ""` — la ligne garde toujours `svg`.
+        let mut avec_vide = corps_put_sans_format(projet, "Dessin v3", "<svg></svg>");
+        avec_vide["format"] = serde_json::json!("");
+        put_sans_format_puis_relever(
+            &db,
+            app.clone(),
+            id_svg,
+            &token,
+            avec_vide,
+            "svg",
+            "Dessin v3",
+        )
+        .await;
+
+        // Le contenu reste revalidé selon le format conservé : un contenu `<p>` porté sur
+        // la ligne `svg` (sans la clé `format`) est refusé `VNL-ART-006`.
+        let reponse = put_artefact(
+            app.clone(),
+            id_svg,
+            &token,
+            corps_put_sans_format(projet, "Dessin v4", "<p>x</p>"),
+        )
+        .await;
+        assert_eq!(
+            reponse.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "contenu non-svg sur la ligne svg refusé"
+        );
+        let rendu: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(reponse.into_body(), 65_536)
+                .await
+                .expect("corps lu"),
+        )
+        .expect("JSON valide");
+        assert_eq!(
+            rendu["code"],
+            serde_json::json!("VNL-ART-006"),
+            "le refus porte VNL-ART-006 : {rendu}"
+        );
+
+        // Ligne `html` — PUT sans la clé `format`, puis avec `format: ""` : la ligne
+        // garde `html`.
+        put_sans_format_puis_relever(
+            &db,
+            app.clone(),
+            id_html,
+            &token,
+            corps_put_sans_format(projet, "Page v2", "<p>y</p>"),
+            "html",
+            "Page v2",
+        )
+        .await;
+        let mut avec_vide = corps_put_sans_format(projet, "Page v3", "<p>y</p>");
+        avec_vide["format"] = serde_json::json!("");
+        put_sans_format_puis_relever(
+            &db,
+            app.clone(),
+            id_html,
+            &token,
+            avec_vide,
+            "html",
+            "Page v3",
+        )
+        .await;
+    }
+
     /// Scenario: `sa préférence seulement` (`../db/entities/screen_toolsets.sdd`) — Bob ne
     /// voit pas la préférence d'Ana sur le montage REST `resources_router` : liste vide,
     /// lecture et mise à jour par identifiant refusées (404, sans distinction) —

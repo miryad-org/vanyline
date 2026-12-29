@@ -265,10 +265,11 @@ where
 
 /// Corps de [`MiryadResource::before_update`] : `project_id` est immuable (`VNL-ART-005`) ;
 /// les champs bornés revalidés s'ils sont portés (`VNL-ART-001`/`VNL-ART-002`) ; la paire
-/// `format`/`html` fusionnée est revalidée `VNL-ART-006` si l'un des deux est porté ;
-/// `updated_at` reposé côté serveur. Synchrone (aucun accès base) ; le hook rend ce résultat
-/// via [`std::future::ready`] (harnais clippy `manual_async_fn`/`unused_async`, précédent
-/// `../app_settings.rs`).
+/// `format`/`html` fusionnée est revalidée `VNL-ART-006` si l'un des deux est porté ; un
+/// `format` absent ou vide (payload REST sans la clé) laisse la ligne avec son format
+/// existant ; `updated_at` reposé côté serveur. Synchrone (aucun accès base) ; le hook rend
+/// ce résultat via [`std::future::ready`] (harnais clippy `manual_async_fn`/`unused_async`,
+/// précédent `../app_settings.rs`).
 fn avant_mise_a_jour(mut active: ActiveModel, existing: &Model) -> Result<ActiveModel, HookError> {
     match &active.project_id {
         sea_orm::ActiveValue::Set(project_id) if *project_id != existing.project_id => {
@@ -298,6 +299,12 @@ fn avant_mise_a_jour(mut active: ActiveModel, existing: &Model) -> Result<Active
         let format = format_porte.unwrap_or(existing.format.as_str());
         let contenu = html_porte.unwrap_or(existing.html.as_str());
         valider_format(format, contenu).map_err(rejet)?;
+    }
+    // `format` non porté ou vide (`NotSet`, ou payload REST sans la clé — `#[serde(default)]`
+    // puis mark-all-set du `resource_router`) : la ligne garde son format existant, la
+    // chaîne vide n'est jamais écrite (Scenario « mise à jour REST sans format »).
+    if format_porte.is_none() {
+        active.format = sea_orm::Set(existing.format.clone());
     }
     active.updated_at = sea_orm::Set(chrono::Utc::now());
     Ok(active)
