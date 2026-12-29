@@ -54,7 +54,7 @@ Remplace `search_dashboards` par un outil réellement vu à l'étape 1.
 G_resources::create("lymaille_contexts", #{
     context_type: "G_project",
     context: #{
-        name: "supervision-projet",
+        name: "supervision_projet",
         level: "user",
         parameters: #{},
         roles: #{ obs: "grafana" },

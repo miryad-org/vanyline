@@ -6133,6 +6133,201 @@ mod tests {
         );
     }
 
+    /// Scenario « les exemples des skills s'exécutent » (`toolsets.sdd`, tâche 0.2.0) :
+    /// pour CHAQUE skill d'action (Scenario « un skill par action » — les cinq de
+    /// `G_resources` et `vanyline-inspecter`), les blocs `rhai` contenant
+    /// `G_resources::` sont extraits, dans l'ordre du document, et exécutés contre le
+    /// module `resources` des sessions (`registre_des_sessions`, `mod.sdd`) — le module
+    /// que l'assemblage monte — sous un utilisateur administrateur (Given du Scenario :
+    /// « le module `resources` des sessions pour un utilisateur administrateur »), sur une
+    /// base de test portant le serveur MCP `grafana` (Given). Chaque skill part d'une base
+    /// neuve : les objets que son texte dit préexistants sont créés par le test — le
+    /// serveur `grafana`, et pour `vanyline-contexte-projet` le type de contexte du
+    /// catalogue `G_project` que le hook `project-contexts` relit pour la nature du
+    /// contexte référencé. Un nom de ressource, de champ ou une forme qui change dans
+    /// miryad-core ou lymaille fait échouer ce test.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn les_exemples_des_skills_s_executent() {
+        use miryad_core::users::{ADMIN_GROUP_NAME, resolve_user, sync_group_memberships};
+
+        // Les skills d'action — sources LUES dans les fichiers .md (même patron que
+        // `les_exemples_des_skills_sont_acceptes_par_leur_validation`, plus de copie).
+        let skills: [(&str, &str); 6] = [
+            (
+                "vanyline-brancher-mcp",
+                include_str!("./skills/vanyline-brancher-mcp.md"),
+            ),
+            (
+                "vanyline-sous-agent",
+                include_str!("./skills/vanyline-sous-agent.md"),
+            ),
+            (
+                "vanyline-contexte-projet",
+                include_str!("./skills/vanyline-contexte-projet.md"),
+            ),
+            (
+                "vanyline-creer-agent",
+                include_str!("./skills/vanyline-creer-agent.md"),
+            ),
+            (
+                "vanyline-ajouter-modele",
+                include_str!("./skills/vanyline-ajouter-modele.md"),
+            ),
+            (
+                "vanyline-inspecter",
+                include_str!("./skills/vanyline-inspecter.md"),
+            ),
+        ];
+
+        for (nom_skill, contenu) in skills {
+            // Base neuve par skill (Scenario) : migrations, serveur `grafana` (Given),
+            // et pour `vanyline-contexte-projet` seulement le type `G_project` que son
+            // hook relit.
+            let db = real_db().await;
+            semer_serveur_grafana(&db).await;
+            if nom_skill == "vanyline-contexte-projet" {
+                semer_type_contexte_projet(&db).await;
+            }
+            let admin = resolve_user(&db, "sub-admin", None)
+                .await
+                .expect("compte administrateur créé");
+            sync_group_memberships(&db, admin.id, &[ADMIN_GROUP_NAME.to_string()])
+                .await
+                .expect("appartenance au groupe admin");
+            let moteur = moteur_g_resources(db, "sub-admin");
+
+            // Dans l'ordre du document, chaque bloc `rhai` contenant `G_resources::`.
+            let blocs: Vec<String> = blocs_rhai(contenu)
+                .into_iter()
+                .filter(|bloc| bloc.contains("G_resources::"))
+                .collect();
+            // Garde de non-vacuité : un skill dont la source cite `G_resources::` porte
+            // au moins un exemple exécutable (« un skill par action » : des exemples
+            // complets et copiables) — une extraction qui ne trouve rien échoue ici.
+            assert!(
+                contenu.contains("G_resources::") != blocs.is_empty(),
+                "le skill `{nom_skill}` cite `G_resources::` mais aucun bloc d'exemple n'est extrait"
+            );
+            for bloc in &blocs {
+                executer_bloc(&moteur, nom_skill, bloc);
+            }
+        }
+    }
+
+    /// Seed : le serveur MCP `grafana` du Given du Scenario — insertion directe par
+    /// l'entité (les hooks `MiryadResource` ne gardent que la voie CRUD, même motif que
+    /// le seed de `../workflow/steps/rhai.rs`), `allowed_groups` `["all"]` pour que le
+    /// hook `lymaille_contexts` autorise la liaison du rôle `obs`.
+    async fn semer_serveur_grafana(db: &DatabaseConnection) {
+        use sea_orm::EntityTrait;
+        miryad_core::lymaille::definitions::mcp_server::Entity::insert(
+            miryad_core::lymaille::definitions::mcp_server::ActiveModel {
+                id: NotSet,
+                name: Set("grafana".to_string()),
+                url: Set("http://grafana.observability.svc:3000".to_string()),
+                request_timeout_secs: Set(30),
+                connect_timeout_secs: Set(10),
+                auth_mode: Set("none".to_string()),
+                auth_ref: Set(None),
+                allowed_groups: Set(serde_json::json!(["all"])),
+                created_at: Set(chrono::Utc::now()),
+            },
+        )
+        .exec(db)
+        .await
+        .expect("le serveur grafana est semé");
+    }
+
+    /// Seed : le type de contexte du catalogue `G_project` — le hook
+    /// `project-contexts` (`VNL-APP-PCX-003`) relit la version active du type du
+    /// contexte référencé : le skill `vanyline-contexte-projet` présuppose les types du
+    /// catalogue (« les objets que son texte dit préexistants, créés par le test »).
+    /// Même forme que `semer_types_avant_rennommage`.
+    async fn semer_type_contexte_projet(db: &DatabaseConnection) {
+        use miryad_core::lymaille::definitions::context_type;
+        use sea_orm::ActiveModelTrait as _;
+        context_type::ActiveModel {
+            id: NotSet,
+            name: Set("G_project".to_string()),
+            version: Set("1.0.0".to_string()),
+            allowed_agents: Set(serde_json::json!(["G_project"])),
+            script_grants: Set(serde_json::json!({"toolsets": [], "modules": []})),
+            active: Set(Some(serde_json::json!({
+                "name": "G_project",
+                "version": "1.0.0",
+                "schema": {"type": "object"},
+                "roles": [],
+                "includes": [],
+                "default_agent": "G_project",
+                "session_kind": "work",
+            }))),
+            draft: Set(None),
+            created_at: Set(chrono::Utc::now()),
+            managed_by: Set(None),
+            managed_version: Set(None),
+            managed_digest: Set(None),
+        }
+        .insert(db)
+        .await
+        .expect("le type de contexte G_project est semé");
+    }
+
+    /// Le module `resources` des sessions (`registre_des_sessions`, `mod.sdd`) monté
+    /// SOUS LE NOM `G_resources` — le nom que les exemples des skills citent — pour le
+    /// sujet donné. Même construction que `moteur_ressources` de `mod.rs`, jamais
+    /// d'appel Rust contournant le module.
+    fn moteur_g_resources(db: DatabaseConnection, sujet: &str) -> rhai::Engine {
+        let module = miryad_core::lymaille::resource_module::resources_module(
+            Arc::new(super::super::registre_des_sessions()),
+            db,
+            sujet.to_string(),
+            None,
+        );
+        let mut moteur = rhai::Engine::new();
+        let _enregistrement = moteur.register_static_module("G_resources", Arc::new(module));
+        moteur
+    }
+
+    /// Évalue un bloc d'exemple. Le bloc est d'abord évalué EN TANT QU'UN ENTIER
+    /// (une chaîne littérale rhai garde ses lignes de commentaire — le source du
+    /// toolset de `vanyline-brancher-mcp` en porte) ; s'il empile des instructions,
+    /// elles sont reconstituées ligne à ligne — le parseur rhai tranche : un candidat
+    /// qui s'évalue seul est une instruction complète (même patron que
+    /// `exemples_evalues`). La dernière erreur portée avec le bloc fautif.
+    fn executer_bloc(moteur: &rhai::Engine, nom_skill: &str, bloc: &str) {
+        if moteur.eval::<rhai::Dynamic>(bloc).is_ok() {
+            return;
+        }
+        let mut courant = String::new();
+        let mut derniere_ordure: Option<Box<rhai::EvalAltResult>> = None;
+        for ligne in bloc.lines() {
+            let t = ligne.trim();
+            if t.is_empty() || t.starts_with("//") {
+                continue;
+            }
+            let candidate = if courant.is_empty() {
+                ligne.to_string()
+            } else {
+                format!("{courant}\n{ligne}")
+            };
+            match moteur.eval::<rhai::Dynamic>(&candidate) {
+                Ok(_) => {
+                    courant.clear();
+                    derniere_ordure = None;
+                }
+                Err(erreur) => {
+                    derniere_ordure = Some(erreur);
+                    courant = candidate;
+                }
+            }
+        }
+        if let Some(erreur) = derniere_ordure {
+            panic!(
+                "le bloc d'exemple du skill `{nom_skill}` échoue : {erreur}\n--- bloc ---\n{bloc}"
+            );
+        }
+    }
+
     /// Extrait les citations de fonction d'un texte de skill : les segments entre
     /// accents graves se terminant par `()` — convention des skills d'auteur
     /// (`rhai_prod_inspect()`, `G_resources::describe()`). Une citation avec

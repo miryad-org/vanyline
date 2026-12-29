@@ -10,7 +10,7 @@ description: Créer un agent personnel (consignes et modèle) que l'utilisateur 
 ```rhai
 G_resources::create("lymaille_agents", #{
     definition: #{
-        id: "relecteur-de-specs",
+        id: "relecteur_de_specs",
         kind: "work",
         prompt: "Tu relis les spécifications et tu signales les ambiguïtés. Réponds en français."
     }

@@ -12,7 +12,7 @@ Le contexte attribué S'AJOUTE à celui de l'application : on n'y met que ce qu'
 ```rhai
 G_resources::create("lymaille_contexts", #{
     context_type: "G_project",
-    context: #{ name: "extras-projet", level: "user", parameters: #{}, roles: #{}, overrides: #{}, toolsets: [] }
+    context: #{ name: "extras_projet", level: "user", parameters: #{}, roles: #{}, overrides: #{}, toolsets: [] }
 })
 ```
 
@@ -20,7 +20,7 @@ G_resources::create("lymaille_contexts", #{
    Le nom du projet : demande-le à l'utilisateur.
 
 ```rhai
-G_resources::create("project-contexts", #{ project: "mon-projet", slot: "project", context: "extras-projet" })
+G_resources::create("project-contexts", #{ project: "mon-projet", slot: "project", context: "extras_projet" })
 ```
 
 Une seule ligne par (projet, slot) : s'il en existe une (`G_resources::list("project-contexts", "")`), fais `update`.

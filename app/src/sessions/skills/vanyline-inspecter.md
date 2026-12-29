@@ -12,7 +12,7 @@ Rien n'est jamais exécuté : appeler une fonction dans `rhai_prod_inspect` rend
 |---|---|
 | les outils d'un serveur MCP | `inspect::open_mcp("grafana")` |
 | les modules réels de l'application et ceux d'un contexte | `inspect::open_context("G_config", "G_config")` |
-| un contexte à toi | `inspect::open_context("G_project", "supervision-projet")` |
+| un contexte à toi | `inspect::open_context("G_project", "supervision_projet")` |
 
 Puis dans `rhai_prod_inspect` : `modules()`, `functions()`, `toolsets()`, `skills()`, `find("mots")`.
 
