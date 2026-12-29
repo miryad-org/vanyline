@@ -20,7 +20,8 @@ Exposes:
 
 Handles:
   La bascule « Expert » garde la même définition : la grille écrit le JSON, le JSON relu alimente la grille. Un JSON illisible ou
-  qui n'est pas un tableau de widgets empêche de quitter le mode expert, avec la raison, sans rien perdre du texte.
+  qui n'est pas un tableau de widgets empêche de quitter le mode expert, avec la raison, sans rien perdre du texte. Un widget
+  est un objet avec `id` (chaîne non vide, unique), `type` (chaîne) et `x`, `y`, `w`, `h` entiers dans les bornes de la grille.
   Enregistrer envoie la définition par `saveCustom` (ou `update` pour un complémentaire), la grille (`layout`) du tableau
     courant étant reprise telle quelle ; une définition invalide est refusée par le serveur avec un code
     `MRD-DASHBOARDS-NNN` : le code et le message sont affichés tels quels, jamais corrigés en silence. Un JSON illisible
@@ -45,6 +46,11 @@ Scenario: passer d'un mode à l'autre
   Given un tableau ouvert sur la grille
   When on déplace une tuile puis passe en mode expert
   Then le JSON porte la nouvelle place ; un JSON illisible retient en mode expert, texte intact
+
+Scenario: pas un tableau de widgets
+  Given en mode expert `[null]`, `[{}]`, un `"x":"1"` ou deux `id` identiques
+  When on demande la grille
+  Then le mode expert est gardé, le texte intact, la raison affichée
 
 Scenario: JSON illisible
   Given un JSON mal formé

@@ -30,6 +30,12 @@ Handles:
   Ajouter : choix d'un type du registre ; la tuile arrive sous les autres (`x` 0, `w` 6, `h` 2, `config` `{}`, identifiant neuf et unique).
   Le `config` de la tuile sélectionnée s'édite en JSON à côté de la grille ; un JSON illisible est signalé et n'est pas reporté.
 
+  La place du panneau de configuration est réservée en permanence : la grille ne change JAMAIS de largeur quand une tuile est
+  sélectionnée. `pointercancel` annule le geste comme `Échap`. Un geste qui ne change rien n'émet rien.
+  Un brouillon de configuration illisible est une saisie non enregistrée (prop d'émission `invalid(boolean)` vers
+  `DashboardEditor`), reste attaché à sa tuile quand on en change, et empêche d'enregistrer ou de passer en expert.
+  Écran étroit (grille et panneau ne tiennent pas côte à côte) : le panneau passe sous la grille, la grille garde toute la largeur.
+
 Must:
   Ne jamais exécuter ni évaluer un `config`.
   Ne modifier d'un widget que `x`, `y`, `w`, `h` (et `config` par le champ prévu) : les autres propriétés sont reprises telles quelles.
@@ -63,3 +69,19 @@ Tasks:
   [ ] 0.2.0 `gridLayout.ts` (placement pur) et ses tests.
   [ ] 0.2.0 `DashboardGridEditor.vue` : gestes à la souris, au doigt et au clavier, ajout, retrait, config ; tests d'abord.
   [ ] 0.2.0 vérification dans un vrai navigateur (jsdom ne prouve pas le glisser).
+
+Scenario: la grille ne bouge pas à l'appui
+  Given aucune tuile sélectionnée
+  When on presse l'en-tête d'une tuile
+  Then le panneau était déjà présent (vide) et la largeur de la grille est inchangée
+
+Scenario: geste interrompu
+  Given un glissement tactile en cours
+  When `pointercancel` survient, puis la souris survole la grille
+  Then la tuile est à sa place d'origine et ne suit pas le pointeur
+
+Scenario: configuration illisible
+  Given une tuile dont le JSON de configuration est illisible
+  When on sélectionne une autre tuile puis revient, puis demande le mode expert ou l'enregistrement
+  Then le brouillon est toujours là, l'action est refusée avec la raison, et la saisie est déclarée non enregistrée
+
