@@ -4,7 +4,7 @@ import { Markdown } from '@comark/vue';
 import ChatMarkdownPre from './ChatMarkdownPre.vue';
 import ChatMarkdownTable from './ChatMarkdownTable.vue';
 import ChatMarkdownLink from './ChatMarkdownLink.vue';
-import { hasOpenFence } from './markdownFence';
+import { containsClosedFenceContent, hasOpenFence } from './markdownFence';
 
 /** Rendu markdown d'une partie `text` d'un message de chat
  *  (`chatRender.sdd`, Exposes `ChatMarkdown`). Aucun plugin n'est activé :
@@ -31,20 +31,18 @@ provide(
 
 // Diagrammes (`chatRender.sdd`, Exposes « Diagrammes ») : SEUL le bloc ENCORE
 // OUVERT attend — un diagramme fermé reste un diagramme (rendu une fois, choix
-// « Source » gardé) pendant que la suite du message arrive. `chatMarkdownStreaming`
-// (Handles « Coût ») pilote la promotion `<pre>` → `EditorView` de TOUS les blocs ;
-// cette fonction donne à `ChatCodeBlock` l'état de SA propre fence : avec une
-// fence ouverte dans le texte, le bloc ouvert est le dernier — la ligne de fence
-// porte le nom du langage, donc son contenu est la FIN du texte. Un bloc dont le
-// contenu n'est pas cette fin a sa fence fermée, même en flux continu.
+// « Source » gardé) pendant que la suite du message arrive. L'analyse markdown
+// est asynchrone : le code d'un bloc est en retard sur `props.text`. On ne
+// déduit PAS le retard (l'ancien test « le contenu du bloc est la fin du texte »
+// jugeait le bloc fermé à tort et rendait des sources partiels — défaut vu le
+// 2026-12-29) : en `streaming`, le rendu n'est autorisé que si le code est
+// exactement le contenu d'une fence FERMÉE trouvée dans le texte
+// (`containsClosedFenceContent`, Scenario `diagramme_recu_par_fragments`).
 function blockFenceOpen(code: string): boolean {
   if (!(props.streaming ?? false)) return false;
-  if (!hasOpenFence(props.text)) return false;
   // Bloc vide (ligne de fence seule) : repli sur l'attente — comportement global.
   if (code === '') return true;
-  // comark retire un newline de fin au contenu du bloc (`token-processor`).
-  const text = props.text.endsWith('\n') ? props.text.slice(0, -1) : props.text;
-  return text === code || text.endsWith(`\n${code}`);
+  return !containsClosedFenceContent(props.text, code);
 }
 
 provide('chatMarkdownBlockFenceOpen', blockFenceOpen);

@@ -242,6 +242,42 @@ describe('ChatMarkdown', () => {
     wrapper.unmount();
   });
 
+  // Scenario: diagramme_recu_par_fragments (`chatRender.sdd`, Exposes
+  // « Diagrammes ») : un message en `streaming` dont le bloc « mermaid »
+  // s'allonge par fragments de quelques caractères, puis se ferme. L'analyse
+  // markdown est asynchrone et EN RETARD sur le texte : au fragment qui ferme
+  // la fence, le code du bloc (rendu par comark) n'est pas encore le source
+  // complet. Le port de rendu n'est appelé qu'UNE fois, avec le source
+  // complet — il ne reçoit jamais que le contenu d'une fence FERMÉE trouvée
+  // dans le texte.
+  it('diagramme_recu_par_fragments', async () => {
+    const render = vi.fn(async (source: string) => `<svg><title>${source}</title></svg>`);
+    const source = 'graph TD;\n  A-->B\n  B-->C';
+    const full = `~~~mermaid\n${source}\n~~~`;
+    const wrapper = mount(ChatMarkdown, {
+      props: { text: full.slice(0, 16), streaming: true },
+      global: { provide: { 'vanyline.diagramRenderer': { render } } },
+    });
+    await settle();
+    expect(render).not.toHaveBeenCalled();
+
+    // Le bloc s'allonge par fragments de quelques caractères : aucun rendu
+    // tant que la fence du bloc reste ouverte dans le texte.
+    for (let end = 20; end < full.length; end += 5) {
+      await wrapper.setProps({ text: full.slice(0, end), streaming: true });
+      await settle();
+      expect(render, `rendu prématuré au fragment ${end}`).not.toHaveBeenCalled();
+    }
+
+    // La fence se ferme : le port n'est appelé qu'UNE fois, avec le source
+    // complet — jamais un contenu partiel dû au retard du parse.
+    await wrapper.setProps({ text: full, streaming: true });
+    await settle();
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(render).toHaveBeenCalledWith(source);
+    wrapper.unmount();
+  });
+
   // Scenario: texte_brut_avant_le_parse
   it('texte_brut_avant_le_parse : le texte brut est visible pendant que le parse est en attente', async () => {
     const wrapper = mount(ChatMarkdown, { props: { text: 'salut **monde**' } });
