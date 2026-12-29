@@ -333,6 +333,8 @@ function tileTitle(widget: Widget): string | null {
             data-test="grid-tile-resize"
             class="dge__resize"
             title="Redimensionner"
+            aria-label="Redimensionner"
+            tabindex="0"
             @pointerdown.stop="startGesture($event, widget.id, 'resize')"
           />
         </div>
@@ -497,13 +499,43 @@ function tileTitle(widget: Widget): string | null {
   color: var(--muted);
 }
 
+/* Poignée de redimensionnement VISIBLE (`Handles` : motif de stries au jeton
+   --muted, au moins 16 px — un div vide ne se voit pas). */
 .dge__resize {
   margin-top: auto;
   align-self: flex-end;
   width: 16px;
   height: 16px;
+  background: repeating-linear-gradient(
+    135deg,
+    var(--muted) 0,
+    var(--muted) 2px,
+    transparent 2px,
+    transparent 5px
+  );
   cursor: nwse-resize;
   touch-action: none;
+}
+
+/* `--accent` au survol et au focus (`Handles`) ; le focus est atteignable
+   (`tabindex="0"` sur la poignée). */
+.dge__resize:hover,
+.dge__resize:focus {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--accent, var(--muted)) 0,
+    var(--accent, var(--muted)) 2px,
+    transparent 2px,
+    transparent 5px
+  );
+}
+
+/* Pointeur grossier (`Handles`) : la poignée vaut 32 px pour viser juste au doigt. */
+@media (pointer: coarse) {
+  .dge__resize {
+    width: 32px;
+    height: 32px;
+  }
 }
 
 .dge__config {

@@ -339,6 +339,36 @@ describe('DashboardGridEditor', () => {
     expect(texte).toContain('bar');
     expect(texte).toContain('Ventes');
   });
+
+  // Scenario « poignée visible » (DashboardGridEditor.sdd) + la ligne `Handles` :
+  // « La poignée de redimensionnement est VISIBLE sur chaque tuile (coin bas droit,
+  // motif de stries au jeton --muted, --accent au survol et au focus, au moins 16 px,
+  // 32 px au pointeur grossier) ». jsdom ne calcule pas le CSS scopé : le nom
+  // accessible est vérifié dans le DOM, le dessin et les tailles à la source — comme
+  // le test « écran étroit » de ce fichier ; la vérification dans un vrai navigateur
+  // reste la tâche « vérification dans un vrai navigateur » de la spec.
+  it('Scenario: poignée visible — chaque tuile a une poignée au motif dessiné et au nom accessible « Redimensionner »', () => {
+    const a = tuile('a', { x: 0, y: 0 });
+    const b = tuile('b', { x: 6, y: 0 });
+    const wrapper = editor([a, b]);
+    // La poignée est sur CHAQUE tuile et porte le nom accessible « Redimensionner ».
+    for (const id of ['a', 'b']) {
+      expect(handle(wrapper, id).getAttribute('aria-label')).toBe('Redimensionner');
+    }
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'DashboardGridEditor.vue'), 'utf8');
+    const poignee = /\.dge__resize \{([^}]*)\}/.exec(source)?.[1] ?? '';
+    // Motif de stries au jeton --muted (un div vide ne se voit pas).
+    expect(poignee).toMatch(/repeating-linear-gradient/);
+    expect(poignee).toMatch(/var\(--muted/);
+    // Au moins 16 px.
+    expect(poignee).toMatch(/width: 16px/);
+    expect(poignee).toMatch(/height: 16px/);
+    // --accent au survol et au focus.
+    expect(source).toMatch(/\.dge__resize:hover[^{]*\{[^}]*var\(--accent/);
+    expect(source).toMatch(/\.dge__resize:focus[^{]*\{[^}]*var\(--accent/);
+    // 32 px au pointeur grossier.
+    expect(source).toMatch(/@media[^{]*pointer:\s*coarse[\s\S]*?\.dge__resize[\s\S]*?32px/);
+  });
 });
 
 // Scenario « configuration illisible » (DashboardGridEditor.sdd) et la ligne du
