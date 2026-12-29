@@ -15,6 +15,7 @@ mod m20261227_000001_create_vanyline_agent_choices;
 mod m20261228_000001_create_vanyline_project_contexts;
 mod m20261228_000002_create_vanyline_project_subagents;
 mod m20261229_000001_add_artifacts_format;
+mod m20261229_000002_create_vanyline_project_groups;
 
 use sea_orm::sea_query::{Alias, DynIden, IntoIden};
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
@@ -67,6 +68,10 @@ impl MigratorTrait for Migrator {
             // défaut `html`, aucune ligne existante réécrite (`Must`, `/vanyline.sdd` : mise à
             // jour sans perte).
             Box::new(m20261229_000001_add_artifacts_format::Migration),
+            // Groupes de projets personnels de l'utilisateur
+            // (`../db/entities/project_groups.sdd`) : dernière position — table additive,
+            // aucune autre table touchée (`Must`).
+            Box::new(m20261229_000002_create_vanyline_project_groups::Migration),
         ]
     }
 
@@ -168,6 +173,10 @@ mod migrations_apply_cleanly {
     /// (`m20261229_000001_add_artifacts_format` inscrite en dernière position, format des
     /// artefacts — `./m20261229_000001_add_artifacts_format.sdd`, tâche 0.2.0 de
     /// `../db/entities/artifacts.sdd` ; `./mod.sdd` doit être alignée par spec-dd).
+    /// Redimensionné « dix-sept »→« dix-huit » le 2026-12-29
+    /// (`m20261229_000002_create_vanyline_project_groups` inscrite en dernière position,
+    /// groupes de projets personnels — `../db/entities/project_groups.sdd`, tâche 0.2.0 ;
+    /// `./mod.sdd` doit être alignée par spec-dd).
     #[tokio::test]
     async fn les_migrations_sappliquent_dans_lordre_exact_enregistre() {
         use sea_orm::{ConnectionTrait, Statement};
@@ -215,8 +224,9 @@ mod migrations_apply_cleanly {
                 "m20261228_000001_create_vanyline_project_contexts",
                 "m20261228_000002_create_vanyline_project_subagents",
                 "m20261229_000001_add_artifacts_format",
+                "m20261229_000002_create_vanyline_project_groups",
             ],
-            "la table de suivi doit porter exactement dix-sept lignes dans l'ordre de `Must`"
+            "la table de suivi doit porter exactement dix-huit lignes dans l'ordre de `Must`"
         );
         for withdrawn in [
             "m20260825_000001_create_vanyline_skills",
@@ -3221,6 +3231,241 @@ mod project_subagents_migration {
             .expect("down retire la table");
         assert!(
             table_sql(&db, "vanyline_project_subagents").await.is_none(),
+            "la table doit disparaître après down"
+        );
+
+        // Le reste est inchangé : l'utilisateur semé avant la migration survit.
+        let alice = scalar(
+            &db,
+            "SELECT COUNT(*) FROM miryad_users WHERE subject = 'alice'",
+            vec![],
+        )
+        .await;
+        assert_eq!(alice, 1, "alice doit survivre au down");
+    }
+}
+
+/// Tests de la migration `m20261229_000002_create_vanyline_project_groups`
+/// (`../db/entities/project_groups.sdd`), dérivés de son `Must` (table `vanyline_project_groups`
+/// et son unicité (`owner_id`, `name`) créées par `up`, retirées par `down`, aucune autre
+/// table touchée) et de son Scenario « montée et descente ». Harnais : sqlite en mémoire
+/// (même motif que `project_subagents_migration`). Seeds en SQL brut : indépendance
+/// vis-à-vis de l'entité.
+#[cfg(test)]
+mod project_groups_migration {
+
+    use sea_orm::{ConnectionTrait, DbErr, Statement, Value};
+    use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
+
+    /// La migration sous test.
+    use super::m20261229_000002_create_vanyline_project_groups::Migration;
+
+    /// Exécute une instruction SQL brute avec paramètres `?`.
+    async fn exec(db: &impl ConnectionTrait, sql: &str, values: Vec<Value>) -> Result<u64, DbErr> {
+        let stmt = Statement::from_sql_and_values(db.get_database_backend(), sql, values);
+        db.execute_raw(stmt).await.map(|res| res.rows_affected())
+    }
+
+    /// Valeur entière d'une requête scalaire (`COUNT(*)`).
+    async fn scalar(db: &impl ConnectionTrait, sql: &str, values: Vec<Value>) -> i64 {
+        let stmt = Statement::from_sql_and_values(db.get_database_backend(), sql, values);
+        db.query_one_raw(stmt)
+            .await
+            .expect("scalar query runs")
+            .expect("scalar query returns a row")
+            .try_get_by_index::<i64>(0)
+            .expect("scalar decodes as integer")
+    }
+
+    /// Colonnes de `PRAGMA table_info(<table>)` : `(nom, notnull, pk)` dans l'ordre `cid`.
+    /// Vide si la table n'existe pas.
+    async fn table_columns(db: &impl ConnectionTrait, table: &str) -> Vec<(String, i32, i32)> {
+        let stmt = Statement::from_string(
+            db.get_database_backend(),
+            format!("PRAGMA table_info({table})"),
+        );
+        db.query_all_raw(stmt)
+            .await
+            .expect("table_info is queryable")
+            .iter()
+            .map(|row| {
+                (
+                    row.try_get_by_index::<String>(1).expect("name decodes"),
+                    row.try_get_by_index::<i32>(3).expect("notnull decodes"),
+                    row.try_get_by_index::<i32>(5).expect("pk decodes"),
+                )
+            })
+            .collect()
+    }
+
+    /// SQL source d'une table (`sqlite_master`), `None` si absente.
+    async fn table_sql(db: &impl ConnectionTrait, table: &str) -> Option<String> {
+        let stmt = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+            vec![table.into()],
+        );
+        db.query_one_raw(stmt)
+            .await
+            .expect("sqlite_master is queryable")
+            .map(|row| row.try_get_by_index::<String>(0).expect("sql decodes"))
+    }
+
+    /// Noms des index UNIQUE d'une table (`PRAGMA index_list`).
+    async fn index_uniques(db: &impl ConnectionTrait, table: &str) -> Vec<String> {
+        let stmt = Statement::from_string(
+            db.get_database_backend(),
+            format!("SELECT name FROM pragma_index_list('{table}') WHERE \"unique\" = 1"),
+        );
+        db.query_all_raw(stmt)
+            .await
+            .expect("index_list is queryable")
+            .iter()
+            .map(|row| row.try_get_by_index::<String>(0).expect("name decodes"))
+            .collect()
+    }
+
+    /// Colonnes d'un index (`PRAGMA index_info`), dans l'ordre de l'index.
+    async fn colonnes_index(db: &impl ConnectionTrait, index: &str) -> Vec<String> {
+        let stmt = Statement::from_string(
+            db.get_database_backend(),
+            format!("PRAGMA index_info('{index}')"),
+        );
+        db.query_all_raw(stmt)
+            .await
+            .expect("index_info is queryable")
+            .iter()
+            .map(|row| row.try_get_by_index::<String>(2).expect("name decodes"))
+            .collect()
+    }
+
+    /// `Must` — `up` pose `vanyline_project_groups` : les cinq colonnes contractées
+    /// (`id` clé primaire auto-incrémentée ; `owner_id`, `name`, `projects`, `created_at`
+    /// non nulles), l'index unique (`owner_id`, `name`) et aucune clé étrangère (aucune
+    /// autre table touchée).
+    #[tokio::test]
+    async fn ddl_applique_sur_une_vraie_base() {
+        let db = crate::db::test_support::real_db().await;
+        assert_eq!(
+            table_columns(&db, "vanyline_project_groups").await,
+            vec![
+                ("id".to_string(), 1, 1),
+                ("owner_id".to_string(), 1, 0),
+                ("name".to_string(), 1, 0),
+                ("projects".to_string(), 1, 0),
+                ("created_at".to_string(), 1, 0),
+            ],
+            "up doit poser vanyline_project_groups tel que contracté"
+        );
+        let sql = table_sql(&db, "vanyline_project_groups")
+            .await
+            .expect("la table est posée par la chaîne complète");
+        assert!(
+            sql.contains("AUTOINCREMENT"),
+            "id doit être AUTOINCREMENT, got: {sql}"
+        );
+        let uniques = index_uniques(&db, "vanyline_project_groups").await;
+        assert_eq!(
+            uniques.len(),
+            1,
+            "un seul index UNIQUE attendu, got: {uniques:?}"
+        );
+        let mut colonnes_index = colonnes_index(&db, &uniques[0]).await;
+        colonnes_index.sort();
+        assert_eq!(
+            colonnes_index,
+            vec!["name".to_string(), "owner_id".to_string()],
+            "l'index unique porte (owner_id, name)"
+        );
+        // Aucune clé étrangère (`Must` : aucune autre table touchée).
+        let fks = scalar(
+            &db,
+            "SELECT COUNT(*) FROM pragma_foreign_key_list('vanyline_project_groups')",
+            vec![],
+        )
+        .await;
+        assert_eq!(fks, 0, "aucune clé étrangère ne doit être posée");
+    }
+
+    /// Scenario: « montée et descente » — une base au niveau précédent (dix-sept premiers
+    /// pas, la migration testée étant la dix-huit), `up` puis `down` : la table existe avec
+    /// son index unique (un doublon (`owner_id`, `name`) est refusé), puis n'existe plus ;
+    /// le reste est inchangé.
+    #[tokio::test]
+    async fn aller_retour() {
+        let db = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite connects");
+        miryad_core::migration::Migrator::up(&db, None)
+            .await
+            .expect("miryad-core migrations apply first");
+        // Version précédente : les dix-sept premiers pas de la chaîne app.
+        crate::migration::Migrator::up(&db, Some(17))
+            .await
+            .expect("app migrations apply cleanly up to the previous version");
+
+        // Des données à la version précédente : un utilisateur miryad-core.
+        miryad_core::users::resolve_user(&db, "alice", None)
+            .await
+            .expect("user seeds");
+
+        // `up` : la table apparaît (la migration seule, hors chaîne complète).
+        Migration
+            .up(&SchemaManager::new(&db))
+            .await
+            .expect("up applique la migration");
+        assert_eq!(
+            table_columns(&db, "vanyline_project_groups").await.len(),
+            5,
+            "cinq colonnes attendues après up"
+        );
+
+        // L'index unique refuse un doublon (`Must` — au plus une ligne par
+        // (owner_id, name)) : deux lignes distinctes passent, le doublon est refusé.
+        exec(
+            &db,
+            "INSERT INTO vanyline_project_groups (owner_id, name, projects) \
+             VALUES (1, 'maison', '[]')",
+            vec![],
+        )
+        .await
+        .expect("première ligne (owner 1, « maison »)");
+        exec(
+            &db,
+            "INSERT INTO vanyline_project_groups (owner_id, name, projects) \
+             VALUES (1, 'travail', '[]')",
+            vec![],
+        )
+        .await
+        .expect("autre nom pour le même propriétaire");
+        exec(
+            &db,
+            "INSERT INTO vanyline_project_groups (owner_id, name, projects) \
+             VALUES (2, 'maison', '[]')",
+            vec![],
+        )
+        .await
+        .expect("l'unicité est par propriétaire");
+        let refus = exec(
+            &db,
+            "INSERT INTO vanyline_project_groups (owner_id, name, projects) \
+             VALUES (1, 'maison', '[]')",
+            vec![],
+        )
+        .await
+        .expect_err("le doublon (owner_id, name) doit être refusé par l'index unique");
+        assert!(
+            refus.to_string().contains("UNIQUE"),
+            "le refus doit venir de l'index unique, got: {refus}"
+        );
+
+        // `down` : la table disparaît, seule.
+        Migration
+            .down(&SchemaManager::new(&db))
+            .await
+            .expect("down retire la table");
+        assert!(
+            table_sql(&db, "vanyline_project_groups").await.is_none(),
             "la table doit disparaître après down"
         );
 

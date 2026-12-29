@@ -345,8 +345,8 @@ mod tests {
             "témoin positif : la table existe après up"
         );
 
-        crate::migration::Migrator::down(&db, Some(8)).await.expect(
-            "huit pas de down : le format des artefacts, les sous-agents, les contextes projet, les choix d'agents, l'activité, les jetons, la planification (no-op), puis les flux",
+        crate::migration::Migrator::down(&db, Some(9)).await.expect(
+            "neuf pas de down : les groupes de projets, le format des artefacts, les sous-agents, les contextes projet, les choix d'agents, l'activité, les jetons, la planification (no-op), puis les flux",
         );
         assert!(
             !table_existe(&db, TABLE).await,

@@ -635,6 +635,14 @@ fn resources_router() -> Router<AppState> {
             db::entities::project_subagents::Entity,
             AppState,
         >())
+        // Groupes de projets personnels de l'utilisateur
+        // (`../db/entities/project_groups.sdd`) — monté « comme `project-subagents` » sur
+        // la seule surface REST (`project_groups.sdd`, Tasks) : jamais dans le registre de
+        // ressources des sessions, jamais au registre MCP de configuration.
+        .merge(resource_router::<
+            db::entities::project_groups::Entity,
+            AppState,
+        >())
         // Déclencheurs de workflow (miryad-core 0.7.0 / #145, `dsd/app/workflows.md#DEC-5`) :
         // ressource `workflow_triggers` de la crate (liaisons `schedule`/`event` vers une
         // définition du même propriétaire, `AccessPolicy::OwnerOnly` des deux côtés).
@@ -1681,6 +1689,109 @@ mod tests {
                 requete.status(),
                 StatusCode::NOT_FOUND,
                 "{methode} sur la liste d'Ana doit répondre 404"
+            );
+        }
+    }
+
+    /// Scenario dérivé du `Exposes` (`../db/entities/project_groups.sdd` — « Lecture et
+    /// écriture `OwnerOnly` ») et de son Scenario « invisible d'autrui » : Bob liste ou lit
+    /// le groupe d'Ana sur le montage REST `resources_router` : sa liste est vide (rien du
+    /// groupe d'Ana) et la lecture / la mise à jour par identifiant sont refusées (404, sans
+    /// distinction) — `AccessPolicy::OwnerOnly` du `resource_router` de miryad-core, même
+    /// patron que `project_subagents_invisibles_d_autrui_sur_le_montage_rest`. Ligne insérée
+    /// directement (les hooks de l'entité ne courent que par le `resource_router` / le MCP).
+    #[tokio::test]
+    async fn project_groups_invisibles_d_autrui_sur_le_montage_rest() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use sea_orm::{ActiveValue::NotSet, EntityTrait, Set};
+        use tower::ServiceExt;
+
+        let db = crate::db::test_support::real_db().await;
+        let ana = miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé");
+        let id_groupe = crate::db::entities::project_groups::Entity::insert(
+            crate::db::entities::project_groups::ActiveModel {
+                id: NotSet,
+                owner_id: Set(ana.id),
+                name: Set("maison".to_string()),
+                projects: Set(serde_json::json!(["web"])),
+                created_at: NotSet,
+            },
+        )
+        .exec(&db)
+        .await
+        .expect("groupe d'Ana posé")
+        .last_insert_id;
+        miryad_core::users::resolve_user(&db, "sub-bob", None)
+            .await
+            .expect("compte de Bob créé");
+
+        let state = state_sur(db.clone());
+        let token = miryad_core::auth::issue_token(
+            &state.auth.db,
+            "sub-bob",
+            "test",
+            None,
+            crate::auth::test_support::TEST_TOKEN_PEPPER,
+        )
+        .await
+        .expect("jeton de Bob émis")
+        .token;
+        let app = resources_router().with_state(state);
+
+        // Bob liste : le groupe d'Ana lui est invisible — page vide.
+        let liste = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/project-groups")
+                    .header("Authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur ne échoue pas");
+        assert_eq!(liste.status(), StatusCode::OK, "la liste de Bob répond");
+        let corps: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(liste.into_body(), 1_048_576)
+                .await
+                .expect("corps lu"),
+        )
+        .expect("JSON valide");
+        assert_eq!(
+            corps["items"].as_array().map(Vec::len),
+            Some(0),
+            "la liste de Bob est vide : {corps}"
+        );
+
+        // Bob lit puis modifie le groupe d'Ana par son identifiant : 404, sans distinction —
+        // l'écriture chez autrui est refusée.
+        for methode in ["GET", "PUT"] {
+            let requete = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(methode)
+                        .uri(format!("/api/v1/project-groups/{id_groupe}"))
+                        .header("Authorization", format!("Bearer {token}"))
+                        .header("Content-Type", "application/json")
+                        .body(Body::from(
+                            serde_json::json!({
+                                "name": "maison",
+                                "projects": ["tout-pour-moi"]
+                            })
+                            .to_string(),
+                        ))
+                        .expect("requête valide"),
+                )
+                .await
+                .expect("le routeur ne échoue pas");
+            assert_eq!(
+                requete.status(),
+                StatusCode::NOT_FOUND,
+                "{methode} sur le groupe d'Ana doit répondre 404"
             );
         }
     }
