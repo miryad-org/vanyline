@@ -174,16 +174,19 @@ fn table_delegation(
     })
 }
 
-/// Le registre de ressources des sessions (`mod.sdd`, tâche « Registre de ressources »,
-/// `dsd/app/sessions.md#DEC-15`) : les dix définitions de configuration de miryad-core, les
-/// tableaux de bord, et les ressources de l'app `project-contexts` et `project-subagents`
-/// (l'agent de configuration les écrit, `FR-27`), enregistrées en LECTURE ET ÉCRITURE
-/// (`register`) — les mêmes politiques que la REST et le MCP (`resource_module` ne prend
-/// aucune décision d'accès propre), donc un non-administrateur ne modifie que ce que ses
-/// droits permettent. JAMAIS `app-settings`, `screen-toolsets` ni `artifacts`
-/// (`toolsets.sdd` `Must not`) ; les registres de `../workflow/runtime.rs` et
-/// `../widgets/runtime.rs` restent vides (`Must not` de leurs specs). Fonction pure : aucune
-/// entrée par défaut dans miryad-core, l'application choisit celles qu'elle ouvre aux agents.
+/// Le registre de ressources des sessions (`mod.sdd`, tâches « Registre de ressources » et
+/// 0.2.0, `dsd/app/sessions.md#DEC-15`) : les onze définitions de configuration de
+/// miryad-core — dont les types de contexte PRIVÉS (`private_context_type`, ressource
+/// `lymaille_context_types`, tâche 0.2.0 : l'agent de configuration les crée ; un type privé
+/// ne donne aucun droit de script) —, les tableaux de bord, et les ressources de l'app
+/// `project-contexts` et `project-subagents` (l'agent de configuration les écrit, `FR-27`),
+/// enregistrées en LECTURE ET ÉCRITURE (`register`) — les mêmes politiques que la REST et le
+/// MCP (`resource_module` ne prend aucune décision d'accès propre), donc un
+/// non-administrateur ne modifie que ce que ses droits permettent. JAMAIS `app-settings`,
+/// `screen-toolsets` ni `artifacts` (`toolsets.sdd` `Must not`) ; les registres de
+/// `../workflow/runtime.rs` et `../widgets/runtime.rs` restent vides (`Must not` de leurs
+/// specs). Fonction pure : aucune entrée par défaut dans miryad-core, l'application choisit
+/// celles qu'elle ouvre aux agents.
 fn registre_des_sessions() -> ResourceRegistry {
     use miryad_core::lymaille::definitions;
 
@@ -195,6 +198,7 @@ fn registre_des_sessions() -> ResourceRegistry {
         .register::<definitions::provider::Entity>()
         .register::<definitions::private_agent::Entity>()
         .register::<definitions::private_toolset::Entity>()
+        .register::<definitions::private_context_type::Entity>()
         .register::<definitions::context_type::Entity>()
         .register::<definitions::catalog_context::Entity>()
         .register::<definitions::user_context::Entity>()
@@ -897,14 +901,15 @@ mod tests {
         );
     }
 
-    /// Tâche « Registre de ressources » (`mod.sdd`, `dsd/app/sessions.md#DEC-15`) : la liste
-    /// EXACTE des noms rendus par `describe()` du registre construit par
-    /// `registre_des_sessions` — les dix définitions lymaille de miryad-core, les tableaux
-    /// de bord, et les ressources de l'app `project-contexts` et `project-subagents` (l'agent
-    /// de configuration les écrit, `FR-27`), triées (`BTreeMap` du registre), et JAMAIS
-    /// `app-settings`, `screen-toolsets` ni `artifacts`. `describe()` est rendu par un
-    /// utilisateur administrateur (toutes les ressources sont lisibles par un admin), via le
-    /// module Rhai `resources` de miryad-core — mêmes chemins que l'assemblage d'une session.
+    /// Tâches « Registre de ressources » et 0.2.0 (`mod.sdd`, `dsd/app/sessions.md#DEC-15`) :
+    /// la liste EXACTE des noms rendus par `describe()` du registre construit par
+    /// `registre_des_sessions` — les onze définitions lymaille de miryad-core (dont les types
+    /// de contexte privés, `lymaille_context_types`), les tableaux de bord, et les ressources
+    /// de l'app `project-contexts` et `project-subagents` (l'agent de configuration les
+    /// écrit, `FR-27`), triées (`BTreeMap` du registre), et JAMAIS `app-settings`,
+    /// `screen-toolsets` ni `artifacts`. `describe()` est rendu par un utilisateur
+    /// administrateur (toutes les ressources sont lisibles par un admin), via le module Rhai
+    /// `resources` de miryad-core — mêmes chemins que l'assemblage d'une session.
     #[tokio::test(flavor = "multi_thread")]
     async fn le_registre_des_sessions_verrouille_sa_liste() {
         use miryad_core::users::{ADMIN_GROUP_NAME, resolve_user, sync_group_memberships};
@@ -945,6 +950,7 @@ mod tests {
                 "lymaille_catalog_context_types",
                 "lymaille_catalog_contexts",
                 "lymaille_catalog_toolsets",
+                "lymaille_context_types",
                 "lymaille_contexts",
                 "lymaille_mcp_servers",
                 "lymaille_profiles",
@@ -1007,6 +1013,132 @@ mod tests {
         assert_eq!(
             message, "forbidden",
             "le refus est le `Forbidden` délégué par miryad-core, sans fuite de détail"
+        );
+    }
+
+    /// Scenario « l'agent de configuration crée un type de contexte privé » (`mod.sdd`,
+    /// tâche 0.2.0) : le registre des ressources d'une session porte aussi
+    /// `lymaille_context_types`, en LECTURE ET ÉCRITURE, avec les droits REST de
+    /// l'utilisateur — un utilisateur non administrateur y crée son propre type privé
+    /// (politique `OwnerOnly` de miryad-core : le moteur d'accès pose `owner_id` et
+    /// cloisonne les lignes) puis le relit. Un type privé ne donne aucun droit de
+    /// script : la ressource n'expose aucune colonne `script_grants` (contrairement au
+    /// type de contexte du catalogue).
+    // Un seul Scenario (`mod.sdd`, tâche 0.2.0) : describe, écriture et relecture dans un
+    // flux — le découper masquerait la couverture du Scenario (précédent
+    // `la_delegation_interactive_est_cablee` de ce fichier).
+    #[allow(clippy::too_many_lines)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn l_agent_de_configuration_cree_un_type_de_contexte_prive() {
+        let db = real_db().await;
+        miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé (non administrateur)");
+
+        let moteur = moteur_ressources(registre_des_sessions(), db, "sub-ana");
+
+        // La ressource est au registre, EN ÉCRITURE (`register`, pas `register_read_only` :
+        // `writable` de `describe()`), et sans colonne `script_grants` — un type privé ne
+        // donne aucun droit de script.
+        let decrit = moteur
+            .eval::<rhai::Array>("resources::describe()")
+            .expect("describe() du registre construit réussit");
+        let entrees: Vec<rhai::Map> = decrit
+            .iter()
+            .map(|entree| {
+                entree
+                    .clone()
+                    .try_cast::<rhai::Map>()
+                    .expect("une entrée de describe est une carte")
+            })
+            .collect();
+        let nom_de = |carte: &rhai::Map| {
+            carte
+                .get("name")
+                .and_then(|valeur| valeur.clone().into_string().ok())
+        };
+        assert!(
+            entrees
+                .iter()
+                .any(|carte| nom_de(carte).as_deref() == Some("lymaille_context_types")),
+            "le registre des sessions porte `lymaille_context_types` (tâche 0.2.0) : {:?}",
+            entrees.iter().filter_map(nom_de).collect::<Vec<_>>()
+        );
+        let entree = entrees
+            .iter()
+            .find(|carte| nom_de(carte).as_deref() == Some("lymaille_context_types"))
+            .expect("la ressource est décrite");
+        assert_eq!(
+            entree
+                .get("writable")
+                .and_then(|valeur| valeur.clone().try_cast::<bool>()),
+            Some(true),
+            "`lymaille_context_types` est enregistré en lecture ET écriture (`register`)"
+        );
+        let champs: Vec<String> = entree
+            .get("fields")
+            .and_then(|valeur| valeur.clone().try_cast::<rhai::Array>())
+            .map(|champs| {
+                champs
+                    .iter()
+                    .filter_map(|champ| {
+                        let carte = champ.clone().try_cast::<rhai::Map>()?;
+                        carte
+                            .get("name")
+                            .and_then(|valeur| valeur.clone().into_string().ok())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            !champs.iter().any(|champ| champ == "script_grants"),
+            "un type privé ne donne aucun droit de script — champs de la ressource : {champs:?}"
+        );
+
+        // Le geste que pose l'agent de configuration, avec les droits REST de l'utilisateur :
+        // création de SON type privé (`OwnerOnly` — `owner_id` posé par le moteur d'accès, la
+        // version `active` désérialisée en `lymaille::ContextType` par le hook) puis relecture.
+        let cree = moteur
+            .eval::<rhai::Dynamic>(
+                r#"resources::create("lymaille_context_types", #{
+                    allowed_agents: [],
+                    active: #{
+                        name: "montype",
+                        version: "1.0.0",
+                        schema: #{ "type": "object" },
+                        roles: [],
+                        includes: []
+                    },
+                    draft: ()
+                })"#,
+            )
+            .unwrap_or_else(|erreur| {
+                panic!("l'utilisateur non administrateur crée son type privé : {erreur}")
+            });
+        let carte = cree
+            .try_cast::<rhai::Map>()
+            .expect("la ressource créée est rendue en carte");
+        assert_eq!(
+            nom_de(&carte).as_deref(),
+            Some("montype"),
+            "`name` est dérivé de la version active par le hook"
+        );
+        let identifiant = carte
+            .get("id")
+            .and_then(|valeur| valeur.clone().try_cast::<i64>())
+            .expect("la ligne créée porte son identifiant");
+        let relu = moteur
+            .eval::<rhai::Dynamic>(&format!(
+                "resources::get(\"lymaille_context_types\", {identifiant})"
+            ))
+            .unwrap_or_else(|erreur| panic!("la relecture du type créé réussit : {erreur}"));
+        let carte = relu
+            .try_cast::<rhai::Map>()
+            .expect("la ligne relue est une carte");
+        assert_eq!(
+            nom_de(&carte).as_deref(),
+            Some("montype"),
+            "la lecture rend la ligne créée (droits REST de l'utilisateur)"
         );
     }
 
