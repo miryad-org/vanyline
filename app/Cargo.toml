@@ -80,7 +80,9 @@ miryad-core = { version = "0.11.1", default-features = false, features = [
 # cette crate sous sa feature `embedder` — déclarée ici en usage direct (la feature miryad-core
 # `embedding` l'active déjà transitivement par `lymaille?/embedder`, mais l'app l'emploie
 # directement).
-lymaille = { version = "0.8.0", features = ["embedder"] }
+# `http` : module Rhai `http` de `vynil-core` dans le registre `Capabilities::compiled()`
+# (test `le_registre_compile_contient_le_module_http`, app/src/sessions/toolsets.rs).
+lymaille = { version = "0.8.0", features = ["embedder", "http"] }
 zeroize = "1"
 # Jetons personnels (`app/src/user_secrets.sdd`, tâche 0.1.1) : AES-256-GCM + HKDF +
 # nonce aléatoire — le provider crypto déjà dans le graphe résolu (rustls `ring`),

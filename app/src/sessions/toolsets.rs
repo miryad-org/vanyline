@@ -2865,6 +2865,17 @@ mod tests {
         rhai::Shared::new(rhai::Module::new())
     }
 
+    /// La feature `http` de lymaille (déclarée dans `app/Cargo.toml`) compile le module
+    /// `http` de `vynil-core` : le registre `Capabilities::compiled()` doit le porter.
+    #[test]
+    fn le_registre_compile_contient_le_module_http() {
+        let capacites = Capabilities::compiled();
+        assert!(
+            capacites.get("http").is_some(),
+            "le registre compilé doit contenir le module `http` (feature `http` de lymaille)"
+        );
+    }
+
     /// Les dix toolsets du catalogue, construits par les MÊMES helpers que
     /// `publier_toolsets` (mêmes sources, mêmes dépendances, mêmes skills) — pour
     /// l'assemblage pur.
