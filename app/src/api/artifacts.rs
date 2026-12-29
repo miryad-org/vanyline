@@ -203,6 +203,7 @@ mod tests {
             project_id: Set(projet),
             group: Set(groupe.to_string()),
             title: Set(titre.to_string()),
+            format: Set("html".to_string()),
             html: Set("<p>contenu</p>".to_string()),
             created_at: Set(quand),
             updated_at: Set(quand),

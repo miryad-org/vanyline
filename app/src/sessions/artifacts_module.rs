@@ -312,6 +312,9 @@ async fn creer(
             project_id: Set(project),
             group: Set(group),
             title: Set(title),
+            // Le module d'hôte n'expose pas `format` (`./artifacts_module.sdd`) : la
+            // création reste `html`, comme avant la migration `m20261229_000001`.
+            format: Set("html".to_string()),
             html: Set(html),
             created_at: Set(maintenant),
             updated_at: Set(maintenant),
@@ -448,6 +451,7 @@ mod tests {
                 project_id: Set(projet),
                 group: Set("plan".to_string()),
                 title: Set(titre.to_string()),
+                format: Set("html".to_string()),
                 html: Set("<p>coucou</p>".to_string()),
                 created_at: Set(maintenant),
                 updated_at: Set(maintenant),

@@ -9,6 +9,11 @@ pub(crate) const MAX_NOM_OCTETS: usize = 200;
 pub(crate) const MAX_HTML_OCTETS: usize = 1_048_576;
 /// Nombre maximal d'artefacts par projet (`VNL-ART-004`, `dsd/app/artifacts.md#FR-5`).
 pub(crate) const MAX_ARTIFACTS_PAR_PROJET: u64 = 200;
+/// Format « page HTML autonome » — le défaut quand `format` n'est pas fourni
+/// (`./artifacts.sdd` `Exposes`, migration `m20261229_000001_add_artifacts_format`).
+const FORMAT_HTML: &str = "html";
+/// Format « dessin SVG » — le contenu doit commencer par `<svg` (`VNL-ART-006`).
+const FORMAT_SVG: &str = "svg";
 
 /// Rejet applicatif partagé : `(code, message)` — enveloppé en `HookError` par l'entité et
 /// rendu au script rhai par le module d'hôte (`../../sessions/artifacts_module.sdd`), qui
@@ -42,6 +47,51 @@ pub(crate) fn valider_html(html: &str) -> Result<(), Rejet> {
         ));
     }
     Ok(())
+}
+
+/// Le contenu commence-t-il par `<svg`, blanks, déclaration XML (`<?xml ... ?>`) et
+/// commentaires (`<!-- ... -->`) passés ? (`VNL-ART-006`, `./artifacts.sdd` `Raises`.)
+fn commence_par_svg(contenu: &str) -> bool {
+    let mut reste = contenu;
+    loop {
+        reste = reste.trim_start();
+        if let Some(sans) = reste.strip_prefix("<?") {
+            match sans.split_once("?>") {
+                Some((_, apres)) => reste = apres,
+                None => return false,
+            }
+        } else if let Some(sans) = reste.strip_prefix("<!--") {
+            match sans.split_once("-->") {
+                Some((_, apres)) => reste = apres,
+                None => return false,
+            }
+        } else {
+            return reste.starts_with("<svg");
+        }
+    }
+}
+
+/// `VNL-ART-006` (`./artifacts.sdd` `Raises`) : `format` vaut `html` ou `svg` ; un contenu
+/// `svg` commence par `<svg` (blancs, déclaration XML et commentaires passés). Le contenu
+/// n'est jamais journalisé — seul le format divergent l'est, dans le message de rejet.
+fn valider_format(format: &str, contenu: &str) -> Result<(), Rejet> {
+    match format {
+        FORMAT_HTML => Ok(()),
+        FORMAT_SVG => {
+            if commence_par_svg(contenu) {
+                Ok(())
+            } else {
+                Err((
+                    "VNL-ART-006",
+                    "svg content must start with <svg".to_string(),
+                ))
+            }
+        }
+        autre => Err((
+            "VNL-ART-006",
+            format!("format must be html or svg, got {autre:?}"),
+        )),
+    }
 }
 
 /// Le projet `project_id` existe et appartient à `owner_id` — sinon `VNL-ART-003`.
@@ -144,6 +194,12 @@ pub struct Model {
     pub group: String,
     /// Titre de la page (≤ 200 octets, non vide).
     pub title: String,
+    /// Format du contenu : `html` (défaut — posé par le hook quand le champ n'est pas
+    /// fourni) ou `svg` (`VNL-ART-006`, `./artifacts.sdd` `Exposes`). Le nom de colonne
+    /// `html` est gardé quel que soit le format : c'est le contenu, pas le format, que la
+    /// colonne porte.
+    #[serde(default)]
+    pub format: String,
     /// Contenu HTML autonome — jamais transformé, nettoyé ou journalisé.
     pub html: String,
     /// Horodatage de création, posé côté serveur.
@@ -161,12 +217,13 @@ pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
 
-/// Corps de [`MiryadResource::before_create`] : bornes + « le projet est à l'appelant » +
-/// compteur, puis `created_at`/`updated_at` posés côté serveur (`./artifacts.sdd` `Must`).
-/// La connexion est empruntée en lecture (contrat des hooks, miryad-core `DEC-3`) :
-/// `resolve_user` ne fait qu'une lecture ici — `rest::core::create` a déjà résolu l'appelant
-/// avant le hook. Helper séparé pour que le hook rende directement ce futur
-/// (harnais clippy `manual_async_fn`, précédent `../app_settings.rs`).
+/// Corps de [`MiryadResource::before_create`] : bornes + `format` (défaut `html` quand il
+/// n'est pas fourni, `VNL-ART-006` sur la paire format/contenu) + « le projet est à
+/// l'appelant » + compteur, puis `created_at`/`updated_at` posés côté serveur
+/// (`./artifacts.sdd` `Must`). La connexion est empruntée en lecture (contrat des hooks,
+/// miryad-core `DEC-3`) : `resolve_user` ne fait qu'une lecture ici — `rest::core::create` a
+/// déjà résolu l'appelant avant le hook. Helper séparé pour que le hook rende directement ce
+/// futur (harnais clippy `manual_async_fn`, précédent `../app_settings.rs`).
 async fn avant_creation<C>(
     db: &C,
     mut active: ActiveModel,
@@ -177,6 +234,18 @@ where
 {
     valider_noms(texte_creation(&active.group), texte_creation(&active.title)).map_err(rejet)?;
     valider_html(texte_creation(&active.html)).map_err(rejet)?;
+    // `format` non fourni (`NotSet`, ou chaîne vide — payload REST sans la clé,
+    // `#[serde(default)]`) : il vaut `html` (`./artifacts.sdd` `Exposes`, migration
+    // `m20261229_000001_add_artifacts_format`) ; la paire format/contenu est ensuite
+    // validée ensemble (`VNL-ART-006`).
+    let format: String = texte_creation(&active.format).into();
+    let format = if format.is_empty() {
+        String::from(FORMAT_HTML)
+    } else {
+        format
+    };
+    active.format = sea_orm::Set(format.clone());
+    valider_format(&format, texte_creation(&active.html)).map_err(rejet)?;
     let project_id = match &active.project_id {
         sea_orm::ActiveValue::Set(v) | sea_orm::ActiveValue::Unchanged(v) => *v,
         sea_orm::ActiveValue::NotSet => 0,
@@ -193,9 +262,10 @@ where
 }
 
 /// Corps de [`MiryadResource::before_update`] : `project_id` est immuable (`VNL-ART-005`) ;
-/// les champs bornés revalidés s'ils sont portés (`VNL-ART-001`/`VNL-ART-002`) ; `updated_at`
-/// reposé côté serveur. Synchrone (aucun accès base) ; le hook rend ce résultat via
-/// [`std::future::ready`] (harnais clippy `manual_async_fn`/`unused_async`, précédent
+/// les champs bornés revalidés s'ils sont portés (`VNL-ART-001`/`VNL-ART-002`) ; la paire
+/// `format`/`html` fusionnée est revalidée `VNL-ART-006` si l'un des deux est porté ;
+/// `updated_at` reposé côté serveur. Synchrone (aucun accès base) ; le hook rend ce résultat
+/// via [`std::future::ready`] (harnais clippy `manual_async_fn`/`unused_async`, précédent
 /// `../app_settings.rs`).
 fn avant_mise_a_jour(mut active: ActiveModel, existing: &Model) -> Result<ActiveModel, HookError> {
     match &active.project_id {
@@ -215,6 +285,17 @@ fn avant_mise_a_jour(mut active: ActiveModel, existing: &Model) -> Result<Active
     valider_noms(groupe, titre).map_err(rejet)?;
     if let Some(html) = texte_mise_a_jour(&active.html) {
         valider_html(html).map_err(rejet)?;
+    }
+    // `format` et `html` portés : la paire fusionnée (champ porté, sinon valeur courante)
+    // est revalidée `VNL-ART-006` — une mise à jour du contenu ou du format est revalidée de
+    // même (`./artifacts.sdd`, Scenario « un dessin SVG »). Une chaîne vide (payload REST
+    // sans la clé) vaut « non porté ».
+    let format_porte = texte_mise_a_jour(&active.format).filter(|format| !format.is_empty());
+    let html_porte = texte_mise_a_jour(&active.html);
+    if format_porte.is_some() || html_porte.is_some() {
+        let format = format_porte.unwrap_or(existing.format.as_str());
+        let contenu = html_porte.unwrap_or(existing.html.as_str());
+        valider_format(format, contenu).map_err(rejet)?;
     }
     active.updated_at = sea_orm::Set(chrono::Utc::now());
     Ok(active)
@@ -279,7 +360,9 @@ mod tests {
 
     use super::*;
     use crate::db::test_support::real_db;
-    use sea_orm::{ActiveValue::NotSet, ColumnTrait, IntoActiveModel, QueryFilter, Set};
+    use sea_orm::{
+        ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, IntoActiveModel, QueryFilter, Set,
+    };
 
     /// Identifiant d'un utilisateur, via le chemin officiel miryad-core.
     async fn user(db: &DatabaseConnection, subject: &str) -> i32 {
@@ -313,6 +396,7 @@ mod tests {
             project_id: Set(project),
             group: Set("plan".to_string()),
             title: Set(title.to_string()),
+            format: Set("html".to_string()),
             html: Set("<p>coucou</p>".to_string()),
             created_at: Set(now),
             updated_at: Set(now),
@@ -341,6 +425,7 @@ mod tests {
     }
 
     /// Corps de création (mark-all-set : tout vient du body, comme par `resource_router`).
+    /// `format` non porté — le hook pose le défaut `html` (`format_de_faut_html`).
     fn creation(project: i32, group: &str, title: &str, html: &str) -> ActiveModel {
         ActiveModel {
             id: NotSet,
@@ -348,6 +433,7 @@ mod tests {
             project_id: Set(project),
             group: Set(group.to_string()),
             title: Set(title.to_string()),
+            format: NotSet,
             html: Set(html.to_string()),
             created_at: NotSet,
             updated_at: NotSet,
@@ -670,5 +756,181 @@ mod tests {
             .await
             .expect_err("html hors borne porté seul doit être refusé");
         assert_eq!(code(refus).as_deref(), Some("VNL-ART-002"));
+    }
+
+    /// Corps de création avec un `format` explicite — Scenario `un dessin SVG`
+    /// (`./artifacts.sdd`).
+    fn creation_format(project: i32, format: &str, html: &str) -> ActiveModel {
+        ActiveModel {
+            format: Set(format.to_string()),
+            ..creation(project, "plan", "Maquette", html)
+        }
+    }
+
+    /// Scenario: `un dessin SVG` — un artefact `format: "svg"` au contenu
+    /// `<?xml ...?><svg>…</svg>` est créé ; un `svg` au contenu `<p>` est refusé
+    /// `VNL-ART-006`, comme tout `format` autre que `html`/`svg`.
+    #[tokio::test]
+    async fn un_dessin_svg() {
+        let db = real_db().await;
+        let ana = user(&db, "ana").await;
+        let projet = poser_projet(&db, ana, "web").await;
+
+        // svg valide : déclaration XML et commentaires passés.
+        let dessin = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- un commentaire -->\n  \
+                      <svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+        let ok = Entity::before_create(
+            &db,
+            creation_format(projet, "svg", dessin),
+            &principal("ana"),
+        )
+        .await
+        .expect("un svg valide est accepté");
+        assert!(
+            matches!(ok.format, Set(ref valeur) if valeur == "svg"),
+            "le format porté est conservé : {:?}",
+            ok.format
+        );
+        let id = Entity::insert(ok)
+            .exec(&db)
+            .await
+            .expect("inserts")
+            .last_insert_id;
+        let ligne = Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .expect("query succeeds")
+            .expect("row exists");
+        assert_eq!(ligne.format, "svg", "format persisté");
+        assert_eq!(ligne.html, dessin, "contenu stocké tel quel");
+
+        // `svg` au contenu `<p>` : refusé `VNL-ART-006`.
+        let refus = Entity::before_create(
+            &db,
+            creation_format(projet, "svg", "<p>x</p>"),
+            &principal("ana"),
+        )
+        .await
+        .expect_err("un svg qui n'est pas un dessin est refusé");
+        assert_eq!(code(refus).as_deref(), Some("VNL-ART-006"));
+
+        // `format` inconnu (`pdf`) : refusé `VNL-ART-006`.
+        let refus = Entity::before_create(
+            &db,
+            creation_format(projet, "pdf", "<p>x</p>"),
+            &principal("ana"),
+        )
+        .await
+        .expect_err("un format inconnu est refusé");
+        assert_eq!(code(refus).as_deref(), Some("VNL-ART-006"));
+    }
+
+    /// Scenario: `un dessin SVG` (seconde moitié) — une mise à jour du contenu ou du format
+    /// est revalidée de même : la paire fusionnée (champ porté, sinon valeur courante) doit
+    /// rester valide.
+    #[tokio::test]
+    async fn maj_svg_revalidee() {
+        let db = real_db().await;
+        let ana = user(&db, "ana").await;
+        let projet = poser_projet(&db, ana, "web").await;
+        let id = artefact(&db, ana, projet, "Maquette").await; // html `<p>coucou</p>`
+        let existante = Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .expect("query succeeds")
+            .expect("row exists");
+
+        // `format: "svg"` porté seul sur un contenu html : refusé `VNL-ART-006`.
+        let format_seul = ActiveModel {
+            format: Set("svg".to_string()),
+            ..Default::default()
+        };
+        let refus = Entity::before_update(&db, format_seul, &existante, &principal("ana"))
+            .await
+            .expect_err("un format svg sur contenu html est refusé");
+        assert_eq!(code(refus).as_deref(), Some("VNL-ART-006"));
+
+        // `format: "svg"` + contenu svg valide : accepté, puis écrit (partie construite
+        // depuis la ligne — `id` porté, comme par le module d'hôte).
+        let couple = ActiveModel {
+            format: Set("svg".to_string()),
+            html: Set("<svg></svg>".to_string()),
+            ..existante.clone().into_active_model()
+        };
+        let ok = Entity::before_update(&db, couple, &existante, &principal("ana"))
+            .await
+            .expect("la paire valide est acceptée");
+        let dessin = ok.update(&db).await.expect("la mise à jour s'applique");
+        assert_eq!(dessin.format, "svg", "format persisté");
+
+        // Puis : contenu `<p>` porté seul (format non porté, valeur courante `svg`) :
+        // refusé `VNL-ART-006`.
+        let html_seul = ActiveModel {
+            html: Set("<p>x</p>".to_string()),
+            ..Default::default()
+        };
+        let refus = Entity::before_update(&db, html_seul, &dessin, &principal("ana"))
+            .await
+            .expect_err("un contenu html sur un artefact svg est refusé");
+        assert_eq!(code(refus).as_deref(), Some("VNL-ART-006"));
+
+        // `format: "pdf"` porté : refusé `VNL-ART-006`.
+        let pdf = ActiveModel {
+            format: Set("pdf".to_string()),
+            ..Default::default()
+        };
+        let refus = Entity::before_update(&db, pdf, &dessin, &principal("ana"))
+            .await
+            .expect_err("un format inconnu à la mise à jour est refusé");
+        assert_eq!(code(refus).as_deref(), Some("VNL-ART-006"));
+    }
+
+    /// Contrat : `format` vaut `html` quand il n'est pas fourni — `NotSet` (`ActiveModel`)
+    /// et la chaîne vide (payload REST sans la clé, `#[serde(default)]`) retombent tous
+    /// deux sur le défaut, que le hook pose à la création.
+    #[tokio::test]
+    async fn format_de_faut_html() {
+        let db = real_db().await;
+        let ana = user(&db, "ana").await;
+        let projet = poser_projet(&db, ana, "web").await;
+
+        // `format` non porté : le hook pose `html`.
+        let ok = Entity::before_create(
+            &db,
+            creation(projet, "plan", "Maquette", "<p>x</p>"),
+            &principal("ana"),
+        )
+        .await
+        .expect("création acceptée");
+        assert!(
+            matches!(ok.format, Set(ref valeur) if valeur == "html"),
+            "le hook pose le défaut html : {:?}",
+            ok.format
+        );
+        let id = Entity::insert(ok)
+            .exec(&db)
+            .await
+            .expect("inserts")
+            .last_insert_id;
+        let ligne = Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .expect("query succeeds")
+            .expect("row exists");
+        assert_eq!(ligne.format, "html", "format persisté");
+
+        // `format` vide (payload REST sans la clé) : le hook pose `html`.
+        let vide = ActiveModel {
+            format: Set(String::new()),
+            ..creation(projet, "plan", "Maquette", "<p>x</p>")
+        };
+        let ok = Entity::before_create(&db, vide, &principal("ana"))
+            .await
+            .expect("un format vide retombe sur html");
+        assert!(
+            matches!(ok.format, Set(ref valeur) if valeur == "html"),
+            "le hook pose le défaut html : {:?}",
+            ok.format
+        );
     }
 }

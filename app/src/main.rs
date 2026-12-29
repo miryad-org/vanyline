@@ -985,6 +985,7 @@ mod tests {
                 project_id: Set(projet),
                 group: Set("plan".to_string()),
                 title: Set("Maquette".to_string()),
+                format: Set("html".to_string()),
                 html: Set("<p>x</p>".to_string()),
                 created_at: Set(maintenant),
                 updated_at: Set(maintenant),
@@ -1055,6 +1056,101 @@ mod tests {
             .await
             .expect("le routeur ne échoue pas");
         assert_eq!(lecture.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// Contrat (`../db/entities/artifacts.sdd`) : `format` vaut `html` quand il n'est pas
+    /// fourni — l'API REST existante (`POST /api/v1/artifacts` sans la clé `format`) crée un
+    /// artefact `format = html`, contenu stocké tel quel.
+    #[tokio::test]
+    async fn format_de_faut_html_sur_le_montage_rest() {
+        use axum::body::Body;
+        use axum::http::Request;
+        use sea_orm::{ActiveValue::NotSet, EntityTrait, Set};
+        use tower::ServiceExt;
+
+        let db = crate::db::test_support::real_db().await;
+        let ana = miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé");
+        let projet = crate::db::entities::projects::Entity::insert(
+            crate::db::entities::projects::ActiveModel {
+                id: NotSet,
+                owner_id: Set(ana.id),
+                name: Set("web".to_string()),
+                missing_since: NotSet,
+                created_at: NotSet,
+            },
+        )
+        .exec(&db)
+        .await
+        .expect("projet d'Ana posé")
+        .last_insert_id;
+
+        let state = state_sur(db.clone());
+        let token = miryad_core::auth::issue_token(
+            &state.auth.db,
+            "sub-ana",
+            "test",
+            None,
+            crate::auth::test_support::TEST_TOKEN_PEPPER,
+        )
+        .await
+        .expect("jeton d'Ana émis")
+        .token;
+        let app = resources_router().with_state(state);
+
+        // POST sans la clé `format` — payload d'un client qui ne la connaît pas. Les
+        // horodatages font partie du contrat `Json<Model>` existant (champs sans
+        // `#[serde(default)]`) ; le hook les re-pose de toute façon.
+        let corps = serde_json::json!({
+            "project_id": projet,
+            "group": "plan",
+            "title": "Maquette",
+            "html": "<p>x</p>",
+            "created_at": "2026-12-29T00:00:00Z",
+            "updated_at": "2026-12-29T00:00:00Z",
+        })
+        .to_string();
+        let creation = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/artifacts")
+                    .header("Authorization", format!("Bearer {token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(corps))
+                    .expect("requête valide"),
+            )
+            .await
+            .expect("le routeur ne échoue pas");
+        assert!(
+            creation.status().is_success(),
+            "la création sans format réussit, got {}",
+            creation.status()
+        );
+        let rendu: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(creation.into_body(), 1_048_576)
+                .await
+                .expect("corps lu"),
+        )
+        .expect("JSON valide");
+        assert_eq!(
+            rendu["format"],
+            serde_json::json!("html"),
+            "l'artefact créé est html : {rendu}"
+        );
+
+        // La ligne : `format = html`, contenu stocké tel quel.
+        let id = rendu["id"].as_i64().expect("id rendu");
+        let ligne = crate::db::entities::artifacts::Entity::find_by_id(
+            i32::try_from(id).expect("l'identifiant tient dans un i32"),
+        )
+        .one(&db)
+        .await
+        .expect("relecture réussit")
+        .expect("l'artefact existe");
+        assert_eq!(ligne.format, "html", "format persisté");
+        assert_eq!(ligne.html, "<p>x</p>", "contenu stocké tel quel");
     }
 
     /// Scenario: `sa préférence seulement` (`../db/entities/screen_toolsets.sdd`) — Bob ne

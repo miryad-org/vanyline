@@ -14,6 +14,7 @@ mod m20261226_000001_create_vanyline_user_activity;
 mod m20261227_000001_create_vanyline_agent_choices;
 mod m20261228_000001_create_vanyline_project_contexts;
 mod m20261228_000002_create_vanyline_project_subagents;
+mod m20261229_000001_add_artifacts_format;
 
 use sea_orm::sea_query::{Alias, DynIden, IntoIden};
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
@@ -61,6 +62,11 @@ impl MigratorTrait for Migrator {
             // (`../db/entities/project_subagents.sdd`, `dsd/app/sessions.md#FR-28`) : dernière
             // position — table additive, aucune table existante touchée (`Must`).
             Box::new(m20261228_000002_create_vanyline_project_subagents::Migration),
+            // Format des artefacts (`./m20261229_000001_add_artifacts_format.sdd`, tâche 0.2.0
+            // de `../db/entities/artifacts.sdd`) : dernière position — colonne additive à
+            // défaut `html`, aucune ligne existante réécrite (`Must`, `/vanyline.sdd` : mise à
+            // jour sans perte).
+            Box::new(m20261229_000001_add_artifacts_format::Migration),
         ]
     }
 
@@ -158,6 +164,10 @@ mod migrations_apply_cleanly {
     /// (`m20261228_000001_create_vanyline_project_contexts` insérée AVANT
     /// `m20261228_000002` — ordre des timestamps, contexte attribué à un projet —
     /// `../db/entities/project_contexts.sdd` ; `./mod.sdd` doit être alignée par spec-dd).
+    /// Redimensionné « seize »→« dix-sept » le 2026-12-29
+    /// (`m20261229_000001_add_artifacts_format` inscrite en dernière position, format des
+    /// artefacts — `./m20261229_000001_add_artifacts_format.sdd`, tâche 0.2.0 de
+    /// `../db/entities/artifacts.sdd` ; `./mod.sdd` doit être alignée par spec-dd).
     #[tokio::test]
     async fn les_migrations_sappliquent_dans_lordre_exact_enregistre() {
         use sea_orm::{ConnectionTrait, Statement};
@@ -204,8 +214,9 @@ mod migrations_apply_cleanly {
                 "m20261227_000001_create_vanyline_agent_choices",
                 "m20261228_000001_create_vanyline_project_contexts",
                 "m20261228_000002_create_vanyline_project_subagents",
+                "m20261229_000001_add_artifacts_format",
             ],
-            "la table de suivi doit porter exactement seize lignes dans l'ordre de `Must`"
+            "la table de suivi doit porter exactement dix-sept lignes dans l'ordre de `Must`"
         );
         for withdrawn in [
             "m20260825_000001_create_vanyline_skills",
@@ -1430,7 +1441,9 @@ mod artefacts_migration {
 
     /// `Must` — `up` pose `vanyline_artifacts` : les huit colonnes contractées non nulles
     /// (`id` clé primaire), la FK `project_id` → `vanyline_projects.id` en cascade et l'index
-    /// (`owner_id`, `project_id`).
+    /// (`owner_id`, `project_id`). La ninth colonne `format` (non nulle, défaut `html`) est
+    /// ajoutée par `m20261229_000001_add_artifacts_format` (`./m20261229_000001_add_artifacts_format.sdd`) —
+    /// dernière position du `PRAGMA table_info` (colonne ajoutée par `ALTER TABLE`).
     #[tokio::test]
     async fn artefacts_ddl_applique_sur_une_vraie_base() {
         let db = real_db().await;
@@ -1445,6 +1458,7 @@ mod artefacts_migration {
                 ("html".to_string(), 1, 0),
                 ("created_at".to_string(), 1, 0),
                 ("updated_at".to_string(), 1, 0),
+                ("format".to_string(), 1, 0),
             ]
         );
         let sql = table_sql(&db, "vanyline_artifacts")
