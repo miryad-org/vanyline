@@ -49,6 +49,22 @@ async function settle(): Promise<void> {
   }
 }
 
+/** Scenario `un_bloc_de_code_recu_en_flux_affiche_son_code` : le message reçu en
+ *  `streaming` se termine — chaque bloc de code montre son code : plus de `<pre>`
+ *  d'attente, l'`EditorView` est monté et porte `lines`. L'attente d'une fence
+ *  fermée ne concerne QUE les blocs « mermaid » ; les autres gardent le
+ *  comportement de `code_en_flux_inacheve`. */
+async function mountEnFluxPuisTermine(text: string, lines: string[]): Promise<void> {
+  const wrapper = mount(ChatMarkdown, { props: { text, streaming: true } });
+  await settle();
+  await wrapper.setProps({ streaming: false });
+  await settle();
+  expect(wrapper.find('.chat-code-block__pre').exists()).toBe(false);
+  // `text()` de VTU écarte les espaces : on lit le `textContent` brut des lignes.
+  expect(wrapper.findAll('.cm-line').map((line) => line.element.textContent)).toEqual(lines);
+  wrapper.unmount();
+}
+
 describe('ChatMarkdown', () => {
   // Scenario: tableau_lisible
   it('tableau_lisible', async () => {
@@ -276,6 +292,39 @@ describe('ChatMarkdown', () => {
     expect(render).toHaveBeenCalledTimes(1);
     expect(render).toHaveBeenCalledWith(source);
     wrapper.unmount();
+  });
+
+  // Scenario: un_bloc_de_code_recu_en_flux_affiche_son_code — un message reçu en
+  // `streaming` puis terminé montre le code de CHAQUE forme de bloc : code
+  // indenté sans fence, bloc dans une citation, bloc dans une liste numérotée,
+  // bloc indenté de 2 hors liste, fins de ligne CRLF. L'attente d'une fence
+  // fermée ne concerne QUE les blocs « mermaid » ; les autres gardent le
+  // comportement de `code_en_flux_inacheve`. Régression du 2026-12-29 :
+  // `containsClosedFenceContent` ne reconnaît que la forme fence — ces blocs
+  // restaient vides après la fin du flux.
+  it('un_bloc_de_code_recu_en_flux_affiche_son_code : code indenté sans fence', async () => {
+    await mountEnFluxPuisTermine('intro\n\n    fn main() {}\n    let x = 1;\n\noutro', [
+      'fn main() {}',
+      'let x = 1;',
+    ]);
+  });
+
+  it('un_bloc_de_code_recu_en_flux_affiche_son_code : bloc dans une citation', async () => {
+    await mountEnFluxPuisTermine('voici :\n\n> ```rust\n> fn a() {}\n> ```\n', ['fn a() {}']);
+  });
+
+  it('un_bloc_de_code_recu_en_flux_affiche_son_code : bloc dans une liste numérotée', async () => {
+    await mountEnFluxPuisTermine('1. étape\n\n   ```rust\n   fn a() {}\n   ```\n', ['fn a() {}']);
+  });
+
+  it('un_bloc_de_code_recu_en_flux_affiche_son_code : bloc indenté de 2 hors liste', async () => {
+    // comark conserve l'indent de la fence dans le code du bloc pour cette
+    // forme : le bloc montre le code tel que le parseur le rend.
+    await mountEnFluxPuisTermine('  ```rust\n  fn a() {}\n  ```\n', ['  fn a() {}']);
+  });
+
+  it('un_bloc_de_code_recu_en_flux_affiche_son_code : fins de ligne CRLF', async () => {
+    await mountEnFluxPuisTermine('```rust\r\nfn a() {}\r\n```\r\nsuite', ['fn a() {}']);
   });
 
   // Scenario: texte_brut_avant_le_parse

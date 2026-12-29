@@ -29,17 +29,26 @@ provide(
   computed(() => (props.streaming ?? false) && hasOpenFence(props.text)),
 );
 
-// Diagrammes (`chatRender.sdd`, Exposes « Diagrammes ») : SEUL le bloc ENCORE
-// OUVERT attend — un diagramme fermé reste un diagramme (rendu une fois, choix
-// « Source » gardé) pendant que la suite du message arrive. L'analyse markdown
-// est asynchrone : le code d'un bloc est en retard sur `props.text`. On ne
-// déduit PAS le retard (l'ancien test « le contenu du bloc est la fin du texte »
-// jugeait le bloc fermé à tort et rendait des sources partiels — défaut vu le
-// 2026-12-29) : en `streaming`, le rendu n'est autorisé que si le code est
-// exactement le contenu d'une fence FERMÉE trouvée dans le texte
-// (`containsClosedFenceContent`, Scenario `diagramme_recu_par_fragments`).
-function blockFenceOpen(code: string): boolean {
+// Diagrammes (`chatRender.sdd`, Exposes « Diagrammes » et Scenario
+// `un_bloc_de_code_recu_en_flux_affiche_son_code`) : SEUL le bloc « mermaid »
+// ENCORE OUVERT attend — un diagramme fermé reste un diagramme (rendu une
+// fois, choix « Source » gardé) pendant que la suite du message arrive.
+// L'analyse markdown est asynchrone : le code d'un bloc est en retard sur
+// `props.text`. On ne déduit PAS le retard (l'ancien test « le contenu du
+// bloc est la fin du texte » jugeait le bloc fermé à tort et rendait des
+// sources partiels — défaut vu le 2026-12-29) : en `streaming`, le rendu
+// n'est autorisé que si le code est exactement le contenu d'une fence
+// FERMÉE trouvée dans le texte (`containsClosedFenceContent`, Scenario
+// `diagramme_recu_par_fragments`).
+// L'attente ne concerne QUE les blocs « mermaid » : `containsClosedFenceContent`
+// ne reconnaît que la forme fence standard — pas le code indenté sans fence,
+// les citations, les listes ni les fins de ligne CRLF (Scenario
+// `un_bloc_de_code_recu_en_flux_affiche_son_code` : ces blocs restaient vides
+// après la fin du flux). Tout autre bloc suit le streaming du message et se
+// monte quand il se termine (`code_en_flux_inacheve`).
+function blockFenceOpen(code: string, language?: string): boolean {
   if (!(props.streaming ?? false)) return false;
+  if ((language ?? '').trim().toLowerCase() !== 'mermaid') return false;
   // Bloc vide (ligne de fence seule) : repli sur l'attente — comportement global.
   if (code === '') return true;
   return !containsClosedFenceContent(props.text, code);

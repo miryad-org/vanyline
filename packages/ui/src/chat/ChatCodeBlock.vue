@@ -35,17 +35,24 @@ const props = defineProps<{
 const highlighter = inject<CodeHighlighterPort | null>('vanyline.codeHighlighter', null);
 const diagramRenderer = inject<DiagramRendererPort | null>('vanyline.diagramRenderer', null);
 
-/** État de la fence du bloc (`chatRender.sdd`, Exposes « Diagrammes ») : fourni
- *  par `ChatMarkdown` — vrai seulement si la fence de CE bloc est encore
- *  ouverte. Port absent (usage autonome : détail d'une étape, tests) : repli
- *  sur `streaming`. */
-const blockFenceOpenOf = inject<((code: string) => boolean) | null>('chatMarkdownBlockFenceOpen', null);
+/** État de la fence du bloc (`chatRender.sdd`, Exposes « Diagrammes » et
+ *  Scenario `un_bloc_de_code_recu_en_flux_affiche_son_code`) : fourni par
+ *  `ChatMarkdown` — vrai seulement si CE bloc est un « mermaid » dont la fence
+ *  est encore ouverte ; les autres blocs suivent le streaming du message.
+ *  Port absent (usage autonome : détail d'une étape, tests) : repli sur
+ *  `streaming`. */
+const blockFenceOpenOf = inject<((code: string, language?: string) => boolean) | null>(
+  'chatMarkdownBlockFenceOpen',
+  null,
+);
 
 /** Le bloc attend-il son diagramme : SA propre fence est-elle encore ouverte ?
  *  Le flux global du message ne fait pas attendre un bloc fermé — seul le bloc
  *  ENCORE OUVERT attend (`chatRender.sdd`, Exposes « Diagrammes »). */
 const waitingForFence = computed(() =>
-  blockFenceOpenOf === null ? (props.streaming ?? false) : blockFenceOpenOf(props.code),
+  blockFenceOpenOf === null
+    ? (props.streaming ?? false)
+    : blockFenceOpenOf(props.code, props.language),
 );
 
 const host = ref<HTMLElement | null>(null);
