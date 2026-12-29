@@ -433,11 +433,15 @@ async function save(): Promise<void> {
    Écran étroit (`DashboardGridEditor.sdd`, `Handles`) : le corps s'enroule et la
    grille porte un seuil de largeur (`flex-basis` 480 px, comme la grille interne
    `.dge__grid`) — sous seuil + interligne + aide (260 px), l'aide passe dessous,
-   la grille garde toute la largeur de sa rangée (à 390 px rien n'est à côté). */
+   la grille garde toute la largeur de sa rangée (à 390 px rien n'est à côté).
+   Scenario « éditeur sur téléphone » : la grille porte en plus une hauteur minimale
+   de 320 px (le `min-height: 0` de `.dge`, injecté avant celui-ci, est court-circuité)
+   — ni l'aide ni le panneau de configuration ne l'écrasent à 390 × 740 ; le corps
+   défilant porte le reste. */
 .dashboard-editor__grid {
   flex: 1 1 480px;
   min-width: 0;
-  min-height: 0;
+  min-height: 320px;
 }
 
 .dashboard-editor__error {
@@ -453,17 +457,25 @@ async function save(): Promise<void> {
 /* Corps de l'éditeur : grille (ou éditeur JSON) + aide. Écran étroit
    (`DashboardGridEditor.sdd`, `Handles` : « l'aide de DashboardEditor passe elle
    aussi dessous »), le corps s'enroule — l'aide passe sous la grille, qui garde
-   toute la largeur de sa rangée (seuil de largeur porté par `.dashboard-editor__grid`). */
+   toute la largeur de sa rangée (seuil de largeur porté par `.dashboard-editor__grid`).
+   Scenario « éditeur sur téléphone » : le corps DÉFILE — à 390 × 740 la grille
+   (min-height 320 px) et l'aide (ou l'éditeur expert et l'aide) dépassent la hauteur
+   disponible : on défile au lieu d'écraser la grille. */
 .dashboard-editor__body {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
 }
 
+/* Éditeur JSON du mode « Expert » : même seuil de largeur que la grille
+   (`flex-basis` 480 px) — Scenario « éditeur sur téléphone » : sous seuil +
+   interligne + aide (260 px), l'aide passe dessous et l'éditeur de code garde toute
+   la largeur de sa rangée. */
 .dashboard-editor__cm {
-  flex: 1;
+  flex: 1 1 480px;
   min-width: 0;
   min-height: 0;
   overflow: auto;

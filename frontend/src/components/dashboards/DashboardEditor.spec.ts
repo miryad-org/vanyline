@@ -275,6 +275,45 @@ describe('DashboardEditor', () => {
     expect(grille).toMatch(/flex: 1 1 [1-9]\d*px;/);
   });
 
+// Scenario « éditeur sur téléphone » (DashboardGridEditor.sdd) : à 390 × 740, la grille
+// et l'aide sont l'une sous l'autre — le corps de l'éditeur DOIT DÉFILER, la grille
+// garde une hauteur minimale (320 px au moins) sans être écrasée par l'aide ni le
+// panneau, et en mode expert l'éditeur de code a lui aussi toute la largeur. jsdom ne
+// fait pas de mise en page : le mécanisme CSS est vérifié à la source — comme le
+// « écran étroit » ci-dessus ; la vérification dans un vrai navigateur reste la
+// référence.
+describe('DashboardEditor — éditeur sur téléphone', () => {
+  const source = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), 'DashboardEditor.vue'),
+    'utf8',
+  );
+
+  it("Scenario: éditeur sur téléphone — le corps de l'éditeur défile", () => {
+    const corps = /\.dashboard-editor__body \{([^}]*)\}/.exec(source)?.[1] ?? '';
+    // Le corps est défilant : sous la hauteur disponible, le contenu (grille + aide, ou
+    // éditeur expert + aide) défile au lieu d'écraser la grille.
+    expect(corps).toMatch(/overflow-y: (auto|scroll);/);
+  });
+
+  it("Scenario: éditeur sur téléphone — la grille garde une hauteur minimale (320 px au moins), jamais écrasée", () => {
+    const grille = /\.dashboard-editor__grid \{([^}]*)\}/.exec(source)?.[1] ?? '';
+    // La grille porte une hauteur minimale explicite d'au moins 320 px : ni l'aide (ni
+    // le panneau de configuration) ne l'écrase à 390 × 740.
+    const minimum = /min-height: (\d+)px;/.exec(grille);
+    expect(minimum, 'la grille porte un min-height explicite').toBeTruthy();
+    expect(Number(minimum![1])).toBeGreaterThanOrEqual(320);
+    // Pas de `min-height: 0` : c'est lui qui laissait la grille s'écraser.
+    expect(grille).not.toMatch(/min-height: 0;/);
+  });
+
+  it("Scenario: éditeur sur téléphone — en mode expert l'éditeur de code a toute la largeur", () => {
+    const cm = /\.dashboard-editor__cm \{([^}]*)\}/.exec(source)?.[1] ?? '';
+    // Même seuil de largeur que la grille (`flex-basis`) : sous seuil + interligne +
+    // aide (260 px), l'aide passe dessous et l'éditeur de code garde toute la largeur.
+    expect(cm).toMatch(/flex: 1 1 [1-9]\d*px;/);
+  });
+});
+
   it('le contenu de config n\'est jamais exécuté : l\'éditeur ne rend que du texte', async () => {
     const wrapper = mount(DashboardEditor, {
       props: {
