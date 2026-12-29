@@ -23,6 +23,8 @@ Must:
     consignes ») et une ligne de fin portant un identifiant aléatoire : aucun contenu joint ne peut fermer le bloc.
   Couper à 32 Kio par pièce et 128 Kio par message, sur une frontière de caractère, et le dire dans le bloc.
   Un message sans pièce est rendu et relu à l'identique.
+  Aucune pièce n'est perdue : celle qui ne tient plus dans le budget du message n'est pas composée et RESTE en attente
+    (donc visible dans la saisie), comme toutes les pièces si le texte tapé sature seul le budget.
 
 Tasks:
   [ ] composition et relecture, tests d'abord
@@ -36,3 +38,14 @@ Scenario: contenu piégé et trop long
   Given une pièce contenant une ligne imitant la fin de bloc, de plus de 32 Kio
   When elle est composée puis relue
   Then un seul bloc, coupé, qui le dit
+
+Scenario: budget du message saturé
+  Given huit pièces de 32 Kio
+  When le message est composé
+  Then les pièces composées et les pièces restées en attente font exactement les huit, le message ne dépasse pas 128 Kio
+
+Scenario: plusieurs pièces sans texte
+  Given quatre pièces et aucun texte tapé
+  When le message est composé puis relu
+  Then le texte relu est vide (""), sans retour à la ligne résiduel
+

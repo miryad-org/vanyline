@@ -552,7 +552,12 @@ Scenario: envoyer la sélection à l'assistant
   Given un fichier ouvert dans l'éditeur, les lignes 3 à 5 sélectionnées, la colonne d'assistant masquée
   When on choisit « Envoyer à l'assistant » dans le menu contextuel de l'éditeur
   Then la colonne d'assistant s'ouvre et la saisie du chat montre une pièce jointe « sélection » d'origine `<chemin>:3-5`
-    (`/packages/ui/src/chat/attachments.sdd`) ; rien n'est envoyé ; sans sélection, l'entrée est absente ou inactive. Le registre
+    (`/packages/ui/src/chat/attachments.sdd`) ; rien n'est envoyé ; sans sélection, l'entrée est absente du menu. Le registre
     des pièces appartient à `IdeShell` : il est transmis au chat de l'IDE (`Chat`, `ContextChat`, `ChatWindow`) et une pièce
     survit au masquage de la colonne
+
+Scenario: sélection de lignes entières
+  Given les lignes 3 à 5 sélectionnées en entier, la fin de sélection au début de la ligne 6
+  When on l'envoie à l'assistant
+  Then l'origine est `<chemin>:3-5`
 

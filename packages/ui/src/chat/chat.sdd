@@ -54,7 +54,7 @@ Handles:
     simple étant conservé. Message de l'assistant : sans bulle, pleine largeur de la
     colonne, parties rendues par `chatRender.sdd`.
   Saisie : zone de texte qui grandit de 1 à 6 lignes puis défile ; `Entrée` envoie, `Maj+Entrée` insère un retour à la ligne, `Entrée`
-    pendant une composition IME n'envoie pas ; un texte vide ou blanc n'envoie rien ; le texte est vidé et la saisie garde le focus
+    pendant une composition IME n'envoie pas ; un texte vide ou blanc n'envoie rien (sauf pièce jointe en attente) ; le texte est vidé et la saisie garde le focus
     après l'envoi. Pendant un tour (`submitted` ou `streaming`) la saisie reste utilisable mais n'envoie pas, et le bouton d'envoi
     devient « Arrêter » (appelle `stop`). Bouton carré de `var(--ctl-h)` au plus, icône SVG, `aria-label` ; hauteur au repos de la zone
     de saisie au plus 44 px hors contenu multiligne.
@@ -214,7 +214,7 @@ Scenario: script en échec relu (0.1.1)
 Tasks:
   [x] 0.2.0 message utilisateur rendu en markdown (Scenario « message_utilisateur_en_markdown ») ; test d'abord.
   [x] 0.2.0 images jointes : ./images.sdd (`ChatComposer`, `ChatMessageList`, `ChatSession`). Validé 2026-12-28 : validator Sonnet.
-  [ ] 0.2.0 pièces jointes (./attachments.sdd) : `ChatComposer` les liste avec retrait et les joint à l'envoi (un envoi sans texte mais avec pièce est permis) ; `ChatMessageList` les montre en blocs repliés.
+  [x] 0.2.0 pièces jointes (./attachments.sdd) : `ChatComposer` les liste avec retrait et les joint à l'envoi (un envoi sans texte mais avec pièce est permis) ; `ChatMessageList` les montre en blocs repliés.
   [x] 0.1.1-alpha.4 le démontage n'annule pas le tour (Scenario « quitter_le_chat_n_annule_pas_le_tour »), test d'abord.
   [x] 0.1.1 affichage des événements `skill` et des échecs relus (miryad-core 0.9.0) : types régénérés, puis tests d'abord.
   [x] 0.1.1 correction : indicateur téléporté dans l'en-tête de l'hôte, retrait de l'en-tête propre à `ChatSession` ; tests d'abord.
