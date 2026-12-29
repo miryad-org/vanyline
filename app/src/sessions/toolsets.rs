@@ -6303,23 +6303,7 @@ mod tests {
     /// le seed de `../workflow/steps/rhai.rs`), `allowed_groups` `["all"]` pour que le
     /// hook `lymaille_contexts` autorise la liaison du rôle `obs`.
     async fn semer_serveur_grafana(db: &DatabaseConnection) {
-        use sea_orm::EntityTrait;
-        miryad_core::lymaille::definitions::mcp_server::Entity::insert(
-            miryad_core::lymaille::definitions::mcp_server::ActiveModel {
-                id: NotSet,
-                name: Set("grafana".to_string()),
-                url: Set("http://grafana.observability.svc:3000".to_string()),
-                request_timeout_secs: Set(30),
-                connect_timeout_secs: Set(10),
-                auth_mode: Set("none".to_string()),
-                auth_ref: Set(None),
-                allowed_groups: Set(serde_json::json!(["all"])),
-                created_at: Set(chrono::Utc::now()),
-            },
-        )
-        .exec(db)
-        .await
-        .expect("le serveur grafana est semé");
+        semer_serveur_mcp(db, "grafana", "http://grafana.observability.svc:3000").await;
     }
 
     /// Seed : le type de contexte du catalogue `G_project` — le hook
@@ -6559,5 +6543,595 @@ mod tests {
         ] {
             assert!(aide.contains(attendu), "aide sans « {attendu} »");
         }
+    }
+
+    // ── Scenario « les exemples des skills s'exécutent » (`toolsets.sdd`), volet
+    // INSPECTION MCP (miryad-core 0.12.0 `inspect::open_mcp`, lymaille 0.9.0) ──────────────
+    //
+    // `les_exemples_des_skills_s_executent` n'extrait de chaque skill que les blocs `rhai`
+    // contenant `G_resources::` : le skill `vanyline-inspecter` n'en porte AUCUN (il ouvre
+    // une cible dans `rhai_pad`, puis regarde dans `rhai_prod_inspect`). Son exemple
+    // d'inspection MCP n'est donc pas couvert par ce test — c'est celui-ci qui le porte.
+
+    /// L'appel d'inspection MCP cité par le skill : le segment entre accents graves qui
+    /// commence par `inspect::open_mcp(` (la table du skill — « les outils d'un serveur MCP
+    /// | `inspect::open_mcp("grafana")` »). Le skill est LU, pas recopié : un renommage amont
+    /// de la fonction ou une modification du skill fait échouer ce test.
+    fn appel_open_mcp_du_skill(markdown: &str) -> String {
+        markdown
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .find_map(|segment| {
+                segment
+                    .starts_with("inspect::open_mcp(")
+                    .then(|| segment.to_string())
+            })
+            .expect("le skill `vanyline-inspecter` cite `inspect::open_mcp(...)`")
+    }
+
+    /// Le nom du serveur que l'appel cite (`inspect::open_mcp("grafana")` → `grafana`) :
+    /// c'est le serveur que le test sème dans la table et que la session ouvre.
+    fn serveur_cite_par(appel: &str) -> String {
+        appel
+            .split_once('"')
+            .and_then(|(_, reste)| reste.split_once('"').map(|(nom, _)| nom))
+            .map(String::from)
+            .expect("l'appel d'inspection cite un serveur entre guillemets")
+    }
+
+    /// Scenario « les exemples des skills s'exécutent », volet inspection MCP : l'exemple du
+    /// skill `vanyline-inspecter` s'exécute dans une session de CONFIGURATION assemblée par
+    /// l'app (`assemble_session`, `SessionKind::Config`) sur un serveur MCP factice — le
+    /// serveur que le skill cite est semé dans la table, son URL est le endpoint du faux
+    /// serveur. Le tour joue l'exemple : `rhai_pad` ouvre la cible avec l'appel cité par le
+    /// skill, `rhai_prod_inspect` regarde (`modules()`, puis `functions("mcp")`), le texte
+    /// clôt le tour. Alors : le module `mcp` est listé, les fonctions portent les noms réels
+    /// du listage du serveur factice, et AUCUN outil du serveur n'est appelé.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn l_exemple_d_inspection_mcp_du_skill_s_execute() {
+        // Le skill est la SOURCE de l'exemple : les fonctions qu'il cite pour « regarder »
+        // sont vérifiées présentes avant d'être jouées.
+        let skill = include_str!("./skills/vanyline-inspecter.md");
+        for attestation in ["`modules()`", "`functions()`", "inspect::open_mcp("] {
+            assert!(
+                skill.contains(attestation),
+                "le skill `vanyline-inspecter` doit citer « {attestation} »"
+            );
+        }
+        let (mcp, fournisseur, mut assembled) =
+            monter_session_configuration(appel_open_mcp_du_skill(skill)).await;
+
+        // When : le tour de l'exemple se joue dans la session de configuration.
+        let tour = assembled
+            .run_turn("Voie les outils du serveur sans rien exécuter.")
+            .await
+            .expect("le tour se joue");
+
+        // Then : quatre requêtes au fournisseur (ouverture, deux inspections, clôture) et
+        // les résultats des inspections portent le module projeté et les outils réels.
+        let corps = fournisseur.corps();
+        assert_eq!(
+            corps.len(),
+            4,
+            "quatre requêtes : ouverture, deux inspections, la clôture"
+        );
+        assert!(
+            tour.response().contains("inspecté"),
+            "le tour se termine par la réponse du fournisseur : {}",
+            tour.response()
+        );
+        assert!(
+            corps
+                .iter()
+                .all(|corps| !corps.contains("function not found")
+                    && !corps.contains("No inspection target")),
+            "l'appel cité par le skill s'exécute dans la session de configuration — \
+             aucun « function not found » (la fonction existe), aucune cible manquante \
+             (`inspect::open_mcp` a ouvert la sienne)"
+        );
+        assert!(
+            corps.get(2).is_some_and(|corps| corps.contains("mcp")),
+            "`modules()` liste le module `mcp` (quel que soit le nom du serveur) : {:?}",
+            corps.get(2)
+        );
+        assert!(
+            corps
+                .get(3)
+                .is_some_and(|corps| corps.contains("mcp::query_logs")
+                    && corps.contains("query_logs(arguments)")),
+            "`functions(\"mcp\")` porte les noms, signatures et documentation du listage : {:?}",
+            corps.get(3)
+        );
+
+        // And : le serveur factice a été listé, jamais appelé.
+        let methodes = mcp.methodes();
+        assert!(
+            methodes.iter().any(|methode| methode == "tools/list"),
+            "le serveur MCP factice est listé : {methodes:?}"
+        );
+        assert!(
+            !methodes.iter().any(|methode| methode == "tools/call"),
+            "aucun outil du serveur n'est appelé par l'inspection : {methodes:?}"
+        );
+    }
+
+    /// Le montage de l'exemple du skill : base neuve (catalogue publié), serveur MCP factice
+    /// semé sous le nom que l'appel cite, profil par défaut de l'administrateur posé sur le
+    /// fournisseur scripté qui joue l'exemple, hôte et dépendances montés comme en production
+    /// (`deps_assemblage_des_sessions`), et la session de CONFIGURATION assemblée.
+    async fn monter_session_configuration(
+        appel: String,
+    ) -> (
+        ServeurMcpInspecte,
+        FournisseurInspecte,
+        miryad_core::lymaille::interactive::assemble::AssembledSession,
+    ) {
+        use miryad_core::lymaille::interactive::assemble::assemble_session;
+        use miryad_core::lymaille::{CallerPrincipal, Identity};
+        use miryad_core::users::{ADMIN_GROUP_NAME, resolve_user, sync_group_memberships};
+
+        miryad_core::lymaille::install_crypto_provider();
+        let db = real_db().await;
+        crate::sessions::catalog::ensure_catalog(&db)
+            .await
+            .expect("catalogue et agents publiés");
+
+        // Given : le serveur MCP factice — la ligne de la table porte SON endpoint, sous le
+        // nom que le skill cite.
+        let mcp = ServeurMcpInspecte::demarrer().await;
+        semer_serveur_mcp(&db, &serveur_cite_par(&appel), mcp.adresse()).await;
+
+        // Le fournisseur d'inférence scripté joue l'exemple, un appel par requête ; le profil
+        // par défaut de l'administrateur le désigne (l'hôte le nomme à chaque ouverture).
+        let fournisseur = FournisseurInspecte::demarrer(appel).await;
+        crate::sessions::tests::semer_profil_sur_fournisseur(&db, fournisseur.adresse()).await;
+
+        let admin = resolve_user(&db, "sub-admin", None)
+            .await
+            .expect("compte administrateur créé");
+        sync_group_memberships(&db, admin.id, &[ADMIN_GROUP_NAME.to_string()])
+            .await
+            .expect("appartenance au groupe admin");
+
+        let assemble = crate::sessions::deps_assemblage_des_sessions(
+            Some(Arc::new(crate::sessions::host::VnlLymailleHost::new(
+                db.clone(),
+                Arc::new(PasserelleInspection),
+            ))),
+            db.clone(),
+            Some(crate::sessions::tests::etat_de_test(db.clone())),
+            None,
+        )
+        .expect("les dépendances d'assemblage se montent");
+        let caller: CallerPrincipal = Identity::new(db.clone())
+            .resolve("sub-admin")
+            .await
+            .expect("principal relu");
+
+        let session = lymaille::SessionId::new("s-inspection-mcp")
+            .expect("l'identifiant de session est valide");
+        poser_etat_config(&db, &session).await;
+
+        let assembled = assemble_session(
+            &assemble,
+            &caller,
+            lymaille::SessionKind::Config,
+            "G_config",
+            &session,
+            None,
+            None,
+        )
+        .await
+        .expect("la session de configuration s'assemble");
+        (mcp, fournisseur, assembled)
+    }
+
+    /// Gateway factice de l'inspection : la session inspecte un serveur MCP de la table,
+    /// aucune sandbox ni projet n'est consulté — toute lecture de la passerelle K8s est
+    /// refusée (même motif que `PorteurFactice` de `./mod.rs`, sans projet).
+    struct PasserelleInspection;
+
+    impl crate::sessions::host::HostGateway for PasserelleInspection {
+        fn sandbox_mcp_url<'a>(
+            &'a self,
+            _owner: &'a str,
+            _name: &'a str,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<String, crate::sessions::host::HostGatewayError>,
+                    > + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async { Err(crate::sessions::host::HostGatewayError::Refused) })
+        }
+
+        fn owner_token<'a>(
+            &'a self,
+            _owner: &'a str,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<
+                            vanyline_lib::k8s::OwnerToken,
+                            crate::sessions::host::HostGatewayError,
+                        >,
+                    > + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async { Err(crate::sessions::host::HostGatewayError::Refused) })
+        }
+
+        fn sandbox<'a>(
+            &'a self,
+            _owner: &'a str,
+            _name: &'a str,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<
+                            crate::sessions::host::HostEntity,
+                            crate::sessions::host::HostGatewayError,
+                        >,
+                    > + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async { Err(crate::sessions::host::HostGatewayError::Refused) })
+        }
+
+        fn project<'a>(
+            &'a self,
+            _owner: &'a str,
+            _name: &'a str,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<
+                            crate::sessions::host::HostEntity,
+                            crate::sessions::host::HostGatewayError,
+                        >,
+                    > + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async { Err(crate::sessions::host::HostGatewayError::Refused) })
+        }
+
+        fn sandboxes_of_project<'a>(
+            &'a self,
+            _owner: &'a str,
+            _project: &'a str,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<Vec<String>, crate::sessions::host::HostGatewayError>,
+                    > + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async { Err(crate::sessions::host::HostGatewayError::Refused) })
+        }
+    }
+
+    /// Seed : un serveur MCP de la table `miryad_lymaille_mcp_servers`, ouvert à tous —
+    /// insertion directe par l'entité (même motif que `semer_serveur_grafana`, les hooks
+    /// `MiryadResource` ne gardent que la voie CRUD).
+    async fn semer_serveur_mcp(db: &DatabaseConnection, nom: &str, url: &str) {
+        use sea_orm::EntityTrait;
+        miryad_core::lymaille::definitions::mcp_server::Entity::insert(
+            miryad_core::lymaille::definitions::mcp_server::ActiveModel {
+                id: NotSet,
+                name: Set(nom.to_string()),
+                url: Set(url.to_string()),
+                request_timeout_secs: Set(30),
+                connect_timeout_secs: Set(10),
+                auth_mode: Set("none".to_string()),
+                auth_ref: Set(None),
+                allowed_groups: Set(serde_json::json!(["all"])),
+                created_at: Set(chrono::Utc::now()),
+            },
+        )
+        .exec(db)
+        .await
+        .expect("le serveur MCP est semé");
+    }
+
+    /// Pose l'état de session de CONFIGURATION (nature `Config`, contexte vide) — même motif
+    /// que `poser_etat_session` de `./mod.rs` (qui pose une session `Work`) : l'assemblage lit
+    /// la liste des toolsets dans l'état persisté (DEC-28).
+    async fn poser_etat_config(db: &DatabaseConnection, session: &lymaille::SessionId) {
+        use lymaille::{AgentRef, SessionState, SessionStore as _};
+        let stores = miryad_core::lymaille::LymailleStores::new(db.clone(), "sub-admin");
+        let etat = SessionState::new(
+            session.clone(),
+            AgentRef::new("G_config", "empreinte"),
+            "",
+            std::collections::BTreeMap::new(),
+            lymaille::Timestamp::from_millis(1_000_000),
+        )
+        .with_kind(lymaille::SessionKind::Config);
+        stores
+            .sessions()
+            .save(&etat)
+            .await
+            .expect("l'état de session se sauve");
+    }
+
+    /// Lit une requête HTTP complète (une seule par connexion, `connection: close` — même motif
+    /// que `servir_requete_mcp` et `servir_requete_fournisseur` de `./mod.rs`) : la tête d'abord,
+    /// puis le corps annoncé par `content-length`.
+    async fn lire_requete_http(connexion: &mut tokio::net::TcpStream) -> Option<Vec<u8>> {
+        use tokio::io::AsyncReadExt as _;
+        let mut tampon = Vec::new();
+        let mut morceau = [0u8; 4096];
+        let fin_tete: Option<usize> = loop {
+            if let Some(position) = tampon.windows(4).position(|f| f == b"\r\n\r\n") {
+                break Some(position);
+            }
+            match connexion.read(&mut morceau).await {
+                Ok(0) | Err(_) => break None,
+                Ok(lu) => tampon.extend_from_slice(&morceau[..lu]),
+            }
+        };
+        let fin_tete = fin_tete?;
+        let entete = String::from_utf8_lossy(&tampon[..fin_tete]).into_owned();
+        let longueur: usize = entete
+            .lines()
+            .find_map(|ligne| {
+                let (nom, valeur) = ligne.split_once(':')?;
+                nom.trim()
+                    .eq_ignore_ascii_case("content-length")
+                    .then(|| valeur.trim().parse().ok())?
+            })
+            .unwrap_or(0);
+        let mut corps = tampon.split_at(fin_tete).1.get(4..).unwrap_or(&[]).to_vec();
+        while corps.len() < longueur {
+            match connexion.read(&mut morceau).await {
+                Ok(0) | Err(_) => return None,
+                Ok(lu) => corps.extend_from_slice(&morceau[..lu]),
+            }
+        }
+        Some(corps)
+    }
+
+    /// Répond par une réponse HTTP simple et ferme la connexion (motif des faux serveurs de
+    /// `./mod.rs` : une connexion, une requête, `connection: close`).
+    async fn repondre_http(
+        connexion: &mut tokio::net::TcpStream,
+        statut: &str,
+        type_contenu: &str,
+        corps: &str,
+    ) {
+        use tokio::io::AsyncWriteExt as _;
+        let reponse = format!(
+            "HTTP/1.1 {statut}\r\ncontent-type: {type_contenu}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{corps}",
+            corps.len()
+        );
+        let _ = connexion.write_all(reponse.as_bytes()).await;
+        let _ = connexion.shutdown().await;
+    }
+
+    /// Le serveur MCP factice de l'inspection : un endpoint streamable HTTP qui répond au
+    /// dialogue d'initialisation, liste UN outil (`query_logs`, dont la coquille d'inspection
+    /// porte le nom, la signature et la documentation) et note chaque méthode reçue — une
+    /// méthode `tools/call` notée est une faute du test, l'inspection ne fait que lister.
+    struct ServeurMcpInspecte {
+        adresse: String,
+        methodes: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl ServeurMcpInspecte {
+        async fn demarrer() -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("un port local se lie");
+            let addr = listener
+                .local_addr()
+                .expect("un listener lié a une adresse");
+            let methodes: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+            let notees = Arc::clone(&methodes);
+            tokio::spawn(async move {
+                while let Ok((mut connexion, _pair)) = listener.accept().await {
+                    let notees = Arc::clone(&notees);
+                    tokio::spawn(async move { servir_mcp_inspecte(&mut connexion, notees).await });
+                }
+            });
+            Self {
+                adresse: format!("http://{addr}/mcp"),
+                methodes,
+            }
+        }
+
+        /// L'endpoint du serveur — l'URL de sa ligne dans la table.
+        fn adresse(&self) -> &str {
+            &self.adresse
+        }
+
+        /// Les méthodes JSON-RPC reçues, dans l'ordre.
+        fn methodes(&self) -> Vec<String> {
+            self.methodes
+                .lock()
+                .expect("le verrou des méthodes se reprend")
+                .clone()
+        }
+    }
+
+    /// Répond au dialogue MCP du serveur factice : `initialize`, `tools/list` (l'outil
+    /// `query_logs`), toute notification sans identifiant (`202`), le reste en erreur.
+    async fn servir_mcp_inspecte(
+        connexion: &mut tokio::net::TcpStream,
+        methodes: Arc<Mutex<Vec<String>>>,
+    ) {
+        let Some(corps) = lire_requete_http(connexion).await else {
+            return;
+        };
+        let Ok(message) = serde_json::from_slice::<serde_json::Value>(&corps) else {
+            return;
+        };
+        let methode = message
+            .get("method")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        methodes
+            .lock()
+            .expect("le verrou des méthodes se reprend")
+            .push(methode.clone());
+        let identifiant = message.get("id").cloned();
+        let (statut, contenu) = match methode.as_str() {
+            "initialize" => (
+                "200 OK",
+                Some(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": identifiant,
+                    "result": {
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "grafana-factice", "version": "0.0.0"},
+                    },
+                })),
+            ),
+            "tools/list" => (
+                "200 OK",
+                Some(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": identifiant,
+                    "result": {"tools": [{
+                        "name": "query_logs",
+                        "description": "Interroge les journaux de la pile",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {"requete": {"type": "string"}},
+                            "required": ["requete"],
+                        },
+                    }]},
+                })),
+            ),
+            _ if identifiant.is_none() => ("202 Accepted", None),
+            _ => (
+                "200 OK",
+                Some(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": identifiant,
+                    "error": {"code": -32601, "message": "method not found"},
+                })),
+            ),
+        };
+        let texte = contenu.map(|valeur| valeur.to_string()).unwrap_or_default();
+        repondre_http(connexion, statut, "application/json", &texte).await;
+    }
+
+    /// Le fournisseur d'inférence factice : un VRAI serveur OpenAI-compatible (SSE — même motif
+    /// que `FournisseurScripte` de `./mod.rs`, dont la couture d'inférence de miryad-core est
+    /// `pub(crate)` et donc non injectable depuis vanyline) qui joue l'exemple du skill
+    /// `vanyline-inspecter`, UN appel d'outil par requête, puis le texte qui clôt le tour.
+    struct FournisseurInspecte {
+        adresse: String,
+        corps: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl FournisseurInspecte {
+        async fn demarrer(appel: String) -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("un port local se lie");
+            let addr = listener
+                .local_addr()
+                .expect("un listener lié a une adresse");
+            let corps: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+            let notees = Arc::clone(&corps);
+            tokio::spawn(async move {
+                while let Ok((mut connexion, _pair)) = listener.accept().await {
+                    let notees = Arc::clone(&notees);
+                    let script = appel.clone();
+                    tokio::spawn(async move {
+                        let Some(corps) = lire_requete_http(&mut connexion).await else {
+                            return;
+                        };
+                        // Le rang de la requête est son ordinal dans le journal : la réponse
+                        // scriptée qui suit est celle de cet appel.
+                        let etape = {
+                            let mut journal =
+                                notees.lock().expect("le verrou des corps reçus se reprend");
+                            let etape = journal.len();
+                            journal.push(String::from_utf8_lossy(&corps).into_owned());
+                            etape
+                        };
+                        repondre_http(
+                            &mut connexion,
+                            "200 OK",
+                            "text/event-stream",
+                            &sse_de_l_etape(etape, &script),
+                        )
+                        .await;
+                    });
+                }
+            });
+            Self {
+                adresse: format!("http://{addr}/v1"),
+                corps,
+            }
+        }
+
+        /// L'adresse de base du fournisseur (comme la colonne `address` d'un provider).
+        fn adresse(&self) -> &str {
+            &self.adresse
+        }
+
+        /// Le corps JSON de chaque requête reçue, dans l'ordre — les réponses d'outils y
+        /// reviennent dans la requête suivante.
+        fn corps(&self) -> Vec<String> {
+            self.corps
+                .lock()
+                .expect("le verrou des corps reçus se reprend")
+                .clone()
+        }
+    }
+
+    /// Le corps SSE de la requête numéro `etape` : l'appel d'outil que le skill enchaîne
+    /// (ouverture de la cible dans `rhai_pad`, puis les deux inspections dans
+    /// `rhai_prod_inspect`), puis le texte qui clôt le tour.
+    fn sse_de_l_etape(etape: usize, script: &str) -> String {
+        let (delta, raison) = match etape {
+            0 => (
+                serde_json::json!({"tool_calls": [appel_outil("rhai_pad", &serde_json::json!({"script": script}))]}),
+                "tool_calls",
+            ),
+            1 => (
+                serde_json::json!({"tool_calls": [appel_outil("rhai_prod_inspect", &serde_json::json!({"script": "modules()"}))]}),
+                "tool_calls",
+            ),
+            2 => (
+                serde_json::json!({"tool_calls": [appel_outil("rhai_prod_inspect", &serde_json::json!({"script": "functions(\"mcp\")"}))]}),
+                "tool_calls",
+            ),
+            _ => (serde_json::json!({"content": "inspecté"}), "stop"),
+        };
+        let fragment = serde_json::json!({"id": "c1", "choices": [{"index": 0, "delta": delta}]});
+        let fin = serde_json::json!({
+            "id": "c1",
+            "choices": [{"index": 0, "delta": {}, "finish_reason": raison}],
+        });
+        let usage = serde_json::json!({
+            "id": "c1",
+            "choices": [],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        });
+        format!("data: {fragment}\n\ndata: {fin}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
+    }
+
+    /// L'appel d'outil d'une réponse de fournisseur : `arguments` est la chaîne JSON que le
+    /// client d'inférence rend au tool (motif du faux serveur de `./mod.rs`).
+    fn appel_outil(nom: &str, arguments: &serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "index": 0,
+            "id": format!("call-{nom}"),
+            "type": "function",
+            "function": {"name": nom, "arguments": arguments.to_string()},
+        })
     }
 }
