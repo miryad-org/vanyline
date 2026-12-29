@@ -5,6 +5,9 @@ description: Donner à des agents l'accès à un serveur MCP (déclarer un tools
 
 # Brancher un serveur MCP
 
+Commence par chercher : `find("mots de la demande")` dans `rhai_pad`, lis les
+skills rendus avant d'écrire quoi que ce soit.
+
 Un nom de toolset, de contexte ou d'agent ne contient PAS de tiret : écris `mon_nom`.
 
 Un serveur MCP se branche par un RÔLE. Le nom du rôle s'écrit dans `roles` ET dans `dependencies` :

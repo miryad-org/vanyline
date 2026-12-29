@@ -10,6 +10,9 @@ existe sans rien exécuter, comment écrire un toolset et ses skills, comment
 articuler toolsets, contextes et types de contexte, puis publier et faire un
 essai.
 
+Commence par chercher avant d'écrire : dans `rhai_pad`,
+`find("mots de la demande")`, puis lis les skills rendus.
+
 ## Inspecter sans rien exécuter
 
 Tu disposes de `rhai_prod_inspect()` : un pad de lecture seule. Les fonctions
@@ -46,12 +49,40 @@ ou plusieurs dépendances, zéro ou plusieurs skills.
   commentaire `///`, et n'importe que des modules réellement déclarés :
   un module de l'application dans `dependencies` ; un serveur MCP comme RÔLE,
   dont le nom va dans `roles` ET dans `dependencies` (skill `vanyline-brancher-mcp`) ;
-- un skill est un fichier `SKILL.md` : frontmatter `name` (minuscules et
-  tirets) et `description`, puis un corps qui explique au modèle les formes
-  exactes des arguments, les erreurs et leurs corrections, et un exemple
-  complet ;
+- un skill, DANS UN TOOLSET, s'écrit dans le champ `skills` : une carte
+  nom → `#{ name, description, body, metadata: #{}, annexes: #{} }` ; le
+  format d'un `SKILL.md` (frontmatter YAML) n'est pas la forme à écrire dans un toolset ;
+  le corps explique au modèle les formes exactes des arguments, les erreurs et
+  leurs corrections, et un exemple complet ;
 - un toolset livré porte AU MOINS UN skill : sans lui, le modèle tâtonne —
   c'est le cas du skill `vanyline-config`, né d'une quinzaine d'essais refusés.
+
+Exemple complet — un toolset et son skill :
+
+```rhai
+G_resources::create("lymaille_toolsets", #{
+    active: #{
+        name: "supervision",
+        description: "Lire la supervision",
+        version: "1.0.0",
+        source: `/// Rend un aperçu markdown. Argument : le titre.
+fn apercu(titre) { #{ type: "markdown", config: #{ text: titre } } }`,
+        skills: #{
+            supervision: #{
+                name: "supervision",
+                description: "Présenter un aperçu markdown",
+                body: "Appelle `apercu(titre)` avec le titre demandé, puis rends le résultat.",
+                metadata: #{},
+                annexes: #{}
+            }
+        },
+        requirements: #{},
+        params: #{},
+        roles: #{},
+        dependencies: []
+    }
+})
+```
 
 ## Articuler toolsets, contextes et types de contexte
 

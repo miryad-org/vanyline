@@ -9,8 +9,9 @@ Le toolset `G_resources` lit et écrit la configuration de l'application :
 `describe`, `list`, `get`, `create`, `update`, `delete`. Tu agis avec les droits
 de l'utilisateur : un refus est normal quand ses droits ne suffisent pas.
 
-**Commence toujours par `describe()`** : il rend les ressources et leurs champs
-exacts. Ne devine jamais un nom de champ.
+Commence par `find("mots de la demande")` dans `rhai_pad`, lis les skills rendus,
+avant d'écrire ; puis `describe()` : les ressources et leurs champs exacts.
+Ne devine jamais un nom de champ.
 
 ```rhai
 G_resources::describe()
@@ -34,6 +35,7 @@ Pour ces actions, lis le skill dédié AVANT d'écrire : `vanyline-brancher-mcp`
 | `lymaille_catalog_toolsets` / `lymaille_toolsets` | un toolset (partagé / personnel) : fonctions Rhai et skills mis à disposition des agents |
 | `lymaille_mcp_servers` | un serveur MCP joignable par le réseau interne |
 | `lymaille_catalog_context_types` | un type de contexte du catalogue (accueil, configuration, projet, sandbox — voir « Types de contexte ») |
+| `lymaille_context_types` | un type de contexte privé (plus bas) |
 | `lymaille_catalog_contexts` | un contexte publié : quel agent et quels toolsets pour un écran |
 | `lymaille_contexts` | un contexte personnel de l'utilisateur ; son champ `context_type` désigne son type (voir « Types de contexte ») |
 | `dashboards` | un tableau de bord personnalisé ou complémentaire (voir plus bas) |
@@ -62,24 +64,25 @@ exactement ce que tu supprimes.
 
 ## Types de contexte
 
-Un contexte s'ouvre avec un **type de contexte** : un type du catalogue
-(`lymaille_catalog_context_types` — accueil, configuration, projet, sandbox) ou
-un type **privé** que l'utilisateur crée pour lui-même (ressource
-`lymaille_context_types` ; un type privé ne donne aucun droit de script).
+Un contexte s'ouvre avec un **type de contexte** : du catalogue
+(`lymaille_catalog_context_types`) ou **privé** (`lymaille_context_types` —
+aucun droit de script).
 
 Le champ `context_type` d'un contexte personnel (`lymaille_contexts`) désigne
 son type, et la désignation dépend de la nature du type :
 
 - un type du catalogue se désigne par `G_<nom>` — par exemple `G_home` ;
-- un type privé se désigne par son nom seul — par exemple `mon-type`.
+- un type privé se désigne par son nom seul — par exemple `mon_type`.
 
 Un identifiant `H_…` et une casse réservée (`g_…`, `h_…`) sont refusés.
 Attention : un contexte qui désignait un type du catalogue par son nom seul ne
 s'ouvre plus — écrire `G_<nom>`.
 
-La ressource `lymaille_context_types` (types privés) n'est pas parmi celles que
-`G_resources` lit et écrit : tu ne désignes des types privés que dans le champ
-`context_type` d'un contexte.
+Exemple de création d'un type privé :
+
+```rhai
+G_resources::create("lymaille_context_types", #{ allowed_agents: [], active: #{ name: "mon_type", version: "1.0.0", schema: #{ "type": "object" }, roles: [], includes: [] }, draft: () })
+```
 
 ## Les tableaux de bord (`dashboards`)
 
@@ -124,8 +127,7 @@ G_resources::create("dashboards", #{
 })
 ```
 
-Pour VOIR un tableau sans l'enregistrer, utilise plutôt le toolset
-`G_ui` (tableau éphémère).
+Pour VOIR un tableau sans l'enregistrer : le toolset `G_ui` (éphémère).
 
 ## Contextes et sous-agents par projet
 

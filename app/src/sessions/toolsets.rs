@@ -6190,6 +6190,153 @@ mod tests {
         );
     }
 
+    /// Scenario « les skills de configuration montrent les formes exactes »
+    /// (`toolsets.sdd`, 0.2.0), volet contenu : `toolset-authoring` porte un exemple
+    /// complet `G_resources::create("lymaille_toolsets", …)` avec un skill (`skills` =
+    /// carte nom → `#{ name, description, body, metadata: #{}, annexes: #{} }`) et dit
+    /// que `SKILL.md` n'est pas la forme à écrire dans un toolset ; `vanyline-config`
+    /// liste `lymaille_context_types` parmi les ressources avec un exemple de création
+    /// et ne dit plus qu'il n'est pas écrivable ; chacun des trois skills commence par
+    /// `find(…)` avant toute écriture.
+    #[test]
+    fn les_skills_de_configuration_montront_les_formes_exactes() {
+        let auteur = include_str!("./skills/toolset-authoring.md");
+        // L'exemple complet de toolset, avec son skill sous sa forme EXACTE.
+        for fragment in [
+            "G_resources::create(\"lymaille_toolsets\"",
+            "skills: #{",
+            "metadata: #{}",
+            "annexes: #{}",
+            "n'est pas la forme à écrire dans un toolset",
+        ] {
+            assert!(
+                auteur.contains(fragment),
+                "le skill `toolset-authoring` doit porter « {fragment} »"
+            );
+        }
+        let config = include_str!("./skills/vanyline-config.md");
+        // `lymaille_context_types` parmi les ressources, avec un exemple de création —
+        // et plus la phrase qui disait qu'il n'est pas écrivable.
+        assert!(
+            config.contains("G_resources::create(\"lymaille_context_types\""),
+            "le skill `vanyline-config` porte un exemple de création de `lymaille_context_types`"
+        );
+        assert!(
+            !config.contains("n'est pas parmi"),
+            "le skill `vanyline-config` ne dit plus que `lymaille_context_types` n'est pas écrivable"
+        );
+        // Chacun des trois commence par `find(…)` avant toute écriture.
+        for (nom, contenu) in [
+            ("toolset-authoring", auteur),
+            ("vanyline-config", config),
+            (
+                "vanyline-brancher-mcp",
+                include_str!("./skills/vanyline-brancher-mcp.md"),
+            ),
+        ] {
+            let cherche = contenu
+                .find("find(")
+                .unwrap_or_else(|| panic!("le skill `{nom}` commence par chercher : `find(`"));
+            if let Some(ecrit) = contenu.find("G_resources::create(") {
+                assert!(
+                    cherche < ecrit,
+                    "le skill `{nom}` doit chercher (`find(`) avant toute écriture"
+                );
+            }
+        }
+    }
+
+    /// Scenario « les skills de configuration montrent les formes exactes »
+    /// (`toolsets.sdd`, 0.2.0), volet exécution : les blocs de création
+    /// `G_resources::create(` des skills `toolset-authoring` et `vanyline-config`
+    /// s'exécutent contre le module `resources` des sessions sous un utilisateur
+    /// administrateur (même montage que `les_exemples_des_skills_s_executent`) et
+    /// sont ACCEPTÉS ; le toolset créé par l'exemple de `toolset-authoring` porte
+    /// son skill sous la forme `#{ name, description, body, metadata: #{},
+    /// annexes: #{} }` et s'assemble (`lymaille`) avec un module factice par rôle.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn les_exemples_de_creation_des_skills_de_configuration_s_executent() {
+        use miryad_core::users::{ADMIN_GROUP_NAME, resolve_user, sync_group_memberships};
+
+        let skills: [(&str, &str); 2] = [
+            (
+                "toolset-authoring",
+                include_str!("./skills/toolset-authoring.md"),
+            ),
+            (
+                "vanyline-config",
+                include_str!("./skills/vanyline-config.md"),
+            ),
+        ];
+        let mut assembles = 0usize;
+        for (nom_skill, contenu) in skills {
+            // Base neuve par skill (même motif que `les_exemples_des_skills_s_executent`).
+            let db = real_db().await;
+            // L'exemple `dashboards` de `vanyline-config` exige les tableaux de bord
+            // configurés (même garantie que `verifier_tableaux`).
+            crate::dashboards::configuration_garantie();
+            let admin = resolve_user(&db, "sub-admin", None)
+                .await
+                .expect("compte administrateur créé");
+            sync_group_memberships(&db, admin.id, &[ADMIN_GROUP_NAME.to_string()])
+                .await
+                .expect("appartenance au groupe admin");
+            let moteur = moteur_g_resources(db.clone(), "sub-admin");
+
+            // Dans l'ordre du document, chaque bloc `rhai` contenant
+            // `G_resources::create(`.
+            let blocs: Vec<String> = blocs_rhai(contenu)
+                .into_iter()
+                .filter(|bloc| bloc.contains("G_resources::create("))
+                .collect();
+            assert!(
+                !blocs.is_empty(),
+                "le skill `{nom_skill}` porte au moins un exemple de création \
+                 `G_resources::create(`"
+            );
+            for bloc in &blocs {
+                executer_bloc(&moteur, nom_skill, bloc);
+            }
+            if nom_skill == "toolset-authoring" {
+                // L'exemple crée un toolset PORTANT son skill, sous la forme exacte
+                // `#{ name, description, body, metadata: #{}, annexes: #{} }` — la
+                // désérialisation en `lymaille::Toolset` exige ces clés.
+                use miryad_core::lymaille::definitions::private_toolset;
+                let lignes = private_toolset::Entity::find()
+                    .all(&db)
+                    .await
+                    .expect("la lecture des toolsets créés réussit");
+                assert!(
+                    !lignes.is_empty(),
+                    "l'exemple de `toolset-authoring` crée un toolset"
+                );
+                for ligne in lignes {
+                    let actif = ligne.active.expect("l'exemple pose une version active");
+                    let cree: Toolset =
+                        serde_json::from_value(actif).expect("la version active relit un Toolset");
+                    let skill = cree
+                        .skills()
+                        .values()
+                        .next()
+                        .expect("l'exemple de `toolset-authoring` porte un skill");
+                    assert!(
+                        !skill.name().is_empty()
+                            && !skill.description().is_empty()
+                            && !skill.body().is_empty(),
+                        "le skill créé porte name, description et body"
+                    );
+                }
+            }
+            assembles =
+                assembles.saturating_add(assembler_les_toolsets_crees(&db, nom_skill).await);
+        }
+        assert!(
+            assembles > 0,
+            "au moins un toolset créé par un exemple de skill de configuration \
+             doit s'assembler (clause « exécuté par un test et accepté »)"
+        );
+    }
+
     /// Scenario « les exemples des skills s'exécutent » (`toolsets.sdd`, tâche 0.2.0) :
     /// pour CHAQUE skill d'action (Scenario « un skill par action » — les cinq de
     /// `G_resources` et `vanyline-inspecter`), les blocs `rhai` contenant

@@ -116,25 +116,7 @@ async fn publier_agents_par_defaut(
             AgentKind::Work,
             format!("Agent productif par défaut de l'accueil de vanyline.{REGLE_POINT_VIRGULE}"),
         ),
-        (
-            G_VANYLINE_CONFIG,
-            AgentKind::Config,
-            format!(
-                "Agent de configuration par défaut de vanyline. \
-                 Conserve les préférences durables que l'utilisateur exprime : \
-                 écris-les avec `memory_user::create` — ce contexte de configuration \
-                 autorise l'écriture dans la mémoire utilisateur ; \
-                 avant d'écrire un toolset, lis le skill `toolset-authoring` ; \
-                 avant d'exploiter l'historique des sessions, lis le skill \
-                 `config-sessions`. Tu disposes de `rhai_prod_inspect` pour \
-                 découvrir les modules et les serveurs MCP sans rien exécuter \
-                 (skill `config-sessions`) : ouvre d'abord la cible dans `rhai_pad` \
-                 avec `inspect::open_context(agent, contexte)` ou \
-                 `inspect::open_session(id)` (pour l'accueil : \
-                 `inspect::open_context(\"G_home\", \"G_home\")`), puis explore-la \
-                 dans `rhai_prod_inspect`, qui ne sait pas l'ouvrir lui-même.{REGLE_POINT_VIRGULE}"
-            ),
-        ),
+        (G_VANYLINE_CONFIG, AgentKind::Config, prompt_configuration()),
         (
             G_VANYLINE_PROJECT,
             AgentKind::Work,
@@ -171,6 +153,32 @@ async fn publier_agents_par_defaut(
         publier_agent(db, provenance, id, nature, &prompt).await?;
     }
     Ok(())
+}
+
+/// Prompt de l'agent `G_config` — consignes de mémoire (`catalog.sdd` `Must` du
+/// 2026-12-23), lecture des skills avant d'écrire (Scenario « aide de l'agent de
+/// configuration (0.1.1) ») et consigne « chercher d'abord » (Scenario « l'agent de
+/// configuration cherche avant d'agir »). Utilisé par [`publier_agents_par_defaut`] et
+/// lu tel quel par les tests du catalogue.
+fn prompt_configuration() -> String {
+    format!(
+        "Agent de configuration par défaut de vanyline. \
+         Commence toute demande par `find(\"mots de la demande\")` dans `rhai_pad`, \
+         puis lis les skills rendus avant d'écrire quoi que ce soit ; si une \
+         inspection est refusée ou échoue, dis-le à l'utilisateur sans réessayer. \
+         Conserve les préférences durables que l'utilisateur exprime : \
+         écris-les avec `memory_user::create` — ce contexte de configuration \
+         autorise l'écriture dans la mémoire utilisateur ; \
+         avant d'écrire un toolset, lis le skill `toolset-authoring` ; \
+         avant d'exploiter l'historique des sessions, lis le skill \
+         `config-sessions`. Tu disposes de `rhai_prod_inspect` pour \
+         découvrir les modules et les serveurs MCP sans rien exécuter \
+         (skill `config-sessions`) : ouvre d'abord la cible dans `rhai_pad` \
+         avec `inspect::open_context(agent, contexte)` ou \
+         `inspect::open_session(id)` (pour l'accueil : \
+         `inspect::open_context(\"G_home\", \"G_home\")`), puis explore-la \
+         dans `rhai_prod_inspect`, qui ne sait pas l'ouvrir lui-même.{REGLE_POINT_VIRGULE}"
+    )
 }
 
 /// Correspondance compilée écran → agent pour les contextes `H_` (`DEC-6`) ; `None` pour un
@@ -911,6 +919,30 @@ mod tests {
             "rhai_prod_inspect",
             "sans rien exécuter",
             "ouvre d'abord la cible dans `rhai_pad`",
+        ] {
+            assert!(
+                prompt.contains(fragment),
+                "le prompt de G_config doit dire « {fragment} » : {prompt}"
+            );
+        }
+    }
+
+    /// Scenario « l'agent de configuration cherche avant d'agir » (`catalog.sdd`,
+    /// 0.2.0) : le prompt de `G_config` dit de commencer toute demande par
+    /// `find("mots de la demande")` dans `rhai_pad`, puis de lire les skills rendus,
+    /// avant d'écrire quoi que ce soit ; et, si une inspection est refusée ou échoue,
+    /// de le dire à l'utilisateur sans réessayer.
+    #[test]
+    fn l_agent_de_configuration_cherche_avant_d_agir() {
+        let prompt = prompt_configuration();
+        for fragment in [
+            "find(\"mots de la demande\")",
+            "dans `rhai_pad`",
+            "lis les skills rendus",
+            "avant d'écrire quoi que ce soit",
+            "refusée ou échoue",
+            "dis-le à l'utilisateur",
+            "sans réessayer",
         ] {
             assert!(
                 prompt.contains(fragment),
