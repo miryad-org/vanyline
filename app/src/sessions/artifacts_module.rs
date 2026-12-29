@@ -53,10 +53,10 @@ impl HostModule for ArtifactsModule {
                 move |args: &mut [Dynamic]| {
                     let map = argument(&args[0])?;
                     verrouiller_cles(&map, &["project"])?;
-                    let project = i64_to_i32(entier(&map, "project")?)?;
+                    let reference = projet(&map, "project")?;
                     let db = db.clone();
                     let sujet = sujet.clone();
-                    pont(async move { lister(db, sujet, project).await })
+                    pont(async move { lister(db, sujet, reference).await })
                 }
             }),
             fonction("read", {
@@ -75,14 +75,16 @@ impl HostModule for ArtifactsModule {
                 move |args: &mut [Dynamic]| {
                     let map = argument(&args[0])?;
                     verrouiller_cles(&map, &["project", "group", "title", "html", "format"])?;
-                    let project = i64_to_i32(entier(&map, "project")?)?;
+                    let reference = projet(&map, "project")?;
                     let group = texte(&map, "group")?;
                     let title = texte(&map, "title")?;
                     let html = texte(&map, "html")?;
                     let format = option_texte(&map, "format")?;
                     let db = db.clone();
                     let sujet = sujet.clone();
-                    pont(async move { creer(db, sujet, project, group, title, html, format).await })
+                    pont(
+                        async move { creer(db, sujet, reference, group, title, html, format).await },
+                    )
                 }
             }),
             fonction("update", {
@@ -151,6 +153,69 @@ fn verrouiller_cles(map: &Map, attendues: &[&str]) -> Result<(), HostCallError> 
         }
     }
     Ok(())
+}
+
+/// La référence `project` d'un appel : le NOM du projet — la façon dont l'agent le
+/// désigne partout ailleurs (skill `vanyline-artifacts`) — ou son identifiant entier
+/// (`Exposes` : « l'identifiant entier reste accepté »).
+enum ProjetRef {
+    /// Le nom du projet, résolu parmi les projets de l'appelant.
+    Nom(String),
+    /// L'identifiant entier du projet.
+    Identifiant(i32),
+}
+
+/// Clé `project` obligatoire : nom ou identifiant entier — tout autre type est un
+/// argument inconnu (`VNL-APP-ART-001`).
+fn projet(map: &Map, cle: &str) -> Result<ProjetRef, HostCallError> {
+    let Some(valeur) = map.get(cle).cloned() else {
+        return Err(argument_inconnu(&format!("missing key: {cle}")));
+    };
+    if valeur.is::<String>() {
+        return valeur
+            .try_cast::<String>()
+            .map(ProjetRef::Nom)
+            .ok_or_else(|| argument_inconnu(&format!("key {cle} is not a string")));
+    }
+    if valeur.is::<i64>() {
+        let id = valeur
+            .try_cast::<i64>()
+            .ok_or_else(|| argument_inconnu(&format!("key {cle} is not an integer")))?;
+        return Ok(ProjetRef::Identifiant(i64_to_i32(id)?));
+    }
+    Err(argument_inconnu(&format!(
+        "key {cle} must be a project name or identifier"
+    )))
+}
+
+/// Résout la référence `project` de l'appelant en identifiant : par nom, parmi SES
+/// projets (même requête que `../../api/artifacts.rs` : `OwnerId` + `Name`) ; par
+/// identifiant, les contrôles de l'entité. Introuvable ou interdit : `VNL-ART-003`
+/// sans distinction — [`traduire`] en fait un `VNL-APP-ART-002`.
+async fn resoudre_projet(
+    db: &DatabaseConnection,
+    proprietaire: i32,
+    reference: ProjetRef,
+) -> Result<i32, ErreurInterne> {
+    match reference {
+        ProjetRef::Identifiant(id) => {
+            crate::db::entities::artifacts::verifier_projet(db, id, proprietaire)
+                .await
+                .map_err(Ok)?;
+            Ok(id)
+        }
+        ProjetRef::Nom(nom) => {
+            let trouve = crate::db::entities::projects::Entity::find()
+                .filter(crate::db::entities::projects::Column::OwnerId.eq(proprietaire))
+                .filter(crate::db::entities::projects::Column::Name.eq(&nom))
+                .one(db)
+                .await
+                .map_err(Err)?;
+            trouve
+                .map(|projet| projet.id)
+                .ok_or_else(|| Ok(HookError::with_code("VNL-ART-003", "project not found")))
+        }
+    }
 }
 
 /// Clé entière obligatoire.
@@ -229,18 +294,17 @@ fn i64_to_i32(valeur: i64) -> Result<i32, HostCallError> {
     i32::try_from(valeur).map_err(|_| argument_inconnu("identifier out of range"))
 }
 
-/// Scenario `créer puis relire` — `list(#{ project })` : les artefacts du projet de
-/// l'appelant, `#{ id, group, title, format, updated_at }` par artefact (`Exposes` :
-/// `list` rend aussi `format`).
+/// Scenario `créer puis relire` / `désigner le projet par son nom` —
+/// `list(#{ project })` : les artefacts du projet de l'appelant (projet désigné par
+/// son nom ou par identifiant, résolu parmi SES projets), `#{ id, group, title,
+/// format, updated_at }` par artefact (`Exposes` : `list` rend aussi `format`).
 async fn lister(
     db: DatabaseConnection,
     sujet: String,
-    project: i32,
+    reference: ProjetRef,
 ) -> Result<Dynamic, ErreurInterne> {
     let appelant = appelant(&db, &sujet).await.map_err(Err)?;
-    crate::db::entities::artifacts::verifier_projet(&db, project, appelant.id)
-        .await
-        .map_err(Ok)?;
+    let project = resoudre_projet(&db, appelant.id, reference).await?;
     let artefacts = crate::db::entities::artifacts::Entity::find()
         .filter(crate::db::entities::artifacts::Column::ProjectId.eq(project))
         .filter(crate::db::entities::artifacts::Column::OwnerId.eq(appelant.id))
@@ -266,9 +330,9 @@ async fn lister(
     Ok(Dynamic::from_array(lignes))
 }
 
-/// Scenario `créer puis relire` — `read(#{ id })` :
-/// `#{ id, project, group, title, format, html }`, relu à l'identique ; celui d'autrui
-/// est introuvable sans distinction.
+/// Scenario `créer puis relire` / `désigner le projet par son nom` — `read(#{ id })` :
+/// `#{ id, project, group, title, format, html }`, relu à l'identique — `project` rend
+/// le NOM du projet ; celui d'autrui est introuvable sans distinction.
 async fn lire(db: DatabaseConnection, sujet: String, id: i32) -> Result<Dynamic, ErreurInterne> {
     let appelant = appelant(&db, &sujet).await.map_err(Err)?;
     let ligne = crate::db::entities::artifacts::Entity::find_by_id(id)
@@ -281,9 +345,21 @@ async fn lire(db: DatabaseConnection, sujet: String, id: i32) -> Result<Dynamic,
             "artifact not found for this caller",
         )));
     };
+    // `read` rend le NOM du projet : la clé étrangère en cascade garantit que le projet
+    // existe tant que l'artefact ; une ligne manquante est un « introuvable, sans
+    // distinction » comme le reste du module.
+    let projet = crate::db::entities::projects::Entity::find()
+        .filter(crate::db::entities::projects::Column::Id.eq(ligne.project_id))
+        .filter(crate::db::entities::projects::Column::OwnerId.eq(appelant.id))
+        .one(&db)
+        .await
+        .map_err(Err)?;
+    let Some(projet) = projet else {
+        return Err(Ok(HookError::with_code("VNL-ART-003", "project not found")));
+    };
     let mut map = Map::new();
     map.insert("id".into(), Dynamic::from(i64::from(ligne.id)));
-    map.insert("project".into(), Dynamic::from(i64::from(ligne.project_id)));
+    map.insert("project".into(), Dynamic::from(projet.name));
     map.insert("group".into(), Dynamic::from(ligne.group.clone()));
     map.insert("title".into(), Dynamic::from(ligne.title.clone()));
     map.insert("format".into(), Dynamic::from(ligne.format.clone()));
@@ -291,14 +367,16 @@ async fn lire(db: DatabaseConnection, sujet: String, id: i32) -> Result<Dynamic,
     Ok(Dynamic::from(map))
 }
 
-/// Scenario `créer puis relire` / `créer un SVG` / `trop gros` —
+/// Scenario `créer puis relire` / `créer un SVG` / `trop gros` /
+/// `désigner le projet par son nom` —
 /// `create(#{ project, group, title, html, format? })` : mêmes bornes et contrôles que
 /// l'entité (`format` : `html` par défaut ou `svg`, paire format/contenu `VNL-ART-006`),
-/// `#{ id }` en sortie.
+/// `#{ id }` en sortie. Le projet est désigné par son nom ou par identifiant, résolu
+/// parmi les projets de l'appelant.
 async fn creer(
     db: DatabaseConnection,
     sujet: String,
-    project: i32,
+    reference: ProjetRef,
     group: String,
     title: String,
     html: String,
@@ -317,9 +395,7 @@ async fn creer(
         .unwrap_or_else(|| "html".to_string());
     crate::db::entities::artifacts::valider_format(&format, &html)
         .map_err(|rejet| Ok(HookError::with_code(rejet.0, rejet.1)))?;
-    crate::db::entities::artifacts::verifier_projet(&db, project, appelant.id)
-        .await
-        .map_err(Ok)?;
+    let project = resoudre_projet(&db, appelant.id, reference).await?;
     crate::db::entities::artifacts::verifier_compteur(&db, project)
         .await
         .map_err(Ok)?;
@@ -588,7 +664,13 @@ mod tests {
             .expect("read réussit");
         let map = relu.clone().try_cast::<Map>().expect("read rend une map");
         assert_eq!(champ_id(&relu, "id"), id);
-        assert_eq!(champ_id(&relu, "project"), i64::from(web));
+        // Scenario « désigner le projet par son nom » : `read` rend le NOM du projet.
+        assert_eq!(
+            map.get("project")
+                .and_then(|v| v.clone().try_cast::<String>()),
+            Some("web".to_string()),
+            "read rend le nom du projet : {relu:?}"
+        );
         assert_eq!(
             map.get("html").and_then(|v| v.clone().try_cast::<String>()),
             Some("<p>x</p>".to_string()),
@@ -894,5 +976,228 @@ mod tests {
             "contenu html sur artefact svg : {texte}"
         );
         assert!(texte.contains("VNL-ART-006"), "le code suit : {texte}");
+    }
+
+    /// Scenario « désigner le projet par son nom » — un projet `web` de l'appelant et un
+    /// projet `web` d'un autre utilisateur : `create` puis `list` avec `project: "web"`
+    /// créent et listent dans le projet DE L'APPELANT ; `read` rend `project: "web"` ;
+    /// un nom inconnu rend `VNL-APP-ART-002`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn designer_le_projet_par_son_nom() {
+        let db = real_db().await;
+        let ana = user(&db, "sub-ana").await;
+        let bob = user(&db, "sub-bob").await;
+        let web_ana = projet(&db, ana, "web").await;
+        let web_bob = projet(&db, bob, "web").await;
+        // Un artefact dans le projet d'autrui du MÊME nom : ne doit jamais apparaître.
+        let _id_bob = artefact(&db, bob, web_bob, "de-Bob").await;
+        let engine = moteur(db.clone(), "sub-ana");
+
+        // create avec le nom : l'artefact va dans le projet de l'appelant.
+        let cree = engine
+            .eval_with_scope::<Dynamic>(
+                &mut Scope::new(),
+                "artifacts::create(#{ project: \"web\", group: \"plan\", title: \"Maquette\", html: \"<p>x</p>\" })",
+            )
+            .expect("create par nom réussit");
+        let id = champ_id(&cree, "id");
+
+        // L'artefact est bien rangé dans le projet de l'appelant, pas dans celui de Bob.
+        let ligne = crate::db::entities::artifacts::Entity::find_by_id(
+            i32::try_from(id).expect("l'identifiant tient dans un i32"),
+        )
+        .one(&db)
+        .await
+        .expect("la requête aboutit")
+        .expect("l'artefact existe");
+        assert_eq!(
+            ligne.project_id, web_ana,
+            "créé dans le projet de l'appelant"
+        );
+        assert_eq!(ligne.owner_id, ana);
+
+        // list par nom : l'artefact de l'appelant, pas ceux de Bob.
+        let liste = engine
+            .eval_with_scope::<Dynamic>(&mut Scope::new(), "artifacts::list(#{ project: \"web\" })")
+            .expect("list par nom réussit");
+        let lignes: Vec<Map> = liste
+            .as_array_ref()
+            .expect("list rend un tableau")
+            .iter()
+            .map(|element| {
+                element
+                    .clone()
+                    .try_cast::<Map>()
+                    .expect("chaque ligne est une map")
+            })
+            .collect();
+        assert_eq!(
+            lignes.len(),
+            1,
+            "seul l'artefact de l'appelant est listé : {liste:?}"
+        );
+        assert_eq!(
+            lignes[0]
+                .get("title")
+                .and_then(|v| v.clone().try_cast::<String>()),
+            Some("Maquette".to_string())
+        );
+
+        // read rend le NOM du projet.
+        let relu = engine
+            .eval_with_scope::<Dynamic>(
+                &mut Scope::new(),
+                &format!("artifacts::read(#{{ id: {id} }})"),
+            )
+            .expect("read réussit");
+        let map = relu.clone().try_cast::<Map>().expect("read rend une map");
+        assert_eq!(
+            map.get("project")
+                .and_then(|v| v.clone().try_cast::<String>()),
+            Some("web".to_string()),
+            "read rend le nom du projet : {relu:?}"
+        );
+
+        // Un nom inconnu : `VNL-APP-ART-002`, sans distinction (list et create).
+        let texte = erreur(engine.eval_with_scope::<Dynamic>(
+            &mut Scope::new(),
+            "artifacts::list(#{ project: \"inconnu\" })",
+        ));
+        assert!(
+            texte.contains("VNL-APP-ART-002"),
+            "nom inconnu à list : {texte}"
+        );
+        let texte = erreur(engine.eval_with_scope::<Dynamic>(
+            &mut Scope::new(),
+            "artifacts::create(#{ project: \"inconnu\", group: \"plan\", title: \"X\", html: \"<p>x</p>\" })",
+        ));
+        assert!(
+            texte.contains("VNL-APP-ART-002"),
+            "nom inconnu à create : {texte}"
+        );
+
+        // L'identifiant entier reste accepté (`Exposes` : « l'identifiant entier reste
+        // accepté ») — non-régression de la forme précédente.
+        let liste_entier = engine
+            .eval_with_scope::<Dynamic>(
+                &mut Scope::new(),
+                &format!("artifacts::list(#{{ project: {web_ana} }})"),
+            )
+            .expect("list par identifiant réussit");
+        assert_eq!(
+            liste_entier
+                .as_array_ref()
+                .expect("list rend un tableau")
+                .len(),
+            1,
+            "l'identifiant entier liste le même projet"
+        );
+    }
+
+    /// Scenario « les exemples du skill s'exécutent » — chaque bloc `rhai` du skill
+    /// `vanyline-artifacts` qui appelle `G_artifacts::` est extrait du fichier source
+    /// (LU, pas recopié — même patron que `les_exemples_des_skills_s_executent` de
+    /// `toolsets.rs`) et exécuté par le module d'hôte monté sous le nom `G_artifacts`
+    /// (le toolset `G_artifacts` transmet l'argument sans transformation,
+    /// `./artifacts_toolset.rhai`). Le projet du nom que le skill emploie est semé
+    /// (Given : « un projet du nom qu'ilemploie »). Aucun exemple ne doit échouer.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn les_exemples_du_skill_s_executent() {
+        let skill = include_str!("./skills/vanyline-artifacts.md");
+
+        // Le nom du projet que le skill emploie dans ses exemples — c'est lui que le
+        // test sème. Extrait du texte (pas recopié) : un renommage fait échouer ce test.
+        let nom_projet = skill
+            .split("project: \"")
+            .nth(1)
+            .and_then(|reste| reste.split('"').next())
+            .expect("le skill cite un projet entre guillemets dans ses exemples");
+
+        // Dans l'ordre du document, chaque bloc `rhai` contenant `G_artifacts::`.
+        let blocs: Vec<String> = blocs_rhai(skill)
+            .into_iter()
+            .filter(|bloc| bloc.contains("G_artifacts::"))
+            .collect();
+        // Garde de non-vacuité : le skill cite `G_artifacts::` donc porte au moins un
+        // exemple exécutable ; une extraction qui ne trouve rien échoue ici.
+        assert!(
+            !blocs.is_empty(),
+            "le skill `vanyline-artifacts` cite `G_artifacts::` mais aucun bloc \
+             d'exemple n'est extrait"
+        );
+
+        let db = real_db().await;
+        let ana = user(&db, "sub-ana").await;
+        projet(&db, ana, nom_projet).await;
+        let engine = moteur_g_artifacts(db.clone(), "sub-ana");
+
+        for bloc in &blocs {
+            // Chaque exemple est un appel complet `G_artifacts::fonction(#{ … })` suivi
+            // d'un commentaire `// => …` : le parseur rhai tranche — une évaluation qui
+            // échoue porte la dernière erreur avec le bloc fautif.
+            if let Err(erreur) = engine.eval_with_scope::<Dynamic>(&mut Scope::new(), bloc) {
+                panic!(
+                    "l'exemple du skill `vanyline-artifacts` échoue : {erreur}\n\
+                     --- bloc ---\n{bloc}"
+                );
+            }
+        }
+
+        // Les exemples ont réellement écrit : un artefact par exemple `create`.
+        let total = crate::db::entities::artifacts::Entity::find()
+            .count(&db)
+            .await
+            .expect("le comptage aboutit");
+        let nb_create = blocs
+            .iter()
+            .filter(|bloc| bloc.contains("G_artifacts::create("))
+            .count();
+        assert_eq!(
+            total,
+            u64::try_from(nb_create).expect("le comptage des exemples tient dans un u64"),
+            "un artefact créé par exemple `create` du skill"
+        );
+    }
+
+    /// Le module d'hôte `artifacts` monté SOUS LE NOM `G_artifacts` — le nom que les
+    /// exemples du skill citent — pour le sujet donné. Le toolset `G_artifacts`
+    /// (`./artifacts_toolset.rhai`) se contente de transmettre l'argument au module
+    /// `artifacts` sans transformation : monter le module directement sous le nom du
+    /// toolset revient à exécuter les exemples tels quels.
+    fn moteur_g_artifacts(db: DatabaseConnection, sujet: &str) -> Engine {
+        let mut registre = HostModules::new();
+        registre
+            .register(Arc::new(ArtifactsModule::new(db.clone())))
+            .expect("le module d'hôte s'enregistre");
+        let mut engine = Engine::new();
+        for (_nom, module) in
+            mount_host_modules(&registre, db, &HostCall::new(sujet), HostSelect::All)
+        {
+            engine.register_static_module("G_artifacts", Arc::new(module));
+        }
+        engine
+    }
+
+    /// Extrait les blocs de code rhai d'un skill — la convention d'auteur : les exemples
+    /// vivent dans les fichiers .md, les tests les LISENT (plus de copie dans le test).
+    /// Même extraction que `blocs_rhai` de `toolsets.rs` (fonction privée de ce module).
+    fn blocs_rhai(markdown: &str) -> Vec<String> {
+        let mut blocs = Vec::new();
+        let mut dans = false;
+        let mut lignes: Vec<&str> = Vec::new();
+        for ligne in markdown.lines() {
+            if dans {
+                if ligne.trim_end() == "```" {
+                    blocs.push(lignes.join("\n"));
+                    lignes.clear();
+                    dans = false;
+                } else {
+                    lignes.push(ligne);
+                }
+            } else if ligne.starts_with("```rhai") {
+                dans = true;
+            }
+        }
+        blocs
     }
 }
