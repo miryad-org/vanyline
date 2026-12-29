@@ -5,6 +5,8 @@ description: Créer un sous-agent (relecteur, validateur, chercheur…) et le re
 
 # Créer un sous-agent pour un projet
 
+Un nom de toolset, de contexte ou d'agent ne contient PAS de tiret : écris `mon_nom`.
+
 Deux écritures. Le nom du projet : demande-le à l'utilisateur, tu ne peux pas lister les projets.
 
 ## Étape 1 — l'agent

@@ -5,6 +5,8 @@ description: Donner à des agents l'accès à un serveur MCP (déclarer un tools
 
 # Brancher un serveur MCP
 
+Un nom de toolset, de contexte ou d'agent ne contient PAS de tiret : écris `mon_nom`.
+
 Un serveur MCP se branche par un RÔLE. Ce n'est PAS une dépendance (`dependencies` ne sert qu'aux modules de l'application).
 Il faut TROIS choses, avec le MÊME nom de rôle partout (ici `obs`) :
 

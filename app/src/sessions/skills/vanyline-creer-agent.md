@@ -5,6 +5,8 @@ description: Créer un agent personnel (consignes et modèle) que l'utilisateur 
 
 # Créer un agent
 
+Un nom de toolset, de contexte ou d'agent ne contient PAS de tiret : écris `mon_nom`.
+
 `kind` vaut `"work"` pour un agent de conversation (`"sub"` : voir `vanyline-sous-agent`).
 
 ```rhai
