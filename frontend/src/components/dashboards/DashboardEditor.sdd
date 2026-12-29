@@ -1,10 +1,11 @@
-Spec: DashboardEditor — édition textuelle d'un tableau
+Spec: DashboardEditor — édition d'un tableau
 
 Platform: TypeScript/Vue 3/@nuxt/ui
 
 Purpose:
-  L'éditeur de la première version (`dsd/app/dashboards.md#DEC-6`) : édite la définition d'un tableau en TEXTE — titre et JSON des widgets dans un éditeur de code (CodeMirror, JSON) — puis l'envoie à l'API
-  qui la valide (`FR-3`). Le déplacement visuel des widgets est une amélioration ultérieure. L'agent de configuration peut écrire les mêmes définitions par le module `resources`.
+  Édite la définition d'un tableau puis l'envoie à l'API qui la valide (`dsd/app/dashboards.md#FR-3`). Deux modes : la
+  grille (`./DashboardGridEditor.sdd`, par défaut) et le mode « Expert », le JSON des widgets dans un éditeur de code
+  (CodeMirror). L'agent de configuration peut écrire les mêmes définitions par le module `resources`.
 
 Owns:
   ./DashboardEditor.vue
@@ -18,6 +19,8 @@ Exposes:
     et leurs besoins (`widgetRegistry`) et rappelle les bornes (24 widgets, 64 Kio, grille de 12 colonnes).
 
 Handles:
+  La bascule « Expert » garde la même définition : la grille écrit le JSON, le JSON relu alimente la grille. Un JSON illisible ou
+  qui n'est pas un tableau de widgets empêche de quitter le mode expert, avec la raison, sans rien perdre du texte.
   Enregistrer envoie la définition par `saveCustom` (ou `update` pour un complémentaire), la grille (`layout`) du tableau
     courant étant reprise telle quelle ; une définition invalide est refusée par le serveur avec un code
     `MRD-DASHBOARDS-NNN` : le code et le message sont affichés tels quels, jamais corrigés en silence. Un JSON illisible
@@ -38,6 +41,11 @@ Scenario: définition refusée
   When l'API répond 422 `MRD-DASHBOARDS-001`
   Then le code et le message sont affichés, rien n'est corrigé
 
+Scenario: passer d'un mode à l'autre
+  Given un tableau ouvert sur la grille
+  When on déplace une tuile puis passe en mode expert
+  Then le JSON porte la nouvelle place ; un JSON illisible retient en mode expert, texte intact
+
 Scenario: JSON illisible
   Given un JSON mal formé
   When l'utilisateur enregistre
@@ -50,3 +58,4 @@ Scenario: un tableau en cours d'édition se déclare
 Tasks:
   [x] 0.1.1 déclaration de la saisie non enregistrée (Scenario ci-dessus), test d'abord.
   [x] `DashboardEditor.vue` et ses tests (G7).
+  [ ] 0.2.0 grille par défaut et mode « Expert » (Scenario « passer d'un mode à l'autre ») ; test d'abord.

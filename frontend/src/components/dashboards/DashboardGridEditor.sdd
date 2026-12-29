@@ -1,0 +1,65 @@
+Spec: DashboardGridEditor — placement des tuiles à la souris
+
+Platform: TypeScript/Vue 3
+
+Purpose:
+  Le mode par défaut de l'éditeur d'un tableau (`./DashboardEditor.sdd`) : on déplace, redimensionne, ajoute et retire les tuiles sur la grille de
+  12 colonnes. Le texte JSON reste disponible en mode « expert ».
+
+Owns:
+  ./DashboardGridEditor.vue
+  ./gridLayout.ts
+
+Can read:
+  ./widgetRegistry.sdd
+  ./DashboardRenderer.sdd
+
+Exposes:
+  DashboardGridEditor — prop `widgets: Widget[]`, émet `update:widgets`. Ne possède aucune donnée et n'appelle aucune API.
+  gridLayout.ts — fonctions pures : `move(widgets, id, x, y)`, `resize(widgets, id, w, h)`, `add(widgets, type)`, `remove(widgets, id)`.
+
+Handles:
+  La grille d'édition a des rangées de hauteur fixe (une unité de `y`/`h` = 96 px) : elle montre le placement, pas le contenu. Une tuile affiche son
+  type et le titre de son `config`.
+  Déplacer : glisser l'en-tête de la tuile (événements pointeur, souris et tactile) ; redimensionner : glisser la poignée du coin bas droit. La
+  position s'aligne sur la grille pendant le geste ; `Échap` annule le geste.
+  Clavier, tuile sélectionnée : flèches = déplacer d'une case, `Maj`+flèches = redimensionner, `Suppr` = retirer.
+  Bornes : `x` ≥ 0, `w` de 1 à 12, `x + w` ≤ 12, `y` ≥ 0, `h` ≥ 1, 24 tuiles au plus.
+  Chevauchement : la tuile manipulée garde la place demandée, les tuiles recouvertes descendent sous elle (en cascade) ; aucune remontée
+  automatique des autres.
+  Ajouter : choix d'un type du registre ; la tuile arrive sous les autres (`x` 0, `w` 6, `h` 2, `config` `{}`, identifiant neuf et unique).
+  Le `config` de la tuile sélectionnée s'édite en JSON à côté de la grille ; un JSON illisible est signalé et n'est pas reporté.
+
+Must:
+  Ne jamais exécuter ni évaluer un `config`.
+  Ne modifier d'un widget que `x`, `y`, `w`, `h` (et `config` par le champ prévu) : les autres propriétés sont reprises telles quelles.
+
+Scenario: déplacer
+  Given deux tuiles côte à côte
+  When la première est glissée sur la seconde
+  Then la première prend la place, la seconde descend sous elle, aucune ne chevauche
+
+Scenario: redimensionner dans les bornes
+  Given une tuile à `x` 8, `w` 4
+  When on l'élargit au-delà du bord droit
+  Then `w` reste 4 ; réduite au-delà de zéro, `w` vaut 1
+
+Scenario: annuler un geste
+  Given un glissement en cours
+  When `Échap` est pressé
+  Then la tuile reprend sa place, aucun `update:widgets`
+
+Scenario: au clavier
+  Given une tuile sélectionnée
+  When `→`, puis `Maj`+`↓`
+  Then `x` augmente de 1, puis `h` de 1
+
+Scenario: ajouter et retirer
+  Given 24 tuiles
+  When on veut en ajouter une
+  Then l'ajout est désactivé avec la raison ; après un retrait, il est à nouveau possible
+
+Tasks:
+  [ ] 0.2.0 `gridLayout.ts` (placement pur) et ses tests.
+  [ ] 0.2.0 `DashboardGridEditor.vue` : gestes à la souris, au doigt et au clavier, ajout, retrait, config ; tests d'abord.
+  [ ] 0.2.0 vérification dans un vrai navigateur (jsdom ne prouve pas le glisser).
