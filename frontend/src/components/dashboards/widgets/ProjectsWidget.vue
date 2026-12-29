@@ -11,6 +11,7 @@ import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { DialogClose } from 'reka-ui';
 import { ApiError, createApiClient } from '../../../api/client';
+import { createResourceClient } from '../../../api/resourceClient';
 import { reconnectNow } from '../../../composables/useSandboxState';
 import { useDashboardData, type ProjectInfo } from '../useDashboardData';
 import { fetchAge, type FetchAge } from '../fetchAge';
@@ -132,6 +133,197 @@ const cards = computed<ProjectInfo[]>(() =>
   projects.value.status === 'ready' ? projects.value.value : [],
 );
 
+// --- Groupes (ProjectsWidget.sdd « Groupes » : ressource `project-groups` par
+// `resourceClient`, une ligne par groupe avec ses noms de projets) ----------------
+
+/** Ligne de la ressource `project-groups` (`app/src/db/entities/project_groups.sdd`). */
+interface ProjectGroupRow {
+  id: number;
+  name: string;
+  projects: unknown;
+}
+
+/** Une section d'affichage : les cartes d'un groupe, ou « Sans groupe », ou tout
+ *  (ressource indisponible ou aucun groupe — alors l'affichage actuel, sans titre). */
+interface ProjectSection {
+  key: string;
+  /** Titre de la section ; `null` = affichage plat, sans titre. */
+  name: string | null;
+  groupId: number | null;
+  projects: ProjectInfo[];
+}
+
+const groupsClient = createResourceClient(client);
+const groupRows = ref<ProjectGroupRow[]>([]);
+/** Échec de la ressource : la liste des projets entière, non groupée, avec le message. */
+const groupsError = ref<string | null>(null);
+/** Échec d'une écriture de groupe : affiché dans le widget, la liste reste groupée. */
+const groupOpError = ref<string | null>(null);
+
+/** Les noms rangés d'une ligne (une forme impossible ne désigne aucun projet). */
+function rowProjects(row: ProjectGroupRow): string[] {
+  return Array.isArray(row.projects)
+    ? row.projects.filter((x): x is string => typeof x === 'string')
+    : [];
+}
+
+/** Groupes triés par nom (ordre alphabétique de l'affichage). */
+const sortedGroups = computed<ProjectGroupRow[]>(() =>
+  [...groupRows.value].sort((a, b) => a.name.localeCompare(b.name, 'fr')),
+);
+
+/** Le groupe qui range un projet (au plus un — refus serveur `VNL-APP-PGR-002`). */
+function groupOf(name: string): ProjectGroupRow | undefined {
+  return groupRows.value.find((row) => rowProjects(row).includes(name));
+}
+
+async function loadGroups(): Promise<void> {
+  try {
+    const res = await groupsClient.list<ProjectGroupRow>('project-groups');
+    groupRows.value = res.items;
+    groupsError.value = null;
+  } catch (e) {
+    groupRows.value = [];
+    groupsError.value = e instanceof Error ? e.message : String(e);
+  }
+}
+
+void loadGroups();
+
+/** Affichage groupé : vrai ssi la ressource a répondu et porte au moins un groupe. */
+const grouped = computed<boolean>(() => groupsError.value === null && groupRows.value.length > 0);
+
+/** Sections affichées : un groupe par ligne (titre, ordre alphabétique, cartes rangées —
+ *  un nom de projet disparu est ignoré, un groupe sans projet existant n'est pas affiché),
+ *  puis « Sans groupe » ; sans regroupement possible, une seule section sans titre. */
+const sections = computed<ProjectSection[]>(() => {
+  const all = cards.value;
+  if (!grouped.value) return [{ key: 'all', name: null, groupId: null, projects: all }];
+  const out: ProjectSection[] = [];
+  const rangés = new Set<string>();
+  for (const row of sortedGroups.value) {
+    const noms = new Set(rowProjects(row));
+    const dans = all.filter((p) => noms.has(p.metadata.name) && !rangés.has(p.metadata.name));
+    for (const p of dans) rangés.add(p.metadata.name);
+    if (dans.length > 0) {
+      out.push({ key: `g:${row.id}`, name: row.name, groupId: row.id, projects: dans });
+    }
+  }
+  const restants = all.filter((p) => !rangés.has(p.metadata.name));
+  if (restants.length > 0) {
+    out.push({ key: 'none', name: 'Sans groupe', groupId: null, projects: restants });
+  }
+  return out;
+});
+
+// Pliage d'un groupe : l'état est mémorisé dans le navigateur (ProjectsWidget.sdd).
+const COLLAPSE_KEY = 'vanyline:projects-widget:collapsed-groups';
+
+function readCollapsed(): Set<string> {
+  try {
+    const brut: unknown = JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? '[]');
+    return new Set(Array.isArray(brut) ? brut.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+const collapsed = ref<Set<string>>(readCollapsed());
+
+function isCollapsed(name: string): boolean {
+  return collapsed.value.has(name);
+}
+
+function toggleCollapsed(name: string): void {
+  const suivant = new Set(collapsed.value);
+  if (suivant.has(name)) suivant.delete(name);
+  else suivant.add(name);
+  collapsed.value = suivant;
+  try {
+    localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...suivant]));
+  } catch {
+    // Stockage indisponible : le pliage reste fonctionnel, non mémorisé.
+  }
+}
+
+/** « Ranger dans… » : le projet quitte son ancien groupe AVANT d'entrer dans le nouveau
+ *  (le serveur refuse un nom déjà rangé ailleurs — `VNL-APP-PGR-002`). */
+async function organize(
+  name: string,
+  cible: { kind: 'groupe'; row: ProjectGroupRow } | { kind: 'nouveau'; nom: string } | { kind: 'aucun' },
+): Promise<void> {
+  groupOpError.value = null;
+  try {
+    const actuel = groupOf(name);
+    if (cible.kind === 'groupe' && actuel !== undefined && actuel.id === cible.row.id) return;
+    if (actuel !== undefined) {
+      await groupsClient.update('project-groups', actuel.id, {
+        projects: rowProjects(actuel).filter((n) => n !== name),
+      });
+    }
+    if (cible.kind === 'groupe') {
+      await groupsClient.update('project-groups', cible.row.id, {
+        projects: [...rowProjects(cible.row).filter((n) => n !== name), name],
+      });
+    } else if (cible.kind === 'nouveau') {
+      await groupsClient.create('project-groups', { name: cible.nom, projects: [name] });
+    }
+  } catch (e) {
+    groupOpError.value = e instanceof Error ? e.message : String(e);
+  }
+  await loadGroups();
+}
+
+// Formulaire « Nouveau groupe… » du menu d'une carte.
+const nouveauGroupePour = ref<string | null>(null);
+const nouveauGroupeNom = ref('');
+
+function ouvrirNouveauGroupe(name: string): void {
+  nouveauGroupePour.value = name;
+  nouveauGroupeNom.value = '';
+}
+
+async function validerNouveauGroupe(name: string): Promise<void> {
+  const nom = nouveauGroupeNom.value.trim();
+  nouveauGroupePour.value = null;
+  if (nom === '') return;
+  await organize(name, { kind: 'nouveau', nom });
+}
+
+// Menu d'un titre de groupe : « Renommer » et « Supprimer le groupe » (les projets
+// restent — ils retournent sous « Sans groupe »).
+const renommerPour = ref<number | null>(null);
+const renommerNom = ref('');
+
+function ouvrirRenommage(groupId: number, nom: string): void {
+  renommerPour.value = groupId;
+  renommerNom.value = nom;
+}
+
+async function validerRenommage(): Promise<void> {
+  const id = renommerPour.value;
+  const nom = renommerNom.value.trim();
+  renommerPour.value = null;
+  if (id === null || nom === '') return;
+  groupOpError.value = null;
+  try {
+    await groupsClient.update('project-groups', id, { name: nom });
+  } catch (e) {
+    groupOpError.value = e instanceof Error ? e.message : String(e);
+  }
+  await loadGroups();
+}
+
+async function supprimerGroupe(groupId: number): Promise<void> {
+  groupOpError.value = null;
+  try {
+    await groupsClient.remove('project-groups', groupId);
+  } catch (e) {
+    groupOpError.value = e instanceof Error ? e.message : String(e);
+  }
+  await loadGroups();
+}
+
 /** Clic sur une carte : navigue vers l'écran du projet (nom encodé dans l'URL) ;
  *  l'événement `open` reste émis pour l'hôte du widget. */
 function openProject(name: string): void {
@@ -152,63 +344,176 @@ function openProject(name: string): void {
     <ErrorCard v-else-if="projects.status === 'error'" :message="projects.message" />
     <div v-else-if="projects.status === 'ready'">
       <p v-if="cards.length === 0" data-test="projects-empty" class="pw-empty">Aucun projet.</p>
-      <ul v-else class="pw-grid">
-        <li v-for="p in cards" :key="p.metadata.name" data-test="project-card" class="pw-card">
-          <div class="pw-card__head">
+      <div v-else>
+        <!-- Sections : un groupe par ligne (titre repliable, état mémorisé), puis
+             « Sans groupe » ; sans regroupement possible, une section sans titre. -->
+        <section
+          v-for="section in sections"
+          :key="section.key"
+          :data-test="section.name !== null ? 'project-group' : undefined"
+          class="pw-group"
+          :data-group="section.name ?? ''"
+        >
+          <div v-if="section.name !== null" class="pw-group__head">
             <button
               type="button"
-              class="pw-card__open"
-              @click="openProject(p.metadata.name)"
+              class="pw-group__toggle"
+              :aria-expanded="!isCollapsed(section.name)"
+              :aria-label="`Groupe ${section.name}`"
+              @click="toggleCollapsed(section.name)"
             >
-              {{ p.metadata.name }}
+              {{ section.name }}
+              <span class="pw-group__count">({{ section.projects.length }})</span>
             </button>
-            <details class="pw-menu">
-              <summary class="pw-menu__toggle" :aria-label="`Actions du projet ${p.metadata.name}`">…</summary>
+            <details v-if="section.groupId !== null" class="pw-menu">
+              <summary class="pw-menu__toggle" :aria-label="`Actions du groupe ${section.name}`">…</summary>
               <div class="pw-menu__panel">
                 <button
                   type="button"
-                  data-test="project-delete"
-                  class="pw-btn pw-btn--delete"
-                  @click="deleteProject(p.metadata.name)"
+                  data-test="group-rename"
+                  class="pw-btn pw-menu__item"
+                  @click="ouvrirRenommage(section.groupId!, section.name!)"
                 >
-                  Supprimer
+                  Renommer
+                </button>
+                <div v-if="renommerPour === section.groupId" class="pw-menu__newgroup">
+                  <input
+                    data-test="group-rename-input"
+                    v-model="renommerNom"
+                    type="text"
+                    aria-label="Nouveau nom du groupe"
+                  />
+                  <button type="button" data-test="group-rename-submit" class="pw-btn" @click="validerRenommage">
+                    OK
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  data-test="group-delete"
+                  class="pw-btn pw-menu__item pw-btn--delete"
+                  @click="supprimerGroupe(section.groupId!)"
+                >
+                  Supprimer le groupe
                 </button>
               </div>
             </details>
           </div>
-          <p v-if="p.spec?.repoUrl" class="pw-card__repo">{{ p.spec.repoUrl }}</p>
-          <p class="pw-card__state">
-            <span class="pw-dot" :class="`pw-dot--${stateTone(p)}`" aria-hidden="true"></span>
-            {{ cloneLabel(p) }}
-            <span
-              v-if="lastFetch(p)"
-              data-test="project-fetch-age"
-              class="pw-fetch-age"
-              :title="lastFetch(p)?.full"
-            >
-              {{ lastFetch(p)?.label }}
-            </span>
-          </p>
-          <div v-if="isCloning(p)" class="pw-clone" role="progressbar" aria-label="Clonage en cours">
-            <span class="pw-clone__bar"></span>
-          </div>
-          <div class="pw-pills">
-            <span
-              v-for="pill in sandboxPills(p.metadata.name)"
-              :key="pill.label"
-              class="pw-pill"
-              :class="{ 'pw-pill--active': pill.active }"
-            >
-              {{ pill.label }}
-            </span>
-          </div>
-        </li>
-      </ul>
+          <ul v-show="section.name === null || !isCollapsed(section.name)" class="pw-grid">
+            <li v-for="p in section.projects" :key="p.metadata.name" data-test="project-card" class="pw-card">
+              <div class="pw-card__head">
+                <button
+                  type="button"
+                  class="pw-card__open"
+                  @click="openProject(p.metadata.name)"
+                >
+                  {{ p.metadata.name }}
+                </button>
+                <details class="pw-menu">
+                  <summary class="pw-menu__toggle" :aria-label="`Actions du projet ${p.metadata.name}`">…</summary>
+                  <div class="pw-menu__panel">
+                    <!-- « Ranger dans… » : groupes existants, « Nouveau groupe… », « Aucun »
+                         (masqué si la ressource des groupes est en erreur). -->
+                    <template v-if="groupsError === null">
+                      <p class="pw-menu__label">Ranger dans…</p>
+                      <button
+                        v-for="row in sortedGroups"
+                        :key="row.id"
+                        type="button"
+                        data-test="organize-into"
+                        :data-group="row.name"
+                        class="pw-btn pw-menu__item"
+                        @click="organize(p.metadata.name, { kind: 'groupe', row })"
+                      >
+                        {{ row.name }}
+                      </button>
+                      <button
+                        type="button"
+                        data-test="organize-new"
+                        class="pw-btn pw-menu__item"
+                        @click="ouvrirNouveauGroupe(p.metadata.name)"
+                      >
+                        Nouveau groupe…
+                      </button>
+                      <div v-if="nouveauGroupePour === p.metadata.name" class="pw-menu__newgroup">
+                        <input
+                          data-test="new-group-name"
+                          v-model="nouveauGroupeNom"
+                          type="text"
+                          aria-label="Nom du nouveau groupe"
+                          placeholder="nom du groupe"
+                        />
+                        <button
+                          type="button"
+                          data-test="new-group-submit"
+                          class="pw-btn"
+                          @click="validerNouveauGroupe(p.metadata.name)"
+                        >
+                          Créer
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        data-test="organize-none"
+                        class="pw-btn pw-menu__item"
+                        @click="organize(p.metadata.name, { kind: 'aucun' })"
+                      >
+                        Aucun
+                      </button>
+                    </template>
+                    <button
+                      type="button"
+                      data-test="project-delete"
+                      class="pw-btn pw-btn--delete"
+                      @click="deleteProject(p.metadata.name)"
+                    >
+                      Supprimer
+                    </button>
+                  </div>
+                </details>
+              </div>
+              <p v-if="p.spec?.repoUrl" class="pw-card__repo">{{ p.spec.repoUrl }}</p>
+              <p class="pw-card__state">
+                <span class="pw-dot" :class="`pw-dot--${stateTone(p)}`" aria-hidden="true"></span>
+                {{ cloneLabel(p) }}
+                <span
+                  v-if="lastFetch(p)"
+                  data-test="project-fetch-age"
+                  class="pw-fetch-age"
+                  :title="lastFetch(p)?.full"
+                >
+                  {{ lastFetch(p)?.label }}
+                </span>
+              </p>
+              <div v-if="isCloning(p)" class="pw-clone" role="progressbar" aria-label="Clonage en cours">
+                <span class="pw-clone__bar"></span>
+              </div>
+              <div class="pw-pills">
+                <span
+                  v-for="pill in sandboxPills(p.metadata.name)"
+                  :key="pill.label"
+                  class="pw-pill"
+                  :class="{ 'pw-pill--active': pill.active }"
+                >
+                  {{ pill.label }}
+                </span>
+              </div>
+            </li>
+          </ul>
+        </section>
+      </div>
     </div>
 
     <!-- Échec de suppression : dans le widget, jamais dans une boîte fermée. -->
     <p v-if="deleteError !== null" data-test="project-delete-error" class="pw-error" role="alert">
       {{ deleteError }}
+    </p>
+    <!-- Échec de la ressource des groupes : liste entière non groupée, avec le message.
+         Échec d'une écriture : message dans le widget, la liste reste groupée. -->
+    <p v-if="groupsError !== null" data-test="project-groups-error" class="pw-error" role="alert">
+      {{ groupsError }}
+    </p>
+    <p v-else-if="groupOpError !== null" data-test="project-group-op-error" class="pw-error" role="alert">
+      {{ groupOpError }}
     </p>
 
     <DialogShell v-model:open="modalOpen" title="Créer un projet">
@@ -297,6 +602,45 @@ function openProject(name: string): void {
 .pw-empty {
   color: var(--muted, #59636e);
   font-size: 13px;
+}
+
+/* Groupes (ProjectsWidget.sdd « Groupes ») : titre repliable au-dessus des cartes ;
+   rien de largeur fixe — tout s'enroule à 360 px. */
+.pw-group {
+  min-width: 0;
+  margin-bottom: 16px;
+}
+
+.pw-group__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.pw-group__toggle {
+  appearance: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.pw-group__count {
+  color: var(--muted, #59636e);
+  font-size: 12px;
+  font-weight: 400;
 }
 
 /* Cartes : grille auto-fill, 260 px au minimum — jamais plus large que le widget. */
@@ -414,6 +758,46 @@ function openProject(name: string): void {
   background: var(--surface-2, #f6f8fa);
   border: 1px solid var(--border, #d1d9e0);
   border-radius: 8px;
+}
+
+/* Entrées du menu « Ranger dans… » : jamais plus larges que le widget (360 px). */
+.pw-menu__label {
+  margin: 4px 8px 2px;
+  color: var(--muted, #59636e);
+  font-size: 11px;
+}
+
+.pw-menu__item {
+  display: block;
+  max-width: min(220px, 70vw);
+  min-height: var(--ctl-h, 32px);
+  padding: 0 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pw-menu__newgroup {
+  display: flex;
+  gap: 4px;
+  padding: 4px 8px;
+}
+
+.pw-menu__newgroup input {
+  min-width: 0;
+  flex: 1;
+  min-height: var(--ctl-h, 32px);
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #d1d9e0);
+  background: var(--surface, #ffffff);
+  color: inherit;
+  font: inherit;
 }
 
 .pw-btn--delete {

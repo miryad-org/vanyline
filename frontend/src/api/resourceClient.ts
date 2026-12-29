@@ -25,7 +25,8 @@ export type ResourceName =
   | 'screen-toolsets'
   | 'dashboards'
   | 'artifacts'
-  | 'project-contexts';
+  | 'project-contexts'
+  | 'project-groups';
 
 /** Requête de liste : critères d'égalité par colonne (miryad-core), tri, et `all` pour suivre
  *  la pagination jusqu'à épuisement. `all` n'est jamais envoyé au serveur. */

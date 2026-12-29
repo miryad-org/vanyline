@@ -324,4 +324,152 @@ describe('ProjectsWidget', () => {
     expect(sans!.text()).toContain('Cloné');
     expect(sans!.find('[data-test="project-fetch-age"]').exists()).toBe(false);
   });
+
+  it('Scenario: ranger un projet — « maison » montre b, « travail » montre c, a sous « Sans groupe » ; un déplacé quitte son ancien groupe avant d’entrer dans le nouveau', async () => {
+    // Groupe existant « maison » contenant `a`. Le responder tient l’état serveur à jour :
+    // après chaque écriture, le widget relit la ressource (`project-groups`,
+    // ProjectsWidget.sdd « Groupes ») et voit l’état écrit.
+    const groups: { id: number; name: string; projects: string[] }[] = [
+      { id: 1, name: 'maison', projects: ['a'] },
+    ];
+    /** Ordre des écritures observées (départs / arrivées d’un projet déplacé). */
+    const mutations: string[] = [];
+    /** Corps `projects` de chaque PUT, par identifiant de groupe. */
+    const putBodies = new Map<number, unknown[]>();
+    setupFetch((method, url, init) => {
+      if (method === 'GET' && url === '/api/projects') {
+        return json([project('a', true), project('b', true), project('c', true)]);
+      }
+      if (method === 'GET' && url === '/api/sandboxes') return json([]);
+      if (method === 'GET' && url === '/api/v1/project-groups') {
+        return json({
+          items: groups.map((g) => ({ ...g, owner_id: 1, created_at: '2026-12-29T00:00:00Z' })),
+          total_items: groups.length,
+          page: 1,
+          per_page: 50,
+          total_pages: 1,
+        });
+      }
+      const ligne = /^\/api\/v1\/project-groups\/(\d+)$/.exec(url);
+      if (ligne !== null) {
+        const id = Number(ligne[1]);
+        if (method === 'GET') {
+          const row = groups.find((g) => g.id === id);
+          return row === undefined ? json({ message: 'introuvable' }, 404) : json({ ...row, owner_id: 1 });
+        }
+        if (method === 'PUT') {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { name?: unknown; projects?: unknown };
+          mutations.push(`PUT ${id}`);
+          const deja = putBodies.get(id);
+          if (deja === undefined) putBodies.set(id, [body.projects]);
+          else deja.push(body.projects);
+          const row = groups.find((g) => g.id === id);
+          if (row !== undefined) {
+            if (Array.isArray(body.projects)) {
+              row.projects = body.projects.filter((x): x is string => typeof x === 'string');
+            }
+            if (typeof body.name === 'string') row.name = body.name;
+          }
+          return json(row === undefined ? {} : { ...row, owner_id: 1 });
+        }
+      }
+      if (method === 'POST' && url === '/api/v1/project-groups') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { name?: unknown; projects?: unknown };
+        mutations.push('POST');
+        const row = {
+          id: 2,
+          name: String(body.name ?? ''),
+          projects: Array.isArray(body.projects)
+            ? body.projects.filter((x): x is string => typeof x === 'string')
+            : [],
+        };
+        groups.push(row);
+        return json({ ...row, owner_id: 1 }, 201);
+      }
+      return undefined;
+    });
+
+    const { wrapper } = mountWidget();
+    await settle();
+
+    /** Section (titre de groupe) contenant la carte du projet nommé. */
+    const carteDe = (name: string) =>
+      wrapper
+        .findAll('[data-test="project-card"]')
+        .find((c) => c.get('.pw-card__open').text() === name);
+    const sectionDe = (name: string): string | null => {
+      const carte = carteDe(name);
+      expect(carte, `carte du projet ${name}`).toBeDefined();
+      const section = carte!.element.closest('[data-test="project-group"]');
+      expect(section, `section du projet ${name}`).toBeTruthy();
+      return (section as HTMLElement).dataset.group ?? null;
+    };
+
+    // État initial : « maison » montre `a` ; `b` et `c` sont sous « Sans groupe ».
+    expect(sectionDe('a')).toBe('maison');
+    expect(sectionDe('b')).toBe('Sans groupe');
+    expect(sectionDe('c')).toBe('Sans groupe');
+
+    // Ranger `b` dans « maison » (menu de la carte → « Ranger dans… »).
+    await carteDe('b')!.get('[data-test="organize-into"][data-group="maison"]').trigger('click');
+    await settle();
+    expect(sectionDe('b')).toBe('maison');
+    expect(sectionDe('a')).toBe('maison');
+
+    // Ranger `c` dans un nouveau groupe « travail ».
+    await carteDe('c')!.get('[data-test="organize-new"]').trigger('click');
+    const champNouveau = carteDe('c')!.get('[data-test="new-group-name"]');
+    (champNouveau.element as HTMLInputElement).value = 'travail';
+    await champNouveau.trigger('input');
+    await carteDe('c')!.get('[data-test="new-group-submit"]').trigger('click');
+    await settle();
+    expect(sectionDe('c')).toBe('travail');
+
+    // Ranger `a` dans « Aucun » : `a` quitte « maison ».
+    await carteDe('a')!.get('[data-test="organize-none"]').trigger('click');
+    await settle();
+    expect(sectionDe('a')).toBe('Sans groupe');
+    const maison = wrapper
+      .findAll('[data-test="project-group"]')
+      .find((s) => s.attributes('data-group') === 'maison');
+    expect(maison, 'section « maison »').toBeDefined();
+    expect(maison!.findAll('.pw-card__open').map((b) => b.text())).toEqual(['b']);
+
+    // Un projet déplacé quitte son ancien groupe AVANT d'entrer dans le nouveau :
+    // `b` passe de « maison » à « travail ».
+    await carteDe('b')!.get('[data-test="organize-into"][data-group="travail"]').trigger('click');
+    await settle();
+    const dernierDepart = mutations.lastIndexOf('PUT 1');
+    const entree = mutations.indexOf('PUT 2');
+    expect(dernierDepart, 'départ de « maison » observé').toBeGreaterThanOrEqual(0);
+    expect(entree, 'entrée dans « travail » observée').toBeGreaterThanOrEqual(0);
+    expect(entree).toBeGreaterThan(dernierDepart);
+    // Le départ retire `b` de « maison » ; l’arrivée range `b` dans « travail ».
+    expect(putBodies.get(1)!.at(-1)).toEqual([]);
+    expect(putBodies.get(2)!.at(-1)).toEqual(expect.arrayContaining(['b', 'c']));
+    expect(sectionDe('b')).toBe('travail');
+  });
+
+  it('Scenario: groupes indisponibles — la ressource en erreur : tous les projets en cartes, sans titre de groupe, et le message', async () => {
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/projects') {
+        return json([project('a', true), project('b', true), project('c', true)]);
+      }
+      if (method === 'GET' && url === '/api/sandboxes') return json([]);
+      if (method === 'GET' && url === '/api/v1/project-groups') {
+        return json({ message: 'VNL-APP-PGR-003: contrôle impossible' }, 500);
+      }
+      return undefined;
+    });
+
+    const { wrapper } = mountWidget();
+    await settle();
+
+    // Tous les projets en cartes, sans aucun titre de groupe.
+    expect(wrapper.findAll('[data-test="project-card"]')).toHaveLength(3);
+    expect(wrapper.find('[data-test="project-group"]').exists()).toBe(false);
+    // Le message de la ressource est affiché dans le widget.
+    const message = wrapper.get('[data-test="project-groups-error"]');
+    expect(message.text()).toContain('VNL-APP-PGR-003');
+  });
 });
