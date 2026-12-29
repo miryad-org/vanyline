@@ -483,6 +483,7 @@ Scenario: un onglet modifié de l'IDE se déclare
 
 Tasks:
   [x] 0.2.0 aperçu seul depuis l'arborescence et visualisation des images (Scenario « aperçu depuis l'arborescence », « visualiser une image ») ; tests d'abord.
+  [ ] 0.2.0 sélection de l'éditeur envoyée à l'assistant (Scenario « envoyer la sélection à l'assistant ») ; tests d'abord.
   [x] 0.2.0 terminal : glyphes « powerline » dessinés (addon WebGL de xterm, repli silencieux sur le rendu par défaut).
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] 0.2.0 `exit` ferme le terminal (Scenario « exit ferme le terminal »).
@@ -546,3 +547,12 @@ Scenario: les deux groupes restent côte à côte
   Given un éditeur à gauche et son aperçu à droite
   When un autre fichier est ouvert ou activé à gauche
   Then il prend la place de l'éditeur, l'aperçu reste affiché à droite, sur la même ligne
+
+Scenario: envoyer la sélection à l'assistant
+  Given un fichier ouvert dans l'éditeur, les lignes 3 à 5 sélectionnées, la colonne d'assistant masquée
+  When on choisit « Envoyer à l'assistant » dans le menu contextuel de l'éditeur
+  Then la colonne d'assistant s'ouvre et la saisie du chat montre une pièce jointe « sélection » d'origine `<chemin>:3-5`
+    (`/packages/ui/src/chat/attachments.sdd`) ; rien n'est envoyé ; sans sélection, l'entrée est absente ou inactive. Le registre
+    des pièces appartient à `IdeShell` : il est transmis au chat de l'IDE (`Chat`, `ContextChat`, `ChatWindow`) et une pièce
+    survit au masquage de la colonne
+
