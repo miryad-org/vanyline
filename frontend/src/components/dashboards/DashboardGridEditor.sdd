@@ -74,8 +74,8 @@ Scenario: ajouter et retirer
   Then l'ajout est désactivé avec la raison ; après un retrait, il est à nouveau possible
 
 Tasks:
-  [ ] 0.2.0 poignée visible ; tests d'abord.
-  [ ] 0.2.0 ajout par glisser depuis l'aide (Scenario « glisser un type sur la grille ») ; tests d'abord.
+  [x] 0.2.0 poignée visible ; tests d'abord.
+  [x] 0.2.0 ajout par glisser depuis l'aide (Scenario « glisser un type sur la grille ») ; tests d'abord.
   [x] 0.2.0 `gridLayout.ts` (placement pur) et ses tests.
   [x] 0.2.0 `DashboardGridEditor.vue` : gestes à la souris, au doigt et au clavier, ajout, retrait, config ; tests d'abord.
   [x] 0.2.0 vérification dans un vrai navigateur (jsdom ne prouve pas le glisser).

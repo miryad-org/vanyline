@@ -34,8 +34,8 @@ Scenario: erreur_typee
   Then une `ApiError` de statut 422 et de code `VNL-LLM-008`
 
 Tasks:
-  [ ] 0.2.0 renouvellement de session sans rechargement (Scenario « un 401 rafraîchit la session ») ; tests d'abord.
-  [ ] 0.2.0 après une reconnexion, revenir à la page quittée (Scenario « la reconnexion ramène où l'on était ») ; tests d'abord.
+  [x] 0.2.0 renouvellement de session sans rechargement (Scenario « un 401 rafraîchit la session ») ; tests d'abord.
+  [x] 0.2.0 après une reconnexion, revenir à la page quittée (Scenario « la reconnexion ramène où l'on était ») ; tests d'abord.
 
 Scenario: la reconnexion ramène où l'on était
   Given l'utilisateur sur `/#/p/demo/s/base` et une session expirée

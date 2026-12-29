@@ -155,7 +155,7 @@ Scenario: aide de l'agent de configuration (0.1.1)
     `rhai_prod_inspect` (un petit modèle les appelait dans ce dernier, qui refuse tout sans cible : constaté le 2026-12-26)
 
 Tasks:
-  [ ] 0.2.0 consigne « chercher d'abord » dans le prompt de `G_config` ; test d'abord.
+  [x] 0.2.0 consigne « chercher d'abord » dans le prompt de `G_config` ; test d'abord.
   [x] 0.1.1 contexte et prompt de configuration (2026-12-24) ; suppose miryad-core 0.9 pour `rhai_prod_inspect` ; test d'abord.
   [x] Retours UI 2026-12-24, lot H : consigne du point-virgule dans les prompts de `catalog.rs` ; test d'abord.
   [x] Montée 0.5.0 (2026-12-10) : tests des deux Scenario de toolsets, puis publication des toolsets et

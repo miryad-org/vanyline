@@ -53,7 +53,7 @@ Scenario: trop gros
   Then `VNL-APP-ART-003`
 
 Tasks:
-  [ ] 0.2.0 `project` par son nom (Scenario « désigner le projet par son nom ») et exemples du skill exécutés ; tests d'abord.
+  [x] 0.2.0 `project` par son nom (Scenario « désigner le projet par son nom ») et exemples du skill exécutés ; tests d'abord.
   [x] Tests d'abord, puis `artifacts_module.rs` — FAIT 2026-12-17 (validateur Sonnet PASS). Montage sur les contextes de session : passe toolsets personnels (`host.sdd`).
   [x] Décidé 2026-12-18 (Sébastien) : le périmètre inter-projets du même utilisateur est conservé en v1. L'agent désigne le
     projet lui-même ; il peut écrire dans un autre projet DU MÊME utilisateur que celui de la session (aucune fuite entre

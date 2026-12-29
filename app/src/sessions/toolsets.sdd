@@ -220,8 +220,8 @@ Scenario: le module http
     montrer les modules réels, dont `http`)
 
 Tasks:
-  [ ] 0.2.0 `G_resources` : identifiant non numérique expliqué ; skill sous-agent : `output_schema` obligatoire ; tests d'abord.
-  [ ] 0.2.0 skills : forme exacte d'un skill de toolset, types privés, chercher d'abord ; tests d'abord.
+  [x] 0.2.0 `G_resources` : identifiant non numérique expliqué ; skill sous-agent : `output_schema` obligatoire ; tests d'abord.
+  [x] 0.2.0 skills : forme exacte d'un skill de toolset, types privés, chercher d'abord ; tests d'abord.
   [x] 0.2.0 le test des exemples assemble les toolsets créés ; test d'abord.
   [x] 0.2.0 un skill par action (Scenario « un skill par action », « les exemples des skills s'exécutent ») ; test d'abord.
   [x] 0.2.0 `G_delegate` et son skill ; adapter les comptes de toolsets publiés ; test d'abord. Validé 2026-12-28 : validator Sonnet.
