@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, useTemplateRef, inject, ref, watch, nextTick } from 'vue';
+import { onMounted, onBeforeUnmount, useTemplateRef, inject, ref, computed, watch, nextTick } from 'vue';
 import { EditorView, basicSetup } from 'codemirror';
 import { keymap } from '@codemirror/view';
 import { EditorState, StateEffect } from '@codemirror/state';
@@ -105,6 +105,19 @@ const denseTheme = EditorView.theme({
   '.cm-scroller': { overflow: 'auto' },
 });
 
+// La sélection non vide conditionne l'entrée « Envoyer à l'assistant » du menu
+// contextuel (ide.sdd, Scenario « envoyer la sélection à l'assistant » : « sans
+// sélection, l'entrée est absente du menu »). CodeMirror ne pousse rien à Vue :
+// un updateListener maintient ce ref à chaque transaction qui touche la
+// sélection ou le document.
+const hasSelection = ref(false);
+const selectionWatcher = EditorView.updateListener.of((update) => {
+  if (update.selectionSet || update.docChanged) {
+    const { from, to } = update.state.selection.main;
+    hasSelection.value = from !== to;
+  }
+});
+
 const hostRef = useTemplateRef<HTMLDivElement>('host');
 let view: EditorView | undefined;
 
@@ -178,7 +191,7 @@ let unregisterEditorSync: (() => void) | undefined;
  *  (`StateEffect.reconfigure` remplace tout, il ne fusionne pas) : autosave
  *  n'y est donc jamais déclaré deux fois — et même Spread dupliqué, CM6
  *  dédupplique les extensions par identité (vérifié en test). */
-const baseExtensions = [basicSetup, editorTheme, denseTheme, saveKeymap(), search({ top: true }), autosave, previewSync];
+const baseExtensions = [basicSetup, editorTheme, denseTheme, saveKeymap(), search({ top: true }), autosave, previewSync, selectionWatcher];
 
 // Visible le temps d'informer l'utilisateur — un échec de save/read silencieux
 // laisserait croire que l'édition est enregistrée alors qu'elle ne l'est pas.
@@ -241,51 +254,65 @@ function onEditorMousedown(event: MouseEvent): void {
   jumpToDefinition(view);
 }
 
-const editorEntries: ContextMenuEntry[] = [
-  { label: 'Couper', shortcut: '⌘X', action: cutSelection },
-  { label: 'Copier', shortcut: '⌘C', action: copySelection },
-  { label: 'Coller', shortcut: '⌘V', action: pasteClipboard },
-  { sep: true },
-  {
-    label: 'Aller à la définition',
-    shortcut: 'F12',
-    action: () => {
-      if (view) jumpToDefinition(view);
+// Le menu suit la sélection : « Envoyer à l'assistant » (et son séparateur)
+// n'existent que si une sélection non vide est posée (ide.sdd, Scenario «
+// envoyer la sélection à l'assistant » : « sans sélection, l'entrée est absente
+// du menu »).
+const editorEntries = computed<ContextMenuEntry[]>(() => {
+  const entries: ContextMenuEntry[] = [
+    { label: 'Couper', shortcut: '⌘X', action: cutSelection },
+    { label: 'Copier', shortcut: '⌘C', action: copySelection },
+    { label: 'Coller', shortcut: '⌘V', action: pasteClipboard },
+    { sep: true },
+    {
+      label: 'Aller à la définition',
+      shortcut: 'F12',
+      action: () => {
+        if (view) jumpToDefinition(view);
+      },
     },
-  },
-  {
-    label: 'Renommer le symbole',
-    shortcut: 'F2',
-    action: () => {
-      if (view && fsClient.value) {
-        void renameSymbolFromView(view, fsClient.value).then((msg) => {
-          if (msg) showStatus(msg);
-          if (msg && msg.includes('sur disque')) notifyFsChange();
-        });
-      }
+    {
+      label: 'Renommer le symbole',
+      shortcut: 'F2',
+      action: () => {
+        if (view && fsClient.value) {
+          void renameSymbolFromView(view, fsClient.value).then((msg) => {
+            if (msg) showStatus(msg);
+            if (msg && msg.includes('sur disque')) notifyFsChange();
+          });
+        }
+      },
     },
-  },
-  { sep: true },
-  {
-    label: 'Envoyer à l\'assistant',
-    action: sendSelectionToAssistant,
-  },
-  { sep: true },
-  { label: 'Copier le chemin du fichier', action: copyFilePath },
-];
+  ];
+  if (hasSelection.value) {
+    entries.push({ sep: true });
+    entries.push({
+      label: 'Envoyer à l\'assistant',
+      action: sendSelectionToAssistant,
+    });
+  }
+  entries.push({ sep: true });
+  entries.push({ label: 'Copier le chemin du fichier', action: copyFilePath });
+  return entries;
+});
 
 /** « Envoyer à l'assistant » (ide.sdd, Scenario « envoyer la sélection à
  *  l'assistant ») : la sélection devient une pièce jointe « sélection »
  *  d'origine `<chemin>:<lignes>` (1-based) dans le registre de la coquille, et
  *  la colonne d'assistant s'ouvre si elle est masquée. Rien n'est envoyé à la
  *  composition — la pièce attend le prochain message. Sans sélection (ou hors
- *  IdeShell, pas de registre) : entrée inactive, aucun effet. */
+ *  IdeShell, pas de registre) : entrée absente du menu, aucun effet. */
 function sendSelectionToAssistant(): void {
   if (!view || ideAttachments === null) return;
   const { from, to } = view.state.selection.main;
   if (from === to) return;
   const startLine = view.state.doc.lineAt(from).number;
-  const endLine = view.state.doc.lineAt(to).number;
+  // Une sélection finissant au DÉBUT d'une ligne ne compte PAS cette ligne
+  // (ide.sdd, Scenario « sélection de lignes entières ») : la fin de
+  // sélection tombe alors sur le saut de ligne précédent — la dernière ligne
+  // entièrement sélectionnée est celle de `to - 1`.
+  const endPos = view.state.doc.lineAt(to).from === to ? to - 1 : to;
+  const endLine = view.state.doc.lineAt(endPos).number;
   ideAttachments.attach({
     kind: 'sélection',
     label: `Sélection de ${filePath} (lignes ${startLine}-${endLine})`,

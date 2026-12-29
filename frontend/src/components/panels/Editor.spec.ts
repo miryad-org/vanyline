@@ -1071,18 +1071,33 @@ describe('Editor.vue — focus rendu à CodeMirror (ide.sdd, Scenario « aperçu
   });
 });
 
-// Scenario « envoyer la sélection à l'assistant » (ide.sdd) : le menu
-// contextuel de l'éditeur porte « Envoyer à l'assistant » — la sélection
-// devient une pièce jointe « sélection » d'origine `<chemin>:3-5` dans le
-// registre fourni par IdeShell (`ide-attachments`), la colonne d'assistant
-// s'ouvre (action injectée `open-assistant`) et rien n'est envoyé à la
-// composition (la pièce attend le prochain message). Sans sélection, l'entrée
-// est inactive ; hors IdeShell (pas de registre), elle ne fait rien sans planter.
+// Scenario « envoyer la sélection à l'assistant » et « sélection de lignes
+// entières » (ide.sdd) : le menu contextuel de l'éditeur porte « Envoyer à
+// l'assistant » — la sélection devient une pièce jointe « sélection » d'origine
+// `<chemin>:3-5` dans le registre fourni par IdeShell (`ide-attachments`), la
+// colonne d'assistant s'ouvre (action injectée `open-assistant`) et rien n'est
+// envoyé à la composition (la pièce attend le prochain message). Une
+// sélection finissant au début d'une ligne ne compte PAS cette ligne (l'origine
+// reste `3-5`). Sans sélection, l'entrée est ABSENTE du menu ; hors IdeShell
+// (pas de registre), elle ne fait rien sans planter.
 describe('Editor.vue — envoyer la sélection à l\'assistant (ide.sdd)', () => {
   /** Client dont le contenu fait exactement 5 lignes (`l1` … `l5`, sans
    *  trousse de fin : `doc.line(5).to` est la fin de la dernière ligne). */
   function makeFiveLineClient() {
     const content = ['l1', 'l2', 'l3', 'l4', 'l5'].join('\n');
+    return {
+      request: vi.fn().mockImplementation(async (op: string) => {
+        if (op === 'read') return { ok: true, content, truncated: false };
+        return { ok: false, error: 'unknown' };
+      }),
+    };
+  }
+
+  /** Client dont le contenu fait exactement 6 lignes (`l1` … `l6`) — le
+   *  Scenario « sélection de lignes entières » sélectionne jusqu'au DÉBUT de
+   *  la ligne 6, donc la 6e ligne doit exister. */
+  function makeSixLineClient() {
+    const content = ['l1', 'l2', 'l3', 'l4', 'l5', 'l6'].join('\n');
     return {
       request: vi.fn().mockImplementation(async (op: string) => {
         if (op === 'read') return { ok: true, content, truncated: false };
@@ -1108,6 +1123,25 @@ describe('Editor.vue — envoyer la sélection à l\'assistant (ide.sdd)', () =>
     item!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   }
 
+  /** Pose une sélection `[from, to]` sur la vue du wrapper. */
+  function select(wrapper: ReturnType<typeof mount>, from: number, to: number): void {
+    const view = (wrapper.vm as unknown as { getView: () => EditorView }).getView();
+    view.dispatch({ selection: EditorSelection.single(from, to) });
+  }
+
+  /** Rend à nouveau les entrées du menu ouvert — le menu suit la sélection
+   *  (une entrée apparaît/disparaît quand elle change). jsdom ne met pas en
+   *  page : un clic droit sans coordonnées ne déplace rien, la sélection est
+   *  posée APRÈS l'ouverture du menu, comme le l'utilisateur. */
+  async function menuItems(): Promise<HTMLElement[]> {
+    await nextTick();
+    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  }
+
+  function hasEntry(items: HTMLElement[], label: string): boolean {
+    return items.map((el) => el.textContent).some((t) => t?.includes(label));
+  }
+
   it('avec une sélection : attache une pièce « sélection » d\'origine `<chemin>:3-5` et ouvre la colonne ; rien n\'est envoyé', async () => {
     const client = makeFiveLineClient();
     const registry = createAttachments();
@@ -1128,17 +1162,15 @@ describe('Editor.vue — envoyer la sélection à l\'assistant (ide.sdd)', () =>
     await flushMicrotasks();
     await flushMicrotasks();
 
-    const items = await openMenu(wrapper);
-    expect(items.map((el) => el.textContent).some((t) => t?.includes('Envoyer à l\'assistant'))).toBe(true);
+    // Sélection des lignes 3 à 5 posée après l'ouverture du menu (jsdom ne met
+    // pas en page : le clic droit du test, sans coordonnées, ne doit pas la
+    // déplacer — comme le l'utilisateur qui sélectionne puis clic droit).
+    const view = (wrapper.vm as unknown as { getView: () => EditorView }).getView();
+    await openMenu(wrapper);
+    select(wrapper, view.state.doc.line(3).from, view.state.doc.line(5).to);
 
-    // Sélection des lignes 3 à 5 (jsdom ne met pas en page : le clic droit ne
-    // déplace rien — la sélection est posée comme le l'utilisateur l'aurait
-    // faite AVANT le clic droit).
-    const { getView } = wrapper.vm as { getView: () => EditorView };
-    const view = getView();
-    view.dispatch({
-      selection: EditorSelection.single(view.state.doc.line(3).from, view.state.doc.line(5).to),
-    });
+    const items = await menuItems();
+    expect(hasEntry(items, 'Envoyer à l\'assistant')).toBe(true);
 
     clickItem(items, 'Envoyer à l\'assistant');
     await wrapper.vm.$nextTick();
@@ -1158,7 +1190,51 @@ describe('Editor.vue — envoyer la sélection à l\'assistant (ide.sdd)', () =>
     wrapper.unmount();
   });
 
-  it('sans sélection : l\'entrée est inactive — cliquer attache rien et n\'ouvre pas la colonne', async () => {
+  it('sélection de lignes entières finissant au début de la ligne 6 : l\'origine est `<chemin>:3-5`', async () => {
+    // ide.sdd, Scenario « sélection de lignes entières » : les lignes 3 à 5
+    // sont sélectionnées EN ENTIER — la fin de sélection tombe au début de la
+    // ligne 6. Cette ligne 6 ne fait PAS partie de la sélection : l'origine
+    // reste `3-5`, pas `3-6`.
+    const client = makeSixLineClient();
+    const registry = createAttachments();
+    const openAssistant = vi.fn();
+    const wrapper = mount(Editor, {
+      props: editorProps('src/a.txt'),
+      global: {
+        provide: {
+          'sandbox-fs': ref(client),
+          'ide-attachments': registry,
+          'open-assistant': openAssistant,
+        },
+        components: { ContextMenu },
+      },
+    });
+
+    await flushMicrotasks();
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    const view = (wrapper.vm as unknown as { getView: () => EditorView }).getView();
+    await openMenu(wrapper);
+    // Du début de la ligne 3 au DÉBUT de la ligne 6 : lignes 3, 4, 5 entières.
+    select(wrapper, view.state.doc.line(3).from, view.state.doc.line(6).from);
+
+    const items = await menuItems();
+    clickItem(items, 'Envoyer à l\'assistant');
+    await wrapper.vm.$nextTick();
+
+    expect(registry.pending.value).toHaveLength(1);
+    expect(registry.pending.value[0]).toMatchObject({
+      kind: 'sélection',
+      source: 'src/a.txt:3-5',
+    });
+    expect(openAssistant).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('sans sélection : l\'entrée est absente du menu', async () => {
+    // ide.sdd, Scenario « envoyer la sélection à l'assistant » : « sans
+    // sélection, l'entrée est absente du menu ».
     const client = makeFiveLineClient();
     const registry = createAttachments();
     const openAssistant = vi.fn();
@@ -1180,11 +1256,40 @@ describe('Editor.vue — envoyer la sélection à l\'assistant (ide.sdd)', () =>
 
     // Pas de sélection : le document est chargé, le curseur seul existe.
     const items = await openMenu(wrapper);
-    clickItem(items, 'Envoyer à l\'assistant');
-    await wrapper.vm.$nextTick();
-
+    expect(hasEntry(items, 'Envoyer à l\'assistant')).toBe(false);
     expect(registry.pending.value).toHaveLength(0);
     expect(openAssistant).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('la sélection disparue referme l\'entrée au prochain menu (le menu suit la sélection)', async () => {
+    const client = makeFiveLineClient();
+    const registry = createAttachments();
+    const wrapper = mount(Editor, {
+      props: editorProps('src/a.txt'),
+      global: {
+        provide: {
+          'sandbox-fs': ref(client),
+          'ide-attachments': registry,
+          'open-assistant': vi.fn(),
+        },
+        components: { ContextMenu },
+      },
+    });
+
+    await flushMicrotasks();
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    const view = (wrapper.vm as unknown as { getView: () => EditorView }).getView();
+    await openMenu(wrapper);
+    select(wrapper, view.state.doc.line(1).from, view.state.doc.line(2).to);
+    expect(hasEntry(await menuItems(), 'Envoyer à l\'assistant')).toBe(true);
+
+    // La sélection est repliée (un clic simple la remplace par un curseur) :
+    // l'entrée quitte le menu.
+    select(wrapper, view.state.doc.line(1).from, view.state.doc.line(1).from);
+    expect(hasEntry(await menuItems(), 'Envoyer à l\'assistant')).toBe(false);
     wrapper.unmount();
   });
 
@@ -1199,12 +1304,10 @@ describe('Editor.vue — envoyer la sélection à l\'assistant (ide.sdd)', () =>
     await flushMicrotasks();
     await flushMicrotasks();
 
-    const items = await openMenu(wrapper);
-    const { getView } = wrapper.vm as { getView: () => EditorView };
-    const view = getView();
-    view.dispatch({
-      selection: EditorSelection.single(view.state.doc.line(1).from, view.state.doc.line(3).to),
-    });
+    const view = (wrapper.vm as unknown as { getView: () => EditorView }).getView();
+    await openMenu(wrapper);
+    select(wrapper, view.state.doc.line(1).from, view.state.doc.line(3).to);
+    const items = await menuItems();
     clickItem(items, 'Envoyer à l\'assistant');
     await wrapper.vm.$nextTick();
 
