@@ -8,7 +8,7 @@ import { routes } from '../../router';
 // (groupes nommés en ordre alphabétique, artefacts du plus récent au plus ancien), le
 // choix d'un artefact ouvre sa page (route `artifact`). Les données passent par la route
 // projet `GET /api/projects/{projectName}/artifacts` (app/src/api/artifacts.sdd : forme
-// `[{ id, group, title, updated_at }]`, jamais de `html`) ; le `fetch` global est mocké
+// `[{ id, group, title, format, updated_at }]`, jamais de `html`) ; le `fetch` global est mocké
 // comme dans ArtifactView.spec.ts / WorkflowsWidget.spec.ts. Handles verrouillés ici aussi :
 // aucun `html` affiché, état vide (« demandez à l'assistant une maquette »), erreur
 // avec Réessayer.
@@ -38,15 +38,23 @@ const settle = async (rounds = 6): Promise<void> => {
 };
 
 /** Artefact rendu par `GET /api/projects/{p}/artifacts` (app/src/api/artifacts.sdd —
- *  le `html` n'est jamais dans la réponse). */
+ *  forme `[{ id, group, title, format, updated_at }]`, le `html` n'est jamais dans la
+ *  réponse). */
 function row(
-  fields: Partial<{ id: number; group: string; title: string; updated_at: string }> = {},
+  fields: Partial<{
+    id: number;
+    group: string;
+    title: string;
+    format: 'html' | 'svg';
+    updated_at: string;
+  }> = {},
 ) {
   const id = fields.id ?? 1;
   return {
     id,
     group: fields.group ?? 'maquettes',
     title: fields.title ?? `Artefact ${id}`,
+    format: fields.format ?? ('html' as const),
     updated_at: fields.updated_at ?? '2026-12-11T00:00:00Z',
   };
 }
@@ -132,6 +140,32 @@ describe('ArtifactList', () => {
     expect(ideOpen).toHaveBeenCalledWith('artifact', '5', 'Maquette profil');
     // Aucune navigation : la route courante n'est pas la page de l'artefact.
     expect(router.currentRoute.value.name).not.toBe('artifact');
+  });
+
+  it('signale un dessin par un badge « SVG » (format svg de la liste)', async () => {
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/projects/foo/artifacts') {
+        return json([
+          row({ id: 7, title: 'Maquette accueil', updated_at: '2026-12-11T00:00:00Z' }),
+          row({ id: 5, title: 'Dessin', format: 'svg', updated_at: '2026-12-13T00:00:00Z' }),
+        ]);
+      }
+      return undefined;
+    });
+
+    const { wrapper } = mountList('foo');
+    await settle();
+
+    const items = wrapper.findAll('[data-test="artifact-item"]');
+    // Du plus récent au plus ancien : « Dessin » (svg) d'abord.
+    expect(items[0]!.text()).toContain('Dessin');
+    expect(items[1]!.text()).toContain('Maquette accueil');
+    // Le dessin est signalé par le badge « SVG »…
+    const badge = items[0]!.find('[data-test="artifact-badge-svg"]');
+    expect(badge.exists()).toBe(true);
+    expect(badge.text()).toBe('SVG');
+    // …et un artefact html ne l'est pas.
+    expect(items[1]!.find('[data-test="artifact-badge-svg"]').exists()).toBe(false);
   });
 
   it('la liste est demandée sur la route du projet, jamais celle d\'un autre projet', async () => {

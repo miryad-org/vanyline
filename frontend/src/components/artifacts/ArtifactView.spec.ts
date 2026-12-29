@@ -36,14 +36,16 @@ const settle = async (rounds = 6): Promise<void> => {
   for (let i = 0; i < rounds; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
-/** Ligne `artifacts` (colonnes de `app/src/db/entities/artifacts.rs`). */
-function row(fields: Partial<{ id: number; title: string; html: string }> = {}) {
+/** Ligne `artifacts` (colonnes de `app/src/db/entities/artifacts.rs` — `format` vaut
+ *  `html` ou `svg`, défaut `html`). */
+function row(fields: Partial<{ id: number; title: string; html: string; format: 'html' | 'svg' }> = {}) {
   return {
     id: 7,
     owner_id: 1,
     project_id: 3,
     group: 'maquettes',
     title: 'Maquette accueil',
+    format: 'html' as const,
     html: '<h1>Accueil</h1>',
     created_at: '2026-12-10T00:00:00Z',
     updated_at: '2026-12-11T00:00:00Z',
@@ -112,6 +114,32 @@ describe('ArtifactView', () => {
     const domWithoutSrcdoc = wrapper.html().replace(/ srcdoc="[^"]*"/g, '');
     expect(domWithoutSrcdoc).not.toContain('<h1>Accueil</h1>');
     expect(wrapper.find('iframe').exists()).toBe(true);
+  });
+
+  it('passe le format de l\'artefact au cadre : html par défaut', async () => {
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/v1/artifacts/7') return json(row());
+      return undefined;
+    });
+    const wrapper = mountView(createTestRouter());
+    await settle();
+    expect(wrapper.findComponent(ArtifactFrame).props('format')).toBe('html');
+  });
+
+  it('passe le format de l\'artefact au cadre : un dessin est rendu en svg', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/v1/artifacts/7') {
+        return json(row({ format: 'svg', html: svg, title: 'Dessin' }));
+      }
+      return undefined;
+    });
+    const wrapper = mountView(createTestRouter());
+    await settle();
+    const frame = wrapper.findComponent(ArtifactFrame);
+    expect(frame.exists()).toBe(true);
+    expect(frame.props('format')).toBe('svg');
+    expect(frame.props('html')).toBe(svg);
   });
 
   it('Scenario: zoom — la valeur de zoom passée au cadre change (+, −, ajuster)', async () => {

@@ -22,6 +22,8 @@ interface ArtifactRow {
   project_id: number;
   group: string;
   title: string;
+  /** Format de l'artefact (`app/src/api/artifacts.sdd` : `html` ou `svg`). */
+  format: 'html' | 'svg';
   html: string;
   created_at: string;
   updated_at: string;
@@ -210,7 +212,12 @@ watch(() => props.artifactId, load);
       <template v-else-if="artifact !== null && !isEmpty">
         <h1 class="artifact-view__title" data-test="artifact-title">{{ artifact.title }}</h1>
         <div class="artifact-view__frame">
-          <ArtifactFrame :html="artifact.html" :title="artifact.title" :zoom="zoom" />
+          <ArtifactFrame
+            :html="artifact.html"
+            :format="artifact.format"
+            :title="artifact.title"
+            :zoom="zoom"
+          />
         </div>
       </template>
       <p v-else-if="artifact !== null" class="artifact-view__state" data-test="artifact-empty">

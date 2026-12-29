@@ -3,8 +3,9 @@
 // groupes (ordre alphabétique), leurs artefacts du plus récent au plus ancien
 // (`updated_at`). Données par `GET /api/projects/{projectName}/artifacts`
 // (app/src/api/artifacts.sdd : résolution du nom en projet côté serveur ; la forme
-// `[{ id, group, title, updated_at }]` ne contient AUCUN `html` — Handles) ; chaque
-// artefact est un bouton qui ouvre sa page (route `artifact`).
+// `[{ id, group, title, format, updated_at }]` ne contient AUCUN `html` — Handles) ; chaque
+// artefact est un bouton qui ouvre sa page (route `artifact`), un format `svg` étant
+// signalé par un badge « SVG ».
 // États : chargement, vide (« demandez à l'assistant une maquette »), erreur avec
 // Réessayer. Usage à 360 px (Must) : aucune largeur fixe, tout s'enroule.
 
@@ -18,6 +19,8 @@ interface ArtifactSummary {
   id: number;
   group: string;
   title: string;
+  /** Format de l'artefact (`app/src/api/artifacts.sdd` : `html` ou `svg`). */
+  format: 'html' | 'svg';
   updated_at: string;
 }
 
@@ -113,6 +116,7 @@ function open(row: ArtifactSummary): void {
           <li v-for="row in g.rows" :key="row.id">
             <button type="button" class="al-item" data-test="artifact-item" @click="open(row)">
               {{ row.title }}
+              <span v-if="row.format === 'svg'" class="al-badge" data-test="artifact-badge-svg">SVG</span>
             </button>
           </li>
         </ul>
@@ -190,5 +194,17 @@ function open(row: ArtifactSummary): void {
 
 .al-item:hover {
   border-color: var(--accent);
+}
+
+/* Badge « SVG » : signale un dessin (format svg de la liste). */
+.al-badge {
+  margin-left: 6px;
+  padding: 1px 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  vertical-align: middle;
 }
 </style>
