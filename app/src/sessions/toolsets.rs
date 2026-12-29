@@ -6156,7 +6156,10 @@ mod tests {
     /// serveur `grafana`, et pour `vanyline-contexte-projet` le type de contexte du
     /// catalogue `G_project` que le hook `project-contexts` relit pour la nature du
     /// contexte référencé. Un nom de ressource, de champ ou une forme qui change dans
-    /// miryad-core ou lymaille fait échouer ce test.
+    /// miryad-core ou lymaille fait échouer ce test. Et chaque toolset créé par un
+    /// exemple s'ASSEMBLE (`lymaille`) avec, pour chacun de ses rôles, un module
+    /// factice : un import non déclaré dans `dependencies` fait échouer ce test
+    /// ([`assembler_les_toolsets_crees`]).
     #[tokio::test(flavor = "multi_thread")]
     async fn les_exemples_des_skills_s_executent() {
         use miryad_core::users::{ADMIN_GROUP_NAME, resolve_user, sync_group_memberships};
@@ -6190,6 +6193,7 @@ mod tests {
             ),
         ];
 
+        let mut assembles = 0usize;
         for (nom_skill, contenu) in skills {
             // Base neuve par skill (Scenario) : migrations, serveur `grafana` (Given),
             // et pour `vanyline-contexte-projet` seulement le type `G_project` que son
@@ -6205,7 +6209,7 @@ mod tests {
             sync_group_memberships(&db, admin.id, &[ADMIN_GROUP_NAME.to_string()])
                 .await
                 .expect("appartenance au groupe admin");
-            let moteur = moteur_g_resources(db, "sub-admin");
+            let moteur = moteur_g_resources(db.clone(), "sub-admin");
 
             // Dans l'ordre du document, chaque bloc `rhai` contenant `G_resources::`.
             let blocs: Vec<String> = blocs_rhai(contenu)
@@ -6222,7 +6226,76 @@ mod tests {
             for bloc in &blocs {
                 executer_bloc(&moteur, nom_skill, bloc);
             }
+            // And « chaque toolset créé par un exemple s'ASSEMBLE » : les toolsets
+            // privés que les blocs ont créés dans cette base neuve sont assemblés par
+            // `lymaille`, un module factice par rôle.
+            assembles =
+                assembles.saturating_add(assembler_les_toolsets_crees(&db, nom_skill).await);
         }
+        // Garde de non-vacuité de la clause d'assemblage : au moins un toolset créé
+        // par un exemple a été assemblé — sinon la clause ne vérifierait rien.
+        assert!(
+            assembles > 0,
+            "au moins un toolset créé par un exemple des skills d'action doit être \
+             assemblé (clause « chaque toolset créé par un exemple s'ASSEMBLE »)"
+        );
+    }
+
+    /// And « chaque toolset créé par un exemple s'ASSEMBLE (`lymaille`) avec, pour
+    /// chacun de ses rôles, un module factice : un import non déclaré dans
+    /// `dependencies` fait échouer le test » (Scenario « les exemples des skills
+    /// s'exécutent », `toolsets.sdd`) : chaque toolset privé créé par le skill est
+    /// relu en base (table `miryad_lymaille_toolsets`), désérialisé en
+    /// `lymaille::Toolset` et assemblé par `lymaille::assemble` avec un module
+    /// factice par rôle de son registre de capacités. L'assemblage de lymaille ne
+    /// résout les imports que depuis les `dependencies` déclarées : un import non
+    /// déclaré laisse le toolset de côté (`failures`), et ce test échoue. Retourne
+    /// le nombre de toolsets assemblés.
+    async fn assembler_les_toolsets_crees(db: &DatabaseConnection, nom_skill: &str) -> usize {
+        use miryad_core::lymaille::definitions::private_toolset;
+
+        let lignes = private_toolset::Entity::find()
+            .all(db)
+            .await
+            .expect("la lecture des toolsets créés réussit");
+        let contexte = ToolsetContext::new("ctx-exemples".to_owned(), ContextLevel::Session)
+            .expect("un contexte valide se construit")
+            .resolve(Vec::<(String, String, serde_json::Value)>::new())
+            .expect("un contexte vide se résout");
+        let mut nombre = 0usize;
+        for ligne in lignes {
+            let actif = ligne
+                .active
+                .expect("l'exemple du skill pose une version active");
+            let cree: Toolset =
+                serde_json::from_value(actif).expect("la version active relit un Toolset");
+            // Un module factice par rôle : l'assemblage n'a besoin que du NOM d'une
+            // dépendance (aucune fonction n'est appelée à l'assemblage) — le nom du
+            // rôle est écrit dans `roles` ET dans `dependencies` (skill
+            // `vanyline-brancher-mcp`).
+            let mut capacites = Capabilities::compiled();
+            for role in cree.roles().keys() {
+                capacites = capacites
+                    .with_module(role, module_factice_vide())
+                    .expect("un nom de rôle frais au registre");
+            }
+            let assemblage = assemble(
+                std::slice::from_ref(&cree),
+                &capacites,
+                &contexte,
+                &ScratchpadLimits::new(),
+            );
+            assert!(
+                assemblage.failures().is_empty(),
+                "le toolset `{}` créé par un exemple du skill `{nom_skill}` doit \
+                 s'assembler (un import non déclaré dans `dependencies` fait échouer \
+                 ce test) : {:?}",
+                cree.name(),
+                assemblage.failures()
+            );
+            nombre = nombre.saturating_add(1);
+        }
+        nombre
     }
 
     /// Seed : le serveur MCP `grafana` du Given du Scenario — insertion directe par
