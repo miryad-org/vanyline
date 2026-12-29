@@ -15,6 +15,7 @@ import {
 import { ResourceError } from '../../api/resourceClient';
 import { UNSAVED_INPUT_KEY, type DeclarerSaisie } from '../../uiActions';
 import { WIDGET_TYPES } from './widgetRegistry';
+import { GRID_COLUMNS } from './gridLayout';
 import DashboardGridEditor from './DashboardGridEditor.vue';
 
 /** Édition d'un tableau (`DashboardEditor.sdd`, `DEC-6`) : deux modes — la grille
@@ -101,6 +102,51 @@ function texteExpert(): string {
   return view?.state.doc.toString() ?? JSON.stringify(widgets.value, null, 2);
 }
 
+/** Un entier JSON ? */
+function estEntier(valeur: unknown): valeur is number {
+  return typeof valeur === 'number' && Number.isInteger(valeur);
+}
+
+/** Un widget (`Handles` : un objet avec `id` chaîne non vide, `type` chaîne et `x`,
+ *  `y`, `w`, `h` entiers dans les bornes de la grille — `x` ≥ 0, `y` ≥ 0, `w` ≥ 1 avec
+ *  `x + w` ≤ 12, `h` ≥ 1). L'unicité des `id` et la grammaire de `config` ne sont pas
+ *  vérifiées ici : l'unicité parcourt le tableau, la grammaire de `config` appartient au
+ *  type déclaré et le serveur valide. */
+function estWidget(valeur: unknown): valeur is Widget {
+  if (typeof valeur !== 'object' || valeur === null || Array.isArray(valeur)) return false;
+  const w = valeur as Record<string, unknown>;
+  if (typeof w.id !== 'string' || w.id === '') return false;
+  if (typeof w.type !== 'string') return false;
+  const { x, y, w: largeur, h } = w;
+  return (
+    estEntier(x) &&
+    estEntier(y) &&
+    estEntier(largeur) &&
+    estEntier(h) &&
+    x >= 0 &&
+    y >= 0 &&
+    largeur >= 1 &&
+    x + largeur <= GRID_COLUMNS &&
+    h >= 1
+  );
+}
+
+/** La raison pour laquelle `elements` n'est pas un tableau de widgets (`Handles`), ou
+ *  `null` s'il l'est : chaque élément est un widget et les `id` sont uniques. */
+function raisonWidget(elements: readonly unknown[]): string | null {
+  const vus = new Set<string>();
+  for (const [indice, element] of elements.entries()) {
+    if (!estWidget(element)) {
+      return `Les widgets forment un tableau [{ id, type, config, x, y, w, h }] : l'élément ${indice} n'est pas un widget valide.`;
+    }
+    if (vus.has(element.id)) {
+      return `Les identifiants de widgets sont uniques : « ${element.id} » apparaît plus d'une fois.`;
+    }
+    vus.add(element.id);
+  }
+  return null;
+}
+
 /** Relit le texte expert en tableau de widgets ; `null` si le JSON est illisible ou
  *  n'est pas un tableau de widgets — la raison est affichée, le texte n'est jamais
  *  perdu (`Handles` : sans rien perdre du texte). */
@@ -114,6 +160,11 @@ function lireExpert(illisible: string, pasUnTableau: string): Widget[] | null {
   }
   if (!Array.isArray(parsed)) {
     error.value = pasUnTableau;
+    return null;
+  }
+  const raison = raisonWidget(parsed);
+  if (raison !== null) {
+    error.value = raison;
     return null;
   }
   return parsed as Widget[];

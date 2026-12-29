@@ -341,6 +341,64 @@ describe('DashboardEditor — grille par défaut et mode « Expert »', () => {
   });
 });
 
+// Scenario « pas un tableau de widgets » (DashboardEditor.sdd) : en mode expert,
+// `[null]`, `[{}]`, un `"x":"1"` ou deux `id` identiques ne sont pas un tableau de
+// widgets (`Handles` : un widget est un objet avec `id` chaîne non vide et unique,
+// `type` chaîne et `x`, `y`, `w`, `h` entiers dans les bornes de la grille) ; on ne
+// quitte pas le mode expert, le texte est intact, la raison est affichée.
+describe('DashboardEditor — pas un tableau de widgets', () => {
+  const casInvalides: Array<{ nom: string; texte: string }> = [
+    { nom: '`[null]`', texte: '[null]' },
+    { nom: '`[{}]`', texte: '[{}]' },
+    { nom: 'un `\"x\":\"1\"`', texte: '"x":"1"' },
+    {
+      nom: 'deux `id` identiques',
+      texte: JSON.stringify([tuile('doublon'), tuile('doublon', { x: 6 })]),
+    },
+  ];
+
+  it.each(casInvalides)(
+    'Scenario: pas un tableau de widgets — $nom : le mode expert est gardé, le texte intact, la raison affichée',
+    async ({ texte }) => {
+      const wrapper = mount(DashboardEditor, {
+        props: { view: view({ widgets: [tuile('a')] }) },
+      });
+      await ouvrirExpert(wrapper);
+      setEditorDoc(wrapper, texte);
+
+      // On demande la grille.
+      await versGrille(wrapper);
+
+      // Le mode expert est gardé : la grille n'est pas rendue, l'éditeur JSON l'est.
+      expect(wrapper.find('[data-test="dashboard-grid-editor"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="widgets-editor"]').exists()).toBe(true);
+      // La raison est affichée (elle décrit la forme attendue des widgets).
+      const erreur = wrapper.get('[data-test="editor-error"]');
+      expect(erreur.text().trim()).not.toBe('');
+      expect(erreur.text()).toContain('widget');
+      // Le texte est intact : rien n'est perdu ni corrigé en silence.
+      expect(editorDoc(wrapper)).toBe(texte);
+    },
+  );
+
+  it('Scenario: pas un tableau de widgets — un tableau de widgets valides passe', async () => {
+    const wrapper = mount(DashboardEditor, {
+      props: { view: view({ widgets: [tuile('a')] }) },
+    });
+    await ouvrirExpert(wrapper);
+    const valides = [tuile('a', { x: 0, y: 0, w: 6, h: 2 }), tuile('b', { x: 6, y: 0, w: 6, h: 2 })];
+    const texte = JSON.stringify(valides, null, 2);
+    setEditorDoc(wrapper, texte);
+
+    await versGrille(wrapper);
+
+    // Définition valide : la grille reprend la définition relue, aucune erreur.
+    expect(wrapper.find('[data-test="dashboard-grid-editor"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="editor-error"]').exists()).toBe(false);
+    expect(wrapper.findAll('[data-test="grid-tile"]')).toHaveLength(2);
+  });
+});
+
 // Scenario « un tableau en cours d'édition se déclare » (DashboardEditor.sdd) : le
 // déclarant `vanyline.unsavedInput` répond vrai jusqu'à l'enregistrement ou
 // l'annulation, et il est retiré au démontage. Clé reprise de
