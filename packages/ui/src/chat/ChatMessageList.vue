@@ -2,11 +2,14 @@
 /** Liste de messages du chat (`chat.sdd`, Exposes `ChatMessageList`) : possède
  *  le défilement — la liste est le seul élément qui défile de la session
  *  (Handles « Mise en page ») — et rend les messages par `chatRender.sdd`
- *  (`groupParts`, `ChatMarkdown`, `ChatActivity`, `ChatNotice`). La bulle de
- *  l'utilisateur est du texte brut (jamais HTML ni markdown, Must) ; la liste
- *  affiche l'invite d'une session vide et la ligne d'attente ; le suivi du bas
- *  (Handles « Suivi du bas ») ne repose que sur l'état de défilement de la
- *  liste elle-même. Couleurs exclusivement par les jetons de
+ *  (`groupParts`, `ChatMarkdown`, `ChatActivity`, `ChatNotice`). Le message de
+ *  l'utilisateur est rendu en markdown par le MÊME composant que l'assistant
+ *  (`ChatMarkdown`) : aucun HTML brut (plugin `html` de comark désactivé),
+ *  liens filtrés ; les retours à la ligne simples sont conservés par le
+ *  `pre-wrap` hérité de la bulle (Handles « Message de l'utilisateur »). La
+ *  liste affiche l'invite d'une session vide et la ligne d'attente ; le suivi
+ *  du bas (Handles « Suivi du bas ») ne repose que sur l'état de défilement de
+ *  la liste elle-même. Couleurs exclusivement par les jetons de
  *  `frontend/src/theme.css` (Must `chat.sdd`). Rien n'est journalisé. */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { UIMessage } from 'ai';
@@ -90,10 +93,12 @@ const waiting = computed<boolean>(() => {
   );
 });
 
-/** Texte brut d'un message utilisateur : concatenation de ses parties `text`,
- *  rendu par interpolation — jamais interprété comme markdown ni comme HTML
- *  (Must `chat.sdd`). Déensif comme `chatParts.ts` : toute forme malformée
- *  donne une chaîne vide, jamais une exception. */
+/** Texte d'un message utilisateur : concatenation de ses parties `text`, rendu
+ *  en markdown par `ChatMarkdown` (`chat.sdd`, Handles « Message de
+ *  l'utilisateur »). Le HTML brut reste du texte : le plugin `html` de comark
+ *  n'est pas activé (Must `chat.sdd` — le texte d'un message utilisateur n'est
+ *  jamais interprété comme du HTML). Déensif comme `chatParts.ts` : toute forme
+ *  malformée donne une chaîne vide, jamais une exception. */
 function userText(msg: UIMessage): string {
   if (!Array.isArray(msg.parts)) return '';
   let text = '';
@@ -225,7 +230,13 @@ defineExpose({ scrollToBottom });
                 :alt="image.name"
               />
             </div>
-            {{ userText(msg) }}
+            <!-- Rendu markdown (`chat.sdd`, Handles « Message de
+                 l'utilisateur ») : le MÊME composant que les messages de
+                 l'assistant (`chatRender.sdd` — aucun HTML brut, plugin
+                 `html` de comark désactivé, liens filtrés). Les retours à la
+                 ligne simples sont conservés par le `pre-wrap` hérité de la
+                 bulle. -->
+            <ChatMarkdown :text="userText(msg)" />
           </div>
         </div>
         <div v-else class="chat-message-list__assistant">
@@ -340,8 +351,10 @@ defineExpose({ scrollToBottom });
   min-width: 0;
 }
 
-/* Message utilisateur : bulle à droite, texte brut (`white-space: pre-wrap`,
-   interpolation — jamais injecté comme HTML). */
+/* Message utilisateur : bulle à droite, rendu en markdown par `ChatMarkdown`
+   (`chat.sdd`, Handles « Message de l'utilisateur »). Le `white-space:
+   pre-wrap` de la bulle est hérité par le contenu markdown : c'est lui qui
+   conserve chaque retour à la ligne simple. */
 .chat-message-list__user {
   display: flex;
   justify-content: flex-end;
@@ -357,6 +370,13 @@ defineExpose({ scrollToBottom });
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* La racine de `ChatMarkdown` impose `color: var(--text)` (feuille « prose »
+   de `chatRender.sdd`) : dans la bulle, on reprend le texte d'accent — la bulle
+   garde `--accent-text` (Handles « Message de l'utilisateur »). */
+.chat-message-list__bubble :deep(.chat-markdown) {
+  color: var(--accent-text);
 }
 
 /* Vignettes des images jointes (`images.sdd`) : rangée dans la bulle

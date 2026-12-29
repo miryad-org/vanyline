@@ -54,7 +54,11 @@ describe('ChatSession — flux', () => {
       await settle();
     }
     const reasoning = () => wrapper.find('.chat-message-list__reasoning-text');
-    const text = () => wrapper.find('.md');
+    // Le message utilisateur est lui aussi rendu par `ChatMarkdown`
+    // (`chat.sdd`, Handles « Message de l'utilisateur » — le MÊME composant
+    // que l'assistant) : le bloc de texte en flux est celui du message
+    // assistant, le dernier de sa colonne.
+    const text = () => wrapper.findAll('.chat-message-list__assistant .md').at(-1)!;
 
     await push({ type: 'start' });
     await push({ type: 'reasoning-start', id: 'r' });

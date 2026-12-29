@@ -4,6 +4,7 @@ import { nextTick, reactive } from 'vue';
 import type { UIMessage } from 'ai';
 import ChatMessageList from './ChatMessageList.vue';
 import ChatMarkdown from './ChatMarkdown.vue';
+import ChatCodeBlock from './ChatCodeBlock.vue';
 import ChatActivity from './ChatActivity.vue';
 import ChatNotice from './ChatNotice.vue';
 import listSource from './ChatMessageList.vue?raw';
@@ -11,7 +12,7 @@ import listSource from './ChatMessageList.vue?raw';
 /** Contrats testés : `chat.sdd` — Exposes `ChatMessageList`, Handles « Mise en
  *  page », « Suivi du bas », « Session vide », « Attente », « Message de
  *  l'utilisateur… » ; Scenarios `suivi_du_bas`, `envoi_ramene_au_bas`,
- *  `session_vide`, `attente_de_la_reponse`, `message_utilisateur_en_texte_brut`
+ *  `session_vide`, `attente_de_la_reponse`, `message_utilisateur_en_markdown`
  *  et `la_saisie_reste_en_bas` (partie liste). Le rendu des parties appartient
  *  à `chatRender.sdd` : ici on verrouille le branchement, pas son contenu. */
 
@@ -84,6 +85,16 @@ async function flush(): Promise<void> {
   await nextTick();
 }
 
+/** Le composant `Markdown` (@comark/vue) a un setup async : sous `<Suspense>`
+ *  il ne rend qu'après des macrotâches — même attente que
+ *  `ChatMarkdown.spec.ts`. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((r) => setTimeout(r, 20));
+    await nextTick();
+  }
+}
+
 function toBottomButton(wrapper: VueWrapper) {
   return wrapper.find('button[aria-label="Aller en bas"]');
 }
@@ -140,21 +151,65 @@ describe('ChatMessageList — session_vide', () => {
   });
 });
 
-// --- Scenario: message_utilisateur_en_texte_brut ---
+// --- Scenario: message_utilisateur_en_markdown (chat.sdd, 0.2.0) ---
 
-describe('ChatMessageList — message_utilisateur_en_texte_brut', () => {
-  it('un message utilisateur sur deux lignes avec du gras markdown et une balise HTML s’affiche tel quel, sans strong ni b', () => {
-    const raw = '**gras**\n<b>gras</b>';
+describe('ChatMessageList — message_utilisateur_en_markdown', () => {
+  it('gras et bloc de code mis en forme, deux lignes simples sur deux lignes, balise HTML restée texte', async () => {
+    const raw = [
+      '**gras**',
+      '',
+      '```rust',
+      'fn a() {}',
+      '```',
+      '',
+      'ligne un',
+      'ligne deux',
+      '',
+      '<b>gras</b>',
+    ].join('\n');
     const wrapper = mountList({ messages: [userMessage(raw)] });
+    await settle();
+
     const bubble = wrapper.get('.chat-message-list__bubble');
-    expect(bubble.text()).toBe(raw);
-    expect(bubble.find('strong').exists()).toBe(false);
+
+    // Le gras markdown est mis en forme — rendu par le MÊME composant que les
+    // messages de l'assistant.
+    expect(bubble.get('strong').text()).toBe('gras');
+
+    // Le bloc de code est mis en forme (cadre ChatCodeBlock, comme l'assistant).
+    const block = bubble.findComponent(ChatCodeBlock);
+    expect(block.exists()).toBe(true);
+    expect(block.props('language')).toBe('rust');
+    expect(String(block.props('code'))).toContain('fn a() {}');
+
+    // Les deux lignes simples restent sur deux lignes : le soft break de
+    // comark est un nœud texte '\n' dans le paragraphe, que le `pre-wrap`
+    // hérité de la bulle rend comme un saut de ligne.
+    const paragraph = bubble.findAll('p').find((p) => p.text().includes('ligne un'));
+    expect(paragraph, 'paragraphe des deux lignes présentes').toBeDefined();
+    expect(paragraph!.text()).toBe('ligne un\nligne deux');
+
+    // La balise HTML de mise en gras reste du texte : aucun élément `b`
+    // (Must `chat.sdd` — le texte d'un message utilisateur n'est jamais
+    // interprété comme du HTML).
     expect(bubble.find('b').exists()).toBe(false);
+    expect(bubble.text()).toContain('<b>gras</b>');
+
     // La bulle est bien un conteneur utilisateur (aligné à droite côté style).
     expect(wrapper.find('.chat-message-list__user').exists()).toBe(true);
   });
 
-  it('garde sur la feuille de style : bulle ≤ 85 %, pre-wrap, jetons d’accent (jsdom n’applique pas le CSS scopé)', () => {
+  it('le message utilisateur est rendu par ChatMarkdown, comme les messages de l’assistant', () => {
+    const wrapper = mountList({
+      messages: [userMessage('**gras**'), assistantTextMessage('**moi aussi**')],
+    });
+    const markdowns = wrapper.findAllComponents(ChatMarkdown);
+    expect(markdowns).toHaveLength(2);
+    expect(markdowns[0]!.props('text')).toBe('**gras**');
+    expect(markdowns[1]!.props('text')).toBe('**moi aussi**');
+  });
+
+  it('garde sur la feuille de style : bulle ≤ 85 %, pre-wrap (sauts de ligne conservés), jetons d’accent (jsdom n’applique pas le CSS scopé)', () => {
     expect(listSource).toContain('max-width: 85%');
     expect(listSource).toContain('white-space: pre-wrap');
     expect(listSource).toContain('background: var(--accent-bg)');
