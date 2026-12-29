@@ -1,5 +1,5 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { ApiError, createApiClient } from './client';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { ApiError, createApiClient, restoreSavedRoute } from './client';
 
 describe('createApiClient', () => {
   let fetchSpy: ReturnType<typeof vi.spyOn>;
@@ -7,6 +7,7 @@ describe('createApiClient', () => {
   beforeEach(() => {
     fetchSpy = vi.spyOn(globalThis, 'fetch');
     fetchSpy.mockClear();
+    sessionStorage.clear();
   });
 
   it("get envoie credentials: 'include' et renvoie le JSON typé", async () => {
@@ -134,7 +135,7 @@ describe('createApiClient', () => {
   });
 
   it('réponse 401 redirige vers /auth/login', async () => {
-    vi.stubGlobal('location', { href: '' });
+    vi.stubGlobal('location', { href: '', pathname: '/p/demo/s/base', search: '' });
     const client = createApiClient();
     (fetchSpy as any).mockResolvedValue(
       new Response(JSON.stringify({ error: 'VNL-AUTH-001: Not authenticated' }), {
@@ -150,7 +151,7 @@ describe('createApiClient', () => {
   });
 
   it('delete avec réponse 401 redirige vers /auth/login', async () => {
-    vi.stubGlobal('location', { href: '' });
+    vi.stubGlobal('location', { href: '', pathname: '/p/demo/s/base', search: '' });
     const client = createApiClient();
     (fetchSpy as any).mockResolvedValue(
       new Response(JSON.stringify({ error: 'VNL-AUTH-001: Not authenticated' }), {
@@ -285,3 +286,119 @@ describe('createApiClient', () => {
     await expect(client.get('/api/x')).rejects.toBeInstanceOf(SyntaxError);
   });
 });
+/** Clés `sessionStorage` contractualisées par les tests du scenario
+ *  « la reconnexion ramène où l'on était » (`client.sdd`) — littérales volontaires :
+ *  elles figent le format stocké, pas seulement le comportement. */
+const RETURN_ROUTE_KEY = 'vanyline:return-route';
+const RETURN_ROUTE_AT_KEY = 'vanyline:return-route-at';
+
+describe("la reconnexion ramène où l'on était (client.sdd)", () => {
+  let fetchSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy.mockClear();
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('avant de partir vers /auth/login, un 401 garde la route actuelle dans sessionStorage', async () => {
+    vi.stubGlobal('location', { href: '', pathname: '/p/demo/s/base', search: '' });
+    const client = createApiClient();
+    (fetchSpy as any).mockResolvedValue(
+      new Response(JSON.stringify({ error: 'VNL-AUTH-001: Not authenticated' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await expect(client.get('/api/me')).rejects.toBeInstanceOf(ApiError);
+
+    expect(window.location.href).toBe('/auth/login');
+    expect(sessionStorage.getItem(RETURN_ROUTE_KEY)).toBe('#/p/demo/s/base');
+    expect(Number(sessionStorage.getItem(RETURN_ROUTE_AT_KEY))).toBeGreaterThan(0);
+  });
+
+  it('un stockage refusé à la sauvegarde n’empêche pas le départ vers /auth/login', async () => {
+    vi.stubGlobal('location', { href: '', pathname: '/p/demo/s/base', search: '' });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('QuotaExceededError');
+    });
+    const client = createApiClient();
+    (fetchSpy as any).mockResolvedValue(
+      new Response(JSON.stringify({ error: 'VNL-AUTH-001: Not authenticated' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await expect(client.get('/api/me')).rejects.toBeInstanceOf(ApiError);
+
+    expect(window.location.href).toBe('/auth/login');
+  });
+
+  it("au démarrage à l'accueil, la route gardée est rétablie UNE fois puis effacée", () => {
+    vi.stubGlobal('location', { href: '', pathname: '/', search: '' });
+    seedReturnRoute('#/p/demo/s/base', Date.now());
+    const navigate = vi.fn();
+
+    restoreSavedRoute(navigate);
+
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith('/p/demo/s/base');
+    expect(sessionStorage.getItem(RETURN_ROUTE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(RETURN_ROUTE_AT_KEY)).toBeNull();
+
+    // Un second démarrage ne la rétablit pas : la valeur a été effacée.
+    restoreSavedRoute(navigate);
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('une valeur de plus de 10 minutes est ignorée', () => {
+    vi.stubGlobal('location', { href: '', pathname: '/', search: '' });
+    seedReturnRoute('#/p/demo/s/base', Date.now() - 11 * 60 * 1000);
+    const navigate = vi.fn();
+
+    restoreSavedRoute(navigate);
+
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('une valeur qui ne commence pas par #/ est ignorée', () => {
+    vi.stubGlobal('location', { href: '', pathname: '/', search: '' });
+    seedReturnRoute('https://example.org/p/demo', Date.now());
+    const navigate = vi.fn();
+
+    restoreSavedRoute(navigate);
+
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("un démarrage ailleurs qu'à l'accueil ignore la route gardée", () => {
+    vi.stubGlobal('location', { href: '', pathname: '/settings', search: '' });
+    seedReturnRoute('#/p/demo/s/base', Date.now());
+    const navigate = vi.fn();
+
+    restoreSavedRoute(navigate);
+
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("un stockage refusé au démarrage n'est pas une erreur", () => {
+    vi.stubGlobal('location', { href: '', pathname: '/', search: '' });
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('SecurityError');
+    });
+
+    expect(() => restoreSavedRoute(vi.fn())).not.toThrow();
+  });
+});
+
+function seedReturnRoute(route: string, at: number): void {
+  sessionStorage.setItem(RETURN_ROUTE_KEY, route);
+  sessionStorage.setItem(RETURN_ROUTE_AT_KEY, String(at));
+}

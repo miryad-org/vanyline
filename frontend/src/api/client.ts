@@ -206,9 +206,80 @@ async function requestVoid(
 }
 
 /** Session cookie absente/expirée : seule issue possible côté SPA, on renvoie
- *  vers le flow OIDC (`app` redirige lui-même vers Authentik). */
+ *  vers le flow OIDC (`app` redirige lui-même vers Authentik). Avant de partir,
+ *  la route courante est gardée dans `sessionStorage` pour être rétablie au
+ *  démarrage après la reconnexion (`client.sdd`, scenario « la reconnexion
+ *  ramène où l'on était »). */
 function redirectToLogin(): void {
+  saveRouteBeforeLogin();
   globalThis.location.href = '/auth/login';
+}
+
+/** Clés `sessionStorage` de la route gardée avant login (`client.sdd`, scenario
+ *  « la reconnexion ramène où l'on était »). La valeur de route porte le préfixe
+ *  `#/` : une valeur absente ou sans ce préfixe est ignorée au démarrage. */
+const RETURN_ROUTE_KEY = 'vanyline:return-route';
+const RETURN_ROUTE_AT_KEY = 'vanyline:return-route-at';
+
+/** Garde la route courante (forme `#/…`, chemin + requête) avec son instant,
+ *  pour un rétablissement une fois au démarrage après reconnexion. Un stockage
+ *  refusé (navigation privée, quota) n'est pas une erreur : on part quand même
+ *  vers le login, sans route gardée (`client.sdd`). */
+function saveRouteBeforeLogin(): void {
+  try {
+    const route = `#${globalThis.location.pathname}${globalThis.location.search}`;
+    globalThis.sessionStorage.setItem(RETURN_ROUTE_KEY, route);
+    globalThis.sessionStorage.setItem(RETURN_ROUTE_AT_KEY, String(Date.now()));
+  } catch {
+    // Stockage refusé : scenario « la reconnexion ramène où l'on était » —
+    // « un stockage refusé n'est pas une erreur », le départ vers login prime.
+  }
+}
+
+/** Ancienne durée maximale d'une route gardée (10 minutes, `client.sdd`,
+ *  scenario « la reconnexion ramène où l'on était »). */
+const RETURN_ROUTE_MAX_AGE_MS = 10 * 60 * 1000;
+
+/** Rétablit au démarrage la route gardée avant le login
+ *  (`client.sdd`, scenario « la reconnexion ramène où l'on était ») : après une
+ *  reconnexion, l'app recharge à l'accueil ; si une route valide y attend,
+ *  `navigate` reçoit son chemin (préfixe `#` retiré) et la valeur est effacée
+ *  — le rétablissement n'a lieu qu'une fois. Sont ignorées (sans navigation) :
+ *  une valeur absente, une valeur de plus de 10 minutes, une valeur qui ne
+ *  commence pas par `#/`, un démarrage ailleurs qu'à l'accueil. Un stockage
+ *  refusé n'est jamais une erreur. */
+export function restoreSavedRoute(navigate: (path: string) => void): void {
+  let route: string | null;
+  let at: string | null;
+  try {
+    route = globalThis.sessionStorage.getItem(RETURN_ROUTE_KEY);
+    at = globalThis.sessionStorage.getItem(RETURN_ROUTE_AT_KEY);
+  } catch {
+    // Stockage refusé : rien à rétablir, rien à signaler.
+    return;
+  }
+  if (route === null) {
+    return;
+  }
+  // Démarrage ailleurs qu'à l'accueil : la route gardée est ignorée (l'entrée
+  // reste en place : une reconnexion récente peut encore retrouver l'accueil).
+  if (globalThis.location.pathname !== '/') {
+    return;
+  }
+  try {
+    globalThis.sessionStorage.removeItem(RETURN_ROUTE_KEY);
+    globalThis.sessionStorage.removeItem(RETURN_ROUTE_AT_KEY);
+  } catch {
+    return;
+  }
+  const savedAt = at === null ? Number.NaN : Number(at);
+  if (!Number.isFinite(savedAt) || Date.now() - savedAt > RETURN_ROUTE_MAX_AGE_MS) {
+    return;
+  }
+  if (!route.startsWith('#/')) {
+    return;
+  }
+  navigate(route.slice(1));
 }
 
 /** Extrait `VNL-XXX-\d+` d'une chaîne de message, sinon `undefined`. */
