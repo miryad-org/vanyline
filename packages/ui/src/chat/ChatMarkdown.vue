@@ -29,6 +29,26 @@ provide(
   computed(() => (props.streaming ?? false) && hasOpenFence(props.text)),
 );
 
+// Diagrammes (`chatRender.sdd`, Exposes « Diagrammes ») : SEUL le bloc ENCORE
+// OUVERT attend — un diagramme fermé reste un diagramme (rendu une fois, choix
+// « Source » gardé) pendant que la suite du message arrive. `chatMarkdownStreaming`
+// (Handles « Coût ») pilote la promotion `<pre>` → `EditorView` de TOUS les blocs ;
+// cette fonction donne à `ChatCodeBlock` l'état de SA propre fence : avec une
+// fence ouverte dans le texte, le bloc ouvert est le dernier — la ligne de fence
+// porte le nom du langage, donc son contenu est la FIN du texte. Un bloc dont le
+// contenu n'est pas cette fin a sa fence fermée, même en flux continu.
+function blockFenceOpen(code: string): boolean {
+  if (!(props.streaming ?? false)) return false;
+  if (!hasOpenFence(props.text)) return false;
+  // Bloc vide (ligne de fence seule) : repli sur l'attente — comportement global.
+  if (code === '') return true;
+  // comark retire un newline de fin au contenu du bloc (`token-processor`).
+  const text = props.text.endsWith('\n') ? props.text.slice(0, -1) : props.text;
+  return text === code || text.endsWith(`\n${code}`);
+}
+
+provide('chatMarkdownBlockFenceOpen', blockFenceOpen);
+
 // Échec du parse (`chatRender.sdd`, Handles « Premier rendu et échec du parse ») :
 // un texte que le markdown ne sait pas rendre s'affiche en texte brut, jamais un
 // message vide. `onErrorCaptured` interrompt la propagation (retourne `false`).

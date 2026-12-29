@@ -35,6 +35,19 @@ const props = defineProps<{
 const highlighter = inject<CodeHighlighterPort | null>('vanyline.codeHighlighter', null);
 const diagramRenderer = inject<DiagramRendererPort | null>('vanyline.diagramRenderer', null);
 
+/** État de la fence du bloc (`chatRender.sdd`, Exposes « Diagrammes ») : fourni
+ *  par `ChatMarkdown` — vrai seulement si la fence de CE bloc est encore
+ *  ouverte. Port absent (usage autonome : détail d'une étape, tests) : repli
+ *  sur `streaming`. */
+const blockFenceOpenOf = inject<((code: string) => boolean) | null>('chatMarkdownBlockFenceOpen', null);
+
+/** Le bloc attend-il son diagramme : SA propre fence est-elle encore ouverte ?
+ *  Le flux global du message ne fait pas attendre un bloc fermé — seul le bloc
+ *  ENCORE OUVERT attend (`chatRender.sdd`, Exposes « Diagrammes »). */
+const waitingForFence = computed(() =>
+  blockFenceOpenOf === null ? (props.streaming ?? false) : blockFenceOpenOf(props.code),
+);
+
 const host = ref<HTMLElement | null>(null);
 let view: EditorView | null = null;
 
@@ -123,7 +136,10 @@ const diagramSvg = ref<string | null>(null);
 const diagramError = ref<string | null>(null);
 
 const diagramActive = computed(
-  () => !props.streaming && (props.language ?? '').trim().toLowerCase() === 'mermaid' && diagramRenderer !== null,
+  () =>
+    !waitingForFence.value &&
+    (props.language ?? '').trim().toLowerCase() === 'mermaid' &&
+    diagramRenderer !== null,
 );
 
 /** Génération du rendu en cours : un bloc remplacé (démontage, changement de
@@ -168,7 +184,9 @@ watch(
 );
 
 onMounted(() => {
-  if (props.streaming) return;
+  // Seul le bloc ENCORE OUVERT attend (`chatRender.sdd`, Exposes « Diagrammes ») :
+  // un bloc fermé — même en flux global du message — est promu immédiatement.
+  if (waitingForFence.value) return;
   if (diagramActive.value) void renderDiagram();
   else mountEditor();
 });
@@ -222,10 +240,10 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </div>
-    <div v-if="streaming" class="chat-code-block__body">
-      <pre class="chat-code-block__pre">{{ code }}</pre>
-    </div>
-    <div v-else-if="diagramActive" class="chat-code-block__body">
+    <!-- Le diagramme prime sur le `<pre>` de flux : seul le bloc ENCORE OUVERT
+         attend (`chatRender.sdd`, Exposes « Diagrammes ») — un diagramme fermé
+         reste un diagramme pendant que la suite du message arrive. -->
+    <div v-if="diagramActive" class="chat-code-block__body">
       <!-- Rendu en échec ou vue « Source » : le bloc de code (`chatRender.sdd`,
            Exposes « Diagrammes ») ; pendant le premier rendu, le source aussi. -->
       <pre v-if="showSource || diagramError !== null || diagramSvg === null" class="chat-code-block__pre">{{
@@ -235,6 +253,9 @@ onBeforeUnmount(() => {
            Mermaid partagé en mode `strict`, `MermaidWidget.sdd`). -->
       <div v-else class="chat-code-block__diagram" v-html="diagramSvg"></div>
       <p v-if="diagramError !== null" class="chat-code-block__error" role="alert">{{ diagramError }}</p>
+    </div>
+    <div v-else-if="streaming" class="chat-code-block__body">
+      <pre class="chat-code-block__pre">{{ code }}</pre>
     </div>
     <div v-else ref="host" class="chat-code-block__body chat-code-block__editor"></div>
   </div>

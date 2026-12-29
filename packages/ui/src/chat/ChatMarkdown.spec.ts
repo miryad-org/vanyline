@@ -174,6 +174,74 @@ describe('ChatMarkdown', () => {
     wrapper.unmount();
   });
 
+  // Scenario: diagramme_stable_pendant_le_flux (`chatRender.sdd`, Exposes
+  // « Diagrammes ») : seul le bloc ENCORE OUVERT attend — un diagramme fermé
+  // reste un diagramme (rendu une fois, choix « Source » gardé) pendant que la
+  // suite du message arrive. L'ouverture d'un bloc « js » ultérieur ne doit ni
+  // rappeler le port, ni faire disparaître le diagramme, ni perdre le choix de
+  // vue : l'attente dépend de la fence du bloc lui-même, pas du flux global.
+  it('diagramme_stable_pendant_le_flux', async () => {
+    const render = vi.fn(async (_source: string) => '<svg data-test="diagram"><g></g></svg>');
+    const wrapper = mount(ChatMarkdown, {
+      props: { text: '```mermaid\ngraph TD;\n  A-->B\n```', streaming: true },
+      global: { provide: { 'vanyline.diagramRenderer': { render } } },
+    });
+    await settle();
+
+    // Bloc « mermaid » fermé : le diagramme est rendu une seule fois, alors que
+    // le message est encore en flux.
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(render).toHaveBeenCalledWith('graph TD;\n  A-->B');
+    expect(wrapper.find('svg').exists()).toBe(true);
+
+    /** Bouton de bascule du bloc mermaid (« Source » ↔ « Diagramme »). */
+    const toggleButton = () =>
+      wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Source' || b.text() === 'Diagramme');
+
+    // Choix « Source ».
+    const sourceButton = wrapper.findAll('button').find((b) => b.text() === 'Source');
+    expect(sourceButton).toBeTruthy();
+    await sourceButton?.trigger('click');
+    expect(wrapper.find('svg').exists()).toBe(false);
+    expect(wrapper.get('.chat-code-block__pre').text()).toContain('graph TD');
+
+    // Le bloc « js » s'ouvre : le diagramme reste un diagramme, le port n'est
+    // pas rappelé et le choix « Source » est conservé.
+    await wrapper.setProps({
+      text: '```mermaid\ngraph TD;\n  A-->B\n```\n\n```js\nfn a',
+      streaming: true,
+    });
+    await settle();
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(toggleButton()?.text()).toBe('Diagramme');
+    expect(wrapper.find('svg').exists()).toBe(false);
+
+    // Le bloc « js » s'allonge : toujours un seul rendu, diagramme stable.
+    await wrapper.setProps({
+      text: '```mermaid\ngraph TD;\n  A-->B\n```\n\n```js\nfn a(){',
+      streaming: true,
+    });
+    await settle();
+    expect(render).toHaveBeenCalledTimes(1);
+
+    // Retour au diagramme : il est toujours là, sans second rendu.
+    await toggleButton()?.trigger('click');
+    expect(wrapper.find('svg').exists()).toBe(true);
+    expect(render).toHaveBeenCalledTimes(1);
+
+    // Fin de tour : la fence « js » se ferme. Le diagramme est inchangé.
+    await wrapper.setProps({
+      text: '```mermaid\ngraph TD;\n  A-->B\n```\n\n```js\nfn a(){\n}```',
+      streaming: false,
+    });
+    await settle();
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('svg').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
   // Scenario: texte_brut_avant_le_parse
   it('texte_brut_avant_le_parse : le texte brut est visible pendant que le parse est en attente', async () => {
     const wrapper = mount(ChatMarkdown, { props: { text: 'salut **monde**' } });
