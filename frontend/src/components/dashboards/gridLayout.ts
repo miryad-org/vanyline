@@ -1,7 +1,7 @@
 import type { Widget } from '@vanyline/protocol';
 
 // Placement pur de l'éditeur de tableau (`DashboardGridEditor.sdd`, `Exposes` et
-// `Handles`) : `move`, `resize`, `add`, `remove`. Aucune donnée, aucun API, aucun
+// `Handles`) : `move`, `resize`, `add`, `addAt`, `remove`. Aucune donnée, aucun API, aucun
 // composant ; les fonctions ne mutent jamais leur entrée (le composant peut
 // garder la même référence comme instantané « Échap ») et ne modifient d'un
 // widget que `x`, `y`, `w`, `h` (`Must`) : les autres propriétés sont reprises
@@ -119,6 +119,33 @@ export function add(widgets: Widget[], type: string): Widget[] {
   let id = crypto.randomUUID();
   while (existants.has(id)) id = crypto.randomUUID();
   return [...widgets, { id, type, config: {}, x: 0, y: bordBas, w: LARGEUR_PAR_DEFAUT, h: HAUTEUR_PAR_DEFAUT }];
+}
+
+/**
+ * Ajoute une tuile `type` à la case visée `(x, y)` (`Handles` « Ajouter par
+ * glisser ») : `w` 6, `h` 2, `config` {}, identifiant neuf et unique, place
+ * ramenée dans les bornes (`x` ≥ 0, `x + w` ≤ 12, `y` ≥ 0) ; les tuiles
+ * recouvertes descendent en cascade. À 24 tuiles, l'ajout est borné (`Handles`) :
+ * le tableau est rendu tel quel, sans nouvelle tuile.
+ */
+export function addAt(widgets: Widget[], type: string, x: number, y: number): Widget[] {
+  if (widgets.length >= MAX_WIDGETS) return widgets;
+  const existants = new Set(widgets.map((t) => t.id));
+  let id = crypto.randomUUID();
+  while (existants.has(id)) id = crypto.randomUUID();
+  const copies = copier(widgets);
+  const nouvelle: Widget = {
+    id,
+    type,
+    config: {},
+    x: Math.min(Math.max(x, 0), GRID_COLUMNS - LARGEUR_PAR_DEFAUT),
+    y: Math.max(y, 0),
+    w: LARGEUR_PAR_DEFAUT,
+    h: HAUTEUR_PAR_DEFAUT,
+  };
+  copies.push(nouvelle);
+  cascade(copies, nouvelle);
+  return copies;
 }
 
 /**

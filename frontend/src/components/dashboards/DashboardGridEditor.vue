@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { Widget } from '@vanyline/protocol';
-import { GRID_COLUMNS, MAX_WIDGETS, add, move, remove, resize } from './gridLayout';
+import { GRID_COLUMNS, MAX_WIDGETS, add, addAt, move, remove, resize } from './gridLayout';
 import { WIDGET_TYPES, type WidgetType } from './widgetRegistry';
 
 /** Mode par défaut de l'éditeur d'un tableau (`DashboardGridEditor.sdd`) : on déplace,
@@ -13,6 +13,10 @@ import { WIDGET_TYPES, type WidgetType } from './widgetRegistry';
 const props = defineProps<{
   /** Les tuiles du tableau (rendues telles quelles, jamais mutées). */
   widgets: Widget[];
+  /** Le type glissé depuis la liste d'aide (`DashboardEditor`, `Handles` « Ajouter par
+   *  glisser ») : tant qu'il est déclaré, la grille suit le pointeur, montre l'aperçu
+   *  de la place et ajoute la tuile à la case visée au lâcher. */
+  glisse?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -23,6 +27,10 @@ const emit = defineEmits<{
    *  reste attaché à sa tuile quand on en change, et empêche d'enregistrer ou de
    *  passer en mode expert. */
   invalid: [invalid: boolean];
+  /** Fin du geste « ajout par glisser » (`Handles`) : le parent vide le type glissé —
+   *  un nouveau glisser est alors possible. Émis aussi bien au lâcher (même hors de
+   *  la grille) qu'à l'annulation (`Échap`, `pointercancel`). */
+  'glisse-fin': [];
 }>();
 
 /** Hauteur fixe d'une rangée (`Handles` : une unité de `y`/`h` = 96 px). La largeur
@@ -126,6 +134,82 @@ function onGestureKeydown(event: KeyboardEvent): void {
 }
 
 onBeforeUnmount(endGesture);
+
+// --- Ajout par glisser (prop `glisse`) ---------------------------------------------------
+
+/** La case visée par le pointeur, `null` hors de la grille : les colonnes viennent
+ *  de la largeur de la grille (largeur / 12) et les rangées de `ROW_HEIGHT` — même
+ *  géométrie que les gestes de tuile existants. */
+function caseVisee(point: MouseEvent): { x: number; y: number } | null {
+  const surface = surfaceRef.value;
+  if (surface === null) return null;
+  const rect = surface.getBoundingClientRect();
+  if (point.clientX < rect.left || point.clientX >= rect.right) return null;
+  if (point.clientY < rect.top || point.clientY >= rect.bottom) return null;
+  const colWidth = surface.clientWidth > 0 ? surface.clientWidth / GRID_COLUMNS : 0;
+  if (colWidth <= 0) return null;
+  return {
+    x: Math.floor((point.clientX - rect.left) / colWidth),
+    y: Math.floor((point.clientY - rect.top) / ROW_HEIGHT),
+  };
+}
+
+/** Le pointeur bouge pendant le glisser : l'aperçu montre la place à la case visée,
+ *  rien n'est émis ; hors de la grille, l'aperçu disparaît. */
+function onGlisseMove(event: Event): void {
+  const type = props.glisse;
+  if (type === null || type === undefined) return;
+  const casee = caseVisee(event as MouseEvent);
+  preview.value = casee === null ? null : addAt(props.widgets, type, casee.x, casee.y);
+}
+
+/** Lâcher sur la grille : la tuile neuve prend la place visée, les recouvertes
+ *  descendent. Un geste qui ne change rien n'émet rien (`Handles`) — à 24 tuiles,
+ *  `addAt` rend le tableau tel quel. */
+function onGlisseUp(): void {
+  const shown = preview.value;
+  if (shown !== null && aChange(shown)) emit('update:widgets', shown);
+  terminerGlisse();
+}
+
+/** `Échap` annule le glisser comme un geste de tuile (`Handles`) : rien n'est ajouté. */
+function onGlisseKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') terminerGlisse();
+}
+
+/** Termine le glisser : l'aperçu est jeté, les écouteurs sont détachés et le parent
+ *  est annoncé (`glisse-fin`) pour vider le type glissé. */
+function terminerGlisse(): void {
+  detacherGlisse();
+  emit('glisse-fin');
+}
+
+function detacherGlisse(): void {
+  preview.value = null;
+  window.removeEventListener('pointermove', onGlisseMove);
+  window.removeEventListener('pointerup', onGlisseUp);
+  // `pointercancel` annule le glisser comme `Échap` (même canal que les gestes de
+  // tuile : le geste système sur le tactile repris par l'OS).
+  window.removeEventListener('pointercancel', terminerGlisse);
+  window.removeEventListener('keydown', onGlisseKeydown);
+}
+
+// Le type glissé est déclaré par le parent (`pointerdown` sur une entrée de la liste
+// d'aide) : tant qu'il l'est, la grille suit le pointeur ; vidé (`glisse-fin` consommé
+// par le parent), les écouteurs se détachent — un nouveau glisser les raccroche.
+watch(
+  () => props.glisse,
+  (type) => {
+    detacherGlisse();
+    if (type === null || type === undefined) return;
+    window.addEventListener('pointermove', onGlisseMove);
+    window.addEventListener('pointerup', onGlisseUp);
+    window.addEventListener('pointercancel', terminerGlisse);
+    window.addEventListener('keydown', onGlisseKeydown);
+  },
+);
+
+onBeforeUnmount(detacherGlisse);
 
 // --- Clavier (tuile sélectionnée) ------------------------------------------------------
 

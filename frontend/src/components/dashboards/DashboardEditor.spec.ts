@@ -7,6 +7,7 @@ import { EditorView } from 'codemirror';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DashboardView, Widget } from '@vanyline/protocol';
 import DashboardEditor from './DashboardEditor.vue';
+import DashboardGridEditor from './DashboardGridEditor.vue';
 
 // Scenarios de DashboardEditor.sdd. Le mock imite le VRAI serveur (comme
 // dashboardClient.spec.ts) : la CRUD de miryad-core sous /api/v1/dashboards, lignes
@@ -658,5 +659,109 @@ describe('DashboardEditor — brouillon de configuration illisible', () => {
     expect(wrapper.find('[data-test="editor-error"]').exists()).toBe(false);
     const def = JSON.parse(editorDoc(wrapper)) as Widget[];
     expect(def[0]).toMatchObject({ id: 'a', config: { titre: 'C' } });
+  });
+});
+
+// Tâche « ajout par glisser depuis l'aide » (DashboardGridEditor.sdd, `Handles` et
+// Scenario « glisser un type sur la grille ») : le parent déclare le type glissé à la
+// grille (prop `glisse`) au `pointerdown` sur une entrée de la liste d'aide, et vide le
+// type à la fin du geste (`glisse-fin`) — un nouveau glisser est alors possible. La
+// mécanique du geste elle-même (aperçu, ajout à la case visée, bornes) appartient aux
+// tests de `DashboardGridEditor.spec.ts` ; ici on verrouille le câblage parent.
+describe("DashboardEditor — ajout par glisser depuis l'aide", () => {
+  /** L'entrée de la liste d'aide pour `type` (contenu du `<code>`). */
+  function entreeAide(wrapper: ReturnType<typeof mount>, type: string): HTMLElement {
+    const items = wrapper.findAll('[data-test="editor-help"] li');
+    const item = items.find((li) => li.get('code').text() === type);
+    expect(item, `le type ${type} est listé dans l'aide`).toBeTruthy();
+    return item!.element as HTMLElement;
+  }
+
+  /** La place de la grille, stubée : 1200 px de large → 100 px par colonne (comme les
+   *  gestes existants) et une emprise couvrant la surface (jsdom ne fait pas de mise en
+   *  page — le geste lit `clientWidth` et `getBoundingClientRect`). */
+  function avecPlaceGrille(wrapper: ReturnType<typeof mount>): void {
+    const surface = wrapper.get('[data-test="grid-surface"]').element;
+    Object.defineProperty(surface, 'clientWidth', { value: 1200, configurable: true });
+    Object.defineProperty(surface, 'getBoundingClientRect', {
+      value: () => ({
+        left: 0,
+        top: 0,
+        right: 1200,
+        bottom: 9999,
+        width: 1200,
+        height: 9999,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }),
+      configurable: true,
+    });
+  }
+
+  it("Scenario: glisser un type sur la grille — le pointerdown sur un type de l'aide le déclare à la grille ; glisse-fin le vide", async () => {
+    setupFetch(() => undefined);
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2 });
+    const wrapper = mount(DashboardEditor, {
+      props: { view: view({ widgets: [a] }) },
+    });
+    avecPlaceGrille(wrapper);
+    const grille = wrapper.findComponent(DashboardGridEditor);
+    expect(grille.exists(), 'la grille est rendue (mode par défaut)').toBe(true);
+
+    // Rien n'est glissé au montage.
+    expect(grille.props('glisse')).toBeNull();
+
+    // Pointerdown sur le type « pie » de la liste d'aide : la grille reçoit le type
+    // glissé.
+    entreeAide(wrapper, 'pie').dispatchEvent(pointer('pointerdown', 0, 0));
+    await nextTick();
+    expect(grille.props('glisse')).toBe('pie');
+
+    // Glisser jusqu'à la tuile `a` (case 0,0), puis lâcher : le widget neuf prend la
+    // place, l'ancien descend, le geste est annoncé terminé.
+    window.dispatchEvent(pointer('pointermove', 50, 50));
+    await nextTick();
+    window.dispatchEvent(pointer('pointerup', 50, 50));
+    await nextTick();
+
+    // Le parent a vidé le type glissé (`glisse-fin`) : un nouveau glisser est possible.
+    expect(grille.props('glisse')).toBeNull();
+    // Le report est appliqué : la tuile neuve est dans la définition en cours d'édition.
+    const emits = grille.emitted('update:widgets');
+    expect(emits).toHaveLength(1);
+    const applique = emits![0]![0] as Widget[];
+    expect(applique).toHaveLength(2);
+    expect(applique[1]).toMatchObject({ type: 'pie', x: 0, y: 0, w: 6, h: 2, config: {} });
+    expect(applique[0]).toMatchObject({ id: 'a', y: 2 });
+    // La grille rend la tuile neuve.
+    expect(wrapper.findAll('[data-test="grid-tile"]')).toHaveLength(2);
+  });
+
+  it('non-régression : le menu « Type » et le bouton « Ajouter » restent — l\'ajout au bouton fonctionne après un glisser', async () => {
+    setupFetch(() => undefined);
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2 });
+    const wrapper = mount(DashboardEditor, {
+      props: { view: view({ widgets: [a] }) },
+    });
+    avecPlaceGrille(wrapper);
+    const grille = wrapper.findComponent(DashboardGridEditor);
+
+    // Un glisser complet depuis l'aide.
+    entreeAide(wrapper, 'pie').dispatchEvent(pointer('pointerdown', 0, 0));
+    await nextTick();
+    window.dispatchEvent(pointer('pointermove', 50, 50));
+    await nextTick();
+    window.dispatchEvent(pointer('pointerup', 50, 50));
+    await nextTick();
+    expect(grille.props('glisse')).toBeNull();
+
+    // Le menu « Type » et le bouton « Ajouter » sont toujours là et fonctionnent.
+    const choix = wrapper.get('[data-test="grid-add-type"]');
+    expect((choix.element as HTMLSelectElement).options.length).toBeGreaterThan(0);
+    await wrapper.get('[data-test="grid-add"]').trigger('click');
+    const emits = grille.emitted('update:widgets');
+    expect(emits).toHaveLength(2);
+    expect(emits![1]![0]).toHaveLength(3);
   });
 });

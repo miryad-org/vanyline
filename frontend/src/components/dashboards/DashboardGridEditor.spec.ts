@@ -452,3 +452,139 @@ describe('DashboardGridEditor — brouillon de configuration illisible', () => {
     expect(wrapper.find('[data-test="grid-config-error"]').exists()).toBe(false);
   });
 });
+
+// Tâche « ajout par glisser depuis l'aide » (DashboardGridEditor.sdd, `Handles` et
+// Scenario « glisser un type sur la grille ») : un type de la liste d'aide (rendue
+// par `DashboardEditor`) se glisse sur la grille — événements pointeur (souris et
+// doigt), comme les gestes existants. Le parent déclare le type glissé (prop
+// `glisse`) ; la grille montre l'aperçu de la place pendant le geste, ajoute à la
+// case visée au lâcher (la tuile neuve prend la place, les recouvertes descendent)
+// et annonce la fin du geste (`glisse-fin`) pour que le parent vide le type.
+// Lâcher hors de la grille ou `Échap` n'ajoute rien. Le menu « Type » et le bouton
+// « Ajouter » restent : les tests existants les couvrent (non-régression).
+describe('DashboardGridEditor — ajout par glisser', () => {
+  /** jsdom ne fait pas de mise en page : la place de la grille est stubée
+   *  (1200 px de large → 100 px par colonne, comme le geste existant). */
+  function avecPlaceGrille(wrapper: ReturnType<typeof editor>): void {
+    const surface = wrapper.get('[data-test="grid-surface"]').element;
+    Object.defineProperty(surface, 'getBoundingClientRect', {
+      value: () => ({
+        left: 0,
+        top: 0,
+        right: 1200,
+        bottom: 9999,
+        width: 1200,
+        height: 9999,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }),
+      configurable: true,
+    });
+  }
+
+  /** Déclare un type glissé depuis la liste d'aide (le parent le fait au
+   *  `pointerdown` sur l'entrée). */
+  async function glisserDepuisAide(wrapper: ReturnType<typeof editor>, type: string): Promise<void> {
+    await wrapper.setProps({ glisse: type });
+    await nextTick();
+  }
+
+  it('Scenario: glisser un type sur la grille — « pie » lâché sur la tuile en haut à gauche : le widget neuf prend la place, l\'ancien descend', async () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2 });
+    const wrapper = editor([a]);
+    avecPlaceGrille(wrapper);
+    await glisserDepuisAide(wrapper, 'pie');
+    // Glisser jusqu'à la tuile (case 0,0) : l'aperçu montre la place, rien n'est
+    // encore émis.
+    window.dispatchEvent(pointer('pointermove', 50, 50));
+    await nextTick();
+    const pendant = wrapper.findAll('[data-test="grid-tile"]');
+    expect(pendant).toHaveLength(2);
+    expect(pendant[1].text()).toContain('pie');
+    expect((pendant[1].element as HTMLElement).style.gridColumn).toBe('1 / span 6');
+    expect((pendant[1].element as HTMLElement).style.gridRow).toBe('1 / span 2');
+    expect(wrapper.emitted('update:widgets')).toBeUndefined();
+    // Lâcher sur la tuile : le widget neuf prend la place, l'ancien descend sous
+    // lui, et le geste est annoncé terminé.
+    window.dispatchEvent(pointer('pointerup', 50, 50));
+    await nextTick();
+    const emits = pressed(wrapper);
+    expect(emits).toHaveLength(1);
+    expect(emits[0]).toHaveLength(2);
+    expect(emits[0][0]).toMatchObject({ id: 'a', x: 0, y: 2 });
+    expect(emits[0][1]).toMatchObject({ type: 'pie', x: 0, y: 0, w: 6, h: 2, config: {} });
+    expect(emits[0][1].id).not.toBe('a');
+    expect(wrapper.emitted('glisse-fin')).toHaveLength(1);
+    // L'aperçu est retiré : le composant est piloté par ses props (non appliquées
+    // ici), la grille montre de nouveau la seule tuile d'origine.
+    expect(wrapper.findAll('[data-test="grid-tile"]')).toHaveLength(1);
+  });
+
+  it('Scenario: glisser un type sur la grille — lâché hors de la grille, rien n\'est ajouté', async () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2 });
+    const wrapper = editor([a]);
+    avecPlaceGrille(wrapper);
+    await glisserDepuisAide(wrapper, 'pie');
+    // Le pointeur passe sur la grille (aperçu), puis en sort avant de lâcher.
+    window.dispatchEvent(pointer('pointermove', 50, 50));
+    await nextTick();
+    expect(wrapper.findAll('[data-test="grid-tile"]')).toHaveLength(2);
+    window.dispatchEvent(pointer('pointermove', 5000, 5000));
+    await nextTick();
+    expect(wrapper.findAll('[data-test="grid-tile"]')).toHaveLength(1);
+    window.dispatchEvent(pointer('pointerup', 5000, 5000));
+    await nextTick();
+    expect(wrapper.emitted('update:widgets')).toBeUndefined();
+    expect(wrapper.emitted('glisse-fin')).toHaveLength(1);
+  });
+
+  it('Handles: Échap annule le glisser — aucun ajout, le geste est terminé', async () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2 });
+    const wrapper = editor([a]);
+    avecPlaceGrille(wrapper);
+    await glisserDepuisAide(wrapper, 'pie');
+    window.dispatchEvent(pointer('pointermove', 50, 50));
+    await nextTick();
+    expect(wrapper.findAll('[data-test="grid-tile"]')).toHaveLength(2);
+    window.dispatchEvent(key('keydown', { key: 'Escape' }));
+    await nextTick();
+    expect(wrapper.emitted('update:widgets')).toBeUndefined();
+    expect(wrapper.emitted('glisse-fin')).toHaveLength(1);
+    // L'aperçu a disparu ; un nouveau glissement fonctionne ensuite.
+    expect(wrapper.findAll('[data-test="grid-tile"]')).toHaveLength(1);
+    await wrapper.setProps({ glisse: null });
+    await glisserDepuisAide(wrapper, 'pie');
+    window.dispatchEvent(pointer('pointermove', 50, 50));
+    await nextTick();
+    expect(wrapper.findAll('[data-test="grid-tile"]')).toHaveLength(2);
+  });
+
+  it('Handles: pointercancel annule le glisser comme Échap — aucun ajout', async () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2 });
+    const wrapper = editor([a]);
+    avecPlaceGrille(wrapper);
+    await glisserDepuisAide(wrapper, 'pie');
+    window.dispatchEvent(pointer('pointermove', 50, 50));
+    await nextTick();
+    window.dispatchEvent(pointer('pointercancel', 5000, 5000));
+    await nextTick();
+    expect(wrapper.emitted('update:widgets')).toBeUndefined();
+    expect(wrapper.emitted('glisse-fin')).toHaveLength(1);
+    expect(wrapper.findAll('[data-test="grid-tile"]')).toHaveLength(1);
+  });
+
+  it('Handles: à 24 tuiles le glisser n\'ajoute rien — l\'aperçu ne montre aucun changement', async () => {
+    const pleins = Array.from({ length: MAX_WIDGETS }, (_, i) => tuile(`w${i}`, { y: i * 2 }));
+    const wrapper = editor(pleins);
+    avecPlaceGrille(wrapper);
+    await glisserDepuisAide(wrapper, 'pie');
+    window.dispatchEvent(pointer('pointermove', 50, 50));
+    await nextTick();
+    expect(wrapper.findAll('[data-test="grid-tile"]')).toHaveLength(MAX_WIDGETS);
+    window.dispatchEvent(pointer('pointerup', 50, 50));
+    await nextTick();
+    expect(wrapper.emitted('update:widgets')).toBeUndefined();
+    expect(wrapper.emitted('glisse-fin')).toHaveLength(1);
+  });
+});

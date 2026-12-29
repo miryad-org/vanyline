@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Widget } from '@vanyline/protocol';
-import { MAX_WIDGETS, add, move, remove, resize } from './gridLayout';
+import { MAX_WIDGETS, add, addAt, move, remove, resize } from './gridLayout';
 
 // Scenarios de DashboardGridEditor.sdd, tâche `gridLayout.ts` (placement pur) :
 // les fonctions `move`, `resize`, `add`, `remove`. Les scenarios « annuler un
@@ -170,5 +170,64 @@ describe('gridLayout', () => {
     expect(move(widgets, 'inconnu', 3, 1)).toBe(widgets);
     expect(resize(widgets, 'inconnu', 2, 2)).toBe(widgets);
     expect(remove(widgets, 'inconnu')).toBe(widgets);
+  });
+
+  // Tâche « ajout par glisser » — Scenario « glisser un type sur la grille »
+  // (DashboardGridEditor.sdd, `Handles`) : la nouvelle fonction pure `addAt` pose
+  // une tuile neuve à la case visée (`w` 6, `h` 2, `config` {}, identifiant neuf
+  // et unique, place ramenée dans les bornes) ; les tuiles recouvertes descendent.
+  it('Scenario: glisser un type sur la grille — addAt pose la tuile à la case visée, la recouverte descend', () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2 });
+    const avant = [a];
+    const apres = addAt(avant, 'pie', 0, 0);
+    expect(apres).toHaveLength(2);
+    const nouvelle = apres[1];
+    expect(nouvelle).toMatchObject({ type: 'pie', x: 0, y: 0, w: 6, h: 2, config: {} });
+    expect(nouvelle.id).not.toBe('a');
+    expect(nouvelle.id).toBeTruthy();
+    // L'ancienne descend sous elle, aucune ne chevauche.
+    expect(apres[0]).toMatchObject({ id: 'a', x: 0, y: 2 });
+    expect(chevauchent(apres[0], nouvelle)).toBe(false);
+    // Les tuiles existantes sont reprises telles quelles (hors descente de cascade).
+    expect(apres[0]).toEqual({ ...a, y: 2 });
+  });
+
+  it('addAt — la place visée est ramenée dans les bornes : `x` + 6 ≤ 12, `y` ≥ 0', () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2 });
+    // Colonne visée au-delà du bord droit : `x` vaut 6 (12 − 6), jamais plus.
+    const droite = addAt([a], 'bar', 11, 0);
+    expect(droite[1]).toMatchObject({ x: 6, y: 0, w: 6, h: 2 });
+    // Colonne et ligne négatives ramenées à 0.
+    const negatif = addAt([a], 'bar', -3, -2);
+    expect(negatif[1]).toMatchObject({ x: 0, y: 0 });
+    // Ligne visée sous une tuile existante : la tuile posée garde sa place demandée,
+    // la recouverte descend en cascade (comme `move`).
+    const b = tuile('b', { x: 0, y: 2, w: 6, h: 2 });
+    const sous = addAt([a, b], 'pie', 0, 2);
+    expect(sous[2]).toMatchObject({ type: 'pie', x: 0, y: 2 });
+    expect(sous[1]).toMatchObject({ id: 'b', y: 4 });
+    for (let i = 0; i < sous.length; i += 1) {
+      for (let j = i + 1; j < sous.length; j += 1) {
+        expect(chevauchent(sous[i], sous[j]), `chevauchement ${i}/${j}`).toBe(false);
+      }
+    }
+  });
+
+  it('addAt — à 24 tuiles l\'ajout est borné : le tableau est rendu tel quel', () => {
+    const pleins = Array.from({ length: MAX_WIDGETS }, (_, i) => tuile(`w${i}`, { y: i * 2 }));
+    expect(addAt(pleins, 'markdown', 0, 0)).toBe(pleins);
+  });
+
+  it('addAt — Must : l\'entrée n\'est jamais mutée ; seule la géométrie des recouvertes change', () => {
+    const a = tuile('a', { x: 0, y: 0, w: 6, h: 2, type: 'bar', config: { series: [1, 2] } });
+    const avant = structuredClone([a]);
+    congelProfond([a]);
+    expect(() => addAt([a], 'pie', 0, 0)).not.toThrow();
+    expect([a]).toEqual(avant);
+    // La tuile posée reprend `type` et `config` tels quels ; les autres ne changent
+    // que de `y` (descente de cascade).
+    const apres = addAt([a], 'pie', 3, 0);
+    expect(apres[1]).toMatchObject({ type: 'pie', config: {}, x: 3, y: 0, w: 6, h: 2 });
+    expect(apres[0]).toEqual({ ...a, y: 2 });
   });
 });

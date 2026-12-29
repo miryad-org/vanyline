@@ -106,6 +106,17 @@ function surWidgetsGrille(nouveaux: Widget[]): void {
   marqueSaisie();
 }
 
+// --- Ajout par glisser depuis la liste d'aide ---------------------------------------------
+
+/** Le type glissé depuis la liste d'aide (`DashboardGridEditor.sdd`, `Handles` « Ajouter
+ *  par glisser ») : déclaré à la grille au `pointerdown` sur une entrée, vidé à la fin
+ *  du geste (`glisse-fin`) — un nouveau glisser est alors possible. */
+const glisse = ref<string | null>(null);
+
+function surGlisseFin(): void {
+  glisse.value = null;
+}
+
 // --- Mode « Expert » : éditeur CodeMirror (JSON) --------------------------------------
 
 const hostRef = useTemplateRef<HTMLElement>('host');
@@ -355,14 +366,16 @@ async function save(): Promise<void> {
         v-if="mode === 'grille'"
         class="dashboard-editor__grid"
         :widgets="widgets"
+        :glisse="glisse"
         @update:widgets="surWidgetsGrille"
         @invalid="surBrouillonInvalide"
+        @glisse-fin="surGlisseFin"
       />
       <div v-else ref="host" data-test="widgets-editor" class="dashboard-editor__cm" />
       <aside data-test="editor-help" class="dashboard-editor__help">
         <h2>Types de widgets</h2>
         <ul>
-          <li v-for="(entry, type) in WIDGET_TYPES" :key="type">
+          <li v-for="(entry, type) in WIDGET_TYPES" :key="type" @pointerdown="glisse = type">
             <code>{{ type }}</code>
             <span v-if="entry.needs.project"> — projet</span>
             <span v-if="entry.needs.sandbox"> — sandbox</span>
@@ -492,6 +505,14 @@ async function save(): Promise<void> {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 8px 12px;
+}
+
+/* Les types de l'aide se glissent sur la grille (`DashboardGridEditor.sdd`, `Handles`
+   « Ajouter par glisser », souris et doigt) : pas de défilement ni de sélection de
+   texte pendant le glisser — même motif que la poignée de tuile `.dge__head`. */
+.dashboard-editor__help li {
+  cursor: grab;
+  touch-action: none;
 }
 
 .de-btn {
