@@ -34,7 +34,9 @@ Handles:
   sélectionnée. `pointercancel` annule le geste comme `Échap`. Un geste qui ne change rien n'émet rien.
   Un brouillon de configuration illisible est une saisie non enregistrée (prop d'émission `invalid(boolean)` vers
   `DashboardEditor`), reste attaché à sa tuile quand on en change, et empêche d'enregistrer ou de passer en expert.
-  Écran étroit (grille et panneau ne tiennent pas côte à côte) : le panneau passe sous la grille, la grille garde toute la largeur.
+  Écran étroit (grille et panneau ne tiennent pas côte à côte) : le panneau passe sous la grille, la grille garde toute la largeur ;
+    l'aide de `DashboardEditor` passe elle aussi dessous (à 390 px rien n'est à côté de la grille ni ne la chevauche). « Un geste
+    qui ne change rien n'émet rien » vaut aussi au clavier (flèche en butée).
 
 Must:
   Ne jamais exécuter ni évaluer un `config`.
@@ -66,9 +68,9 @@ Scenario: ajouter et retirer
   Then l'ajout est désactivé avec la raison ; après un retrait, il est à nouveau possible
 
 Tasks:
-  [ ] 0.2.0 `gridLayout.ts` (placement pur) et ses tests.
+  [x] 0.2.0 `gridLayout.ts` (placement pur) et ses tests.
   [ ] 0.2.0 `DashboardGridEditor.vue` : gestes à la souris, au doigt et au clavier, ajout, retrait, config ; tests d'abord.
-  [ ] 0.2.0 vérification dans un vrai navigateur (jsdom ne prouve pas le glisser).
+  [x] 0.2.0 vérification dans un vrai navigateur (jsdom ne prouve pas le glisser).
 
 Scenario: la grille ne bouge pas à l'appui
   Given aucune tuile sélectionnée

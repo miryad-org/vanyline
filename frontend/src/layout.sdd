@@ -115,4 +115,4 @@ Tasks:
   [ ] Vérification navigateur à faire (non réalisée : pas de navigateur dans la session) : aucune
     page ne défile, la saisie du chat reste visible en bas, contrôles de taille bureau (étape « pas
     de défilement de page » à ajouter au runbook, en plus de l'étape 5 « console propre »).
-  [ ] 0.2.0 la vue de sandbox retrouve la barre de navigation mobile (Scenario « vue_de_sandbox_garde_la_barre ») ; test d'abord.
+  [x] 0.2.0 la vue de sandbox retrouve la barre de navigation mobile (Scenario « vue_de_sandbox_garde_la_barre ») ; test d'abord.

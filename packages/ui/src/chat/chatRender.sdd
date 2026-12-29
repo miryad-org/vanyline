@@ -58,7 +58,10 @@ Exposes:
     `vanyline.diagramRenderer` (`render(source): Promise<string>`, un SVG), fourni par le frontend qui partage le rendu de
     `MermaidWidget` (import paresseux, mode `strict`) ; `packages/ui` n'ajoute aucune dépendance. Le cadre garde l'en-tête et
     « Copier » (le source) et un bouton « Source » / « Diagramme ». Port absent ou rendu en échec : le bloc de code, plus le
-    message d'erreur dans le second cas.
+    message d'erreur dans le second cas. Seul le bloc ENCORE OUVERT attend : un diagramme fermé reste un diagramme (rendu
+    une fois, choix « Source » gardé) pendant que la suite du message arrive. Les liens du SVG suivent la règle des liens du
+    chat : `http`, `https`, `mailto` seulement, dans un nouvel onglet avec `rel="noopener noreferrer"` ; tout autre lien est
+    neutralisé. Un rendu en échec ne laisse aucun élément dans `body`.
   `ChatActivity` — prop `steps` : un `<details>` replié dont le résumé est `summarizeActivity` ; au dépli, une ligne par pas (libellé, détail, durée, marque d'échec) ;
     le détail d'un pas (bouton « Voir le détail ») montre D'ABORD le script que le modèle a envoyé, dans un `ChatCodeBlock` de langage `rhai` (même cadre en lecture seule, même coloration que le
     reste du chat, bouton « Copier », hauteur bornée à 240 px avec défilement ; « … source tronqué » si `scriptTruncated`), puis le résultat ou l'erreur (étiquettes « Résultat » / « Erreur ») dans le
@@ -139,6 +142,16 @@ Scenario: diagramme_mermaid_en_flux_ou_en_echec
   Given un bloc « mermaid » non fermé en `streaming`, puis un source que le port refuse, puis aucun port
   When il est rendu
   Then le rendu n'est pas appelé tant que la fence est ouverte ; l'échec montre le code et le message ; sans port, le code
+
+Scenario: diagramme_stable_pendant_le_flux
+  Given un message en `streaming` : un bloc « mermaid » fermé, puis un bloc « js » qui s'ouvre et s'allonge
+  When chaque fragment arrive
+  Then le rendu du diagramme n'a été appelé qu'une fois, il reste affiché, et le choix « Source » est conservé
+
+Scenario: liens_d_un_diagramme
+  Given un diagramme avec `click A href "https://exemple.fr"` et `click B href "ftp://exemple.fr"`
+  When il est rendu
+  Then le premier lien a `target="_blank"` et `rel="noopener noreferrer"`, le second n'a plus d'adresse
 
 Scenario: html_brut_inerte
   Given un texte contenant `<script>alert(1)</script>` et `<img src=x onerror=y>`
