@@ -136,37 +136,18 @@ sandbox) et `context` (nom d'un contexte personnel de l'utilisateur ou d'un
 contexte du catalogue `G_…` ; jamais un identifiant `H_…`, jamais un contexte
 de nature `config`).
 
-```rhai
-G_resources::create("project-contexts", #{
-    project: "mon-projet",
-    slot: "project",
-    context: "forge"
-})
-```
-
 `project-subagents` liste les sous-agents disponibles dans les conversations
 du projet : au plus une ligne par projet. Champs : `project` (nom du projet,
 non vide) et `agents` (liste de noms de sous-agents — personnels ou du
 catalogue, de nature `sub` ; les doublons sont retirés). Une liste vide
 (`[]`) vaut « aucune délégation dans ce projet ».
 
-```rhai
-G_resources::create("project-subagents", #{
-    project: "mon-projet",
-    agents: ["sub-revue", "sub-tests"]
-})
-
-// Retirer toute délégation : liste vide.
-G_resources::update("project-subagents", 1, #{
-    project: "mon-projet",
-    agents: []
-})
-```
-
 Un sous-agent travaille dans le contexte de la conversation (sa sandbox, ou
 rien en conversation de projet) ou sur une sandbox désignée du projet, que tu
 ne sais pas lister : demande son nom à l'utilisateur. D'une sandbox à l'autre,
 seul le commité est visible.
+
+Exemples : skills `vanyline-contexte-projet` et `vanyline-sous-agent`.
 
 ## Erreurs courantes
 
