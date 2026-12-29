@@ -39,6 +39,7 @@ import RunDetail from './workflows/RunDetail.vue';
 import WorkflowEditor from './workflows/WorkflowEditor.vue';
 import CodeHealthWidget from './dashboards/widgets/CodeHealthWidget.vue';
 import type { IdeDocument } from './ideDocuments';
+import type { AttachmentsRegistry } from '@vanyline/ui';
 import { clearIdeActions, registerIdeActions, useIdeSession } from '../composables/useIdeSession';
 import ideShellSource from './IdeShell.vue?raw';
 import ideLayoutSource from './IdeLayout.vue?raw';
@@ -156,6 +157,13 @@ const captured = vi.hoisted(() => ({
    *  trois points d'entrée de l'aperçu (bouton, menu d'onglet, arborescence
    *  — action injectée `open-preview`) rendent le focus à l'éditeur concerné. */
   focusedEditorPaths: [] as string[],
+  /** Registre des pièces jointes fourni par IdeShell (`ide-attachments`,
+   *  ide.sdd Scenario « envoyer la sélection à l'assistant ») : capté par le
+   *  stub du Chat — l'éditeur l'injecte pour y attacher la sélection. */
+  ideAttachments: undefined as AttachmentsRegistry | undefined,
+  /** Action injectée `open-assistant` (idem Scenario) : ouvre la colonne
+   *  d'assistant masquée quand l'éditeur envoie une sélection. */
+  openAssistant: undefined as (() => void) | undefined,
 }));
 
 const terminalMounts = vi.hoisted(() => ({ count: 0 }));
@@ -505,11 +513,16 @@ vi.mock('../api/workflowsClient', () => ({
 }));
 
 vi.mock('./panels/Chat.vue', async () => {
-  const { defineComponent: dc, h: hj } = await import('vue');
+  const { defineComponent: dc, h: hj, inject: inj } = await import('vue');
   return {
     default: dc({
       name: 'ChatStub',
       setup() {
+        // Scenario « envoyer la sélection à l'assistant » (ide.sdd) : le chat
+        // du contexte sandbox reçoit le registre des pièces et l'action
+        // d'ouverture de la colonne fournis par IdeShell.
+        captured.ideAttachments = inj('ide-attachments', undefined);
+        captured.openAssistant = inj('open-assistant', undefined);
         return () => hj('div', { class: 'chat-stub' });
       },
     }),
@@ -581,6 +594,8 @@ beforeEach(() => {
   captured.previewPath = undefined;
   captured.imagePreviewPath = undefined;
   captured.focusedEditorPaths.length = 0;
+  captured.ideAttachments = undefined;
+  captured.openAssistant = undefined;
   terminalMounts.count = 0;
   sandboxPhases.value = new Map();
   getMemory.mockReset();
@@ -1005,6 +1020,76 @@ describe('IdeShell — assistant et raccourcis (tâche D8)', () => {
   // l'accès à la vue d'ensemble passe au menu « Affichage ». Les contrats du
   // menu (MenuBar) et de la navigation (action `showOverview`) sont testés
   // ci-dessous et dans `MenuBar.spec.ts`.
+});
+
+// Scenario « envoyer la sélection à l'assistant » (ide.sdd) : le registre des
+// pièces jointes appartient à IdeShell — il le fournit au chat de l'IDE
+// (`ide-attachments`, chainé par `Chat` → `ContextChat` → `ChatWindow` →
+// `ChatSession`) et fournit l'action `open-assistant` que l'éditeur appelle
+// quand une sélection est envoyée : la colonne masquée s'ouvre. Une pièce en
+// attente survit au masquage de la colonne (le panneau n'est jamais démonté,
+// le registre vit dans la coquille).
+
+describe('IdeShell — envoyer la sélection à l\'assistant (ide.sdd)', () => {
+  function assistantAside(wrapper: VueWrapper) {
+    return wrapper.find('aside[role="complementary"][aria-label="Assistant"]');
+  }
+
+  function isHidden(el: Element): boolean {
+    return (el.getAttribute('style') ?? '').includes('display: none');
+  }
+
+  it('fournit le registre des pièces (« ide-attachments ») et l\'action d\'ouverture (« open-assistant ») au chat', async () => {
+    await mountShell();
+
+    // Le registre est celui d'`attachments.sdd` : attachement, retrait,
+    // pièces en attente, composition.
+    expect(captured.ideAttachments).toBeDefined();
+    expect(typeof captured.ideAttachments!.attach).toBe('function');
+    expect(typeof captured.ideAttachments!.remove).toBe('function');
+    expect(Array.isArray(captured.ideAttachments!.pending.value)).toBe(true);
+    expect(typeof captured.ideAttachments!.takeMessage).toBe('function');
+    // L'action d'ouverture de la colonne est fournie.
+    expect(typeof captured.openAssistant).toBe('function');
+  });
+
+  it('l\'action open-assistant ouvre la colonne masquée et mémorise l\'état', async () => {
+    localStorage.setItem('vanyline.assistant.open', 'false');
+    const wrapper = await mountShell();
+    expect(isHidden(assistantAside(wrapper).element)).toBe(true);
+
+    captured.openAssistant!();
+    await flush();
+
+    expect(isHidden(assistantAside(wrapper).element)).toBe(false);
+    expect(localStorage.getItem('vanyline.assistant.open')).toBe('true');
+  });
+
+  it('une pièce en attente survit au masquage de la colonne (registre de la coquille, panneau jamais démonté)', async () => {
+    const wrapper = await mountShell();
+
+    // L'éditeur a attaché une pièce (sélection) avant l'envoi.
+    captured.ideAttachments!.attach({
+      kind: 'sélection',
+      label: 'Sélection de src/a.txt (lignes 3-5)',
+      source: 'src/a.txt:3-5',
+      text: 'l3\nl4\nl5',
+    });
+    await flush();
+
+    // Colonne masquée (Ctrl+Alt+B) : le panneau reste monté (v-show) et le
+    // registre — propriété d'IdeShell — garde la pièce.
+    pressOnDocument('b', { ctrlKey: true, altKey: true });
+    await flush();
+    expect(isHidden(assistantAside(wrapper).element)).toBe(true);
+    expect(captured.ideAttachments!.pending.value).toHaveLength(1);
+
+    // La pièce est toujours là quand la colonne revient.
+    pressOnDocument('b', { ctrlKey: true, altKey: true });
+    await flush();
+    expect(isHidden(assistantAside(wrapper).element)).toBe(false);
+    expect(captured.ideAttachments!.pending.value).toHaveLength(1);
+  });
 });
 
 // --- Tâche 0.1.1-alpha.2 (ide.sdd, Scenarios « le panneau inférieur tient

@@ -2,10 +2,15 @@
 import { inject, onMounted, ref, watch } from 'vue';
 import type { ChatBackend, ChatConversation } from '../ports';
 import ChatSession from './ChatSession.vue';
+import type { AttachmentsRegistry } from './attachments';
 
 interface Props {
   activeConversationId: string | null; // v-model — l'embarqueur le possède
   startingSession?: boolean;           // défaut false — état global, l'embarqueur le possède
+  /** Registre des pièces jointes de l'hôte (ide.sdd, Scenario « envoyer la
+   *  sélection à l'assistant ») : transmis à `ChatSession`. Absent : la
+   *  session garde son registre propre (`attachments.sdd`). */
+  attachments?: AttachmentsRegistry;
 }
 type Emits = { 'update:activeConversationId': [string | null] };
 
@@ -102,6 +107,7 @@ onMounted(() => {
       v-if="activeConversationId"
       :key="activeConversationId"
       :conversation-id="activeConversationId"
+      :attachments="attachments"
       class="chat-session-slot"
     />
   </div>

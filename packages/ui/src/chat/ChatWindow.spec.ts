@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { mount } from '@vue/test-utils';
 import ChatWindow from './ChatWindow.vue';
+import ChatSession from './ChatSession.vue';
+import { createAttachments } from './attachments';
 import type { ChatBackend, ChatTransport, UIMessage } from '../ports';
 
 function createBackend(overrides: Partial<ChatBackend> = {}): ChatBackend {
@@ -169,6 +171,35 @@ describe('ChatWindow', () => {
     await wrapper.setProps({ activeConversationId: 'conv-2' });
     await tick();
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  // Scenario « envoyer la sélection à l'assistant » (ide.sdd) : la chaîne
+  // IdeShell → Chat → ContextChat → ChatWindow transmet le registre des pièces
+  // joints à `ChatSession` (prop optionnelle `attachments`). Sans registre,
+  // `ChatSession` garde le sien (comportement existant, non régressé).
+  it('transmet la prop attachments optionnelle à ChatSession', async () => {
+    const registry = createAttachments();
+    const wrapper = mount(ChatWindow, {
+      props: { activeConversationId: 'conv-1', attachments: registry },
+      global: {
+        provide: {
+          'vanyline.chatBackend': backend,
+          'vanyline.chatTransport': transport,
+        },
+      },
+    });
+    await tick();
+
+    expect(wrapper.findComponent(ChatSession).props('attachments')).toBe(registry);
+    wrapper.unmount();
+  });
+
+  it('sans la prop attachments, ChatSession est montée sans registre fourni', async () => {
+    const wrapper = host({ activeConversationId: 'conv-1' });
+    await tick();
+
+    expect(wrapper.findComponent(ChatSession).props('attachments')).toBeUndefined();
     wrapper.unmount();
   });
 });

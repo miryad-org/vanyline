@@ -5,6 +5,7 @@ import { EditorView } from 'codemirror';
 import { EditorSelection } from '@codemirror/state';
 import Editor from './Editor.vue';
 import ContextMenu from '../ContextMenu.vue';
+import { createAttachments } from '@vanyline/ui';
 import { clearIdeActions, useIdeSession } from '../../composables/useIdeSession';
 import { jumpToDefinition } from '@codemirror/lsp-client';
 import { renameSymbolFromView } from '../../api/lspRename';
@@ -1067,5 +1068,148 @@ describe('Editor.vue — focus rendu à CodeMirror (ide.sdd, Scenario « aperçu
     // côté coquille — le montage seul ne rend jamais le focus.
     const wrapper = await mountLoaded(3);
     expect(viewOf(wrapper).hasFocus).toBe(false);
+  });
+});
+
+// Scenario « envoyer la sélection à l'assistant » (ide.sdd) : le menu
+// contextuel de l'éditeur porte « Envoyer à l'assistant » — la sélection
+// devient une pièce jointe « sélection » d'origine `<chemin>:3-5` dans le
+// registre fourni par IdeShell (`ide-attachments`), la colonne d'assistant
+// s'ouvre (action injectée `open-assistant`) et rien n'est envoyé à la
+// composition (la pièce attend le prochain message). Sans sélection, l'entrée
+// est inactive ; hors IdeShell (pas de registre), elle ne fait rien sans planter.
+describe('Editor.vue — envoyer la sélection à l\'assistant (ide.sdd)', () => {
+  /** Client dont le contenu fait exactement 5 lignes (`l1` … `l5`, sans
+   *  trousse de fin : `doc.line(5).to` est la fin de la dernière ligne). */
+  function makeFiveLineClient() {
+    const content = ['l1', 'l2', 'l3', 'l4', 'l5'].join('\n');
+    return {
+      request: vi.fn().mockImplementation(async (op: string) => {
+        if (op === 'read') return { ok: true, content, truncated: false };
+        return { ok: false, error: 'unknown' };
+      }),
+    };
+  }
+
+  /** Ouvre le menu contextuel de l'éditeur et rend ses entrées. */
+  async function openMenu(wrapper: ReturnType<typeof mount>): Promise<HTMLElement[]> {
+    const host = wrapper.find('.editor-host');
+    host.element.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+    );
+    await wrapper.vm.$nextTick();
+    await new Promise((r) => setTimeout(r, 0));
+    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  }
+
+  function clickItem(items: HTMLElement[], label: string): void {
+    const item = items.find((el) => el.textContent?.includes(label));
+    expect(item, `entrée « ${label} » absente du menu`).toBeTruthy();
+    item!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  }
+
+  it('avec une sélection : attache une pièce « sélection » d\'origine `<chemin>:3-5` et ouvre la colonne ; rien n\'est envoyé', async () => {
+    const client = makeFiveLineClient();
+    const registry = createAttachments();
+    const openAssistant = vi.fn();
+    const wrapper = mount(Editor, {
+      props: editorProps('src/a.txt'),
+      global: {
+        provide: {
+          'sandbox-fs': ref(client),
+          'ide-attachments': registry,
+          'open-assistant': openAssistant,
+        },
+        components: { ContextMenu },
+      },
+    });
+
+    await flushMicrotasks();
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    const items = await openMenu(wrapper);
+    expect(items.map((el) => el.textContent).some((t) => t?.includes('Envoyer à l\'assistant'))).toBe(true);
+
+    // Sélection des lignes 3 à 5 (jsdom ne met pas en page : le clic droit ne
+    // déplace rien — la sélection est posée comme le l'utilisateur l'aurait
+    // faite AVANT le clic droit).
+    const { getView } = wrapper.vm as { getView: () => EditorView };
+    const view = getView();
+    view.dispatch({
+      selection: EditorSelection.single(view.state.doc.line(3).from, view.state.doc.line(5).to),
+    });
+
+    clickItem(items, 'Envoyer à l\'assistant');
+    await wrapper.vm.$nextTick();
+
+    // La pièce jointe « sélection », d'origine `<chemin>:3-5` (lignes 1-based).
+    expect(registry.pending.value).toHaveLength(1);
+    expect(registry.pending.value[0]).toMatchObject({
+      kind: 'sélection',
+      source: 'src/a.txt:3-5',
+      text: 'l3\nl4\nl5',
+    });
+    // Rien n'est envoyé : aucune écriture dans la sandbox (la pièce attend le
+    // prochain message — `attachments.sdd`).
+    expect(client.request).not.toHaveBeenCalledWith('write', expect.anything());
+    // La colonne d'assistant est ouverte.
+    expect(openAssistant).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('sans sélection : l\'entrée est inactive — cliquer attache rien et n\'ouvre pas la colonne', async () => {
+    const client = makeFiveLineClient();
+    const registry = createAttachments();
+    const openAssistant = vi.fn();
+    const wrapper = mount(Editor, {
+      props: editorProps('src/a.txt'),
+      global: {
+        provide: {
+          'sandbox-fs': ref(client),
+          'ide-attachments': registry,
+          'open-assistant': openAssistant,
+        },
+        components: { ContextMenu },
+      },
+    });
+
+    await flushMicrotasks();
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    // Pas de sélection : le document est chargé, le curseur seul existe.
+    const items = await openMenu(wrapper);
+    clickItem(items, 'Envoyer à l\'assistant');
+    await wrapper.vm.$nextTick();
+
+    expect(registry.pending.value).toHaveLength(0);
+    expect(openAssistant).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('hors IdeShell (aucun registre fourni) : l\'entrée ne fait rien sans planter', async () => {
+    const client = makeFiveLineClient();
+    const wrapper = mount(Editor, {
+      props: editorProps('src/a.txt'),
+      global: { provide: { 'sandbox-fs': ref(client) }, components: { ContextMenu } },
+    });
+
+    await flushMicrotasks();
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    const items = await openMenu(wrapper);
+    const { getView } = wrapper.vm as { getView: () => EditorView };
+    const view = getView();
+    view.dispatch({
+      selection: EditorSelection.single(view.state.doc.line(1).from, view.state.doc.line(3).to),
+    });
+    clickItem(items, 'Envoyer à l\'assistant');
+    await wrapper.vm.$nextTick();
+
+    // Aucune pièce nulle part, aucune erreur : l'éditeur fonctionne normalement.
+    expect(wrapper.element.textContent).toContain('l1');
+    wrapper.unmount();
   });
 });

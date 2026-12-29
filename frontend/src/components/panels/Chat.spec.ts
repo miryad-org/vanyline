@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Chat from './Chat.vue';
 import { clearIdeActions, useIdeSession } from '../../composables/useIdeSession';
+import { createAttachments } from '@vanyline/ui';
 
 // Un test par Scenario de `panels/Chat.sdd` (celui du panneau) — taggé par
 // son titre. Le contrat testé est celui des données reçues par `ContextChat` :
@@ -16,6 +17,10 @@ vi.mock('../ContextChat.vue', async () => {
         kind: { type: String, required: true },
         data: { type: Object, default: () => ({}) },
         session: { type: String, default: null },
+        // Registre des pièces jointes de l'IDE (ide.sdd, Scenario « envoyer la
+        // sélection à l'assistant ») : fourni par IdeShell, transmis plus bas
+        // dans la chaîne (ContextChat → ChatWindow → ChatSession).
+        attachments: { type: Object, default: undefined },
       },
       emits: ['update:session', 'turn-finished'],
       render() {
@@ -131,6 +136,25 @@ describe('Chat.vue — panneau de l’IDE', () => {
 
     // Le panneau se ferme sur ce signal : la session active redevient nulle.
     expect(useIdeSession().activeConversationId.value).toBeNull();
+    wrapper.unmount();
+  });
+
+  // Scenario « envoyer la sélection à l'assistant » (ide.sdd) : le registre
+  // des pièces appartient à IdeShell — le panneau l'injecte (`ide-attachments`)
+  // et le transmet à `ContextChat` (chaîne Chat → ContextChat → ChatWindow →
+  // ChatSession, où la saisie le montre).
+  it('transmet le registre « ide-attachments » fourni à ContextChat', async () => {
+    mockMe('ana');
+    const registry = createAttachments();
+
+    const wrapper = mount(Chat, {
+      global: { provide: { 'sandbox-name': 'web-dev', 'ide-attachments': registry } },
+    });
+    await settle();
+
+    const chat = wrapper.findComponent({ name: 'ContextChat' });
+    expect(chat.exists()).toBe(true);
+    expect(chat.props('attachments')).toBe(registry);
     wrapper.unmount();
   });
 });

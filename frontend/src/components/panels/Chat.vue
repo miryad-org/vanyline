@@ -3,6 +3,7 @@ import { inject } from 'vue';
 import ContextChat from '../ContextChat.vue';
 import { useIdeSession } from '../../composables/useIdeSession';
 import { useSandboxChatData } from '../../composables/useSandboxChatData';
+import type { AttachmentsRegistry } from '@vanyline/ui';
 
 // La sandbox de l'IDE est fournie par `IdeShell.vue` via provide/inject (même
 // pattern qu'Explorer.vue). Le panneau est le chat du contexte sandbox
@@ -11,6 +12,12 @@ import { useSandboxChatData } from '../../composables/useSandboxChatData';
 const sandboxName = inject<string>('sandbox-name', '');
 const { data, error } = useSandboxChatData(sandboxName);
 const { activeConversationId } = useIdeSession();
+
+// Registre des pièces jointes de l'IDE (ide.sdd, Scenario « envoyer la
+// sélection à l'assistant ») : fourni par IdeShell, transmis à `ContextChat`
+// (chaîne ContextChat → ChatWindow → ChatSession, où la saisie le montre).
+// Absent hors IdeShell (tests) : le chat garde son registre propre.
+const ideAttachments = inject<AttachmentsRegistry | null>('ide-attachments', null);
 </script>
 
 <template>
@@ -20,6 +27,7 @@ const { activeConversationId } = useIdeSession();
     v-if="data"
     kind="sandbox"
     :data="data"
+    :attachments="ideAttachments ?? undefined"
     v-model:session="activeConversationId"
   />
   <div v-else-if="error" class="chat-panel-error" role="alert">

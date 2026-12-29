@@ -12,6 +12,7 @@ import { languageExtensionForPath, lspToolchainForPath } from './editorLanguage'
 import { autosaveExtension, applyDiskReload, registerEditorSync } from './editorAutosave';
 import { registerIdeActions } from '../../composables/useIdeSession';
 import type { Ref } from 'vue';
+import type { AttachmentsRegistry } from '@vanyline/ui';
 import type { SandboxFsClient } from '../../api/sandboxWs';
 import type { PreviewTextSource } from './MarkdownPreview.vue';
 import ContextMenu, { type ContextMenuEntry } from '../ContextMenu.vue';
@@ -66,6 +67,14 @@ const notifyGitChange = inject<() => void>('notify-git-change', () => {});
 // ouvert. `null` hors IdeShell (tests) : l'éditeur fonctionne normalement,
 // l'aperçu lit alors le fichier dans la sandbox.
 const previewText = inject<PreviewTextSource | null>('preview-text', null);
+
+// Registre des pièces jointes de l'IDE (ide.sdd, Scenario « envoyer la
+// sélection à l'assistant ») : fourni par IdeShell, la sélection y devient une
+// pièce « sélection » d'origine `<chemin>:<lignes>`. `open-assistant` ouvre la
+// colonne masquée. Les deux sont absents hors IdeShell (tests) : l'entrée de
+// menu est alors inactive (rien n'est attaché, aucune colonne à ouvrir).
+const ideAttachments = inject<AttachmentsRegistry | null>('ide-attachments', null);
+const openAssistant = inject<(() => void) | null>('open-assistant', null);
 
 /** Publie le document courant dans le registre du texte vivant — appelé après
  *  chaque chargement (setState) et à chaque changement (extension
@@ -205,11 +214,18 @@ function save() {
  *  actions du menu contextuel qui dépendent de la sélection (Aller à la définition,
  *  Renommer) opèrent sur la position du dernier clic *gauche*, pas sur l'endroit
  *  cliqué. Repositionne la sélection au point cliqué avant que le menu ne s'ouvre
- *  (le listener natif tourne avant celui de reka-ui, posé sur un ancêtre). */
+ *  (le listener natif tourne avant celui de reka-ui, posé sur un ancêtre). Une
+ *  sélection NON VIDE contenant le point cliqué est CONSERVÉE (ide.sdd,
+ *  Scenario « envoyer la sélection à l'assistant ») : sinon le clic droit qui
+ *  l'a faite la replierait et les actions qui la lisent (« Envoyer à
+ *  l'assistant ») ne la verraient plus. */
 function onEditorContextMenu(event: MouseEvent): void {
   if (!view) return;
   const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-  if (pos !== null) view.dispatch({ selection: { anchor: pos } });
+  if (pos === null) return;
+  const { from, to } = view.state.selection.main;
+  if (from !== to && pos >= from && pos <= to) return;
+  view.dispatch({ selection: { anchor: pos } });
 }
 
 /** Ctrl/Cmd+clic → aller à la définition. `@codemirror/lsp-client` ne fournit pas
@@ -250,8 +266,34 @@ const editorEntries: ContextMenuEntry[] = [
     },
   },
   { sep: true },
+  {
+    label: 'Envoyer à l\'assistant',
+    action: sendSelectionToAssistant,
+  },
+  { sep: true },
   { label: 'Copier le chemin du fichier', action: copyFilePath },
 ];
+
+/** « Envoyer à l'assistant » (ide.sdd, Scenario « envoyer la sélection à
+ *  l'assistant ») : la sélection devient une pièce jointe « sélection »
+ *  d'origine `<chemin>:<lignes>` (1-based) dans le registre de la coquille, et
+ *  la colonne d'assistant s'ouvre si elle est masquée. Rien n'est envoyé à la
+ *  composition — la pièce attend le prochain message. Sans sélection (ou hors
+ *  IdeShell, pas de registre) : entrée inactive, aucun effet. */
+function sendSelectionToAssistant(): void {
+  if (!view || ideAttachments === null) return;
+  const { from, to } = view.state.selection.main;
+  if (from === to) return;
+  const startLine = view.state.doc.lineAt(from).number;
+  const endLine = view.state.doc.lineAt(to).number;
+  ideAttachments.attach({
+    kind: 'sélection',
+    label: `Sélection de ${filePath} (lignes ${startLine}-${endLine})`,
+    source: `${filePath}:${startLine}-${endLine}`,
+    text: view.state.sliceDoc(from, to),
+  });
+  openAssistant?.();
+}
 
 function copySelection(): void {
   if (!view) return;

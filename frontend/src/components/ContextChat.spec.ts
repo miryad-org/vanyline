@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { mount } from '@vue/test-utils';
 import type { lymaille } from '@vanyline/protocol';
-import { ChatWindow } from '@vanyline/ui';
+import { ChatWindow, createAttachments } from '@vanyline/ui';
 import ContextChat from './ContextChat.vue';
 import { routes as appRoutes } from '../router';
 import { installUiActions } from '../uiActions';
@@ -463,5 +463,32 @@ describe('ContextChat', () => {
 
     expect(router.currentRoute.value.name).toBe('project');
     expect(router.currentRoute.value.params.projectName).toBe('web');
+  });
+
+  // Scenario « envoyer la sélection à l'assistant » (ide.sdd) : la prop
+  // `attachments` (registre des pièces fourni par IdeShell via le panneau
+  // Chat) est transmise à `ChatWindow` — qui la passe à `ChatSession`, où la
+  // saisie montre les pièces en attente.
+  it('transmet la prop attachments à ChatWindow', async () => {
+    const registry = createAttachments();
+
+    const wrapper = mount(ContextChat, {
+      props: { kind: 'project', data: { project_name: 'demo' }, attachments: registry },
+    });
+    await settle();
+
+    // Garde anti-vacuité : le chat est bien rendu.
+    expect(wrapper.findComponent(ChatWindow).exists()).toBe(true);
+    expect(wrapper.findComponent(ChatWindow).props('attachments')).toBe(registry);
+  });
+
+  it('sans la prop attachments, ChatWindow monte sans registre (chaîne facultative)', async () => {
+    const wrapper = mount(ContextChat, {
+      props: { kind: 'project', data: { project_name: 'demo' } },
+    });
+    await settle();
+
+    expect(wrapper.findComponent(ChatWindow).exists()).toBe(true);
+    expect(wrapper.findComponent(ChatWindow).props('attachments')).toBeUndefined();
   });
 });

@@ -47,6 +47,7 @@ import type {
   WorkflowCreate,
   WorkflowUpdate,
 } from '@vanyline/protocol';
+import { createAttachments } from '@vanyline/ui';
 import IdeLayout from './IdeLayout.vue';
 import IdeTabs, { docPanelId } from './IdeTabs.vue';
 import Explorer from './panels/Explorer.vue';
@@ -854,6 +855,19 @@ function setAssistantOpen(open: boolean): void {
 function toggleAssistant(): void {
   setAssistantOpen(!assistantOpen.value);
 }
+
+// --- Pièces jointes de l'IDE (ide.sdd, Scenario « envoyer la sélection à
+//     l'assistant », `/packages/ui/src/chat/attachments.sdd`) ------------------
+// Le registre des pièces jointes APPARTIENT à la coquille : il est fourni au
+// chat de l'IDE (`ide-attachments`, chainé par `Chat` → `ContextChat` →
+// `ChatWindow` → `ChatSession`) et l'éditeur y attache la sélection de son
+// menu contextuel. `open-assistant` ouvre la colonne masquée quand une
+// sélection lui est envoyée. Une pièce en attente survit au masquage : le
+// registre vit ici (jamais recréé) et l'`AssistantPanel` n'est que masqué
+// (`v-show`), jamais démonté.
+const ideAttachments = createAttachments();
+provide('ide-attachments', ideAttachments);
+provide('open-assistant', () => setAssistantOpen(true));
 
 // --- Mesure de la colonne d'assistant (tâche F4, ide.sdd « le centre jamais
 //     sous 320 px ») : la largeur qu'elle occupe à droite est réservée au

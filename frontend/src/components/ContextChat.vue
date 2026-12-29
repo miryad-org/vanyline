@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { onMounted, provide, ref, watch } from 'vue';
 import type { ChatTransport, UIMessage, UIMessageChunk } from 'ai';
-import { ChatWindow, lymailleTransport, type LymailleChatPort } from '@vanyline/ui';
+import {
+  ChatWindow,
+  lymailleTransport,
+  type AttachmentsRegistry,
+  type LymailleChatPort,
+} from '@vanyline/ui';
 import { codeHighlighter } from './codeHighlighter';
 import { createApiClient } from '../api/client';
 import { createLymailleClient } from '../api/lymailleClient';
@@ -16,7 +21,16 @@ import {
 import { handleHostEvent } from '../uiActions';
 
 const props = withDefaults(
-  defineProps<{ kind: ContextKind; data?: ContextData; session?: string | null }>(),
+  defineProps<{
+    kind: ContextKind;
+    data?: ContextData;
+    session?: string | null;
+    /** Registre des pièces jointes de l'hôte (ide.sdd, Scenario « envoyer la
+     *  sélection à l'assistant ») : transmis à `ChatWindow` (qui le passe à
+     *  `ChatSession`, où la saisie montre les pièces en attente). Absent :
+     *  `ChatSession` garde son registre propre. */
+    attachments?: AttachmentsRegistry;
+  }>(),
   {
     data: () => ({}),
     session: null,
@@ -232,6 +246,7 @@ watch(
       v-else
       :key="transportSessionId ?? 'aucune-session'"
       v-model:activeConversationId="activeConversationId"
+      :attachments="attachments"
       class="context-chat__chat"
     />
   </div>
