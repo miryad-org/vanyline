@@ -53,12 +53,12 @@ Scenario: tentative de sortie
   Then le message remplace l'`iframe`
 
 Tasks:
-  [ ] `ArtifactFrame.vue` et ses tests. Le Scenario « vrai navigateur » ne se prouve pas en jsdom : le vérifier dans un
+  [x] `ArtifactFrame.vue` et ses tests. Le Scenario « vrai navigateur » ne se prouve pas en jsdom : le vérifier dans un
     navigateur avant de cocher.
   [?] La politique n'interdit pas à l'`iframe` de naviguer elle-même : une requête peut partir avant que le
     composant réagisse, et elle ne peut emporter que le contenu de l'artefact. La fermer demande un en-tête
     `Content-Security-Policy: frame-src` sur la page de l'application : à décider avec son serveur.
-  [ ] 0.2.0 rendu `svg` ; `ArtifactView` passe `format` au cadre, `ArtifactList` signale un dessin par un badge « SVG » ; tests d'abord.
+  [x] 0.2.0 rendu `svg` ; `ArtifactView` passe `format` au cadre, `ArtifactList` signale un dessin par un badge « SVG » ; tests d'abord.
 
 Scenario: un SVG
   Given un artefact `svg` portant un `<script>`

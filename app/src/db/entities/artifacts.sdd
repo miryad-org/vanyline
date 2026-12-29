@@ -58,6 +58,11 @@ Scenario: invisible d'autrui
   When Bob le liste ou le lit par son identifiant
   Then rien et 404
 
+Scenario: mise à jour REST sans format
+  Given un artefact `svg` puis un artefact `html`
+  When `PUT` sur le montage REST sans la clé `format` (contrat d'avant alpha.6), puis avec `format: ""`
+  Then chaque ligne garde son format, et le contenu reste revalidé selon lui
+
 Tasks:
   [x] Tests d'abord, puis `artifacts.rs` ; montage REST dans `../../main.sdd` — FAIT 2026-12-17 (montée 0.6.0 faite, validateur Sonnet PASS).
   [x] Décidé 2026-12-18 (Sébastien) : `FR-6` (dix dernières versions) est reporté après la v1 ; une mise à jour écrase le contenu précédent.

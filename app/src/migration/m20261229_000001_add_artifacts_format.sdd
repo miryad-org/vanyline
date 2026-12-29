@@ -24,4 +24,4 @@ Scenario: artefacts existants
   Then il vaut `format = html`, contenu inchangé
 
 Tasks:
-  [ ] 0.2.0 migration et test.
+  [x] 0.2.0 migration et test.
