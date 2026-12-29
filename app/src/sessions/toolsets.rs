@@ -75,11 +75,13 @@ const VERSION_RESSOURCES: &str = "1.0.0";
 /// refusée à la construction d'un `Toolset` lymaille).
 const DESCRIPTION_RESSOURCES: &str = "Ressources de l'application : décrire, lister, lire, créer, mettre à jour et supprimer les entités enregistrées.";
 /// Version du contrat des fonctions du toolset des artefacts (`toolsets.sdd` `Must`) :
-/// les quatre fonctions du module `artifacts`, mêmes noms et mêmes arités.
-const VERSION_ARTEFACTS: &str = "1.0.0";
+/// les quatre fonctions du module `artifacts`, mêmes noms et mêmes arités — 1.1.0 :
+/// `format` (`html` ou `svg`, tâche 0.2.0 de `./artifacts_module.sdd`).
+const VERSION_ARTEFACTS: &str = "1.1.0";
 /// Description du toolset des artefacts — non blanche (une description blanche est
-/// refusée à la construction d'un `Toolset` lymaille).
-const DESCRIPTION_ARTEFACTS: &str = "Artefacts des projets : créer, lister, lire et mettre à jour des pages HTML autonomes — styles et scripts en ligne, images en `data:`, aucun accès réseau.";
+/// refusée à la construction d'un `Toolset` lymaille) ; elle dit les deux formats
+/// (tâche 0.2.0 `format` de `./artifacts_module.sdd`).
+const DESCRIPTION_ARTEFACTS: &str = "Artefacts des projets : créer, lister, lire et mettre à jour des pages HTML autonomes (`format: \"html\"`, défaut — styles et scripts en ligne, images en `data:`, aucun accès réseau) ou des dessins SVG (`format: \"svg\"` — le contenu commence par `<svg`).";
 /// Version du contrat des fonctions du toolset des actions d'interface
 /// (`toolsets.sdd` `Must`) : les deux fonctions du module `ui`, mêmes noms et mêmes
 /// arités.
@@ -1566,8 +1568,10 @@ mod tests {
     }
 
     /// Le toolset des artefacts : dépendance du module d'hôte `artifacts`, sans
-    /// rôle, et le skill `vanyline-artifacts` rattaché (`toolsets.sdd`, Scenario
-    /// « chaque toolset livré a un skill »).
+    /// rôle, le skill `vanyline-artifacts` rattaché (`toolsets.sdd`, Scenario
+    /// « chaque toolset livré a un skill »), et — tâche 0.2.0 `format`
+    /// (`./artifacts_module.sdd`) — la version `1.1.0` et une description qui dit
+    /// les deux formats (`html` et `svg`).
     async fn verifier_toolset_artefacts(db: &DatabaseConnection) {
         let (_, artefacts) = ligne(db, G_VANYLINE_ARTIFACTS)
             .await
@@ -1582,6 +1586,21 @@ mod tests {
         assert!(
             artefacts.roles().is_empty(),
             "les artefacts ne sont pas un rôle MCP"
+        );
+        assert_eq!(
+            artefacts.version().to_string(),
+            "1.1.0",
+            "version 1.1.0 — le contrat `format` (`./artifacts_module.sdd`, tâche 0.2.0)"
+        );
+        let description = artefacts.description();
+        let minuscule = description.to_lowercase();
+        assert!(
+            minuscule.contains("svg"),
+            "la description dit les deux formats : {description}"
+        );
+        assert!(
+            minuscule.contains("html"),
+            "la description dit les deux formats : {description}"
         );
         let mut noms: Vec<&str> = artefacts.skills().keys().map(String::as_str).collect();
         noms.sort_unstable();
@@ -2031,6 +2050,16 @@ mod tests {
         assert!(
             source.contains("réseau"),
             "le source dit qu'il n'y a aucun accès réseau"
+        );
+        // Tâche 0.2.0 `format` (`./artifacts_module.sdd`) : le source documente les
+        // deux formats — `format` vaut `html` (défaut) ou `svg`.
+        assert!(
+            source.contains("svg"),
+            "le source dit les deux formats (`svg`)"
+        );
+        assert!(
+            source.contains("format"),
+            "le source documente la clé `format`"
         );
     }
 
@@ -5720,10 +5749,12 @@ mod tests {
     /// Scenario « chaque toolset livré a un skill » (`toolsets.sdd`), volet
     /// contenu : `G_artifacts` explique la création et la mise à jour d'un
     /// artefact — la forme des arguments (les « types acceptés » : `project`,
-    /// `group`, `title`, `html`), les limites de l'entité (200 octets pour les
-    /// noms, 1 Mio pour le HTML, 200 artefacts par projet), la nature AUTONOME de
-    /// la page (styles et scripts en ligne, images en `data:`, aucun accès
-    /// réseau) et un exemple complet de création.
+    /// `group`, `title`, `html`, `format`), les limites de l'entité (200 octets pour les
+    /// noms, 1 Mio pour le HTML, 200 artefacts par projet), les DEUX formats
+    /// (`html` par défaut ou `svg`, tâche 0.2.0 `format` de
+    /// `./artifacts_module.sdd`), la nature AUTONOME de la page (styles et scripts
+    /// en ligne, images en `data:`, aucun accès réseau) et un exemple complet de
+    /// création par format.
     #[test]
     fn le_skill_vanyline_artifacts_explique_les_artefacts() {
         let skill = lymaille::Skill::parse(include_str!("./skills/vanyline-artifacts.md"))
@@ -5749,6 +5780,11 @@ mod tests {
             "AUTONOME",
             "data:",
             "réseau",
+            // Les deux formats (`./artifacts_module.sdd`, tâche 0.2.0 `format`).
+            "format",
+            "svg",
+            "<svg",
+            "VNL-ART-006",
         ] {
             assert!(
                 corps.contains(attestation),
@@ -6111,7 +6147,9 @@ mod tests {
     }
 
     /// L'exemple d'artefact (skill `vanyline-artifacts`) passe les bornes de
-    /// l'entité : `valider_noms` (group, title) et `valider_html` (html).
+    /// l'entité : `valider_noms` (group, title), `valider_html` (html) et la paire
+    /// format/contenu `valider_format` — un exemple par format (`html` et `svg`,
+    /// tâche 0.2.0 `format` de `./artifacts_module.sdd`).
     fn verifier_artefacts(appels: &Appels) {
         let journal = appels.lock().expect("le journal se verrouille");
         let artefacts: Vec<_> = journal
@@ -6133,14 +6171,22 @@ mod tests {
                 .get("html")
                 .and_then(serde_json::Value::as_str)
                 .expect("l'exemple porte son html");
+            // `format` absent de l'exemple : le défaut `html` (`Exposes` de
+            // `./artifacts_module.sdd`).
+            let format = corps
+                .get("format")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("html");
             crate::db::entities::artifacts::valider_noms(groupe, titre)
                 .expect("les noms de l'exemple d'artefact passent les bornes");
             crate::db::entities::artifacts::valider_html(html)
                 .expect("le HTML de l'exemple d'artefact passe la borne");
+            crate::db::entities::artifacts::valider_format(format, html)
+                .expect("la paire format/contenu de l'exemple d'artefact passe la borne");
         }
         assert_eq!(
-            nombre, 1,
-            "l'exemple d'artefact du skill `vanyline-artifacts`"
+            nombre, 2,
+            "les exemples d'artefact du skill `vanyline-artifacts` — un par format"
         );
     }
 

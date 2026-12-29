@@ -1,7 +1,7 @@
 //! Route de lecture des artefacts d'un projet, désigné par son NOM — contrat :
 //! `./artifacts.sdd`.
 //!
-//! `GET /projects/{project}/artifacts` rend `[{ id, group, title, updated_at }]`, du plus
+//! `GET /projects/{project}/artifacts` rend `[{ id, group, title, format, updated_at }]`, du plus
 //! récent au plus ancien, 200 lignes au plus (borne `VNL-ART-004`) ; JAMAIS le champ `html`,
 //! jamais `project_id`/`owner_id`. La résolution Owner/projet est celle des routes de
 //! workflows (`owner_context`), le 404 est identique pour « projet inexistant » et « projet
@@ -24,7 +24,7 @@ use crate::db::entities::projects::{Column as ProjectColumn, Entity as Project};
 use crate::{AppState, api::workflows::owner_context, error::AppError};
 
 /// Élément de la liste `GET /projects/{project}/artifacts` (`Exposes` : `id`, `group`,
-/// `title`, `updated_at` — ni `html`, ni `project_id`/`owner_id` (`Must not`)).
+/// `title`, `format`, `updated_at` — ni `html`, ni `project_id`/`owner_id` (`Must not`)).
 ///
 /// Modèle PARTIEL (`DerivePartialModel`) : le SELECT est restreint à ces colonnes seules,
 /// `html` (jusqu'à 1 Mio par ligne) n'est jamais chargé (`Handles` de `./artifacts.sdd`).
@@ -34,6 +34,9 @@ pub struct ArtifactListItem {
     pub id: i32,
     pub group: String,
     pub title: String,
+    /// Format du contenu : `html` (défaut) ou `svg` (`Exposes`, tâche 0.2.0 `format`
+    /// de `../sessions/artifacts_module.sdd`).
+    pub format: String,
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -195,6 +198,7 @@ mod tests {
         projet: i32,
         groupe: &str,
         titre: &str,
+        format: &str,
         quand: chrono::DateTime<chrono::Utc>,
     ) {
         artefact_ent::Entity::insert(artefact_ent::ActiveModel {
@@ -203,7 +207,7 @@ mod tests {
             project_id: Set(projet),
             group: Set(groupe.to_string()),
             title: Set(titre.to_string()),
-            format: Set("html".to_string()),
+            format: Set(format.to_string()),
             html: Set("<p>contenu</p>".to_string()),
             created_at: Set(quand),
             updated_at: Set(quand),
@@ -228,7 +232,8 @@ mod tests {
     }
 
     /// Fixture des deux premier Scenarios : projets `a` (deux artefacts, groupes
-    /// `maquettes` et `plans`) et `b` (un artefact) d'`alice`.
+    /// `maquettes` et `plans`) et `b` (un artefact) d'`alice`. « Plans v2 » porte le
+    /// format `svg` — la liste rend le format de chaque ligne (`Exposes`).
     async fn fixtures_deux_projets(state: &AppState, alice: i32) {
         let db = &state.auth.db;
         let a = projet(db, alice, "a").await;
@@ -239,11 +244,30 @@ mod tests {
             a,
             "maquettes",
             "Maquettes v1",
+            "html",
             instant(1_700_000_000),
         )
         .await;
-        artefact(db, alice, a, "plans", "Plans v2", instant(1_700_000_600)).await;
-        artefact(db, alice, b, "notes", "Notes v1", instant(1_700_000_000)).await;
+        artefact(
+            db,
+            alice,
+            a,
+            "plans",
+            "Plans v2",
+            "svg",
+            instant(1_700_000_600),
+        )
+        .await;
+        artefact(
+            db,
+            alice,
+            b,
+            "notes",
+            "Notes v1",
+            "html",
+            instant(1_700_000_000),
+        )
+        .await;
     }
 
     /// Scenario: `liste_du_projet` — deux projets de l'utilisateur, `a` avec deux
@@ -271,12 +295,27 @@ mod tests {
         assert_eq!(items[1].title, "Maquettes v1");
         assert_eq!(items[1].updated_at, instant(1_700_000_000));
 
-        // `Exposes` : exactement id/group/title/updated_at — jamais html, jamais
+        // `Exposes` : la liste rend aussi `format` (`html` ou `svg`) — la fixture porte
+        // un artefact de chaque format.
+        let brut = serde_json::to_value(&items[0]).expect("l'élément se sérialise");
+        assert_eq!(
+            brut.get("format").and_then(serde_json::Value::as_str),
+            Some("svg"),
+            "le format de chaque ligne est rendu"
+        );
+        let brut = serde_json::to_value(&items[1]).expect("l'élément se sérialise");
+        assert_eq!(
+            brut.get("format").and_then(serde_json::Value::as_str),
+            Some("html"),
+            "le format de chaque ligne est rendu"
+        );
+
+        // `Exposes` : exactement id/group/title/format/updated_at — jamais html, jamais
         // project_id/owner_id (`Must not`).
         for item in &items {
             let brut = serde_json::to_value(item).expect("l'élément se sérialise");
             let objet = brut.as_object().expect("c'est un objet JSON");
-            for cle in ["id", "group", "title", "updated_at"] {
+            for cle in ["id", "group", "title", "format", "updated_at"] {
                 assert!(objet.contains_key(cle), "la clé {cle} doit être rendue");
             }
             assert!(
@@ -291,7 +330,7 @@ mod tests {
                 objet.get("owner_id").is_none(),
                 "owner_id ne doit pas être exposé"
             );
-            assert_eq!(objet.len(), 4, "seulement les quatre colonnes rendues");
+            assert_eq!(objet.len(), 5, "seulement les cinq colonnes rendues");
         }
     }
 
@@ -332,6 +371,7 @@ mod tests {
             prive,
             "secret",
             "Coordonnées",
+            "html",
             instant(1_700_000_000),
         )
         .await;

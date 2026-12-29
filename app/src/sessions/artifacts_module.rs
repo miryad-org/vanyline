@@ -74,28 +74,32 @@ impl HostModule for ArtifactsModule {
                 let (db, sujet) = (db.clone(), sujet.clone());
                 move |args: &mut [Dynamic]| {
                     let map = argument(&args[0])?;
-                    verrouiller_cles(&map, &["project", "group", "title", "html"])?;
+                    verrouiller_cles(&map, &["project", "group", "title", "html", "format"])?;
                     let project = i64_to_i32(entier(&map, "project")?)?;
                     let group = texte(&map, "group")?;
                     let title = texte(&map, "title")?;
                     let html = texte(&map, "html")?;
+                    let format = option_texte(&map, "format")?;
                     let db = db.clone();
                     let sujet = sujet.clone();
-                    pont(async move { creer(db, sujet, project, group, title, html).await })
+                    pont(async move { creer(db, sujet, project, group, title, html, format).await })
                 }
             }),
             fonction("update", {
                 let (db, sujet) = (db.clone(), sujet.clone());
                 move |args: &mut [Dynamic]| {
                     let map = argument(&args[0])?;
-                    verrouiller_cles(&map, &["id", "title", "group", "html"])?;
+                    verrouiller_cles(&map, &["id", "title", "group", "html", "format"])?;
                     let id = i64_to_i32(entier(&map, "id")?)?;
                     let title = option_texte(&map, "title")?;
                     let group = option_texte(&map, "group")?;
                     let html = option_texte(&map, "html")?;
+                    let format = option_texte(&map, "format")?;
                     let db = db.clone();
                     let sujet = sujet.clone();
-                    pont(async move { mettre_a_jour(db, sujet, id, title, group, html).await })
+                    pont(
+                        async move { mettre_a_jour(db, sujet, id, title, group, html, format).await },
+                    )
                 }
             }),
         ]
@@ -226,7 +230,8 @@ fn i64_to_i32(valeur: i64) -> Result<i32, HostCallError> {
 }
 
 /// Scenario `créer puis relire` — `list(#{ project })` : les artefacts du projet de
-/// l'appelant, `#{ id, group, title, updated_at }` par artefact.
+/// l'appelant, `#{ id, group, title, format, updated_at }` par artefact (`Exposes` :
+/// `list` rend aussi `format`).
 async fn lister(
     db: DatabaseConnection,
     sujet: String,
@@ -250,6 +255,7 @@ async fn lister(
             map.insert("id".into(), Dynamic::from(i64::from(ligne.id)));
             map.insert("group".into(), Dynamic::from(ligne.group.clone()));
             map.insert("title".into(), Dynamic::from(ligne.title.clone()));
+            map.insert("format".into(), Dynamic::from(ligne.format.clone()));
             map.insert(
                 "updated_at".into(),
                 Dynamic::from(ligne.updated_at.to_rfc3339()),
@@ -260,8 +266,9 @@ async fn lister(
     Ok(Dynamic::from_array(lignes))
 }
 
-/// Scenario `créer puis relire` — `read(#{ id })` : `#{ id, project, group, title, html }`,
-/// relu à l'identique ; celui d'autrui est introuvable sans distinction.
+/// Scenario `créer puis relire` — `read(#{ id })` :
+/// `#{ id, project, group, title, format, html }`, relu à l'identique ; celui d'autrui
+/// est introuvable sans distinction.
 async fn lire(db: DatabaseConnection, sujet: String, id: i32) -> Result<Dynamic, ErreurInterne> {
     let appelant = appelant(&db, &sujet).await.map_err(Err)?;
     let ligne = crate::db::entities::artifacts::Entity::find_by_id(id)
@@ -279,12 +286,15 @@ async fn lire(db: DatabaseConnection, sujet: String, id: i32) -> Result<Dynamic,
     map.insert("project".into(), Dynamic::from(i64::from(ligne.project_id)));
     map.insert("group".into(), Dynamic::from(ligne.group.clone()));
     map.insert("title".into(), Dynamic::from(ligne.title.clone()));
+    map.insert("format".into(), Dynamic::from(ligne.format.clone()));
     map.insert("html".into(), Dynamic::from(ligne.html.clone()));
     Ok(Dynamic::from(map))
 }
 
-/// Scenario `créer puis relire` / `trop gros` — `create(#{ project, group, title, html })` :
-/// mêmes bornes et contrôles que l'entité, `#{ id }` en sortie.
+/// Scenario `créer puis relire` / `créer un SVG` / `trop gros` —
+/// `create(#{ project, group, title, html, format? })` : mêmes bornes et contrôles que
+/// l'entité (`format` : `html` par défaut ou `svg`, paire format/contenu `VNL-ART-006`),
+/// `#{ id }` en sortie.
 async fn creer(
     db: DatabaseConnection,
     sujet: String,
@@ -292,11 +302,20 @@ async fn creer(
     group: String,
     title: String,
     html: String,
+    format: Option<String>,
 ) -> Result<Dynamic, ErreurInterne> {
     let appelant = appelant(&db, &sujet).await.map_err(Err)?;
     crate::db::entities::artifacts::valider_noms(&group, &title)
         .map_err(|rejet| Ok(HookError::with_code(rejet.0, rejet.1)))?;
     crate::db::entities::artifacts::valider_html(&html)
+        .map_err(|rejet| Ok(HookError::with_code(rejet.0, rejet.1)))?;
+    // `format` : `html` par défaut, ou `svg` — même borne que l'entité
+    // (`valider_format`, `VNL-ART-006`) ; une chaîne vide vaut « non porté »
+    // (même règle que le hook de l'entité).
+    let format = format
+        .filter(|format| !format.is_empty())
+        .unwrap_or_else(|| "html".to_string());
+    crate::db::entities::artifacts::valider_format(&format, &html)
         .map_err(|rejet| Ok(HookError::with_code(rejet.0, rejet.1)))?;
     crate::db::entities::artifacts::verifier_projet(&db, project, appelant.id)
         .await
@@ -312,9 +331,7 @@ async fn creer(
             project_id: Set(project),
             group: Set(group),
             title: Set(title),
-            // Le module d'hôte n'expose pas `format` (`./artifacts_module.sdd`) : la
-            // création reste `html`, comme avant la migration `m20261229_000001`.
-            format: Set("html".to_string()),
+            format: Set(format),
             html: Set(html),
             created_at: Set(maintenant),
             updated_at: Set(maintenant),
@@ -329,8 +346,10 @@ async fn creer(
     Ok(Dynamic::from(map))
 }
 
-/// `update(#{ id, title?, group?, html? })` : `project_id` n'est pas accepté (immuable,
-/// `VNL-ART-005` côté entité) ; les champs portés sont revalidés aux bornes de l'entité.
+/// `update(#{ id, title?, group?, html?, format? })` : `project_id` n'est pas accepté
+/// (immuable, `VNL-ART-005` côté entité) ; les champs portés sont revalidés aux bornes de
+/// l'entité ; la paire `format`/`html` fusionnée (champ porté, sinon valeur courante) est
+/// revalidée de même (`VNL-ART-006`), comme le hook de l'entité.
 async fn mettre_a_jour(
     db: DatabaseConnection,
     sujet: String,
@@ -338,6 +357,7 @@ async fn mettre_a_jour(
     title: Option<String>,
     group: Option<String>,
     html: Option<String>,
+    format: Option<String>,
 ) -> Result<Dynamic, ErreurInterne> {
     let appelant = appelant(&db, &sujet).await.map_err(Err)?;
     let existante = crate::db::entities::artifacts::Entity::find_by_id(id)
@@ -359,6 +379,15 @@ async fn mettre_a_jour(
         crate::db::entities::artifacts::valider_html(html)
             .map_err(|rejet| Ok(HookError::with_code(rejet.0, rejet.1)))?;
     }
+    // `format` et `html` portés : la paire fusionnée (champ porté, sinon valeur
+    // courante) est revalidée `VNL-ART-006` ; une chaîne vide vaut « non porté ».
+    let format_porte = format.filter(|format| !format.is_empty());
+    if format_porte.is_some() || html.is_some() {
+        let format = format_porte.as_deref().unwrap_or(existante.format.as_str());
+        let contenu = html.as_deref().unwrap_or(existante.html.as_str());
+        crate::db::entities::artifacts::valider_format(format, contenu)
+            .map_err(|rejet| Ok(HookError::with_code(rejet.0, rejet.1)))?;
+    }
     let mut active = existante.clone().into_active_model();
     if let Some(title) = title {
         active.title = Set(title);
@@ -368,6 +397,9 @@ async fn mettre_a_jour(
     }
     if let Some(html) = html {
         active.html = Set(html);
+    }
+    if let Some(format) = format_porte {
+        active.format = Set(format);
     }
     active.updated_at = Set(chrono::Utc::now());
     active.update(&db).await.map_err(Err)?;
@@ -537,6 +569,15 @@ mod tests {
             lignes[0].contains_key("updated_at"),
             "chaque ligne porte updated_at"
         );
+        // `Exposes` : `list` rend aussi `format` — défaut `html` quand `create` ne le
+        // porte pas (`./artifacts_module.sdd`, tâche 0.2.0 `format`).
+        assert_eq!(
+            lignes[0]
+                .get("format")
+                .and_then(|v| v.clone().try_cast::<String>()),
+            Some("html".to_string()),
+            "list rend aussi format — défaut html"
+        );
 
         // read -> #{ id, project, group, title, html }, relu à l'identique.
         let relu = engine
@@ -552,6 +593,13 @@ mod tests {
             map.get("html").and_then(|v| v.clone().try_cast::<String>()),
             Some("<p>x</p>".to_string()),
             "relu à l'identique"
+        );
+        // `Exposes` : `read` rend `format` — défaut `html`.
+        assert_eq!(
+            map.get("format")
+                .and_then(|v| v.clone().try_cast::<String>()),
+            Some("html".to_string()),
+            "read rend format — défaut html"
         );
     }
 
@@ -674,5 +722,177 @@ mod tests {
             ),
         ));
         assert!(texte.contains("VNL-APP-ART-001"), "clé inconnue : {texte}");
+    }
+
+    /// Scenario « créer un SVG » (`./artifacts_module.sdd`) — `create` avec
+    /// `format: "svg"` puis `read` : le format et le contenu sont relus ; `list` rend
+    /// aussi `format` (`Exposes`) ; un format inconnu rend `VNL-APP-ART-003` suivi de
+    /// `VNL-ART-006` (même borne que l'entité).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn creer_un_svg() {
+        let db = real_db().await;
+        let ana = user(&db, "sub-ana").await;
+        let web = projet(&db, ana, "web").await;
+        let engine = moteur(db.clone(), "sub-ana");
+
+        let dessin = "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+        let mut scope = Scope::new();
+        scope.push("dessin", dessin);
+
+        // create avec format svg -> #{ id }.
+        let cree = engine
+            .eval_with_scope::<Dynamic>(
+                &mut scope,
+                &format!(
+                    "artifacts::create(#{{ project: {web}, group: \"plans\", title: \"Schema\", html: dessin, format: \"svg\" }})"
+                ),
+            )
+            .expect("create svg réussit");
+        let id = champ_id(&cree, "id");
+        assert!(id > 0, "create rend un identifiant : {cree:?}");
+
+        // read : le format ET le contenu sont relus à l'identique.
+        let relu = engine
+            .eval_with_scope::<Dynamic>(
+                &mut Scope::new(),
+                &format!("artifacts::read(#{{ id: {id} }})"),
+            )
+            .expect("read réussit");
+        let map = relu.clone().try_cast::<Map>().expect("read rend une map");
+        assert_eq!(
+            map.get("format")
+                .and_then(|v| v.clone().try_cast::<String>()),
+            Some("svg".to_string()),
+            "le format est relu : {relu:?}"
+        );
+        assert_eq!(
+            map.get("html").and_then(|v| v.clone().try_cast::<String>()),
+            Some(dessin.to_string()),
+            "le contenu est relu à l'identique"
+        );
+
+        // `Exposes` : `list` rend aussi `format`.
+        let liste = engine
+            .eval_with_scope::<Dynamic>(
+                &mut Scope::new(),
+                &format!("artifacts::list(#{{ project: {web} }})"),
+            )
+            .expect("list réussit");
+        let ligne = liste
+            .as_array_ref()
+            .expect("list rend un tableau")
+            .first()
+            .cloned()
+            .and_then(Dynamic::try_cast::<Map>)
+            .expect("une ligne listée");
+        assert_eq!(
+            ligne
+                .get("format")
+                .and_then(|v| v.clone().try_cast::<String>()),
+            Some("svg".to_string()),
+            "list rend le format : {liste:?}"
+        );
+
+        // Un format inconnu : `VNL-APP-ART-003` suivi du code de l'entité `VNL-ART-006`.
+        let texte = erreur(engine.eval_with_scope::<Dynamic>(
+            &mut scope,
+            &format!(
+                "artifacts::create(#{{ project: {web}, group: \"plans\", title: \"Doc\", html: dessin, format: \"pdf\" }})"
+            ),
+        ));
+        assert!(
+            texte.contains("VNL-APP-ART-003"),
+            "format inconnu : {texte}"
+        );
+        assert!(texte.contains("VNL-ART-006"), "le code suit : {texte}");
+
+        // Un `svg` qui n'est pas un dessin : même borne, même code (entité).
+        let texte = erreur(engine.eval_with_scope::<Dynamic>(
+            &mut Scope::new(),
+            &format!(
+                "artifacts::create(#{{ project: {web}, group: \"plans\", title: \"Doc\", html: \"<p>x</p>\", format: \"svg\" }})"
+            ),
+        ));
+        assert!(
+            texte.contains("VNL-APP-ART-003"),
+            "svg non-dessin : {texte}"
+        );
+        assert!(texte.contains("VNL-ART-006"), "le code suit : {texte}");
+    }
+
+    /// `Exposes` : `update(#{ id, title?, group?, html?, format? })` — la paire
+    /// format/contenu fusionnée (champ porté, sinon valeur courante) est revalidée comme
+    /// par l'entité : un format inconnu ou un `svg` hors dessin rend `VNL-APP-ART-003`
+    /// suivi de `VNL-ART-006`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn maj_format_svg() {
+        let db = real_db().await;
+        let ana = user(&db, "sub-ana").await;
+        let web = projet(&db, ana, "web").await;
+        let engine = moteur(db.clone(), "sub-ana");
+
+        // Un artefact html de départ.
+        let cree = engine
+            .eval_with_scope::<Dynamic>(
+                &mut Scope::new(),
+                &format!(
+                    "artifacts::create(#{{ project: {web}, group: \"plans\", title: \"Page\", html: \"<p>x</p>\" }})"
+                ),
+            )
+            .expect("create réussit");
+        let id = champ_id(&cree, "id");
+
+        // format svg + contenu svg : accepté, puis relu.
+        let dessin = "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+        let mut scope = Scope::new();
+        scope.push("dessin", dessin);
+        let maj = engine
+            .eval_with_scope::<Dynamic>(
+                &mut scope,
+                &format!("artifacts::update(#{{ id: {id}, html: dessin, format: \"svg\" }})"),
+            )
+            .expect("la paire svg valide est acceptée");
+        assert_eq!(champ_id(&maj, "id"), id, "update rend #{{ id }}");
+        let relu = engine
+            .eval_with_scope::<Dynamic>(
+                &mut Scope::new(),
+                &format!("artifacts::read(#{{ id: {id} }})"),
+            )
+            .expect("read réussit");
+        let map = relu.clone().try_cast::<Map>().expect("read rend une map");
+        assert_eq!(
+            map.get("format")
+                .and_then(|v| v.clone().try_cast::<String>()),
+            Some("svg".to_string()),
+            "format persisté : {relu:?}"
+        );
+        assert_eq!(
+            map.get("html").and_then(|v| v.clone().try_cast::<String>()),
+            Some(dessin.to_string()),
+            "contenu relu à l'identique"
+        );
+
+        // format inconnu porté : `VNL-APP-ART-003` suivi de `VNL-ART-006`.
+        let texte = erreur(engine.eval_with_scope::<Dynamic>(
+            &mut Scope::new(),
+            &format!("artifacts::update(#{{ id: {id}, format: \"pdf\" }})"),
+        ));
+        assert!(
+            texte.contains("VNL-APP-ART-003"),
+            "format inconnu à la mise à jour : {texte}"
+        );
+        assert!(texte.contains("VNL-ART-006"), "le code suit : {texte}");
+
+        // Contenu html porté seul sur un artefact svg : la paire fusionnée est
+        // revalidée — refusé de même.
+        let texte = erreur(engine.eval_with_scope::<Dynamic>(
+            &mut Scope::new(),
+            &format!("artifacts::update(#{{ id: {id}, html: \"<p>x</p>\" }})"),
+        ));
+        assert!(
+            texte.contains("VNL-APP-ART-003"),
+            "contenu html sur artefact svg : {texte}"
+        );
+        assert!(texte.contains("VNL-ART-006"), "le code suit : {texte}");
     }
 }

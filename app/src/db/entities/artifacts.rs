@@ -74,7 +74,9 @@ fn commence_par_svg(contenu: &str) -> bool {
 /// `VNL-ART-006` (`./artifacts.sdd` `Raises`) : `format` vaut `html` ou `svg` ; un contenu
 /// `svg` commence par `<svg` (blancs, déclaration XML et commentaires passés). Le contenu
 /// n'est jamais journalisé — seul le format divergent l'est, dans le message de rejet.
-fn valider_format(format: &str, contenu: &str) -> Result<(), Rejet> {
+/// `pub(crate)` : le module d'hôte `../../sessions/artifacts_module.rs` applique « les mêmes
+/// bornes et contrôles que l'entité » (`../../sessions/artifacts_module.sdd` `Must`).
+pub(crate) fn valider_format(format: &str, contenu: &str) -> Result<(), Rejet> {
     match format {
         FORMAT_HTML => Ok(()),
         FORMAT_SVG => {
