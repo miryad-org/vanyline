@@ -284,11 +284,28 @@ function redirectToLogin(): void {
 const RETURN_ROUTE_KEY = 'vanyline:return-route';
 const RETURN_ROUTE_AT_KEY = 'vanyline:return-route-at';
 
+/** Clé `sessionStorage` de l'instant du rétablissement d'une route après
+ *  reconnexion (`client.sdd`, scenario « une route qui rend toujours 401 ne
+ *  boucle pas »). */
+const RETURN_ROUTE_RESTORED_AT_KEY = 'vanyline:return-route-restored-at';
+
+/** Fenêtre pendant laquelle un 401 sur une page dont la route vient d'être
+ *  rétablie ne garde pas la route (`client.sdd`, scenario « une route qui rend
+ *  toujours 401 ne boucle pas ») : 1 minute. Passé ce délai, la route est de
+ *  nouveau gardée avant le login. */
+const RETURN_ROUTE_RESTORED_MAX_AGE_MS = 60 * 1000;
+
 /** Garde la route courante (forme `#/…`, chemin + requête) avec son instant,
  *  pour un rétablissement une fois au démarrage après reconnexion. Un stockage
  *  refusé (navigation privée, quota) n'est pas une erreur : on part quand même
- *  vers le login, sans route gardée (`client.sdd`). */
+ *  vers le login, sans route gardée (`client.sdd`). Si la route a été rétablie
+ *  il y a moins d'une minute (scenario « une route qui rend toujours 401 ne
+ *  boucle pas »), elle n'est PAS gardée : au retour après reconnexion, on reste
+ *  sur l'accueil plutôt que de reboucler sur la même route. */
 function saveRouteBeforeLogin(): void {
+  if (restoredRecently()) {
+    return;
+  }
   try {
     const route = `#${globalThis.location.pathname}${globalThis.location.search}`;
     globalThis.sessionStorage.setItem(RETURN_ROUTE_KEY, route);
@@ -296,6 +313,42 @@ function saveRouteBeforeLogin(): void {
   } catch {
     // Stockage refusé : scenario « la reconnexion ramène où l'on était » —
     // « un stockage refusé n'est pas une erreur », le départ vers login prime.
+  }
+}
+
+/** Vrai si une route a été rétablie après reconnexion il y a moins d'une minute
+ *  (`client.sdd`, scenario « une route qui rend toujours 401 ne boucle pas »).
+ *  Un instant absent, invalide ou illisible (stockage refusé) n'est pas un
+ *  rétablissement récent. */
+function restoredRecently(): boolean {
+  let at: string | null;
+  try {
+    at = globalThis.sessionStorage.getItem(RETURN_ROUTE_RESTORED_AT_KEY);
+  } catch {
+    // Stockage refusé : pas de rétablissement récent détectable, on garde la
+    // route normalement (« un stockage refusé n'est pas une erreur »).
+    return false;
+  }
+  if (at === null) {
+    return false;
+  }
+  const restoredAt = Number(at);
+  if (!Number.isFinite(restoredAt)) {
+    return false;
+  }
+  return Date.now() - restoredAt < RETURN_ROUTE_RESTORED_MAX_AGE_MS;
+}
+
+/** Garde l'instant du rétablissement d'une route après reconnexion
+ *  (`client.sdd`, scenario « une route qui rend toujours 401 ne boucle pas »).
+ *  Un stockage refusé n'est pas une erreur : la route est rétablie quand même,
+ *  sans instant gardé. */
+function saveRestoredAt(): void {
+  try {
+    globalThis.sessionStorage.setItem(RETURN_ROUTE_RESTORED_AT_KEY, String(Date.now()));
+  } catch {
+    // Stockage refusé : scenario « une route qui rend toujours 401 ne boucle
+    // pas » — « un stockage refusé n'est pas une erreur ».
   }
 }
 
@@ -342,6 +395,10 @@ export function restoreSavedRoute(navigate: (path: string) => void): void {
   if (!route.startsWith('#/')) {
     return;
   }
+  // Instant du rétablissement gardé (`client.sdd`, scenario « une route qui
+  // rend toujours 401 ne boucle pas ») : un 401 de cette page dans la minute
+  // qui suit ne gardera pas la route avant le login.
+  saveRestoredAt();
   navigate(route.slice(1));
 }
 

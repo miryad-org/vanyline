@@ -592,3 +592,117 @@ describe('un 401 rafraîchit la session (client.sdd)', () => {
     expect(sessionStorage.getItem(RETURN_ROUTE_KEY)).toBe('#/p/demo/s/base');
   });
 });
+
+/** Clé `sessionStorage` contractualisée par les tests du scenario
+ *  « une route qui rend toujours 401 ne boucle pas » (`client.sdd`) — littérale
+ *  volontaire : elle fige le format stocké, pas seulement le comportement. */
+const RETURN_ROUTE_RESTORED_AT_KEY = 'vanyline:return-route-restored-at';
+
+describe('une route qui rend toujours 401 ne boucle pas (client.sdd)', () => {
+  let fetchSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy.mockClear();
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function expiredResponse(): Response {
+    return new Response(JSON.stringify({ error: 'VNL-AUTH-001: Session expirée' }), {
+      status: 401,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  /** Appel toujours 401, refresh toujours refusé (`/auth/refresh` rend 401). */
+  function mockAlwaysExpired(): void {
+    (fetchSpy as any).mockImplementation(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : String(input);
+      if (url === '/auth/refresh') {
+        return new Response(null, { status: 401 });
+      }
+      return expiredResponse();
+    });
+  }
+
+  it("l'instant du rétablissement est gardé dans sessionStorage quand la route est rétablie", () => {
+    vi.stubGlobal('location', { href: '', pathname: '/', search: '' });
+    seedReturnRoute('#/p/demo/s/base', Date.now());
+    const navigate = vi.fn();
+
+    restoreSavedRoute(navigate);
+
+    expect(navigate).toHaveBeenCalledWith('/p/demo/s/base');
+    const restoredAt = Number(sessionStorage.getItem(RETURN_ROUTE_RESTORED_AT_KEY));
+    expect(Number.isFinite(restoredAt)).toBe(true);
+    expect(restoredAt).toBeGreaterThan(0);
+  });
+
+  it('401 moins d’une minute après le rétablissement : départ vers /auth/login sans garder la route (au retour, accueil)', async () => {
+    // Route rétablie après reconnexion, il y a moins d'une minute.
+    vi.stubGlobal('location', { href: '', pathname: '/', search: '' });
+    seedReturnRoute('#/p/demo/s/base', Date.now());
+    restoreSavedRoute(vi.fn());
+    // De retour sur la page rétablie.
+    vi.stubGlobal('location', { href: '', pathname: '/p/demo/s/base', search: '' });
+    mockAlwaysExpired();
+    const client = createApiClient();
+
+    await expect(client.get('/api/me')).rejects.toBeInstanceOf(ApiError);
+
+    expect(window.location.href).toBe('/auth/login');
+    // La route n'est PAS gardée : au retour après reconnexion, on reste sur
+    // l'accueil — pas de boucle rétablissement → 401 → login → rétablissement.
+    expect(sessionStorage.getItem(RETURN_ROUTE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(RETURN_ROUTE_AT_KEY)).toBeNull();
+  });
+
+  it("plus d'une minute après le rétablissement : la route est de nouveau gardée", async () => {
+    vi.stubGlobal('location', { href: '', pathname: '/p/demo/s/base', search: '' });
+    seedReturnRoute('#/p/demo/s/base', Date.now());
+    restoreSavedRoute(vi.fn());
+    // Le rétablissement date de plus d'une minute (la fenêtre est dépassée).
+    sessionStorage.setItem(
+      RETURN_ROUTE_RESTORED_AT_KEY,
+      String(Date.now() - 90 * 1000),
+    );
+    mockAlwaysExpired();
+    const client = createApiClient();
+
+    await expect(client.get('/api/me')).rejects.toBeInstanceOf(ApiError);
+
+    expect(window.location.href).toBe('/auth/login');
+    expect(sessionStorage.getItem(RETURN_ROUTE_KEY)).toBe('#/p/demo/s/base');
+    expect(Number(sessionStorage.getItem(RETURN_ROUTE_AT_KEY))).toBeGreaterThan(0);
+  });
+
+  it('stockage refusé à la garde de l’instant du rétablissement : pas une erreur, la route est rétablie quand même', () => {
+    vi.stubGlobal('location', { href: '', pathname: '/', search: '' });
+    seedReturnRoute('#/p/demo/s/base', Date.now());
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('QuotaExceededError');
+    });
+    const navigate = vi.fn();
+
+    expect(() => restoreSavedRoute(navigate)).not.toThrow();
+    expect(navigate).toHaveBeenCalledWith('/p/demo/s/base');
+  });
+
+  it('stockage refusé à la lecture de l’instant du rétablissement sur 401 : pas une erreur, départ vers /auth/login', async () => {
+    vi.stubGlobal('location', { href: '', pathname: '/p/demo/s/base', search: '' });
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('SecurityError');
+    });
+    mockAlwaysExpired();
+    const client = createApiClient();
+
+    await expect(client.get('/api/me')).rejects.toBeInstanceOf(ApiError);
+
+    expect(window.location.href).toBe('/auth/login');
+  });
+});
