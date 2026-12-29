@@ -32,6 +32,41 @@ describe('renderMermaidDiagram', () => {
     polyfillSvgMeasure();
     await expect(renderMermaidDiagram('graph TD;\n  A-->')).rejects.toThrow();
   });
+
+  // Scenario `liens_d_un_diagramme` (`chatRender.sdd`, Exposes « Diagrammes ») : les
+  // liens du SVG suivent la règle des liens du chat — `http`, `https`, `mailto` dans
+  // un nouvel onglet avec `rel="noopener noreferrer"` ; tout autre lien est neutralisé.
+  it('Scenario: liens_d_un_diagramme — le lien https est conservé avec target/rel ; le ftp est neutralisé', async () => {
+    polyfillSvgMeasure();
+    const svg = await renderMermaidDiagram(
+      'graph TD;\n  A-->B\n  click A href "https://exemple.fr"\n  click B href "ftp://exemple.fr"',
+    );
+    const container = document.createElement('div');
+    container.innerHTML = svg;
+    const anchors = Array.from(container.querySelectorAll('a'));
+    expect(anchors).toHaveLength(2);
+
+    // Le lien https garde son adresse, dans un nouvel onglet, sans opener.
+    const kept = anchors.find((a) => (a.getAttribute('href') ?? '').startsWith('https://'));
+    expect(kept).toBeDefined();
+    expect(kept?.getAttribute('target')).toBe('_blank');
+    expect(kept?.getAttribute('rel')).toBe('noopener noreferrer');
+
+    // Le lien ftp n'a plus d'adresse : plus aucune occurrence de son href dans le SVG.
+    const neutralised = anchors.filter((a) => !a.hasAttribute('href'));
+    expect(neutralised).toHaveLength(1);
+    expect(svg).not.toContain('ftp://');
+  }, 30_000);
+
+  // Exposes « Diagrammes » (`chatRender.sdd`) : « Un rendu en échec ne laisse aucun
+  // élément dans `body` » — Mermaid pose un div temporaire (`d<id>`) qu'il ne retire
+  // pas quand le rendu échoue (il jette avant son nettoyage).
+  it('un rendu en échec ne laisse aucun élément dans le body', async () => {
+    polyfillSvgMeasure();
+    const avant = document.body.innerHTML;
+    await expect(renderMermaidDiagram('graph TD;\n  A-->')).rejects.toThrow();
+    expect(document.body.innerHTML).toBe(avant);
+  }, 30_000);
 });
 
 describe('diagramRenderer (port vanyline.diagramRenderer)', () => {
