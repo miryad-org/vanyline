@@ -3,6 +3,7 @@ import { mount, type VueWrapper } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import ChatComposer from './ChatComposer.vue';
 import { MAX_IMAGE_BYTES, type ImageAttachment } from './images';
+import { createAttachments, type AttachmentsRegistry } from './attachments';
 
 /** Interligne de repli du composant : `getComputedStyle` ne renvoie pas de
  *  `line-height` numérique sous jsdom, le composant retombe sur 20 px. Six
@@ -13,7 +14,12 @@ const MAX_HEIGHT_PX = LINE_HEIGHT_FALLBACK_PX * 6;
 const mounted: VueWrapper[] = [];
 
 function mountComposer(
-  props: { status?: 'ready' | 'submitted' | 'streaming' | 'error'; disabled?: boolean } = {},
+  props: {
+    status?: 'ready' | 'submitted' | 'streaming' | 'error';
+    disabled?: boolean;
+    /** Registre de pièces jointes de la session (`attachments.sdd`). */
+    attachments?: AttachmentsRegistry;
+  } = {},
 ): VueWrapper {
   const wrapper = mount(ChatComposer, {
     props: { status: 'ready', ...props },
@@ -556,5 +562,63 @@ describe('ChatComposer — refus, lecture et total (images.sdd)', () => {
     const refusals = wrapper.findAll('.chat-composer__rejection');
     expect(refusals).toHaveLength(1);
     expect(refusals[0]!.text()).toContain('grosse-5.png');
+  });
+});
+
+// --- Pièces jointes (`attachments.sdd`, tâche `pièces jointes` de
+//     `chat.sdd`) : la liste des pièces en attente, le retrait, et l'envoi
+//     permis sans texte mais avec pièce.
+
+describe('ChatComposer — pièces jointes en attente (attachments.sdd)', () => {
+  /** Pièce d'exemple du test : sélection éditeur avec origine. */
+  function samplePiece(): { kind: string; label: string; source: string; text: string } {
+    return {
+      kind: 'sélection',
+      label: 'Sélection éditeur',
+      source: 'src/foo.ts:10-20',
+      text: 'const a = 1;',
+    };
+  }
+
+  it('les pièces en attente sont listées avec un bouton « Retirer » au nom accessible ; le cliquer les retire du registre', async () => {
+    const registry = createAttachments();
+    registry.attach(samplePiece());
+    const wrapper = mountComposer({ attachments: registry });
+
+    const pieces = wrapper.findAll('.chat-composer__piece');
+    expect(pieces).toHaveLength(1);
+    expect(pieces[0]!.text()).toContain('Sélection éditeur');
+
+    const remove = pieces[0]!.get('button');
+    expect(remove.text()).toBe('Retirer');
+    expect(remove.attributes('aria-label')).toBe('Retirer Sélection éditeur');
+
+    await remove.trigger('click');
+    expect(registry.pending.value).toHaveLength(0);
+    expect(wrapper.findAll('.chat-composer__piece')).toHaveLength(0);
+  });
+
+  it('un envoi sans texte mais avec pièce est permis : le bouton est actif, Entrée émet submit avec le texte vide', async () => {
+    const registry = createAttachments();
+    registry.attach({ kind: 'spec', label: 'Bloc de spec', text: 'x' });
+    const wrapper = mountComposer({ attachments: registry });
+
+    expect(wrapper.get('button[aria-label="Envoyer"]').attributes('disabled')).toBeUndefined();
+    pressEnter(wrapper);
+    await nextTick();
+    expect(wrapper.emitted('submit')).toEqual([['', []]]);
+  });
+
+  it('avec des images et une pièce mais sans texte, l\'envoi reste désactivé (images.sdd : le texte reste obligatoire)', async () => {
+    const registry = createAttachments();
+    registry.attach({ kind: 'k', label: 'l', text: 't' });
+    const wrapper = mountComposer({ attachments: registry });
+
+    pasteFiles(wrapper, [imageFile('capture.png', 'image/png')]);
+    await settle();
+
+    expect(wrapper.get('button[aria-label="Envoyer"]').attributes('disabled')).toBeDefined();
+    pressEnter(wrapper);
+    expect(wrapper.emitted('submit')).toBeUndefined();
   });
 });

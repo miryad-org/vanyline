@@ -21,6 +21,7 @@ import {
   MAX_IMAGES_TOTAL_BYTES,
   type ImageAttachment,
 } from './images';
+import type { AttachmentsRegistry } from './attachments';
 
 /** Interligne de repli quand `getComputedStyle` ne renvoie pas de valeur
  *  numérique (tests jsdom) ; la borne de croissance vaut 6 × cet interligne. */
@@ -32,6 +33,11 @@ const props = defineProps<{
   status: 'ready' | 'submitted' | 'streaming' | 'error';
   /** Désactive la saisie et les boutons. */
   disabled?: boolean;
+  /** Registre de pièces jointes de la session (`attachments.sdd`, tâche
+   *  `pièces jointes`) : la liste des pièces en attente et leur retrait. Un
+   *  envoi sans texte mais avec pièce est permis ; la composition du message
+   *  (blocs + texte tapé) appartient à la session (`takeMessage`). */
+  attachments?: AttachmentsRegistry;
 }>();
 
 const emit = defineEmits<{
@@ -74,6 +80,19 @@ const totalBytes = computed(() =>
  *  l'envoi est désactivé et la zone le dit. */
 const needsTextHint = computed(
   () => images.value.length > 0 && text.value.trim() === '',
+);
+
+/** Pièces jointes en attente (registre de la session — `attachments.sdd`,
+ *  tâche `pièces jointes`) : la liste affichée et le bouton « Retirer ». */
+const pendingAttachments = computed(
+  () => props.attachments?.pending.value ?? [],
+);
+
+/** Un envoi sans texte mais avec pièce est permis (tâche `pièces jointes`,
+ *  `chat.sdd`) — mais pas quand des images sont jointes : avec des images, le
+ *  texte reste obligatoire (`images.sdd`). */
+const attachmentOnlyAllowed = computed(
+  () => images.value.length === 0 && pendingAttachments.value.length > 0,
 );
 
 const turnInProgress = computed(
@@ -207,7 +226,10 @@ function removeImage(id: string): void {
 function send(): void {
   const trimmed = text.value.trim();
   // Envoi désactivé tant qu'une image est en cours de lecture (`images.sdd`).
-  if (trimmed === '' || turnInProgress.value || reading.value > 0) return;
+  if (turnInProgress.value || reading.value > 0) return;
+  // Sans texte : rien, sauf une pièce jointe à côté d'aucune image
+  // (`attachmentOnlyAllowed` — tâche `pièces jointes`, `chat.sdd`).
+  if (trimmed === '' && !attachmentOnlyAllowed.value) return;
   emit(
     'submit',
     trimmed,
@@ -231,12 +253,40 @@ function send(): void {
     @dragover="onDragover"
     @drop="onDrop"
   >
-    <!-- Bandeau des pièces jointes et des refus (`images.sdd`) : pleine
-         largeur au-dessus de la saisie. -->
+    <!-- Bandeau des pièces jointes et des refus (`images.sdd`,
+         `attachments.sdd`) : pleine largeur au-dessus de la saisie. -->
     <div
-      v-if="images.length > 0 || rejections.length > 0 || needsTextHint"
+      v-if="
+        images.length > 0 ||
+        rejections.length > 0 ||
+        needsTextHint ||
+        pendingAttachments.length > 0
+      "
       class="chat-composer__extras"
     >
+      <!-- Pièces jointes en attente (`attachments.sdd`, tâche
+           `pièces jointes`) : chaque pièce avec son retrait au nom
+           accessible. La composition et le vidage du registre appartiennent
+           à la session (`takeMessage`). -->
+      <div v-if="pendingAttachments.length > 0" class="chat-composer__pieces">
+        <div
+          v-for="piece in pendingAttachments"
+          :key="piece.id"
+          class="chat-composer__piece"
+        >
+          <span class="chat-composer__piece-label">
+            {{ piece.kind }} : {{ piece.label }}
+          </span>
+          <button
+            type="button"
+            class="chat-composer__remove"
+            :aria-label="`Retirer ${piece.label}`"
+            @click="props.attachments?.remove(piece.id)"
+          >
+            Retirer
+          </button>
+        </div>
+      </div>
       <div v-if="images.length > 0" class="chat-composer__thumbs">
         <div
           v-for="pending in images"
@@ -304,7 +354,11 @@ function send(): void {
       type="button"
       class="chat-composer__button"
       aria-label="Envoyer"
-      :disabled="props.disabled || text.trim() === '' || reading > 0"
+      :disabled="
+        props.disabled ||
+        reading > 0 ||
+        (text.trim() === '' && !attachmentOnlyAllowed)
+      "
       @click="send"
     >
       <svg
@@ -361,6 +415,32 @@ function send(): void {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* Pièces jointes en attente (`attachments.sdd`, tâche `pièces jointes`) :
+   même présentation que les vignettes — puce bordée, retrait à droite.
+   Couleurs par les jetons uniquement. */
+.chat-composer__pieces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chat-composer__piece {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.chat-composer__piece-label {
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .chat-composer__thumb {

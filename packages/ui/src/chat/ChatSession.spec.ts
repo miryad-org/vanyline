@@ -4,6 +4,8 @@ import { mount, type VueWrapper } from '@vue/test-utils';
 import { useChat } from '@ai-sdk/vue';
 import type { ChatBackend, ChatMessageRecord, UIMessage } from '../ports';
 import ChatSession from './ChatSession.vue';
+import ChatComposer from './ChatComposer.vue';
+import { createAttachments, parseMessage, type AttachmentsRegistry } from './attachments';
 
 // La stack AI SDK est mockée au point `useChat` : on pilote `messages`,
 // `status` et `error` directement depuis les tests (le flux transport/streaming
@@ -41,10 +43,13 @@ afterEach(() => {
   while (mounted.length > 0) mounted.pop()!.unmount();
 });
 
-function mountSession(loadMessages?: ChatBackend['loadMessages']) {
+function mountSession(
+  loadMessages?: ChatBackend['loadMessages'],
+  extraProps: { attachments?: AttachmentsRegistry } = {},
+) {
   const notifyFsChange = vi.fn();
   const wrapper = mount(ChatSession, {
-    props: { conversationId: 'conv-1' },
+    props: { conversationId: 'conv-1', ...extraProps },
     global: {
       provide: {
         'vanyline.chatBackend': {
@@ -393,5 +398,86 @@ describe('ChatSession — branchement de la saisie', () => {
 
     wrapper.unmount();
     expect(chat.stop).not.toHaveBeenCalled();
+  });
+});
+
+// --- Scenario: envoyer avec une pièce jointe (`chat.sdd`, tâche
+//     `pièces jointes`) : la pièce part avec le message, disparaît de la
+//     saisie et se relit en bloc replié, distinct du texte tapé
+//     (`attachments.sdd` : composition par le registre, relecture par
+//     `ChatMessageList`).
+
+describe('ChatSession — pièces jointes (Scenario `envoyer avec une pièce jointe`)', () => {
+  it('une pièce en attente part avec le message, disparaît de la saisie et se relit en bloc replié', async () => {
+    const registry = createAttachments();
+    registry.attach({
+      kind: 'sélection',
+      label: 'Sélection éditeur',
+      source: 'src/foo.ts:10-20',
+      text: 'const a = 1;',
+    });
+    const { wrapper, chat } = mountSession(undefined, { attachments: registry });
+    await flush();
+
+    const textarea = wrapper.get('textarea');
+    await textarea.setValue('Que faire ?');
+    await textarea.trigger('keydown', { key: 'Enter' });
+    await flush();
+
+    // La pièce part avec le message : le texte envoyé porte le bloc composing
+    // `attachments.sdd`, relue en le même texte et la même pièce.
+    expect(chat.sendMessage).toHaveBeenCalledTimes(1);
+    const sent = chat.sendMessage.mock.calls[0]![0] as { text: string };
+    const parsed = parseMessage(sent.text);
+    expect(parsed.typed).toBe('Que faire ?');
+    expect(parsed.attachments).toHaveLength(1);
+    expect(parsed.attachments[0]).toMatchObject({
+      kind: 'sélection',
+      label: 'Sélection éditeur',
+      source: 'src/foo.ts:10-20',
+      text: 'const a = 1;',
+    });
+
+    // …et disparaît de la saisie : plus aucune pièce en attente, plus aucune
+    // puce dans la zone de saisie.
+    expect(registry.pending.value).toHaveLength(0);
+    expect(wrapper.find('.chat-composer__piece').exists()).toBe(false);
+
+    // Relecture du message envoyé : bloc replié, distinct du texte tapé.
+    chat.messages.value = [
+      {
+        id: 'msg-user-1',
+        role: 'user',
+        parts: [{ type: 'text', text: sent.text }] as unknown as UIMessage['parts'],
+      } as UIMessage,
+    ];
+    await flush();
+    await flushMarkdown();
+
+    const details = wrapper.get('.chat-message-list__attachment');
+    // Replié par défaut, saisi par le genre et le libellé, l'extrait dedans.
+    expect(details.attributes('open')).toBeUndefined();
+    expect(details.get('summary').text()).toContain('Sélection éditeur');
+    expect(details.text()).toContain('const a = 1;');
+
+    // Distinct du texte tapé : le markdown porte le texte tapé, pas la pièce.
+    const bubble = wrapper.get('.chat-message-list__bubble');
+    const markdown = bubble.get('.chat-markdown');
+    expect(markdown.text()).toContain('Que faire ?');
+    expect(markdown.text()).not.toContain('const a = 1;');
+    expect(bubble.text()).not.toContain('[pièce jointe]');
+    expect(bubble.text()).not.toContain('fin de pièce jointe');
+  });
+
+  it('la session passe son registre à la saisie : celui de l\'hôte s\'il est fourni, un registre neuf sinon', async () => {
+    const registry = createAttachments();
+    const withProp = mountSession(undefined, { attachments: registry });
+    expect(withProp.wrapper.findComponent(ChatComposer).props('attachments')).toBe(registry);
+
+    const withoutProp = mountSession();
+    const created = withoutProp.wrapper.findComponent(ChatComposer).props('attachments');
+    expect(created).toBeDefined();
+    expect(typeof (created as AttachmentsRegistry).attach).toBe('function');
+    expect(typeof (created as AttachmentsRegistry).takeMessage).toBe('function');
   });
 });

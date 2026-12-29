@@ -17,6 +17,7 @@ import ChatMarkdown from './ChatMarkdown.vue';
 import ChatActivity from './ChatActivity.vue';
 import ChatNotice from './ChatNotice.vue';
 import { groupParts } from './chatParts';
+import { parseMessage, type Attachment } from './attachments';
 
 const props = defineProps<{
   /** Messages de la session (parties AI SDK), ordre chronologique. */
@@ -108,6 +109,15 @@ function userText(msg: UIMessage): string {
     if (record.type === 'text' && typeof record.text === 'string') text += record.text;
   }
   return text;
+}
+
+/** Pièces jointes relues d'un message utilisateur (`attachments.sdd`, tâche
+ *  `pièces jointes` de `chat.sdd`) : le message envoyé par la session porte
+ *  ses pièces en blocs délimités — `parseMessage` les sépare du texte tapé.
+ *  Un message sans bloc est relu à l'identique (Must `attachments.sdd`) ; une
+ *  ligne imitant l'ouverture d'un bloc sans fin assortie reste du texte. */
+function userParsed(msg: UIMessage): { typed: string; attachments: Attachment[] } {
+  return parseMessage(userText(msg));
 }
 
 /** Vignette d'une image jointe à un message utilisateur (`images.sdd`) :
@@ -230,13 +240,29 @@ defineExpose({ scrollToBottom });
                 :alt="image.name"
               />
             </div>
-            <!-- Rendu markdown (`chat.sdd`, Handles « Message de
+            <!-- Texte tapé (`attachments.sdd`, tâche `pièces jointes`) : le
+                 markdown porte le texte relu par `parseMessage`, pas les blocs
+                 des pièces — les pièces se relisent en blocs repliés dessous.
+                 Rendu markdown (`chat.sdd`, Handles « Message de
                  l'utilisateur ») : le MÊME composant que les messages de
                  l'assistant (`chatRender.sdd` — aucun HTML brut, plugin
                  `html` de comark désactivé, liens filtrés). Les retours à la
                  ligne simples sont conservés par le `pre-wrap` hérité de la
-                 bulle. -->
-            <ChatMarkdown :text="userText(msg)" />
+                 bulle. Un message sans pièce est relu à l'identique. -->
+            <ChatMarkdown v-if="userParsed(msg).typed !== ''" :text="userParsed(msg).typed" />
+            <!-- Pièces jointes (`attachments.sdd`) : blocs repliés, chacun
+                 nommé par son genre, son libellé et son origine (quand elle
+                 est connue), l'extrait dedans — distincts du texte tapé. -->
+            <details
+              v-for="(piece, pieceIndex) in userParsed(msg).attachments"
+              :key="pieceIndex"
+              class="chat-message-list__attachment"
+            >
+              <summary class="chat-message-list__attachment-summary">
+                {{ piece.kind }} : {{ piece.label }}<span v-if="piece.source"> ({{ piece.source }})</span>
+              </summary>
+              <p class="chat-message-list__attachment-text">{{ piece.text }}</p>
+            </details>
           </div>
         </div>
         <div v-else class="chat-message-list__assistant">
@@ -394,6 +420,27 @@ defineExpose({ scrollToBottom });
   border: 1px solid var(--border);
   border-radius: 6px;
   object-fit: cover;
+}
+
+/* Pièces jointes relues (`attachments.sdd`, tâche `pièces jointes`) : blocs
+   repliés sous le texte tapé, distincts de lui. Le `pre-wrap` de la bulle est
+   annulé sur le bloc — saisis et extrait gardent leur mise en forme propre.
+   Couleurs par les jetons uniquement (le texte hérite de `--accent-text`, la
+   bulle utilisateur). */
+.chat-message-list__attachment {
+  margin-top: 4px;
+  font-size: 12px;
+  white-space: normal;
+}
+
+.chat-message-list__attachment-summary {
+  cursor: pointer;
+}
+
+.chat-message-list__attachment-text {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Message assistant : sans bulle, pleine largeur de la colonne. Colonne flex à

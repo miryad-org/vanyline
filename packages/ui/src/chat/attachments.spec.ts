@@ -6,6 +6,7 @@ import {
   createAttachments,
   parseMessage,
 } from './attachments';
+import type { Attachment as PackageAttachment } from '../index';
 
 // Contrats testés (`attachments.sdd`, Exposes + Must + Scenario) :
 // - `Attachment { kind, label, source?, text }` ;
@@ -210,5 +211,20 @@ describe('attachments.ts — registre (Exposes)', () => {
     await nextTick();
     stop();
     expect(seen).toEqual([0, 1]);
+  });
+});
+
+// --- Exports du paquet (tâche `pièces jointes`) : `createAttachments`
+//     (valeur) et `Attachment` (type) sont exportés depuis l'index de
+//     `@vanyline/ui` — l'hôte joint des pièces à la session de chat.
+
+describe('attachments — exports du paquet (@vanyline/ui)', () => {
+  it('createAttachments et Attachment sont exportés depuis l\'index du paquet', async () => {
+    const pkg = await import('../index');
+    expect(typeof pkg.createAttachments).toBe('function');
+    // L'export du TYPE est vérifié par cette affectation : la compilation
+    // (vue-tsc) porte sur l'import de type en tête de fichier.
+    const piece: PackageAttachment = { kind: 'k', label: 'l', text: 't' };
+    expect(pkg.createAttachments().attach(piece)).not.toBe('');
   });
 });

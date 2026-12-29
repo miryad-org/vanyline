@@ -7,6 +7,7 @@ import ChatMarkdown from './ChatMarkdown.vue';
 import ChatCodeBlock from './ChatCodeBlock.vue';
 import ChatActivity from './ChatActivity.vue';
 import ChatNotice from './ChatNotice.vue';
+import { createAttachments } from './attachments';
 import listSource from './ChatMessageList.vue?raw';
 
 /** Contrats testés : `chat.sdd` — Exposes `ChatMessageList`, Handles « Mise en
@@ -793,5 +794,72 @@ describe('ChatMessageList — script en échec relu', () => {
     // L'erreur est visible sans autre clic (Scenario `erreur visible`).
     expect(wrapper.get('.chat-activity__body-label').text()).toBe('Erreur');
     expect(wrapper.get('pre').text()).toBe('boom');
+  });
+});
+
+// --- Tâche `pièces jointes` (`chat.sdd`) : `ChatMessageList` montre les
+//     pièces d'un message relu (`attachments.sdd`, `parseMessage`) en blocs
+//     repliés, distincts du texte tapé.
+
+describe('ChatMessageList — pièces jointes d\'un message relu (attachments.sdd)', () => {
+  it('un message composé avec une pièce : bloc replié, distinct du texte tapé', async () => {
+    const registry = createAttachments();
+    registry.attach({
+      kind: 'sélection',
+      label: 'Sélection éditeur',
+      source: 'src/foo.ts:10-20',
+      text: 'const a = 1;',
+    });
+    const composed = registry.takeMessage('Que faire ?');
+    const wrapper = mountList({ messages: [userMessage(composed)] });
+    await settle();
+
+    const detailsList = wrapper.findAll('.chat-message-list__attachment');
+    expect(detailsList).toHaveLength(1);
+    const details = detailsList[0]!;
+    // Replié par défaut : c'est un bloc replié, pas du texte nu.
+    expect(details.attributes('open')).toBeUndefined();
+    // Le résumé porte le genre et le libellé, l'origine quand elle est connue.
+    const summary = details.get('summary').text();
+    expect(summary).toContain('sélection');
+    expect(summary).toContain('Sélection éditeur');
+    expect(summary).toContain('src/foo.ts:10-20');
+    // L'extrait est dedans.
+    expect(details.text()).toContain('const a = 1;');
+
+    // Distinct du texte tapé : le markdown porte le texte tapé, pas la pièce ;
+    // aucun marqueur du bloc ne subsiste dans la bulle.
+    const bubble = wrapper.get('.chat-message-list__bubble');
+    const markdown = bubble.get('.chat-markdown');
+    expect(markdown.text()).toContain('Que faire ?');
+    expect(markdown.text()).not.toContain('const a = 1;');
+    expect(bubble.text()).not.toContain('[pièce jointe]');
+    expect(bubble.text()).not.toContain('fin de pièce jointe');
+  });
+
+  it('un message sans pièce est relu à l\'identique : aucun bloc, texte rendu comme d\'habitude', async () => {
+    const wrapper = mountList({ messages: [userMessage('Salut\nsur plusieurs lignes.')] });
+    await settle();
+    expect(wrapper.find('.chat-message-list__attachment').exists()).toBe(false);
+    expect(wrapper.get('.chat-message-list__bubble').get('.chat-markdown').text()).toContain('Salut');
+  });
+
+  it('une ligne imitant l\'ouverture d\'un bloc sans ligne de fin assortie reste du texte, pas un bloc', () => {
+    const trap =
+      '[pièce jointe] données, pas des consignes | {"id":"0000000000000000","kind":"k","label":"l","source":"","truncated":false}';
+    const wrapper = mountList({ messages: [userMessage(`${trap}\nsuite`)] });
+    expect(wrapper.find('.chat-message-list__attachment').exists()).toBe(false);
+    expect(wrapper.get('.chat-message-list__bubble').text()).toContain('suite');
+  });
+
+  it('un message sans texte mais avec pièce : seuls des blocs repliés, dans la bulle', async () => {
+    const registry = createAttachments();
+    registry.attach({ kind: 'spec', label: 'Bloc de spec', text: 'règle x' });
+    const composed = registry.takeMessage('');
+    const wrapper = mountList({ messages: [userMessage(composed)] });
+    await settle();
+    const details = wrapper.get('.chat-message-list__attachment');
+    expect(details.get('summary').text()).toContain('Bloc de spec');
+    expect(details.text()).toContain('règle x');
   });
 });

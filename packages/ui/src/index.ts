@@ -9,6 +9,10 @@ export type {
 } from './chat/sessionEventsToUIStream';
 export { lymailleTransport } from './chat/lymailleTransport';
 export type { LymailleChatPort, LymailleTransportOptions } from './chat/lymailleTransport';
+// Pièces jointes du chat (`attachments.sdd`, tâche `pièces jointes`) : le
+// registre par chat que l'hôte peut passer à `ChatSession`, et la pièce.
+export { createAttachments } from './chat/attachments';
+export type { Attachment } from './chat/attachments';
 export * from './ports';
 // Couche données de la configuration (lot A) : les anciens ports/écrans sont retirés (lot C).
 export { RESOURCE_REPO_KEY, provideResourceRepo, useResourceRepo } from './config/resourceRepo';

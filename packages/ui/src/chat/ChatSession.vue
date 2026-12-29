@@ -44,6 +44,7 @@ import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka
 import type { UIMessageChunk } from 'ai';
 import type { ChatTransport, UIMessage, ChatBackend } from '../ports';
 import type { ImageAttachment } from './images';
+import { createAttachments, type AttachmentsRegistry } from './attachments';
 import ChatMessageList from './ChatMessageList.vue';
 import ChatComposer from './ChatComposer.vue';
 
@@ -79,8 +80,17 @@ interface SessionStats {
   turnStats: TurnStats | null;
 }
 
-const props = defineProps<{ conversationId: string }>();
+const props = defineProps<{
+  conversationId: string;
+  /** Registre de pièces jointes du chat (`attachments.sdd`, tâche
+   *  `pièces jointes`) : fourni par l'hôte, sinon la session en crée un avec
+   *  `createAttachments` — un registre par chat. */
+  attachments?: AttachmentsRegistry;
+}>();
 const emit = defineEmits<{ stats: [stats: SessionStats] }>();
+
+/** Registre de pièces jointes : celui de l'hôte, sinon un registre neuf. */
+const attachmentsRegistry = props.attachments ?? createAttachments();
 
 const chatBackend = inject<ChatBackend>('vanyline.chatBackend');
 const injectedTransport = inject<ChatTransport<UIMessage>>('vanyline.chatTransport');
@@ -416,16 +426,20 @@ onMounted(async () => {
 });
 
 /** Envoi de la saisie (`ChatComposer` émet un texte déjà `trim()`é et les
- *  images jointes — `images.sdd`) : chaque image part en partie `file` avec
- *  une URL `data:` construite depuis le base64 nu que porte `readImage`.
- *  Sans image, le message part tel quel (pas de champ `files`). */
+ *  images jointes — `images.sdd`) : les pièces jointes voyagent dans le
+ *  texte (`attachments.sdd`, tâche `pièces jointes`) — `takeMessage` compose
+ *  les blocs avec le texte tapé et vide le registre en attente. Chaque image
+ *  part en partie `file` avec une URL `data:` construite depuis le base64 nu
+ *  que porte `readImage`. Sans image, le message part tel quel (pas de champ
+ *  `files`). */
 function onSubmit(text: string, images: ImageAttachment[]): void {
+  const composed = attachmentsRegistry.takeMessage(text);
   if (images.length === 0) {
-    void sendMessage({ text });
+    void sendMessage({ text: composed });
     return;
   }
   void sendMessage({
-    text,
+    text: composed,
     files: images.map((image) => ({
       type: 'file' as const,
       mediaType: image.mediaType,
@@ -546,7 +560,12 @@ function onRetry(): void {
       </button>
     </div>
 
-    <ChatComposer :status="status" @submit="onSubmit" @stop="onStop" />
+    <ChatComposer
+      :status="status"
+      :attachments="attachmentsRegistry"
+      @submit="onSubmit"
+      @stop="onStop"
+    />
   </div>
 </template>
 
