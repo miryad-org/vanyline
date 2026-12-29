@@ -42,7 +42,7 @@ Handles:
   `--accent` au survol et au focus, au moins 16 px, 32 px au pointeur grossier).
   Ajouter par glisser : un type de la liste d'aide se glisse sur la grille (souris et doigt) ; la tuile arrive à la case visée
   (`w` 6, `h` 2, ramenée dans les bornes), les tuiles recouvertes descendent ; un aperçu montre la place pendant le geste ;
-  lâcher hors de la grille ou `Échap` n'ajoute rien. Le menu « Type » et « Ajouter » restent (clavier).
+  lâcher hors de la grille ou `Échap` n'ajoute rien. Le geste ne sélectionne aucun texte de la page. Le menu « Type » et « Ajouter » restent (clavier).
 
 Must:
   Ne jamais exécuter ni évaluer un `config`.
@@ -76,6 +76,8 @@ Scenario: ajouter et retirer
 Tasks:
   [x] 0.2.0 poignée visible ; tests d'abord.
   [x] 0.2.0 ajout par glisser depuis l'aide (Scenario « glisser un type sur la grille ») ; tests d'abord.
+  [ ] 0.2.0 glisser un type depuis l'aide ne sélectionne aucun texte (`user-select: none` sur les entrées de la liste, dans
+    `DashboardEditor.vue`) ; test d'abord.
   [x] 0.2.0 `gridLayout.ts` (placement pur) et ses tests.
   [x] 0.2.0 `DashboardGridEditor.vue` : gestes à la souris, au doigt et au clavier, ajout, retrait, config ; tests d'abord.
   [x] 0.2.0 vérification dans un vrai navigateur (jsdom ne prouve pas le glisser).

@@ -36,6 +36,7 @@ Scenario: erreur_typee
 Tasks:
   [x] 0.2.0 renouvellement de session sans rechargement (Scenario « un 401 rafraîchit la session ») ; tests d'abord.
   [x] 0.2.0 après une reconnexion, revenir à la page quittée (Scenario « la reconnexion ramène où l'on était ») ; tests d'abord.
+  [ ] 0.2.0 pas de boucle de reconnexion (Scenario « une route qui rend toujours 401 ne boucle pas ») ; test d'abord.
 
 Scenario: la reconnexion ramène où l'on était
   Given l'utilisateur sur `/#/p/demo/s/base` et une session expirée
@@ -50,3 +51,10 @@ Scenario: un 401 rafraîchit la session
   Then un seul rafraîchissement est demandé, les trois appels sont rejoués une fois et aboutissent, aucune navigation ;
     refresh refusé ou rejeu encore 401 : la route est gardée et on part vers `/auth/login`
 
+
+Scenario: une route qui rend toujours 401 ne boucle pas
+  Given une route vient d'être rétablie après reconnexion (depuis moins d'une minute)
+  When un appel de cette page rend encore 401 et le rafraîchissement échoue
+  Then on part vers la connexion SANS regarder la route : au retour on reste sur l'accueil.
+    Plus d'une minute après le rétablissement, la route est de nouveau gardée.
+    L'instant du rétablissement est gardé dans `sessionStorage` ; un stockage refusé n'est pas une erreur.
