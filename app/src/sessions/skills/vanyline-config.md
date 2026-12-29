@@ -18,6 +18,12 @@ G_resources::list("lymaille_providers", "")   // filtre vide : tout
 G_resources::get("lymaille_providers", 1)
 ```
 
+## Une action = un skill
+
+Pour ces actions, lis le skill dédié AVANT d'écrire : `vanyline-brancher-mcp`,
+`vanyline-sous-agent`, `vanyline-contexte-projet`, `vanyline-creer-agent`,
+`vanyline-ajouter-modele`, `toolset-authoring`, `vanyline-inspecter`.
+
 ## Les ressources, et à quoi elles servent
 
 | Ressource | Rôle |

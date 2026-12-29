@@ -49,8 +49,9 @@ Handles:
   Session vide : un texte d'invite discret (« Posez une question ou demandez une action. ») au centre de la liste, jamais une zone vide.
   Attente : de l'envoi à la première partie de l'assistant, une ligne « L'assistant réfléchit… » (`role="status"`) ; elle disparaît dès
     qu'une partie arrive.
-  Message de l'utilisateur : bulle alignée à droite (`--accent-bg`, texte `--accent-text`), largeur au plus 85 %, texte brut (retours à
-    la ligne conservés, jamais interprété comme markdown ni comme HTML). Message de l'assistant : sans bulle, pleine largeur de la
+  Message de l'utilisateur : bulle alignée à droite (`--accent-bg`, texte `--accent-text`), largeur au plus 85 %, rendu en markdown par le
+    MÊME composant que les messages de l'assistant (`ChatMarkdown`, `chatRender.sdd` : aucun HTML brut, liens filtrés), chaque retour à la ligne
+    simple étant conservé. Message de l'assistant : sans bulle, pleine largeur de la
     colonne, parties rendues par `chatRender.sdd`.
   Saisie : zone de texte qui grandit de 1 à 6 lignes puis défile ; `Entrée` envoie, `Maj+Entrée` insère un retour à la ligne, `Entrée`
     pendant une composition IME n'envoie pas ; un texte vide ou blanc n'envoie rien ; le texte est vidé et la saisie garde le focus
@@ -72,7 +73,7 @@ Must:
   N'utiliser aucun composant `U*` de Nuxt UI ni la dépendance `--dv-*` ; toutes les couleurs viennent des jetons de `theme.css`
     (`--bg`, `--surface`, `--surface-2`, `--border`, `--text`, `--muted`, `--accent`, `--accent-bg`, `--accent-text`, `--warn`, `--err`).
   Rester agnostique du backend : tout passe par les ports injectés (`vanyline.chatBackend`, `vanyline.chatTransport`).
-  Ne jamais interpréter le texte d'un message utilisateur comme du HTML ou du markdown.
+  Ne jamais interpréter le texte d'un message utilisateur comme du HTML.
   Rester utilisable à 280 px de large (la colonne d'assistant), sans défilement horizontal de la session.
   Chaque contrôle porte un nom accessible ; le focus visible est celui des jetons (`outline: 2px solid var(--accent)`).
 
@@ -141,10 +142,10 @@ Scenario: erreur_et_reessayer
   When la session est rendue puis « Réessayer » est cliqué
   Then le message est dans un `role="alert"` et le dernier tour est relancé
 
-Scenario: message_utilisateur_en_texte_brut
-  Given un message utilisateur sur deux lignes, contenant du gras markdown (`**gras**`) et une balise HTML de mise en gras
+Scenario: message_utilisateur_en_markdown
+  Given un message utilisateur avec du gras markdown, un bloc de code, deux lignes simples à la suite et une balise HTML de mise en gras
   When il est rendu
-  Then le texte est affiché tel quel, sur deux lignes, sans élément `strong` ni `b`
+  Then le gras et le bloc de code sont mis en forme, les deux lignes restent sur deux lignes, la balise HTML reste du texte (aucun élément `b`)
 
 Scenario: reprise_identique_au_direct
   Given un `ChatBackend` dont `loadMessages` rend un message d'assistant portant `parts` (`data-script` en échec, texte)
@@ -211,6 +212,7 @@ Scenario: script en échec relu (0.1.1)
   Then il est affiché comme en direct : en échec, avec sa durée
 
 Tasks:
+  [ ] 0.2.0 message utilisateur rendu en markdown (Scenario « message_utilisateur_en_markdown ») ; test d'abord.
   [x] 0.2.0 images jointes : ./images.sdd (`ChatComposer`, `ChatMessageList`, `ChatSession`). Validé 2026-12-28 : validator Sonnet.
   [ ] 0.2.0 pièces jointes (./attachments.sdd) : `ChatComposer` les liste avec retrait et les joint à l'envoi (un envoi sans texte mais avec pièce est permis) ; `ChatMessageList` les montre en blocs repliés.
   [x] 0.1.1-alpha.4 le démontage n'annule pas le tour (Scenario « quitter_le_chat_n_annule_pas_le_tour »), test d'abord.

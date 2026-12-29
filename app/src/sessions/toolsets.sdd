@@ -21,6 +21,12 @@ Owns:
   ./skills/vanyline-workflows.md
   ./skills/vanyline-domain.md
   ./skills/vanyline-config.md
+  ./skills/vanyline-brancher-mcp.md
+  ./skills/vanyline-sous-agent.md
+  ./skills/vanyline-contexte-projet.md
+  ./skills/vanyline-creer-agent.md
+  ./skills/vanyline-ajouter-modele.md
+  ./skills/vanyline-inspecter.md
   ./feeds_toolset.rhai
   ./skills/vanyline-feeds.md
   ./specdd_toolset.rhai
@@ -117,6 +123,19 @@ Scenario: les sources s'assemblent
     toolset `G_*`, le septième (`G_specdd`) n'en consommant aucun — et les
     skills `specdd` et `dsd` rattachés à `G_specdd`, et `vanyline-domain` à `G_domain`, et `vanyline-config` à `G_resources`, et `vanyline-workflows` à `G_workflows`, et `vanyline-sandbox` à `G_sandbox`
 
+Scenario: un skill par action
+  Given `G_resources` et `G_authoring`
+  When on liste leurs skills
+  Then `G_resources` porte en plus de `vanyline-config` : `vanyline-brancher-mcp`, `vanyline-sous-agent`, `vanyline-contexte-projet`,
+    `vanyline-creer-agent`, `vanyline-ajouter-modele` ; `G_authoring` porte en plus `vanyline-inspecter`. Chaque skill est écrit pour un petit modèle :
+    une action, des exemples complets et copiables, les formes exactes
+
+Scenario: les exemples des skills s'exécutent
+  Given une base de test avec un serveur MCP `grafana`, et le module `resources` des sessions pour un utilisateur administrateur
+  When on exécute, dans l'ordre du document, chaque bloc `rhai` contenant `G_resources::` de chaque skill d'action
+  Then aucun n'échoue (chaque skill part d'une base neuve, sauf les objets que son texte dit préexistants, créés par le test)
+  And un nom de ressource, de champ ou une forme qui change dans miryad-core ou lymaille fait échouer ce test
+
 Scenario: les types de widget du skill sont ceux du registre
   Given le skill `vanyline-config` et le registre des widgets de l'application (`crate::dashboards::registry::registre()`)
   When on extrait du skill les types de widget cités (liste « Types de widget », entre accents graves)
@@ -192,6 +211,7 @@ Scenario: un agent d'une installation d'origine peut déléguer
   Then le run aboutit ; une ligne `G_delegate` modifiée par un administrateur reste intacte
 
 Tasks:
+  [ ] 0.2.0 un skill par action (Scenario « un skill par action », « les exemples des skills s'exécutent ») ; test d'abord.
   [x] 0.2.0 `G_delegate` et son skill ; adapter les comptes de toolsets publiés ; test d'abord. Validé 2026-12-28 : validator Sonnet.
   [x] 0.2.0 le skill `vanyline-config` dit qu'un sous-agent travaille dans le contexte de la conversation ou sur une sandbox désignée du projet (`FR-23`), et que d'une sandbox à l'autre seul le contenu commité sur la branche est visible (`FR-24`) ; test d'abord. Validé 2026-12-28 : validator Sonnet.
   [x] 0.1.1 aide de `show_dashboard` complète ; test d'abord.
