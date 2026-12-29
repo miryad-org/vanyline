@@ -38,6 +38,12 @@ Handles:
     l'aide de `DashboardEditor` passe elle aussi dessous (à 390 px rien n'est à côté de la grille ni ne la chevauche). « Un geste
     qui ne change rien n'émet rien » vaut aussi au clavier (flèche en butée).
 
+  La poignée de redimensionnement est VISIBLE sur chaque tuile (coin bas droit, motif de stries au jeton `--muted`,
+  `--accent` au survol et au focus, au moins 16 px, 32 px au pointeur grossier).
+  Ajouter par glisser : un type de la liste d'aide se glisse sur la grille (souris et doigt) ; la tuile arrive à la case visée
+  (`w` 6, `h` 2, ramenée dans les bornes), les tuiles recouvertes descendent ; un aperçu montre la place pendant le geste ;
+  lâcher hors de la grille ou `Échap` n'ajoute rien. Le menu « Type » et « Ajouter » restent (clavier).
+
 Must:
   Ne jamais exécuter ni évaluer un `config`.
   Ne modifier d'un widget que `x`, `y`, `w`, `h` (et `config` par le champ prévu) : les autres propriétés sont reprises telles quelles.
@@ -68,6 +74,8 @@ Scenario: ajouter et retirer
   Then l'ajout est désactivé avec la raison ; après un retrait, il est à nouveau possible
 
 Tasks:
+  [ ] 0.2.0 poignée visible ; tests d'abord.
+  [ ] 0.2.0 ajout par glisser depuis l'aide (Scenario « glisser un type sur la grille ») ; tests d'abord.
   [x] 0.2.0 `gridLayout.ts` (placement pur) et ses tests.
   [x] 0.2.0 `DashboardGridEditor.vue` : gestes à la souris, au doigt et au clavier, ajout, retrait, config ; tests d'abord.
   [x] 0.2.0 vérification dans un vrai navigateur (jsdom ne prouve pas le glisser).
@@ -92,4 +100,13 @@ Scenario: éditeur sur téléphone
   When l'éditeur est ouvert
   Then le corps de l'éditeur DÉFILE ; la grille garde une hauteur minimale (320 px au moins) et n'est jamais écrasée par l'aide
     ni le panneau ; en mode expert l'éditeur de code a lui aussi toute la largeur
+
+Scenario: poignée visible
+  Given une tuile
+  Then sa poignée porte un motif dessiné et un nom accessible « Redimensionner »
+
+Scenario: glisser un type sur la grille
+  Given la grille avec une tuile en haut à gauche
+  When on glisse « pie » depuis la liste des types jusqu'à cette tuile et on lâche
+  Then un widget `pie` neuf prend la place, l'ancien descend ; lâché hors de la grille, rien n'est ajouté
 
