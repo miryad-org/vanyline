@@ -54,6 +54,11 @@ Exposes:
     `languageExtensionForPath` et le thème de l'éditeur ; le nom de la fence est traduit en extension (`rust`→`rs`, `typescript`/`ts`→`ts`, `javascript`/`js`→`js`, `python`/`py`→`py`,
     `json`, `yaml`/`yml`, `toml`, `markdown`/`md`, `vue`, `rhai`, `hbs`/`handlebars`, `dockerfile`/`containerfile`, `bash`/`sh`/`shell` par le mode `shell` de `@codemirror/legacy-modes`).
     Port absent, langue inconnue ou fence vide : même cadre et même `EditorView`, sans langage (monochrome).
+  Diagrammes : un bloc de code « mermaid » dont la fence est fermée est rendu en DIAGRAMME par le port injectable
+    `vanyline.diagramRenderer` (`render(source): Promise<string>`, un SVG), fourni par le frontend qui partage le rendu de
+    `MermaidWidget` (import paresseux, mode `strict`) ; `packages/ui` n'ajoute aucune dépendance. Le cadre garde l'en-tête et
+    « Copier » (le source) et un bouton « Source » / « Diagramme ». Port absent ou rendu en échec : le bloc de code, plus le
+    message d'erreur dans le second cas.
   `ChatActivity` — prop `steps` : un `<details>` replié dont le résumé est `summarizeActivity` ; au dépli, une ligne par pas (libellé, détail, durée, marque d'échec) ;
     le détail d'un pas (bouton « Voir le détail ») montre D'ABORD le script que le modèle a envoyé, dans un `ChatCodeBlock` de langage `rhai` (même cadre en lecture seule, même coloration que le
     reste du chat, bouton « Copier », hauteur bornée à 240 px avec défilement ; « … source tronqué » si `scriptTruncated`), puis le résultat ou l'erreur (étiquettes « Résultat » / « Erreur ») dans le
@@ -124,6 +129,16 @@ Scenario: code_nettoye_au_demontage
   Given un bloc de code rendu hors flux
   When il est démonté
   Then l'`EditorView` est détruit
+
+Scenario: diagramme_mermaid
+  Given un bloc « mermaid » fermé et un port `vanyline.diagramRenderer`
+  When il est rendu
+  Then le SVG rendu est affiché ; « Source » montre le code, « Copier » copie le source
+
+Scenario: diagramme_mermaid_en_flux_ou_en_echec
+  Given un bloc « mermaid » non fermé en `streaming`, puis un source que le port refuse, puis aucun port
+  When il est rendu
+  Then le rendu n'est pas appelé tant que la fence est ouverte ; l'échec montre le code et le message ; sans port, le code
 
 Scenario: html_brut_inerte
   Given un texte contenant `<script>alert(1)</script>` et `<img src=x onerror=y>`
@@ -235,3 +250,4 @@ Tasks:
     aucune dépendance ajoutée (`codemirror` et `@codemirror/*` sont déjà dans `packages/ui` et `frontend`).
   [x] Fournir `vanyline.codeHighlighter` depuis le frontend (à côté de `vanyline.chatBackend`, dans `ContextChat.vue` ou la racine) : alias de fences → `languageExtensionForPath`, mode `shell` ajouté ;
     `@codemirror/language` déjà présent côté `packages/ui`, `@codemirror/view` et `@codemirror/legacy-modes` à ajouter à `packages/ui/package.json` si l'import direct y est nécessaire.
+  [ ] 0.2.0 diagrammes mermaid rendus dans le chat (Scenario « diagramme_mermaid… ») ; tests d'abord.
