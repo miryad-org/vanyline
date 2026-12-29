@@ -513,6 +513,10 @@ async function save(): Promise<void> {
 .dashboard-editor__help li {
   cursor: grab;
   touch-action: none;
+  /* Le geste pointeur (souris et tactile) ajoute une tuile : le glisser ne
+     sélectionne aucun texte de la page (`Handles` : « Le geste ne sélectionne
+     aucun texte de la page »). */
+  user-select: none;
 }
 
 .de-btn {

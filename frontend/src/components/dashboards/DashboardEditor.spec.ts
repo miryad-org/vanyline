@@ -764,4 +764,30 @@ describe("DashboardEditor — ajout par glisser depuis l'aide", () => {
     expect(emits).toHaveLength(2);
     expect(emits![1]![0]).toHaveLength(3);
   });
+
+  // Tâche ouverte (DashboardGridEditor.sdd) : glisser un type depuis l'aide ne
+  // sélectionne aucun texte — `user-select: none` sur les entrées glissables de la
+  // liste d'aide, dans `DashboardEditor.vue` (`Handles` : « Le geste ne sélectionne
+  // aucun texte de la page », même motif que la poignée de tuile `.dge__head`).
+  // jsdom ne fait pas de mise en page et n'applique pas les styles scopés : le
+  // mécanisme CSS est vérifié à la source — comme « écran étroit » ci-dessus ; la
+  // vérification dans un vrai navigateur reste la référence.
+  it("Tâche: glisser un type depuis l'aide ne sélectionne aucun texte — user-select: none sur les entrées de la liste", () => {
+    setupFetch(() => undefined);
+    const wrapper = mount(DashboardEditor, {
+      props: { view: view({ widgets: [] }) },
+    });
+    // Le sélecteur CSS cible bien les entrées rendues : le panneau d'aide porte la
+    // classe visée et chaque type du registre est un `<li>` de cette liste.
+    const aide = wrapper.get('[data-test="editor-help"]');
+    expect(aide.classes(), 'le panneau d\'aide porte la classe visée par la règle').toContain(
+      'dashboard-editor__help',
+    );
+    expect(wrapper.findAll('[data-test="editor-help"] li').length).toBeGreaterThan(0);
+
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'DashboardEditor.vue'), 'utf8');
+    const entrees = /\.dashboard-editor__help li \{([^}]*)\}/.exec(source)?.[1] ?? '';
+    expect(entrees, 'les entrées glissables de la liste portent une règle CSS').not.toBe('');
+    expect(entrees, 'aucun texte de la page n\'est sélectionné pendant le glisser').toMatch(/user-select: none;/);
+  });
 });
