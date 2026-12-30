@@ -174,7 +174,7 @@ Example: échange complet typique
   ← 200 `{"jsonrpc":"2.0","id":3,"error":{"code":-32601,"message":"Method not found: foo"}}`
 
 Tasks:
-  [ ] 0.2.0 18 outils : `view_image` (./tools_impl.sdd) listé et servi ; les inventaires « 17 » de ce fichier et de ses tests
+  [x] 0.2.0 18 outils : `view_image` (./tools_impl.sdd) listé et servi ; les inventaires « 17 » de ce fichier et de ses tests
     deviennent 18 ; test d'abord.
   [ ] Relecture par Sébastien — spec produite en reverse-engineering ; le comportement
     accidentel ne devient contrat qu'après cette relecture (`.specdd/bootstrap.project.md`).

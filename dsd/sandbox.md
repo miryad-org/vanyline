@@ -53,7 +53,7 @@ Hors périmètre, par décision :
 
 ## État actuel et état cible
 
-- **Actuel (Observed in: `sandbox/src/`, `health/src/`) :** le serveur expose 17 outils MCP, 16 routes git, la santé du
+- **Actuel (Observed in: `sandbox/src/`, `health/src/`) :** le serveur expose 18 outils MCP, 16 routes git, la santé du
   code, une API de jobs, un PTY et des ponts LSP ; l'auth par jeton d'Owner est contractée (`sandbox/src/auth.sdd`),
   son implémentation figure parmi les tâches ouvertes de `vanyline.sdd`.
 - **Cible :** celle de la spec racine et de `docs/architecture.md` (« État cible, décisions du 2026-10-04 ») ; l'agent

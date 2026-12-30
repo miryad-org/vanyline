@@ -86,7 +86,7 @@ Non-objectifs :
     - **Source:** SpecDD /sandbox/src/health.sdd, Handles (contrat ratifié 2026-10-10) ; SpecDD /health/src/runner.sdd, Handles ; Scenario `diagnostics_lsp_transmis_au_calcul`.
     - **Verified by:** `AC-8`
 - **FR-9 - MUST:** L'outil MCP `code_health` est en lecture seule et rend un texte borné. Par défaut (`summary`) : phase, statut, une ligne par vérification, totaux de couverture, langages non vérifiés, 20 premières issues. `detail` `issues` ou `coverage`, filtres `path` (préfixe) et `limit`.
-    - **Source:** SpecDD /sandbox/src/health.sdd, Exposes (MCP) ; SpecDD /sandbox/src/mcp.sdd (déclaration, 17 outils) ; Scenarios `outil_mcp_rend_un_resume_borne`, `outil_mcp_filtre_par_chemin` ; `sandbox#FR-1`.
+    - **Source:** SpecDD /sandbox/src/health.sdd, Exposes (MCP) ; SpecDD /sandbox/src/mcp.sdd (déclaration, 18 outils) ; Scenarios `outil_mcp_rend_un_resume_borne`, `outil_mcp_filtre_par_chemin` ; `sandbox#FR-1`.
     - **Verified by:** `AC-9`
 - **FR-10 - MUST:** `summary` (`status`, `coverage_percent`, `files` triés du moins couvert au plus couvert, puis par chemin) est dérivé du `report` au moment du `snapshot()`. `coverage_percent` vaut `null` sans mesure. Le `report` est renvoyé tel que produit par le crate.
     - **Source:** SpecDD /sandbox/src/health.sdd, Exposes et Must ; Scenarios `resume_derive_du_rapport`, `resume_sans_mesure_de_couverture`, `resume_nul_pendant_le_premier_calcul`.

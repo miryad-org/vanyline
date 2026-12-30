@@ -425,9 +425,9 @@ Scenario: tout_dispatch_de_fichier_confine_son_chemin
   Then chacun est refusé par la garde de confinement (aucun accès au fichier hors racine), et le test échoue si un nouvel outil de fichiers est ajouté sans être couvert
 
 Tasks:
-  [ ] 0.2.0 `view_image` : fichier ordinaire seulement, lecture bornée, et les « 17 » restants de ce fichier et de `lib.rs` /
+  [x] 0.2.0 `view_image` : fichier ordinaire seulement, lecture bornée, et les « 17 » restants de ce fichier et de `lib.rs` /
     `tools_impl.rs` passent à 18 ; test FIFO d'abord.
-  [ ] 0.2.0 outil `view_image` (Scenario « voir une image de la sandbox ») : 18e outil, famille filesystem, déclaré après
+  [x] 0.2.0 outil `view_image` (Scenario « voir une image de la sandbox ») : 18e outil, famille filesystem, déclaré après
     `list_directory` ; chemin confiné comme `read_file` ; tests d'abord.
   [?] Couverture du verrou de confinement (validation 2026-10-18) : `tout_dispatch_de_fichier_confine_son_chemin` classe
     `lsp_*`, `inspect_symbol` et `edit_and_check` en `HORS_FICHIERS`, alors qu'ils prennent des chemins (`edit_and_check`

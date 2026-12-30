@@ -2,7 +2,7 @@
 
 ## Résumé
 
-La Solution `sandbox/mcp` est le serveur MCP HTTP de la sandbox : un point d'entrée `POST /mcp` en JSON-RPC 2.0, sans session, qui expose à l'agent de code 17 outils de `tools/list` (fichiers, recherche, exécution, édition contrôlée, santé du code et sept outils LSP). La sémantique et les descripteurs des outils fichiers et recherche viennent du crate `vanyline-tools`, partagé avec le WebSocket de l'éditeur ; la sandbox y ajoute le dispatch, la garde de confinement des chemins et l'enveloppe de résultat MCP. Les sessions LSP et le WebSocket éditeur relèvent de `sandbox/editor` (voir OI-1).
+La Solution `sandbox/mcp` est le serveur MCP HTTP de la sandbox : un point d'entrée `POST /mcp` en JSON-RPC 2.0, sans session, qui expose à l'agent de code 18 outils de `tools/list` (fichiers, recherche, exécution, édition contrôlée, santé du code et sept outils LSP). La sémantique et les descripteurs des outils fichiers et recherche viennent du crate `vanyline-tools`, partagé avec le WebSocket de l'éditeur ; la sandbox y ajoute le dispatch, la garde de confinement des chemins et l'enveloppe de résultat MCP. Les sessions LSP et le WebSocket éditeur relèvent de `sandbox/editor` (voir OI-1).
 
 ## Problème et objectif
 
@@ -44,7 +44,7 @@ Items de `dsd/sandbox.md` appliqués sans redéfinition :
 
 ## État actuel et état cible
 
-- **Actuel** (Observed in `sandbox/src/mcp.rs`, `sandbox/src/tools_impl.rs`, `tools/src/mcp.rs`) : `POST /mcp` répond à `initialize`, `tools/list` (17 outils) et `tools/call`. La vérification du jeton d'Owner est contractée (`SpecDD /sandbox/src/auth.sdd`) mais sa livraison reste partielle (`sandbox#OI-5`).
+- **Actuel** (Observed in `sandbox/src/mcp.rs`, `sandbox/src/tools_impl.rs`, `tools/src/mcp.rs`) : `POST /mcp` répond à `initialize`, `tools/list` (18 outils) et `tools/call`. La vérification du jeton d'Owner est contractée (`SpecDD /sandbox/src/auth.sdd`) mais sa livraison reste partielle (`sandbox#OI-5`).
 - **Actuel, contrat en cours de retrait :** le Tasks de `SpecDD /sandbox/src/mcp.sdd` prévoit de supprimer une route de découverte OAuth que son Purpose dit inexistante (OI-4).
 - **Cible :** l'agent de code agit par les modules Rhai de lymaille générés depuis ce MCP (`dsd/sandbox.md`, « État actuel et état cible », renvoi à `app#DEC-1`). La génération de ces modules n'est pas traitée ici.
 
@@ -79,7 +79,7 @@ Items de `dsd/sandbox.md` appliqués sans redéfinition :
 - **FR-4 - MUST:** Un échec d'exécution d'un outil reconnu rend `{content, isError: true}` dont le texte porte un marqueur `VNL-SBX-*` ou `VNL-TLS-*` ; il n'est jamais converti en erreur JSON-RPC ni en `None`.
     - **Source:** SpecDD /sandbox/src/mcp.sdd, Returns, Must ; SpecDD /sandbox/src/tools_impl.sdd, Must ; SpecDD /tools/src/error.sdd, Must
     - **Verified by:** `AC-3`
-- **FR-5 - MUST:** `tools/list` rend exactement 17 outils, sans préfixe, dans l'ordre : `read_file`, `write_file`, `edit_file`, `delete_file`, `list_directory`, `find_files`, `search`, `execute_command`, les huit outils de la famille LSP (`edit_and_check` en avant-dernier), puis `code_health` ; la liste est reconstruite à chaque appel.
+- **FR-5 - MUST:** `tools/list` rend exactement 18 outils, sans préfixe, dans l'ordre : `read_file`, `write_file`, `edit_file`, `delete_file`, `list_directory`, `view_image`, `find_files`, `search`, `execute_command`, les huit outils de la famille LSP (`edit_and_check` en avant-dernier), puis `code_health` ; la liste est reconstruite à chaque appel.
     - **Source:** SpecDD /sandbox/src/mcp.sdd, Returns, Scenario `outils_listes_en_noms_origine_et_17_entrees` ; SpecDD /sandbox/src/health.sdd, Exposes (non relu ici)
     - **Verified by:** `AC-1`
 - **FR-6 - MUST:** Chacun des huit descripteurs partagés a `name`, `description` non vide et `inputSchema` (`type` objet, `properties`, `required` non vide, tableaux fixés par la spec) ; chaque description contient un `Example: {…}` ; les défauts sont annoncés en prose, jamais dans le schéma.
@@ -243,7 +243,7 @@ Erreurs `VNL-TLS-001` (introuvable, avec liste du parent), `002` (répertoire lu
 
 Les Scenarios cités existent dans les specs ; leur couverture par des tests est partielle (OI-12).
 
-- **AC-1:** `initialize` rend la version fixe et l'écho d'`id` ; `tools/list` rend les 17 noms de FR-5 ; une notification rend 202 vide ; `-32601` et `-32602` suivent FR-3 ; un `tools/call` sans `initialize` est servi (scénarios `initialize_rend_version_protocole_et_infos_serveur`, `notification_sans_id_recoit_202_sans_corps`, `methode_inconnue_avec_id_rend_32601`, `outils_inconnu_de_toutes_familles_rend_32602`).
+- **AC-1:** `initialize` rend la version fixe et l'écho d'`id` ; `tools/list` rend les 18 noms de FR-5 ; une notification rend 202 vide ; `-32601` et `-32602` suivent FR-3 ; un `tools/call` sans `initialize` est servi (scénarios `initialize_rend_version_protocole_et_infos_serveur`, `notification_sans_id_recoit_202_sans_corps`, `methode_inconnue_avec_id_rend_32601`, `outils_inconnu_de_toutes_familles_rend_32602`).
 - **AC-2:** Un JSON tronqué ou un batch est rejeté en 4xx, sans membre `jsonrpc` ni `-32700` (scénario `corps_invalide_rejete_sans_enveloppe_rpc`).
 - **AC-3:** Une évasion de chemin rend `isError: true` avec `VNL-SBX-001`, sans membre `error` (scénario `erreur_execution_outil_reste_enveloppe_is_error`).
 - **AC-4:** Les chemins hors racine sont refusés, y compris via `..` sur segment inexistant et via lien symbolique (scénarios `tout_dispatch_de_fichier_confine_son_chemin`, `points_points_via_segment_inexistant_rejete`, `lien_symbolique_evadant_rejete`) ; `sandbox#AC-4` en vérification de domaine.
