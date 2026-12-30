@@ -51,6 +51,10 @@ type ScriptData = {
   truncated: boolean;
   error: string | null;
   calls: ScriptCall[];
+  /** Le script a tourné dans une inspection (tâche 0.2.0, miryad-core 0.13.0) :
+   *  la clé n'est portée QUE par un événement `script` avec `inspection: true`
+   *  — un script ordinaire ne porte pas la clé (`lymailleTransport.sdd`). */
+  inspection?: boolean;
 };
 
 /** Une partie visible `data-*` : la forme `{type, id, data}` que l'AI SDK
@@ -100,6 +104,59 @@ function toolCallSummaryPart(
     type: 'data-tool_call_summary',
     id: crypto.randomUUID(),
     data: { tool: kind.tool, call_id: kind.call_id, has_result: kind.has_result },
+  };
+}
+
+/** L'état d'une carte de sous-agent (`data-subagent`, miryad-core 0.13.0) :
+ *  `running` tant que le run n'a pas terminé, puis le résultat du run
+ *  (`valid`, `failed`, `cancelled`) ou `interrupted`. */
+type SubagentState = 'running' | lymaille.SessionOutcome | 'interrupted';
+
+/** Un run ouvert dans le flux (ou l'historique) : ce qu'il faut pour clore sa
+ *  carte. `part` est la carte poussée à `subagent_started` — la clôture met
+ *  ses données à jour EN PLACE (relecture) ; au direct, le morceau de clôture
+ *  réutilise son `id` : le SDK fusionne les morceaux `data-*` par id, une
+ *  SEULE partie par run. */
+interface OpenRun {
+  session: string;
+  agent: string;
+  startedAt: string;
+  part: DataPart;
+}
+
+/** Durée écoulée d'un run entre les instants de ses événements, en ms ; `null`
+ *  si un instant est illisible (jamais de durée inventée). */
+function runDurationMs(startedAt: string, endedAt: string): number | null {
+  const start = Date.parse(startedAt);
+  const end = Date.parse(endedAt);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  return end - start;
+}
+
+/** La carte d'un run qui vient d'être lancé : `running`, sans durée. L'`id`
+ *  est réutilisé par la clôture (`run_ended`, `run_interrupted`). */
+function subagentCardPart(run: string, session: string, agent: string): DataPart {
+  return {
+    type: 'data-subagent',
+    id: crypto.randomUUID(),
+    data: { run, session, agent, state: 'running', durationMs: null },
+  };
+}
+
+/** Les données de clôture d'une carte de sous-agent : même run, session et
+ *  agent que l'ouverture, état final et durée écoulée. */
+function subagentCloseData(
+  run: string,
+  open: OpenRun,
+  state: SubagentState,
+  endedAt: string,
+): Record<string, unknown> {
+  return {
+    run,
+    session: open.session,
+    agent: open.agent,
+    state,
+    durationMs: runDurationMs(open.startedAt, endedAt),
   };
 }
 
@@ -179,7 +236,10 @@ function failedTurnMessage(response: string): string {
  *  suivant ouvre une NOUVELLE partie — et le premier `turn_ended` le clôture
  *  (`response` complet fait foi si AUCUN `text_delta` n'est arrivé, jamais de
  *  doublon). Tout autre événement devient une partie repliée (`data-script`,
- *  `data-notice`, …) ou un événement d'hôte.
+ *  `data-notice`, …) ou un événement d'hôte. Un run délégué ouvre sa carte
+ *  `data-subagent` (`subagent_started`) ; `run_ended` et `run_interrupted` la
+ *  closent — même `id`, le SDK fusionne par id : une SEULE partie par run ; un
+ *  run inconnu du flux est ignoré.
  *  Total : toute séquence, même inattendue, laisse un flux valide et clos. */
 export function sessionEventsToUIStream(
   items: AsyncIterable<SessionStreamItem>,
@@ -201,6 +261,9 @@ export function sessionEventsToUIStream(
    *  script qui les a provoqués, ils sont joints à la prochaine partie
    *  `data-script` (ou vidés en fin de tour, sans résultat). */
   const pendingCalls: ScriptCall[] = [];
+  /** Runs ouverts (`subagent_started` sans clôture) : leur carte est mise à
+   *  jour par le morceau de clôture, qui réutilise l'`id` de la carte. */
+  const openRuns = new Map<string, OpenRun>();
 
   const enqueue = (ctrl: ReadableStreamDefaultController<UIMessageChunk>, chunk: UIMessageChunk) => {
     if (!closed) ctrl.enqueue(chunk);
@@ -240,6 +303,23 @@ export function sessionEventsToUIStream(
         enqueue(ctrl, resultlessScriptPart(pendingCalls.splice(0, pendingCalls.length)));
       };
 
+      /** Clôture la carte d'un run connu du flux (`run_ended`,
+       *  `run_interrupted`) : morceau de mise à jour même `id` — le SDK
+       *  fusionne les morceaux `data-*` par id, une SEULE partie. Un run
+       *  inconnu du flux est ignoré (aucun morceau). */
+      const closeRunCard = (run: string, state: SubagentState, endedAt: string) => {
+        const open = openRuns.get(run);
+        if (open === undefined) return;
+        openRuns.delete(run);
+        // Morceau visible : la plage de texte est close avant lui.
+        closeText();
+        enqueue(ctrl, {
+          type: 'data-subagent',
+          id: open.part.id,
+          data: subagentCloseData(run, open, state, endedAt),
+        });
+      };
+
       const close = () => {
         if (closed) return;
         closed = true;
@@ -264,7 +344,7 @@ export function sessionEventsToUIStream(
         signal.addEventListener('abort', close, { once: true });
       }
 
-      const handle = (kind: lymaille.SessionEventKind) => {
+      const handle = (kind: lymaille.SessionEventKind, at: string) => {
         // La plage de raisonnement est close avant tout autre événement :
         // avant le premier `text_delta`, avant tout autre morceau visible et à
         // la fin du tour — donc une nouvelle plage (ou la fin) referme la
@@ -329,19 +409,21 @@ export function sessionEventsToUIStream(
             // Une seule partie « script » : le script texte et tous les appels
             // MCP mémorisés depuis le dernier script (les `mcp_call` arrivent
             // avant le script qui les a provoqués).
-            enqueue(
-              ctrl,
-              scriptPart({
-                agent: kind.agent,
-                script: kind.script,
-                script_truncated: kind.script_truncated,
-                duration_ms: kind.duration_ms,
-                result: kind.result,
-                truncated: kind.truncated,
-                error: kind.error,
-                calls: pendingCalls.splice(0, pendingCalls.length),
-              }),
-            );
+            const data: ScriptData = {
+              agent: kind.agent,
+              script: kind.script,
+              script_truncated: kind.script_truncated,
+              duration_ms: kind.duration_ms,
+              result: kind.result,
+              truncated: kind.truncated,
+              error: kind.error,
+              calls: pendingCalls.splice(0, pendingCalls.length),
+            };
+            // La marque d'inspection (tâche 0.2.0) : la clé n'est portée que
+            // par un script qui a tourné dans une inspection — jamais inventée
+            // pour un script ordinaire.
+            if (kind.inspection === true) data.inspection = true;
+            enqueue(ctrl, scriptPart(data));
             break;
           }
           case 'skill': {
@@ -353,6 +435,26 @@ export function sessionEventsToUIStream(
             enqueue(ctrl, skillPart(kind));
             break;
           }
+          case 'subagent_started': {
+            // Carte du sous-agent (miryad-core 0.13.0) : morceau visible — la
+            // plage de texte est close avant elle ; l'`id` de la carte sera
+            // réutilisé par sa clôture (une SEULE partie par run).
+            closeText();
+            const card = subagentCardPart(kind.run, kind.session, kind.agent);
+            openRuns.set(kind.run, {
+              session: kind.session,
+              agent: kind.agent,
+              startedAt: at,
+              part: card,
+            });
+            enqueue(ctrl, card);
+            break;
+          }
+          case 'run_ended':
+            // Clôture de la carte du run connu du flux ; un run inconnu est
+            // ignoré (aucun morceau).
+            closeRunCard(kind.run, kind.outcome, at);
+            break;
           case 'mcp_call':
             // Retenu : joint à la partie « script » du prochain `script`, ou
             // vidé en fin de tour sans résultat.
@@ -369,13 +471,21 @@ export function sessionEventsToUIStream(
           case 'empty_response':
           case 'response_truncated':
           case 'turn_lease_lost':
-          case 'run_interrupted':
           case 'context_compacted': {
             // Libellés partagés avec la rejoue d'historique (aucun dupliqué) ;
             // la plage de texte est close avant la partie visible.
             closeText();
             const shared = noticeForKind(kind);
             if (shared !== null) enqueue(ctrl, shared);
+            break;
+          }
+          case 'run_interrupted': {
+            // La notice existante est gardée ; la carte d'un run ouvert passe
+            // à `interrupted` (même clôture que `run_ended`).
+            closeText();
+            const shared = noticeForKind(kind);
+            if (shared !== null) enqueue(ctrl, shared);
+            closeRunCard(kind.run, 'interrupted', at);
             break;
           }
           case 'token_usage':
@@ -444,8 +554,8 @@ export function sessionEventsToUIStream(
             break;
           default:
             // `user_message` (déjà affiché), `other`, `auto_turn_started`,
-            // `watcher_disarmed`, `run_ended`, `review_requested` et toute
-            // autre variante : ignorée sans erreur.
+            // `watcher_disarmed`, `review_requested` et toute autre variante :
+            // ignorée sans erreur.
             break;
         }
       };
@@ -484,7 +594,7 @@ export function sessionEventsToUIStream(
           enqueue(ctrl, notice('Le flux a signalé une erreur de lecture.'));
           continue;
         }
-        handle(item.event.kind);
+        handle(item.event.kind, item.event.at);
       }
     },
     cancel() {
@@ -503,7 +613,9 @@ export function sessionEventsToUIStream(
  *  forment des parties texte à leur place (textes intermédiaires d'un tour),
  *  `data-script` joint aux `mcp_call` qui le précèdent, `data-skill` (l'événement
  *  `skill` remplace le résumé d'appel `skill` qui le précède, parité avec
- *  `rhai_pad`), `data-notice` (dont `context_compacted`), `data-tool_call_summary`, les appels MCP restants
+ *  `rhai_pad`), `data-notice` (dont `context_compacted`), `data-tool_call_summary`, la carte `data-subagent`
+ *  (`subagent_started`, mise à jour en place par `run_ended` /
+ *  `run_interrupted` — une SEULE partie par run, un run inconnu ignoré), les appels MCP restants
  *  vidés en partie « script » sans résultat, puis le texte de
  *  `turn_ended.response` — TOUJOURS en dernière partie quand il est non vide,
  *  qu'il y ait eu des `text_delta` ou non (l'historique ne rend le texte FINAL
@@ -516,6 +628,19 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
   /** Appels MCP reçus depuis le dernier `script` : ils précèdent le script qui
    *  les a provoqués, ils sont joints à la prochaine partie `data-script`. */
   const pendingCalls: ScriptCall[] = [];
+  /** Runs ouverts (`subagent_started` sans clôture) : leur carte est mise à
+   *  jour EN PLACE à la clôture — une SEULE partie, à sa place. */
+  const openRuns = new Map<string, OpenRun>();
+
+  /** Clôture la carte d'un run connu de l'historique (`run_ended`,
+   *  `run_interrupted`) ; un run inconnu est ignoré (aucune partie). */
+  const closeRunCard = (run: string, state: SubagentState, endedAt: string) => {
+    const open = openRuns.get(run);
+    if (open === undefined) return;
+    openRuns.delete(run);
+    open.part.data = subagentCloseData(run, open, state, endedAt);
+  };
+
   /** Texte de raisonnement des `reasoning_delta` consécutifs en cours : ils
    *  forment UNE seule partie `reasoning` (terminée), dans l'ordre des
    *  événements (`lymailleTransport.sdd`). */
@@ -542,7 +667,8 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
     textChunk = null;
   };
 
-  for (const { kind } of events) {
+  for (const event of events) {
+    const { kind } = event;
     // Un message d'assistant s'arrête à son premier `turn_ended`.
     if (ended) break;
     // Les `reasoning_delta` consécutifs se regroupent ; tout autre événement
@@ -573,18 +699,21 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
         // son `script` remplace (`lymailleTransport.sdd`).
         const last = parts.at(-1) as { type?: string; data?: { tool?: unknown } } | undefined;
         if (last?.type === 'data-tool_call_summary' && last.data?.tool === 'rhai_pad') parts.pop();
-        parts.push(
-          scriptPart({
-            agent: kind.agent,
-            script: kind.script,
-            script_truncated: kind.script_truncated,
-            duration_ms: kind.duration_ms,
-            result: kind.result,
-            truncated: kind.truncated,
-            error: kind.error,
-            calls: pendingCalls.splice(0, pendingCalls.length),
-          }),
-        );
+        const data: ScriptData = {
+          agent: kind.agent,
+          script: kind.script,
+          script_truncated: kind.script_truncated,
+          duration_ms: kind.duration_ms,
+          result: kind.result,
+          truncated: kind.truncated,
+          error: kind.error,
+          calls: pendingCalls.splice(0, pendingCalls.length),
+        };
+        // La marque d'inspection (tâche 0.2.0) : la clé n'est portée que par
+        // un script qui a tourné dans une inspection — jamais inventée pour un
+        // script ordinaire.
+        if (kind.inspection === true) data.inspection = true;
+        parts.push(scriptPart(data));
         break;
       }
       case 'skill': {
@@ -595,6 +724,32 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
         const last = parts.at(-1) as { type?: string; data?: { tool?: unknown } } | undefined;
         if (last?.type === 'data-tool_call_summary' && last.data?.tool === 'skill') parts.pop();
         parts.push(skillPart(kind));
+        break;
+      }
+      case 'subagent_started': {
+        // Carte du sous-agent, à la place de l'événement ; la clôture la met
+        // à jour EN PLACE (même objet poussé dans `parts`).
+        const card = subagentCardPart(kind.run, kind.session, kind.agent);
+        openRuns.set(kind.run, {
+          session: kind.session,
+          agent: kind.agent,
+          startedAt: event.at,
+          part: card,
+        });
+        parts.push(card);
+        break;
+      }
+      case 'run_ended':
+        // Clôture de la carte du run connu de l'historique ; un run inconnu
+        // est ignoré (aucune partie).
+        closeRunCard(kind.run, kind.outcome, event.at);
+        break;
+      case 'run_interrupted': {
+        // La notice existante (mêmes libellés que le direct) ; la carte d'un
+        // run ouvert passe à `interrupted`, mise à jour en place.
+        const shared = noticeForKind(kind);
+        if (shared !== null) parts.push(shared);
+        closeRunCard(kind.run, 'interrupted', event.at);
         break;
       }
       case 'tool_call_summary':

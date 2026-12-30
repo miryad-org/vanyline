@@ -55,6 +55,79 @@ function dataParts(chunks: UIMessageChunk[], name: string): Array<Record<string,
     .map((c) => (c as { data: Record<string, unknown> }).data);
 }
 
+/** Comme `ev`, avec un instant contrôlé (RFC 3339 UTC) : la durée d'une carte
+ *  de sous-agent se calcule depuis les instants des événements. */
+function evAt(kind: lymaille.SessionEventKind, at: string): SessionStreamItem {
+  return { event: { session: 's1', at, kind } };
+}
+
+/** Comme `ses`, avec un instant contrôlé. */
+function sesAt(kind: lymaille.SessionEventKind, at: string): lymaille.SessionEvent {
+  return { session: 's1', at, kind };
+}
+
+/** Vue lâche d'un morceau `data-*` : `{ type, id, data }`. */
+interface LooseChunk {
+  type: string;
+  id?: string;
+  data?: Record<string, unknown>;
+}
+
+function looseChunk(chunk: UIMessageChunk): LooseChunk {
+  return chunk as unknown as LooseChunk;
+}
+
+/** Lit un lecteur jusqu'à sa fermeture. */
+async function drainReader(reader: ReadableStreamDefaultReader<UIMessageChunk>): Promise<UIMessageChunk[]> {
+  const out: UIMessageChunk[] = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    out.push(value);
+  }
+  return out;
+}
+
+/** Itérable contrôlé par le test, élément par élément : `next` attend l'élément
+ *  poussé (`push`). Le flux s'observe en cours de tour — avant qu'un événement
+ *  n'arrive (Scenario « un sous-agent a sa carte » : la carte `running` avant
+ *  `run_ended`). */
+function gated() {
+  const items: SessionStreamItem[] = [];
+  let wake: (() => void) | null = null;
+  let closed = false;
+  return {
+    push(item: SessionStreamItem) {
+      items.push(item);
+      wake?.();
+      wake = null;
+    },
+    close() {
+      closed = true;
+      wake?.();
+      wake = null;
+    },
+    iterable(): AsyncIterable<SessionStreamItem> {
+      let index = 0;
+      return {
+        [Symbol.asyncIterator]() {
+          return {
+            async next(): Promise<IteratorResult<SessionStreamItem>> {
+              while (index >= items.length && !closed) {
+                await new Promise<void>((resolve) => {
+                  wake = resolve;
+                });
+              }
+              if (index < items.length) return { done: false, value: items[index++] };
+              return { done: true, value: undefined };
+            },
+          };
+        },
+      };
+    },
+  };
+}
+
 describe('sessionEventsToUIStream', () => {
   // Scenario: événement d'hôte transmis
   it("événement d'hôte transmis", async () => {
@@ -622,6 +695,195 @@ describe('sessionEventsToUIStream', () => {
       'text-end',
       'finish',
     ]);
+  });
+
+  // Scenario: un script d'inspection est marqué (lymailleTransport.sdd,
+  // tâche 0.2.0 — miryad-core 0.13.0) : la clé `inspection` de l'événement
+  // `script` n'est portée par la partie `data-script` que lorsque le script a
+  // tourné dans une inspection ; un script ordinaire ne porte PAS la clé — au
+  // direct comme à la relecture.
+  it("un script d'inspection est marqué", async () => {
+    const inspected: lymaille.SessionEventKind = {
+      type: 'script',
+      agent: 'G_vanyline_home',
+      script: 'inspecter()',
+      script_truncated: false,
+      duration_ms: 5,
+      result: 'ok',
+      truncated: false,
+      error: null,
+      inspection: true,
+    };
+    const ordinary: lymaille.SessionEventKind = {
+      type: 'script',
+      agent: 'G_vanyline_home',
+      script: 'ecrire()',
+      script_truncated: false,
+      duration_ms: 5,
+      result: 'ok',
+      truncated: false,
+      error: null,
+    };
+
+    // Au direct : la première partie porte `inspection === true`, la seconde
+    // ne porte pas la clé.
+    const chunks = await drain(
+      sessionEventsToUIStream(
+        iterable([
+          ev(inspected),
+          ev(ordinary),
+          ev({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'fini' }),
+        ]),
+      ),
+    );
+    const scripts = chunks.filter((c) => c.type === 'data-script').map(looseChunk);
+    expect(scripts).toHaveLength(2);
+    expect(scripts[0]?.data?.inspection).toBe(true);
+    expect('inspection' in (scripts[1]?.data ?? {})).toBe(false);
+
+    // À la relecture : mêmes formes, même règle de clé.
+    const parts = historyToAssistantParts([
+      ses(inspected),
+      ses(ordinary),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'fini' }),
+    ]);
+    const replayed = parts.filter((p) => p.type === 'data-script').map(loose);
+    expect(replayed).toHaveLength(2);
+    expect(replayed[0]?.data?.inspection).toBe(true);
+    expect('inspection' in (replayed[1]?.data ?? {})).toBe(false);
+  });
+
+  // Scenario: un sous-agent a sa carte (lymailleTransport.sdd, tâche 0.2.0 —
+  // miryad-core 0.13.0) : `subagent_started` ouvre la carte (`running`, pas
+  // de durée), `run_ended` la clos (résultat du run, durée écoulée entre les
+  // instants des événements). UNE SEULE partie par run : le morceau de
+  // clôture réutilise l'`id` de la carte — le SDK fusionne les morceaux
+  // `data-*` par id.
+  it('un sous-agent a sa carte', async () => {
+    const T0 = '2026-12-30T10:00:00.000Z';
+    const T12 = '2026-12-30T10:00:12.000Z';
+    const g = gated();
+    const reader = sessionEventsToUIStream(g.iterable()).getReader();
+    try {
+      // Avant `run_ended` : la carte est `running`, sans durée.
+      g.push(
+        evAt({ type: 'subagent_started', run: 'run-1', session: 's-run-1', agent: 'sub_validation' }, T0),
+      );
+      const opened = looseChunk((await reader.read()).value as UIMessageChunk);
+      expect(opened.type).toBe('data-subagent');
+      expect(opened.data).toEqual({
+        run: 'run-1',
+        session: 's-run-1',
+        agent: 'sub_validation',
+        state: 'running',
+        durationMs: null,
+      });
+
+      // `run_ended` 12 s plus tard : la carte se clos — MÊME `id` (une seule
+      // partie après fusion par id côté SDK), résultat du run, durée écoulée.
+      g.push(evAt({ type: 'run_ended', run: 'run-1', outcome: 'valid' }, T12));
+      const closed = looseChunk((await reader.read()).value as UIMessageChunk);
+      expect(closed.type).toBe('data-subagent');
+      expect(closed.id).toBe(opened.id);
+      expect(closed.data).toEqual({
+        run: 'run-1',
+        session: 's-run-1',
+        agent: 'sub_validation',
+        state: 'valid',
+        durationMs: 12000,
+      });
+
+      // Le tour se termine normalement ; la carte n'est pas doublée : un seul
+      // `id` pour tout le flux.
+      g.push(evAt({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'fini' }, T12));
+      const rest = await drainReader(reader);
+      const cards = [opened, closed, ...rest.map(looseChunk)].filter((c) => c.type === 'data-subagent');
+      expect(cards).toHaveLength(2);
+      expect(new Set(cards.map((c) => c.id)).size).toBe(1);
+    } finally {
+      g.close();
+    }
+
+    // À la relecture : UNE SEULE partie, état final.
+    const parts = historyToAssistantParts([
+      sesAt({ type: 'subagent_started', run: 'run-1', session: 's-run-1', agent: 'sub_validation' }, T0),
+      sesAt({ type: 'run_ended', run: 'run-1', outcome: 'valid' }, T12),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'fini' }),
+    ]);
+    const cards = parts.filter((p) => p.type === 'data-subagent').map(loose);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.data).toEqual({
+      run: 'run-1',
+      session: 's-run-1',
+      agent: 'sub_validation',
+      state: 'valid',
+      durationMs: 12000,
+    });
+  });
+
+  // Scenario: un sous-agent a sa carte (And, tâche 0.2.0) : `run_interrupted`
+  // d'un run ouvert met sa carte à `interrupted` et garde la notice existante ;
+  // un `run_ended` d'un run inconnu du flux est ignoré. Au direct comme à la
+  // relecture.
+  it('run_interrupted met la carte à interrupted et garde la notice ; run_ended inconnu ignoré', async () => {
+    const T0 = '2026-12-30T10:00:00.000Z';
+    const T5 = '2026-12-30T10:00:05.000Z';
+    const T6 = '2026-12-30T10:00:06.000Z';
+
+    // Au direct.
+    const chunks = await drain(
+      sessionEventsToUIStream(
+        iterable([
+          evAt({ type: 'subagent_started', run: 'run-1', session: 's-run-1', agent: 'sub_validation' }, T0),
+          evAt({ type: 'run_interrupted', run: 'run-1', session: 's-run-1' }, T5),
+          // Run inconnu du flux : ignoré — aucun morceau.
+          evAt({ type: 'run_ended', run: 'inconnu', outcome: 'valid' }, T6),
+          evAt({ type: 'turn_ended', turn: 1, outcome: 'valid', response: '' }, T6),
+        ]),
+      ),
+    );
+
+    // La notice existante est gardée.
+    const notices = dataParts(chunks, 'notice');
+    expect(notices).toHaveLength(1);
+    expect(notices[0].text).toBe('Un sous-agent a été interrompu.');
+
+    // La carte passe à `interrupted` : deux morceaux, MÊME `id` (une seule
+    // partie), durée écoulée jusqu'à l'interruption ; aucun morceau pour le
+    // run inconnu.
+    const cards = chunks.map(looseChunk).filter((c) => c.type === 'data-subagent');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].id).toBe(cards[1].id);
+    expect(cards[1].data).toEqual({
+      run: 'run-1',
+      session: 's-run-1',
+      agent: 'sub_validation',
+      state: 'interrupted',
+      durationMs: 5000,
+    });
+    expect(cards.some((c) => c.data?.run === 'inconnu')).toBe(false);
+
+    // À la relecture : la carte est mise à jour en place (une seule partie, à
+    // sa place), la notice est gardée, le run inconnu ignoré.
+    const parts = historyToAssistantParts([
+      sesAt({ type: 'subagent_started', run: 'run-1', session: 's-run-1', agent: 'sub_validation' }, T0),
+      sesAt({ type: 'run_interrupted', run: 'run-1', session: 's-run-1' }, T5),
+      sesAt({ type: 'run_ended', run: 'inconnu', outcome: 'valid' }, T6),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'valid', response: '' }),
+    ]);
+    const replayedCards = parts.filter((p) => p.type === 'data-subagent').map(loose);
+    expect(replayedCards).toHaveLength(1);
+    expect(replayedCards[0]?.data).toEqual({
+      run: 'run-1',
+      session: 's-run-1',
+      agent: 'sub_validation',
+      state: 'interrupted',
+      durationMs: 5000,
+    });
+    const replayedNotices = parts
+      .filter((p) => p.type === 'data-notice')
+      .map((p) => loose(p).data?.text);
+    expect(replayedNotices).toEqual(['Un sous-agent a été interrompu.']);
   });
 });
 
