@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RESOURCE_REPO_KEY } from './resourceRepo';
 import type { ResourceName, ResourceRepo } from './resourceRepo';
 import ConfigShell from './ConfigShell.vue';
+// Source du composant, lue par le test « navigation sur téléphone » (règles CSS
+// sous md — jsdom n'applique pas le CSS scopé, comme les tests de style du dépôt).
+import configShellSource from './ConfigShell.vue?raw';
 
 // Scenarios de ConfigShell.sdd. La coque monte le VRAI ResourceListScreen et les
 // formulaires du lot B (selon le champ `form` de resources.ts) ; le dépôt simulé a
@@ -62,6 +65,17 @@ function monter(repo: ResourceRepo, props: Record<string, unknown> = {}) {
 
 function countListCalls(repo: ResourceRepo, resource: ResourceName): number {
   return vi.mocked(repo.list).mock.calls.filter(([name]) => name === resource).length;
+}
+
+/** Bloc `@media (max-width: 767px)` de la source du composant : les règles
+ *  sous md. jsdom n'applique pas le CSS scopé — la mise en page responsive
+ *  est vérifiée sur la source, comme les tests de style du dépôt
+ *  (ResourceListScreen.spec.ts « mobile », AppBreadcrumb.spec.ts). */
+function blocSousMd(source: string): string {
+  const debut = source.search(/@media\s*\(\s*max-width:\s*767px\s*\)/);
+  expect(debut, 'ConfigShell porte une règle @media (max-width: 767px)').toBeGreaterThanOrEqual(0);
+  const fin = source.indexOf('</style>', debut);
+  return source.slice(debut, fin === -1 ? source.length : fin);
 }
 
 afterEach(() => {
@@ -258,6 +272,47 @@ describe('ConfigShell', () => {
       await flushPromises();
       expect(wrapper.find('[data-testid="account-slot"]').exists()).toBe(false);
       expect(wrapper.find('[data-testid="resource-row"]').exists()).toBe(true);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1024 });
+    }
+  });
+
+  // Scenario « navigation sur téléphone » (ConfigShell.sdd) : sous md, la coque
+  // s'empile en colonne — le menu est AU-DESSUS de l'écran, sur toute la largeur
+  // (il ne réserve aucune colonne à côté de l'écran) ; ouvert, il défile dans une
+  // hauteur bornée. jsdom n'applique pas le CSS scopé : la mise en page est
+  // vérifiée sur la source du composant (bloc @media), l'ordre du DOM fixes
+  // l'empilement « au-dessus » (colonne flex : ordre visuel = ordre du DOM).
+  it('navigation sur téléphone : sous 768 px, menu au-dessus de l\'écran, pleine largeur, hauteur bornée', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 360 });
+    try {
+      const wrapper = monter(fakeRepo());
+      await flushPromises();
+
+      // Ordre du DOM : la navigation précède la zone d'écran (empilée au-dessus).
+      const root = wrapper.get('.config-shell').element;
+      expect(root.children[0]?.classList.contains('config-nav')).toBe(true);
+      expect(root.children[1]?.classList.contains('config-screen')).toBe(true);
+
+      const sousMd = blocSousMd(configShellSource);
+      // La coque s'empile en colonne sous md.
+      expect(sousMd, 'la coque s\'empile en colonne sous md').toMatch(
+        /\.config-shell\s*\{[^}]*flex-direction:\s*column/,
+      );
+      // Le menu prend toute la largeur : aucune colonne réservée à côté de l'écran.
+      expect(sousMd, 'le menu est sur toute la largeur sous md').toMatch(
+        /\.config-nav\s*\{[^}]*(?<![-\w])width:\s*100%/,
+      );
+      expect(sousMd, 'aucune largeur fixe ne réserve de colonne sous md').not.toMatch(
+        /\.config-nav\s*\{[^}]*width:\s*\d+px/,
+      );
+      // Ouvert, il défile dans une hauteur bornée.
+      expect(sousMd, 'le menu défile dans une hauteur bornée sous md').toMatch(
+        /\.config-nav\s*\{[^}]*max-height:\s*(?!none)[^;}]+/,
+      );
+      expect(sousMd, 'le menu défile (overflow-y: auto) sous md').toMatch(
+        /\.config-nav\s*\{[^}]*overflow-y:\s*auto/,
+      );
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1024 });
     }

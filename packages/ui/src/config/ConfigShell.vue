@@ -400,8 +400,19 @@ const navOpen = ref(false);
   padding: 24px 32px;
 }
 @media (max-width: 767px) {
+  /* Navigation sur téléphone (ConfigShell.sdd, Scenario « navigation sur
+     téléphone ») : la coque s'empile en colonne — le menu est au-dessus de
+     l'écran, sur toute la largeur, sans colonne réservée à côté ; ouvert, il
+     défile dans une hauteur bornée. */
+  .config-shell {
+    flex-direction: column;
+  }
   .config-nav {
-    width: 180px;
+    width: 100%;
+    max-height: 45vh;
+    overflow-y: auto;
+    border-right: none;
+    border-bottom: 1px solid #1c1c2a;
     padding: 8px 6px;
   }
   .config-screen {
