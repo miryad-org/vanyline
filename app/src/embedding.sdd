@@ -55,7 +55,8 @@ Scenario: préfixes de requête et de document
   And un préfixe de plus de 256 octets est refusé par `VNL-EMB-002`
 
 Tasks:
-  [ ] 0.2.0 préfixes de requête et de document (`lymaille::EmbeddingProfile::with_prefixes`) ; test d'abord.
+  [x] 0.2.0 préfixes de requête et de document (`lymaille::EmbeddingProfile::with_prefixes`) ; test d'abord.
+      Validé 2026-12-30 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] 0.2.0 dimension mesurée quand elle n'est pas annoncée (Scenario « dimension mesurée ») ; test d'abord.
       Validé 2026-12-27 : validator Sonnet.
   [x] Tests d'abord, un par `Scenario`, puis `embedding.rs` et son montage.

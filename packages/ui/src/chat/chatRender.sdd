@@ -287,7 +287,8 @@ Scenario: carte de sous-agent
     après un échec de chargement, rouvrir réessaie
 
 Tasks:
-  [ ] 0.2.0 : pastille « inspection » et carte de sous-agent (`data-subagent`) ; après lymailleTransport ; tests d'abord.
+  [x] 0.2.0 : pastille « inspection » et carte de sous-agent (`data-subagent`) ; après lymailleTransport ; tests d'abord.
+      Validé 2026-12-30 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] Retours UI 2026-12-24, lot A : tests des Scenario ci-dessus d'abord, puis le code.
   [x] Durée nulle masquée (2026-12-24) : test du Scenario `durée inconnue` d'abord. — Validé 2026-12-24 (validator Sonnet : FAIL sur la couverture des tests, corrigée et vérifiée par mutation).
   [x] Tests d'abord, dérivés des Scenario (`chatParts.spec.ts`, specs de composant, garde `chatRender.guard.spec.ts`).

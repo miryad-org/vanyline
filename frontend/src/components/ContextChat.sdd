@@ -112,7 +112,8 @@ Scenario: la conversation d'un sous-agent s'ouvre
     sous-agent avec ses scripts et rend ses messages (la tâche en premier), sans changer la conversation courante
 
 Tasks:
-  [ ] 0.2.0 : fournir `subSessionLoaderKey` ; après chatRender ; test d'abord.
+  [x] 0.2.0 : fournir `subSessionLoaderKey` ; après chatRender ; test d'abord.
+      Validé 2026-12-30 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] `update:session` avec `null` à la fermeture ; état « aucun profil » sur liste de profils vide (validation du
     2026-12-11).
   [x] `v-model:session` (Scenario `session_imposee_par_l_appelant`).

@@ -74,7 +74,8 @@ Scenario: navigation sur téléphone
   And choisir un écran referme le menu
 
 Tasks:
-  [ ] 0.2.0 : « navigation sur téléphone » ; test d'abord.
+  [x] 0.2.0 : « navigation sur téléphone » ; test d'abord.
+      Validé 2026-12-30 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] 0.1.1 déclaration de la saisie non enregistrée (Scenario ci-dessus), test d'abord.
   [x] Seconde passe (2026-12-11, tests d'abord) : `reload()` sans remonter le formulaire, prop `space`.
   [x] `open(name)` et `nav-change` (2026-12-11, test d'abord).
