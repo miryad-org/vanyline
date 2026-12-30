@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 use std::collections::HashMap;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
@@ -429,24 +430,48 @@ fn base64_encode(data: &[u8]) -> String {
 
 /// Rendu de l'outil `view_image` : lit le fichier DÉJÀ confiné, reconnaît le
 /// format à ses premiers octets et rend le bloc image
-/// `{content: [{type: "image", data, mimeType}], isError: false}`. Tout échec
-/// (illisible, > 4 Mio, format non image) ⇒ `err_result` avec un texte qui dit
-/// pourquoi, sans contenu image.
+/// `{content: [{type: "image", data, mimeType}], isError: false}`. Fichier
+/// ordinaire seulement — FIFO, répertoire, périphérique sont refusés AVANT
+/// toute ouverture (ouvrir un FIFO en lecture sans writer bloque
+/// indéfiniment) ; la lecture elle-même est bornée à 4 Mio + 1 octets. Tout
+/// échec (illisible, > 4 Mio, pas un fichier ordinaire, format non image) ⇒
+/// `err_result` avec un texte qui dit pourquoi, sans contenu image.
 async fn view_image_result(resolved: &str) -> Value {
     let path = Path::new(resolved);
     let meta = match tokio::fs::metadata(path).await {
         Ok(m) => m,
         Err(e) => return err_result(format!("view_image: cannot read file: {e}")),
     };
+    if !meta.file_type().is_file() {
+        return err_result(format!(
+            "view_image: not a regular file: {} (regular files only)",
+            path.display()
+        ));
+    }
     if meta.len() > VIEW_IMAGE_MAX_BYTES {
         return err_result(format!(
             "view_image: image too large: {} bytes (limit {VIEW_IMAGE_MAX_BYTES} bytes = 4 MiB)",
             meta.len()
         ));
     }
-    let data = match tokio::fs::read(path).await {
-        Ok(d) => d,
+    let file = match tokio::fs::File::open(path).await {
+        Ok(f) => f,
         Err(e) => return err_result(format!("view_image: cannot read file: {e}")),
+    };
+    // `read_image_bounded` lit via `std::io::Read` (I/O bloquant, hors du
+    // thread tokio) : le descripteur tokio redevient un `std::fs::File`.
+    let std_file = file.into_std().await;
+    // Lecture bornée à 4 Mio + 1 octets (un fichier qui grossit entre le
+    // contrôle de taille et la lecture est refusé) ; I/O bloquant hors du
+    // thread tokio.
+    let data = match tokio::task::spawn_blocking(move || {
+        read_image_bounded(std_file, VIEW_IMAGE_MAX_BYTES)
+    })
+    .await
+    {
+        Ok(Ok(d)) => d,
+        Ok(Err(e)) => return err_result(format!("view_image: cannot read file: {e}")),
+        Err(e) => return err_result(format!("view_image: read task failed: {e}")),
     };
     let Some(mime) = image_mime_type(&data) else {
         return err_result(
@@ -461,6 +486,22 @@ async fn view_image_result(resolved: &str) -> Value {
     })
 }
 
+/// Lit au plus `limit + 1` octets depuis `reader` : la lecture de `view_image`
+/// est bornée à 4 Mio + 1 octets (`./tools_impl.sdd`, Scenario « voir une
+/// image de la sandbox ») — un flux qui dépasse la limite (fichier qui grossit
+/// entre le contrôle de taille et la lecture) est refusé, jamais lu sans
+/// borne.
+fn read_image_bounded<R: std::io::Read>(reader: R, limit: u64) -> std::io::Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    reader.take(limit.saturating_add(1)).read_to_end(&mut buf)?;
+    if u64::try_from(buf.len()).unwrap_or(u64::MAX) > limit {
+        return Err(std::io::Error::other(format!(
+            "image larger than {limit} bytes"
+        )));
+    }
+    Ok(buf)
+}
+
 /// Déclaration `tools/list` de l'outil `view_image` (famille filesystem,
 /// déclaré après `list_directory` — `./tools_impl.sdd`, Scenario « voir une
 /// image de la sandbox »).
@@ -468,7 +509,7 @@ async fn view_image_result(resolved: &str) -> Value {
 pub fn view_image_tool() -> serde_json::Value {
     serde_json::json!({
         "name": "view_image",
-        "description": "Show an image from the sandbox workspace to the model (screenshots, renders, icons). PNG, JPEG and WebP only, identified by content (not by extension), max 4 MiB. Unsupported content, oversized, missing or out-of-workspace file: isError with an explanatory text and no image content. Example: {\"path\": \"shots/app.png\"}",
+        "description": "Show an image from the sandbox workspace to the model (screenshots, renders, icons). PNG, JPEG and WebP only, identified by content (not by extension), max 4 MiB, regular files only (a FIFO, directory or device is refused before any read). Unsupported content, oversized, missing or out-of-workspace file: isError with an explanatory text and no image content. Example: {\"path\": \"shots/app.png\"}",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -985,8 +1026,9 @@ pub fn toolchain_for_path(path: &str) -> Option<(&'static str, &'static str)> {
 /// symboles) ; since task 06, `inspect_symbol` (composition def + refs en un
 /// appel, nom sans préfixe `lsp_` — design §tableau tools) ; since task 08d,
 /// `edit_and_check` (édition + diff de diagnostics — 16 tools MCP au
-/// total, 17 avec `code_health`, déclaré séparément par `code_health_tool`,
-/// spec `./health.sdd`).
+/// total, 17 avec `code_health` et 18 avec `view_image`, déclarés séparément
+/// par `code_health_tool` et `view_image_tool`, specs `./health.sdd`,
+/// `./tools_impl.sdd`).
 // tooling.sdd D3b — tools_impl.sdd §Purpose 3 : @lsp_tools porte les 8 déclarations
 // `tools/list` contractées (une entrée = un bloc json littéral) ; scinder viderait
 // le contrat hors du seul fichier qui le porte.
@@ -7212,8 +7254,8 @@ mod tests {
         assert_eq!(
             tools.len(),
             8,
-            "7 lsp_* + edit_and_check (16ᵗʰ entrée) — 17 tools MCP au total \
-             (5 fs + 2 search + 1 command + 1 code_health)"
+            "7 lsp_* + edit_and_check (16ᵗʰ entrée) — 18 tools MCP au total \
+             (6 fs dont view_image + 2 search + 1 command + 1 code_health)"
         );
         let names: Vec<_> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         assert!(names.contains(&"edit_and_check"), "names: {names:?}");
@@ -7636,6 +7678,9 @@ mod tests {
     // JPEG / WebP reconnus à LEURS PREMIERS OCTETS (jamais à l'extension) ;
     // 4 Mio au plus ; tout le reste (autre contenu, trop gros, absent, hors
     // workspace) ⇒ `isError` + un texte qui dit pourquoi, sans contenu image.
+    // tooling.sdd D3b — le Scenario est contracté en un seul test (cas 1 à 10) ;
+    // scinder serait un refactoring hors périmètre, assertions intactes.
+    #[allow(clippy::too_many_lines)]
     #[tokio::test]
     async fn voir_une_image_de_la_sandbox() {
         use serde_json::json;
@@ -7756,5 +7801,77 @@ mod tests {
         assert_eq!(result["isError"], true, "{result}");
         let text = result["content"][0]["text"].as_str().unwrap_or_default();
         assert!(text.contains("VNL-SBX-001"), "{text}");
+
+        // 9. FIFO : ce qui n'est pas un fichier ordinaire est refusé AVANT
+        // toute ouverture. Sans cette garde, un `read` sur un FIFO sans
+        // writer bloque indéfiniment — le délai ci-dessous fait ÉCHOUER le
+        // test au lieu de le bloquer.
+        let fifo = root.path().join("pipe.png");
+        let statut = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo disponible dans l'environnement de test");
+        assert!(statut.success(), "mkfifo a échoué");
+        let result =
+            match tokio::time::timeout(Duration::from_secs(5), call_view_image(&state, "pipe.png"))
+                .await
+            {
+                Ok(r) => r,
+                Err(_elapsed) => {
+                    // Débloquer le worker blocking avant de paniquer : le
+                    // `read` en cours (ouverture du FIFO en lecture, en attente
+                    // d'un writer) retient un thread du pool blocking, et la
+                    // fermeture du runtime du test joindrait ce thread
+                    // indéfiniment. Ouvrir le côté écriture appaire avec le
+                    // reader en attente ; le fermer aussitôt lui donne l'EOF et
+                    // le worker se termine.
+                    drop(std::fs::OpenOptions::new().write(true).open(&fifo));
+                    panic!(
+                        "view_image sur un FIFO a bloqué au lieu de refuser avant \
+                     l'ouverture (fichier ordinaire seulement)"
+                    );
+                }
+            };
+        assert_eq!(result["isError"], true, "{result}");
+        assert_sans_bloc_image(&result);
+
+        // 10. Répertoire : pas un fichier ordinaire, refusé sans bloc image.
+        std::fs::create_dir(root.path().join("dossier.png")).unwrap();
+        let result = call_view_image(&state, "dossier.png").await;
+        assert_eq!(result["isError"], true, "{result}");
+        assert_sans_bloc_image(&result);
+    }
+
+    // Scenario: voir une image de la sandbox — « la lecture elle-même est
+    // bornée à 4 Mio + 1 octet (un fichier qui grossit entre le contrôle et
+    // la lecture est refusé) ». Testé sur un flux, donc déterministe : un
+    // flux infini (fichier qui grossit sans fin) est refusé, jamais lu sans
+    // borne ; exactement la limite passe.
+    #[test]
+    fn lecture_bornee_refuse_ce_qui_depassse_la_limite() {
+        // Flux infini : la lecture bornée s'arrête à limite + 1 octets et
+        // refuse — pas de blocage, pas de lecture indéfinie.
+        let err = read_image_bounded(std::io::repeat(0u8), VIEW_IMAGE_MAX_BYTES)
+            .expect_err("un flux au-delà de la limite est refusé");
+        assert!(
+            err.to_string().contains("larger than"),
+            "message explicatif attendu, got: {err}"
+        );
+        // Exactement la limite : accepté.
+        let limite_octets = usize::try_from(VIEW_IMAGE_MAX_BYTES)
+            .expect("4 Mio tient dans un usize sur toutes les cibles");
+        let ok = read_image_bounded(
+            std::io::Cursor::new(vec![0u8; limite_octets]),
+            VIEW_IMAGE_MAX_BYTES,
+        )
+        .expect("exactement la limite passe");
+        assert_eq!(ok.len(), limite_octets);
+        // Un octet au-delà : refusé.
+        let err = read_image_bounded(
+            std::io::Cursor::new(vec![0u8; limite_octets + 1]),
+            VIEW_IMAGE_MAX_BYTES,
+        )
+        .expect_err("limite + 1 octet est refusé");
+        assert!(err.to_string().contains("larger than"), "{err}");
     }
 }

@@ -436,12 +436,12 @@ mod tests {
         assert!(v.get("result").is_none());
     }
 
-    // Scenario: outils_listes_en_noms_origine_et_17_entrees
+    // Scenario: outils_listes_en_noms_origine_et_18_entrees
     // (tâche 0.2.0 : l'inventaire passe de 17 à 18 — `view_image`, famille
-    // filesystem, déclaré après `list_directory` ; le titre du Scenario de
-    // mcp.sdd reste tel que spéifié.)
+    // filesystem, déclaré après `list_directory` ; titre aligné sur le
+    // Scenario de mcp.sdd.)
     #[tokio::test]
-    async fn outils_listes_en_noms_origine_et_17_entrees() {
+    async fn outils_listes_en_noms_origine_et_18_entrees() {
         let dir = tempfile::tempdir().unwrap();
         let body =
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":"n'importe"}}"#;
