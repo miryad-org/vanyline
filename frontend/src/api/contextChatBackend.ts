@@ -1,4 +1,11 @@
-import { historyToAssistantParts, type ChatBackend, type ChatConversation, type ChatMessageRecord } from '@vanyline/ui';
+import {
+  closeSubagentCards,
+  historyToAssistantParts,
+  type ChatBackend,
+  type ChatConversation,
+  type ChatMessageRecord,
+  type UIMessage,
+} from '@vanyline/ui';
 import type { lymaille } from '@vanyline/protocol';
 import { createApiClient } from './client';
 import { getEffectiveAgent } from './agentChoicesClient';
@@ -292,6 +299,20 @@ export function contextChatBackend(
           sinceLastMessage.push(event);
         }
       }
+      // Scenario « sous-agent clos après son tour » : un `run_ended` ou un
+      // `run_interrupted` postérieur au tour qui a lancé le run met à jour EN
+      // PLACE la carte `data-subagent` — état final et durée écoulée depuis
+      // `subagent_started`, quel que soit le tour où il arrive
+      // (`closeSubagentCards`, `lymailleTransport.sdd`). Seuls les messages
+      // portant des parties sont passés : les messages `user` n'en portent pas
+      // et ne peuvent pas porter de carte.
+      closeSubagentCards(
+        messages.filter(
+          (message): message is ChatMessageRecord & { parts: UIMessage['parts'] } =>
+            message.parts !== undefined,
+        ),
+        history.events,
+      );
       return messages;
     },
 

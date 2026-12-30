@@ -282,6 +282,49 @@ describe('contextChatBackend (lymaille)', () => {
     expect(messages[1]?.parts?.map((part) => part.type)).toEqual(['data-tool_call_summary', 'text']);
   });
 
+  // Scenario: sous-agent clos après son tour
+  it('sous-agent clos après son tour', async () => {
+    // miryad-core 0.13.0 : un run de sous-agent lancé dans un tour peut se
+    // terminer dans un tour postérieur. À la relecture, la carte du premier
+    // message porte l'état et la durée du `run_ended` — pas le `detached` de
+    // la fin de tour : `closeSubagentCards` (@vanyline/ui) la met à jour sur
+    // tout l'historique.
+    const T0 = '2026-12-01T00:00:00Z';
+    const T5 = '2026-12-01T00:00:05Z';
+    const T12 = '2026-12-01T00:00:12Z';
+    const events: lymaille.SessionEvent[] = [
+      {
+        session: 's1',
+        at: T0,
+        kind: { type: 'subagent_started', run: 'run-1', session: 's-run-1', agent: 'sub_validation' },
+      },
+      { session: 's1', at: T5, kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'premier tour' } },
+      { session: 's1', at: T12, kind: { type: 'run_ended', run: 'run-1', outcome: 'valid' } },
+    ];
+    const client = fakeClient({ history: vi.fn(async () => ({ events })) });
+
+    const backend = contextChatBackend('home', {}, client);
+    const messages = await backend.loadMessages('s1');
+
+    expect(messages).toHaveLength(1);
+    // Vue lâche : les parties `data-*` portent `{type, id, data}`.
+    const parts = (messages[0]?.parts ?? []) as unknown as Array<{
+      type?: string;
+      data?: Record<string, unknown>;
+    }>;
+    const cards = parts.filter((part) => part.type === 'data-subagent');
+    expect(cards).toHaveLength(1);
+    // État et durée du `run_ended` : durée écoulée depuis `subagent_started`
+    // (T0 → T12), et non le `detached` / `null` de la fin de tour.
+    expect(cards[0]?.data).toEqual({
+      run: 'run-1',
+      session: 's-run-1',
+      agent: 'sub_validation',
+      state: 'valid',
+      durationMs: 12000,
+    });
+  });
+
   // Scenario: historique avec script
   it('historique avec script', async () => {
     const events: lymaille.SessionEvent[] = [
