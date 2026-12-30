@@ -8,12 +8,16 @@
 // le viewport. Renommer : `update` (fusion côté client). Supprimer : confirmé, puis
 // `remove("artifacts", id)` et retour à la liste (écran projet). États : chargement,
 // vide (« demandez à l'assistant une maquette »), introuvable, erreur avec Réessayer.
+// « Envoyer à l'assistant » (sendToAssistant.sdd, Handles « artefact ») : la barre d'outils
+// joint l'artefact (titre, contenu source tel quel) au registre `ide-attachments` injecté
+// puis ouvre l'assistant ; absent sans registre, rien n'est envoyé.
 
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import ArtifactFrame from './ArtifactFrame.vue';
 import { createResourceClient, ResourceError, type ResourceClient } from '../../api/resourceClient';
 import { createApiClient } from '../../api/client';
+import { useSendToAssistant } from '../sendToAssistant';
 
 /** Ligne `artifacts` (colonnes de `app/src/db/entities/artifacts.rs`). */
 interface ArtifactRow {
@@ -126,6 +130,23 @@ async function confirmDelete(): Promise<void> {
   }
 }
 
+// --- « Envoyer à l'assistant » (sendToAssistant.sdd, Handles « artefact ») -------------
+
+/** Composable (`sendToAssistant.sdd`, Exposes) : fonction `send(attachment)` jointe
+ *  au registre `ide-attachments` injecté puis ouvrant l'assistant ; `null` sans
+ *  registre — le bouton n'est alors pas rendu. */
+const sendToAssistant = useSendToAssistant();
+
+/** « Envoyer à l'assistant » : joint l'artefact — une pièce `artefact` (titre ; son
+ *  contenu source, le texte part tel quel) au registre injecté puis ouvre l'assistant.
+ *  N'envoie rien et n'émet aucune requête (`sendToAssistant.sdd`, Must not). */
+function sendArtifactToAssistant(): void {
+  if (sendToAssistant === null) return;
+  const courant = artifact.value;
+  if (courant === null) return;
+  sendToAssistant({ kind: 'artefact', label: courant.title, text: courant.html });
+}
+
 // Lecture initiale puis relecture à chaque changement d'artefact (après toutes les
 // déclarations : `load` remet à zéro renommage et confirmation).
 load();
@@ -160,6 +181,18 @@ watch(() => props.artifactId, load);
           @click="fullscreen = !fullscreen"
         >
           {{ fullscreen ? 'Quitter le plein écran' : 'Plein écran' }}
+        </button>
+        <!-- « Envoyer à l'assistant » (sendToAssistant.sdd, Handles « artefact ») : joint
+             l'artefact au chat de l'écran ; absent sans registre `ide-attachments`
+             (tableau sans widget chat). -->
+        <button
+          v-if="sendToAssistant !== null"
+          type="button"
+          class="av-btn"
+          data-test="btn-send"
+          @click="sendArtifactToAssistant"
+        >
+          Envoyer à l'assistant
         </button>
         <button v-if="!renaming" type="button" class="av-btn" data-test="btn-rename" @click="startRename">
           Renommer

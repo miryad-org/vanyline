@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils';
+import { createAttachments, type AttachmentsRegistry } from '@vanyline/ui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import FeedWidget from './FeedWidget.vue';
 import { ApiError } from '../../../api/client';
@@ -408,5 +409,131 @@ describe('FeedWidget', () => {
 
     // Le « + » ouvre la section « Sources » qui contient le formulaire d'ajout.
     expect(pied().open).toBe(true);
+  });
+});
+
+// -----------------------------------------------------------------------------
+// Bouton « Envoyer à l'assistant » de l'entrée de flux (sendToAssistant.sdd,
+// tâche 0.2.0 « boutons flux et artefact », Handles « flux ») : l'entrée joint
+// une pièce `flux` (titre ; lien de l'entrée ; titre, source, date et résumé en
+// texte) au registre `ide-attachments` injecté puis ouvre l'assistant — et
+// n'envoie rien (Must not « envoyer un message »), ne marque pas l'entrée
+// lue (Must not « marquer une entrée de flux comme lue ») et n'émet aucune
+// requête supplémentaire (Must not « ajouter une requête autre que le corps
+// d'une mémoire »). Sans registre (tableau sans widget chat), le bouton n'est
+// pas rendu (Exposes « null sans registre »).
+describe('sendToAssistant — bouton flux (sendToAssistant.sdd)', () => {
+  function mountWithRegistry(registry: AttachmentsRegistry, open: () => void) {
+    return mount(FeedWidget, {
+      props: { config: {}, project: 'demo' },
+      global: { provide: { 'ide-attachments': registry, 'open-assistant': open } },
+    });
+  }
+
+  it("Scenario: tableau avec chat — envoyer une entrée de flux joint la pièce `flux` dans la saisie ; rien n'est envoyé", async () => {
+    mocks.listEntries.mockResolvedValue([
+      entry({
+        id: 1,
+        title: 'Release v1.2.0',
+        link: 'https://example.org/releases/v1.2.0',
+        source_label: 'Releases',
+        published_at: '2026-12-29T08:00:00Z',
+        summary: 'Corrections et améliorations',
+      }),
+    ]);
+    mocks.listSources.mockResolvedValue([]);
+
+    const registry = createAttachments();
+    const takeSpy = vi.spyOn(registry, 'takeMessage');
+    const open = vi.fn();
+    const wrapper = mountWithRegistry(registry, open);
+    await flushPromises();
+
+    // Bouton natif, nom accessible « Envoyer à l'assistant » (sendToAssistant.sdd, Must).
+    const bouton = wrapper.get('[data-test="feed-send"]');
+    expect(bouton.element.tagName).toBe('BUTTON');
+    expect(bouton.text()).toBe("Envoyer à l'assistant");
+
+    await bouton.trigger('click');
+
+    // Une pièce `flux` attend dans la saisie : titre, lien de l'entrée, puis
+    // titre, source, date et résumé EN TEXTE (jamais de markup : le texte part
+    // tel quel, sendToAssistant.sdd Must).
+    expect(registry.pending.value).toHaveLength(1);
+    expect(registry.pending.value[0]).toMatchObject({
+      kind: 'flux',
+      label: 'Release v1.2.0',
+      source: 'https://example.org/releases/v1.2.0',
+    });
+    const texte = registry.pending.value[0]!.text;
+    expect(texte).toContain('Release v1.2.0');
+    expect(texte).toContain('Releases');
+    expect(texte).toContain('2026-12-29T08:00:00Z');
+    expect(texte).toContain('Corrections et améliorations');
+    // L'assistant est ouvert…
+    expect(open).toHaveBeenCalledTimes(1);
+    // …rien n'est envoyé : la composition (chemin de l'envoi) n'est jamais
+    // appelée (sendToAssistant.sdd, Must not « envoyer un message »).
+    expect(takeSpy).not.toHaveBeenCalled();
+    // L'entrée n'est pas marquée lue (sendToAssistant.sdd, Must not « marquer
+    // une entrée de flux comme lue ») : aucune écriture d'état.
+    expect(mocks.setEntryState).not.toHaveBeenCalled();
+  });
+
+  it("joindre n'émet aucune requête supplémentaire (les cinq fonctions du client inchangées)", async () => {
+    // Must not « ajouter une requête autre que le corps d'une mémoire » : le
+    // clic ne rappelle aucune des fonctions d'`Exposes` de `feedsClient.ts`
+    // au-delà des lectures initiales du montage.
+    mocks.listEntries.mockResolvedValue([entry({ id: 1, summary: null, link: null })]);
+    mocks.listSources.mockResolvedValue([]);
+
+    const registry = createAttachments();
+    const wrapper = mountWithRegistry(registry, vi.fn());
+    await flushPromises();
+    const apresMontage = {
+      listSources: mocks.listSources.mock.calls.length,
+      listEntries: mocks.listEntries.mock.calls.length,
+      addSource: mocks.addSource.mock.calls.length,
+      removeSource: mocks.removeSource.mock.calls.length,
+      setEntryState: mocks.setEntryState.mock.calls.length,
+    };
+
+    await wrapper.get('[data-test="feed-send"]').trigger('click');
+
+    expect(mocks.listSources.mock.calls.length).toBe(apresMontage.listSources);
+    expect(mocks.listEntries.mock.calls.length).toBe(apresMontage.listEntries);
+    expect(mocks.addSource.mock.calls.length).toBe(apresMontage.addSource);
+    expect(mocks.removeSource.mock.calls.length).toBe(apresMontage.removeSource);
+    expect(mocks.setEntryState.mock.calls.length).toBe(apresMontage.setEntryState);
+  });
+
+  it("entrée sans lien ni résumé : la pièce porte le titre et la source présente, en texte", async () => {
+    mocks.listEntries.mockResolvedValue([
+      entry({ id: 2, title: 'Sans lien', link: null, source_label: 'Issues', summary: null, content: null }),
+    ]);
+    mocks.listSources.mockResolvedValue([]);
+
+    const registry = createAttachments();
+    const wrapper = mountWithRegistry(registry, vi.fn());
+    await flushPromises();
+
+    await wrapper.get('[data-test="feed-send"]').trigger('click');
+
+    expect(registry.pending.value).toHaveLength(1);
+    expect(registry.pending.value[0]).toMatchObject({ kind: 'flux', label: 'Sans lien' });
+    // Pas de lien : aucune origine (le champ `source` reste absent — Attachment).
+    expect(registry.pending.value[0]!.source).toBeUndefined();
+    expect(registry.pending.value[0]!.text).toContain('Sans lien');
+  });
+
+  it("sans chat à l'écran (aucun registre fourni) : aucun bouton « Envoyer à l'assistant »", async () => {
+    mocks.listEntries.mockResolvedValue([entry({ id: 1 })]);
+    mocks.listSources.mockResolvedValue([]);
+
+    // Montage sans registre `ide-attachments` : le composable rend null, le
+    // bouton n'est pas rendu (sendToAssistant.sdd, Exposes).
+    const wrapper = mountWidget();
+    await flushPromises();
+    expect(wrapper.find('[data-test="feed-send"]').exists()).toBe(false);
   });
 });

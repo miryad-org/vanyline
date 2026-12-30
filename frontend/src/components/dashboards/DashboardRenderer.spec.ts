@@ -522,8 +522,24 @@ describe('sendToAssistant — fournisseur du registre (sendToAssistant.sdd, Hand
   function setupFeedFetch(): void {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown) => {
       const url = typeof input === 'string' ? input : String(input);
-      // Le feed lit ses sources et ses entrées (`feedsClient.ts`) : liste vide,
-      // le widget se monte sans entrée à joindre (la tâche 0.2.2 portera le bouton).
+      // Le feed lit ses sources et ses entrées (`feedsClient.ts`) : une entrée à
+      // joindre (le bouton flux de la tâche 0.2.2 la joint au registre fourni par
+      // le moteur), sources vides.
+      if (url.includes('/feeds/entries')) {
+        return json([
+          {
+            id: 1,
+            source_id: 1,
+            source_label: 'Issues',
+            title: 'Issue #42',
+            link: 'https://example.org/issues/42',
+            published_at: '2026-12-29T08:00:00Z',
+            summary: 'Régression du widget feed',
+            content: null,
+            read: false,
+          },
+        ]);
+      }
       if (url.includes('/feeds')) return json([]);
       return new Response('<!doctype html><html></html>', {
         status: 200,
@@ -552,7 +568,7 @@ describe('sendToAssistant — fournisseur du registre (sendToAssistant.sdd, Hand
     expect(fourni!.open, 'aucune action d\'ouverture').toBeNull();
   });
 
-  it("Scenario: tableau avec chat — un tableau avec chat et feed fournit le registre ; une pièce y attend", async () => {
+  it("Scenario: tableau avec chat — envoyer une entrée de flux depuis le tableau joint la pièce `flux` au registre que la saisie du widget chat lit", async () => {
     setupFeedFetch();
     setViewportWidth(1200);
     const wrapper = mount(DashboardRenderer, {
@@ -572,11 +588,18 @@ describe('sendToAssistant — fournisseur du registre (sendToAssistant.sdd, Hand
     expect(fourni!.open, 'l\'action d\'ouverture est fournie').not.toBeNull();
     expect(wrapper.find('[data-widget="feed"]').exists(), 'le feed est monté').toBe(true);
 
-    // Une pièce de flux y attend (le bouton flux de la tâche 0.2.2 la joindra ;
-    // la saisie du widget chat la montrera — registre transmis par ChatWidget).
-    fourni!.registry!.attach({ kind: 'flux', label: 'Entrée de flux', text: 'titre, source, date, résumé' });
+    // Le bouton flux de la tâche 0.2.2 joint l'entrée au registre fourni par le
+    // moteur ; la saisie du widget chat lit ce registre (`attachments.pending`,
+    // chaîne ChatWidget → ContextChat → ChatWindow → ChatSession → ChatComposer
+    // verrouillée par ses propres specs : le widget chat de ce test est une sonde).
+    await wrapper.get('[data-widget="feed"] [data-test="feed-send"]').trigger('click');
+
     expect(fourni!.registry!.pending.value).toHaveLength(1);
-    expect(fourni!.registry!.pending.value[0]!.kind).toBe('flux');
+    expect(fourni!.registry!.pending.value[0]).toMatchObject({
+      kind: 'flux',
+      label: 'Issue #42',
+      source: 'https://example.org/issues/42',
+    });
     wrapper.unmount();
   });
 

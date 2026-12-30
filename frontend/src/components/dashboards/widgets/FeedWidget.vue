@@ -10,11 +10,16 @@
 // `v-html`) ; seuls les liens `http:`/`https:` deviennent cliquables avec
 // `rel="noopener noreferrer" target="_blank"` ; tout autre schéma (`javascript:`,
 // `data:`) est du texte non cliquable.
+// « Envoyer à l'assistant » (sendToAssistant.sdd, Handles « flux ») : chaque entrée
+// peut être jointe au chat de l'écran — une pièce `flux` (titre ; lien de l'entrée ;
+// titre, source, date et résumé en texte) au registre `ide-attachments` injecté puis
+// ouverture de l'assistant ; absent sans registre, rien n'est joint ni envoyé.
 
 import { computed, onMounted, ref } from 'vue';
 import { ApiError } from '../../../api/client';
 import { addSource, listEntries, listSources, removeSource, setEntryState } from '../../../api/feedsClient';
 import type { FeedEntry, FeedSource } from '../../../api/feedsClient';
+import { useSendToAssistant } from '../../sendToAssistant';
 import WidgetHeader from '../../common/WidgetHeader.vue';
 
 const props = defineProps<{
@@ -152,6 +157,31 @@ async function markRead(entry: FeedEntry): Promise<void> {
   } catch (err) {
     actionError.value = messageOf(err);
   }
+}
+
+// --- « Envoyer à l'assistant » (sendToAssistant.sdd, Handles « flux ») -----------------
+
+/** Composable (`sendToAssistant.sdd`, Exposes) : fonction `send(attachment)` jointe
+ *  au registre `ide-attachments` injecté puis ouvrant l'assistant ; `null` sans
+ *  registre — le bouton n'est alors pas rendu. */
+const sendToAssistant = useSendToAssistant();
+
+/** « Envoyer à l'assistant » : joint l'entrée — une pièce `flux` (titre ; lien de
+ *  l'entrée ; titre, source, date et résumé EN TEXTE, sans markup : le texte part
+ *  tel quel) au registre injecté puis ouvre l'assistant. N'envoie rien, ne marque
+ *  pas l'entrée lue et n'émet aucune requête (`sendToAssistant.sdd`, Must not). */
+function sendEntryToAssistant(entry: FeedEntry): void {
+  if (sendToAssistant === null) return;
+  const lignes: string[] = [];
+  if (entry.title !== null && entry.title !== '') lignes.push(entry.title);
+  lignes.push(`${entry.source_label} · ${entry.published_at ?? '—'}`);
+  if (entry.summary !== null && entry.summary !== '') lignes.push(entry.summary);
+  sendToAssistant({
+    kind: 'flux',
+    label: entry.title ?? '—',
+    ...(entry.link !== null ? { source: entry.link } : {}),
+    text: lignes.join('\n'),
+  });
 }
 
 // --- Gestion des sources (pied « Sources (N) ») --------------------------------------
@@ -337,6 +367,18 @@ function revealAddForm(): void {
               </template>
               <button v-if="!e.read" type="button" data-test="mark-read" class="fw-btn" @click="markRead(e)">
                 Marquer lu
+              </button>
+              <!-- « Envoyer à l'assistant » (sendToAssistant.sdd, Handles « flux ») : joint
+                   l'entrée au chat de l'écran ; absent sans registre `ide-attachments`
+                   (tableau sans widget chat). -->
+              <button
+                v-if="sendToAssistant !== null"
+                type="button"
+                data-test="feed-send"
+                class="fw-btn"
+                @click="sendEntryToAssistant(e)"
+              >
+                Envoyer à l'assistant
               </button>
             </li>
           </ul>
