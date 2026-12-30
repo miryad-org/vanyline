@@ -66,5 +66,7 @@ Scenario: l'isolation tient à travers les fonctions
   Then la liste ne porte que celle de `p` ; les deux autres rendent `VNL-APP-DOM-002` sans aucune requête d'écriture au cluster
 
 Tasks:
-  [ ] 0.2.0 « l'isolation tient à travers les fonctions » : test sur apiserver simulé (comme `../api/me.rs`), qui échoue si la vérification d'appartenance est retirée.
-  [ ] 0.2.0 le module (`FR-21`) ; tests d'abord. Les Scenario qui exigent un cluster se testent sur les fonctions pures de filtrage.
+  [x] 0.2.0 « l'isolation tient à travers les fonctions » : test sur apiserver simulé (comme `../api/me.rs`), qui échoue si la vérification d'appartenance est retirée.
+      Validé 2026-12-31 : validator Sonnet (lot 0.2.0-alpha.7).
+  [x] 0.2.0 le module (`FR-21`) ; tests d'abord. Les Scenario qui exigent un cluster se testent sur les fonctions pures de filtrage.
+      Validé 2026-12-31 : validator Sonnet (lot 0.2.0-alpha.7).

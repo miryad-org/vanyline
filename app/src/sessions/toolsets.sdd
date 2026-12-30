@@ -227,7 +227,8 @@ Scenario: le module http
     montrer les modules réels, dont `http`)
 
 Tasks:
-  [ ] 0.2.0 `G_project_sandboxes` et son skill, adapter les comptes de toolsets publiés ; après ./project_module.sdd ; test d'abord.
+  [x] 0.2.0 `G_project_sandboxes` et son skill, adapter les comptes de toolsets publiés ; après ./project_module.sdd ; test d'abord.
+      Validé 2026-12-31 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] 0.2.0 `G_resources` : identifiant non numérique expliqué ; skill sous-agent : `output_schema` obligatoire ; tests d'abord.
   [x] 0.2.0 skills : forme exacte d'un skill de toolset, types privés, chercher d'abord ; tests d'abord.
   [x] 0.2.0 le test des exemples assemble les toolsets créés ; test d'abord.
