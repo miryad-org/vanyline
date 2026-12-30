@@ -264,7 +264,23 @@ Scenario: étape seule dépliée
   Then il est déplié dès l'affichage (code visible) ; un groupe de deux étapes ou plus reste replié. Le choix de l'utilisateur (replier)
     est conservé quand le message se met à jour
 
+Scenario: inspection visible
+  Given un pas dont `data.inspection` vaut `true` et un pas ordinaire
+  When l'activité est dépliée
+  Then le premier porte une pastille « inspection », d'une couleur distincte (jeton du thème), dont l'infobulle dit
+    « Script d'inspection : décrit les outils, n'exécute rien » ; `describeStep` rend `inspection: true` ; le second n'a rien
+
+Scenario: carte de sous-agent
+  Given une partie `data-subagent` en cours puis terminée
+  When le message est rendu
+  Then une carte hors du bloc d'activité montre le nom de l'agent, son état (« en cours », « terminé », « annulé », « échec »,
+    « interrompu ») et, terminé, sa durée
+  And avec un chargeur de sous-conversation fourni par l'hôte (injection, l'UI ne connaît aucune URL), « Voir la
+    conversation » l'ouvre en LECTURE seule (messages rendus comme le chat, aucune saisie) ; un chargement en échec affiche
+    une notice ; sans chargeur, pas de bouton
+
 Tasks:
+  [ ] 0.2.0 : pastille « inspection » et carte de sous-agent (`data-subagent`) ; après lymailleTransport ; tests d'abord.
   [x] Retours UI 2026-12-24, lot A : tests des Scenario ci-dessus d'abord, puis le code.
   [x] Durée nulle masquée (2026-12-24) : test du Scenario `durée inconnue` d'abord. — Validé 2026-12-24 (validator Sonnet : FAIL sur la couverture des tests, corrigée et vérifiée par mutation).
   [x] Tests d'abord, dérivés des Scenario (`chatParts.spec.ts`, specs de composant, garde `chatRender.guard.spec.ts`).

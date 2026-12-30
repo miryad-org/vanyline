@@ -183,7 +183,22 @@ Scenario: statistiques transmises
   When le flux est traduit
   Then chacun donne son morceau `data-…` transitoire, aucun morceau visible, et le tour se termine normalement
 
+Scenario: un script d'inspection est marqué
+  Given un événement `script` avec `inspection: true`, puis un sans la clé
+  When ils sont traduits, en direct puis par `historyToAssistantParts`
+  Then la première partie `data-script` porte `data.inspection === true`, la seconde ne porte pas la clé
+
+Scenario: un sous-agent a sa carte
+  Given `subagent_started` (`run-1`, session `s-run-1`, agent `sub_validation`) à l'instant T, puis `run_ended` (`run-1`,
+    `valid`) à T + 12 s
+  When ils sont traduits, en direct puis par `historyToAssistantParts`
+  Then une SEULE partie `data-subagent` d'identifiant `run-1` : `{ run, session, agent, state: 'valid', durationMs: 12000 }` ;
+    avant `run_ended`, `state: 'running'` et `durationMs: null`
+  And `run_interrupted` d'un run ouvert met sa carte à `interrupted` et garde la notice existante ; un `run_ended` d'un run
+    inconnu du flux est ignoré
+
 Tasks:
+  [ ] 0.2.0 : `inspection` sur `data-script`, partie `data-subagent` ; après l'intégration de miryad-core 0.13.0 ; tests d'abord.
   [x] 0.2.0 images : `LymailleChatPort.sendMessage(id, text, images?)` (./images.sdd) ; test d'abord. Validé 2026-12-28 : validator Sonnet.
   [x] 0.1.1 statistiques transmises en morceaux de données (remplace « statistiques ignorées ») ; test d'abord.
   [x] Événements de raisonnement et `context_compacted` (miryad-core 0.7.0, 2026-12-22) : tests d'abord (Scenarios
