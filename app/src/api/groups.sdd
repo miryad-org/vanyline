@@ -1,0 +1,33 @@
+Spec: groups — noms des groupes, pour les formulaires d'administration
+
+Platform: Rust/axum
+
+Purpose:
+  `GET /api/groups` rend les noms des groupes connus, pour qu'un administrateur les CHOISISSE (groupes autorisés d'un serveur
+  MCP) au lieu de les deviner : un nom mal tapé rend le serveur inutilisable par tous.
+
+Owns:
+  ./groups.rs
+
+Exposes:
+  `handler_list_groups` → `200` `{ "groups": ["admin", …] }`, noms de `miryad_groups` triés.
+
+Must:
+  Exiger le droit d'administrateur AVANT toute lecture (403 sinon), comme `./probes.sdd` ; sans session 401.
+  Ne rendre que les noms : ni identifiants, ni membres.
+
+Must not:
+  Créer, modifier ou supprimer un groupe ; ajouter des noms absents de la base (`all` est ajouté par le formulaire).
+
+Scenario: lister les groupes
+  Given les groupes `me` et `admin`, et un appelant administrateur
+  When `GET /api/groups`
+  Then `200` avec `["admin","me"]`
+
+Scenario: non administrateur
+  Given un appelant ordinaire
+  When `GET /api/groups`
+  Then `403` et aucun nom
+
+Tasks:
+  [ ] 0.2.0 `GET /api/groups`, montée dans `./mod.rs` ; tests d'abord.
