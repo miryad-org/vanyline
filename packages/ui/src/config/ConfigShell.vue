@@ -158,6 +158,10 @@ function select(screen: ScreenRef): void {
   form.value = null;
   formStale.value = false;
   effaceSaisie();
+  // Choisir un écran referme le menu replié (ConfigShell.sdd, Scenario
+  // « navigation sur téléphone »). Sans effet au-delà de md : le menu y est
+  // toujours visible, `navOpen` n'y conditionne rien.
+  navOpen.value = false;
 }
 
 /** Ligne ouverte depuis la liste : le formulaire de la ressource. */

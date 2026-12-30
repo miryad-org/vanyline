@@ -318,6 +318,32 @@ describe('ConfigShell', () => {
     }
   });
 
+  // Scenario « navigation sur téléphone », dernier « And » : choisir un écran
+  // referme le menu (sous md, le menu ouvert défile ; une fois l'écran choisi,
+  // il se replie pour rendre l'écran au plein écran).
+  it('navigation sur téléphone : choisir un écran referme le menu', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 360 });
+    try {
+      const wrapper = monter(fakeRepo());
+      await flushPromises();
+
+      const toggle = wrapper.get('[data-testid="nav-toggle"]');
+      expect(toggle.attributes('aria-expanded')).toBe('false');
+      await toggle.trigger('click');
+      expect(toggle.attributes('aria-expanded')).toBe('true');
+      expect(wrapper.findAll('.nav-item').length).toBeGreaterThan(0);
+
+      // Choisir un écran : le menu se referme (replié) et l'écran est affiché.
+      await wrapper.get('[data-screen="memory"]').trigger('click');
+      await flushPromises();
+      expect(toggle.attributes('aria-expanded'), 'le menu est replié après le choix').toBe('false');
+      expect(wrapper.findAll('.nav-item')).toHaveLength(0);
+      expect(wrapper.find('[data-testid="memory-slot"]').exists()).toBe(true);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1024 });
+    }
+  });
+
   // Scenarios « Seconde passe (2026-12-11) » : `reload()` sans remonter le
   // formulaire, prop `space`.
   it('la saisie survit à un rechargement : le formulaire ouvert n\'est pas remonté, un avis est affiché', async () => {
