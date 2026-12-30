@@ -89,6 +89,6 @@ Scenario: activer et abandonner un brouillon
   Then `POST …/toolsets/ops/activate` puis `DELETE …/toolsets/ops/draft`
 
 Tasks:
-  [ ] 0.2.0 `listGroups` ; test d'abord.
+  [x] 0.2.0 `listGroups` ; test d'abord.
   [x] Duplication : renommer dans les définitions (2026-12-11, test d'abord). La création elle-même attend sebt3/miryad-core#128.
   [x] `resourceClient.ts` et ses tests (D2 de la configuration) ; retrait de `httpConfigRepo.ts` (+ spec, sdd) après bascule.

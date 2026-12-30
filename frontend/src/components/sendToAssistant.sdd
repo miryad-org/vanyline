@@ -19,7 +19,9 @@ Exposes:
     appelle `open-assistant` injecté. `null` sans registre : le bouton n'est pas rendu.
 
 Handles:
-  Fournisseurs du registre : `IdeShell` (déjà fait) ; `DashboardRenderer` quand le tableau contient un widget `chat` et
+  Fournisseurs du registre : `IdeShell` (déjà fait) ; `DashboardScreen` quand l'écran a un chat à part (il RETIRE le widget
+    `chat` du tableau qu'il passe au rendu et le monte dans `AssistantPanel`) : registre et `open-assistant` (ouvre le panneau)
+    fournis à la grille ET au chat du panneau, et suivant l'écran quand le tableau change ; `DashboardRenderer` quand le tableau contient un widget `chat` et
     qu'aucun registre n'est déjà fourni (`open-assistant` : amène le premier widget chat à l'écran) ; `ChatWidget` passe
     le registre injecté à `ContextChat`. Un tableau sans chat ne fournit rien : pas de bouton.
   Sources (`kind`, `label`, `source`, `text`) :
@@ -56,7 +58,13 @@ Scenario: joindre un diagnostic et un artefact
   When on envoie un diagnostic puis l'artefact
   Then deux pièces `santé` et `artefact` attendent, l'origine du diagnostic porte chemin, ligne et colonne
 
+Scenario: un vrai écran de tableau
+  Given `DashboardScreen` monté (pas le rendu seul) sur un tableau avec `memory`, `feed` et `chat`
+  When on envoie une entrée de flux, panneau d'assistant fermé
+  Then le panneau s'ouvre et sa saisie montre la pièce ; sur un tableau sans `chat`, aucun bouton
+
 Tasks:
+  [ ] 0.2.0 fournisseur dans `DashboardScreen` (Scenario « un vrai écran de tableau ») ; test d'écran d'abord.
   [ ] 0.2.0 composable, fournisseur dans `DashboardRenderer`, `ChatWidget` ; tests d'abord.
   [ ] 0.2.0 boutons santé et mémoire ; après le composable ; tests d'abord.
   [ ] 0.2.0 boutons flux et artefact ; après le composable ; tests d'abord.

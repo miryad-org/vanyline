@@ -76,7 +76,7 @@ Scenario: ajouter et retirer
 Tasks:
   [x] 0.2.0 poignée visible ; tests d'abord.
   [x] 0.2.0 ajout par glisser depuis l'aide (Scenario « glisser un type sur la grille ») ; tests d'abord.
-  [ ] 0.2.0 glisser un type depuis l'aide ne sélectionne aucun texte (`user-select: none` sur les entrées de la liste, dans
+  [x] 0.2.0 glisser un type depuis l'aide ne sélectionne aucun texte (`user-select: none` sur les entrées de la liste, dans
     `DashboardEditor.vue`) ; test d'abord.
   [x] 0.2.0 `gridLayout.ts` (placement pur) et ses tests.
   [x] 0.2.0 `DashboardGridEditor.vue` : gestes à la souris, au doigt et au clavier, ajout, retrait, config ; tests d'abord.

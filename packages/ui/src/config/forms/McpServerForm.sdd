@@ -25,7 +25,7 @@ Handles:
   est refusée avant l'envoi avec un message ; aucune valeur n'est préremplie. Réservé à l'administrateur. Action « Lister les outils » : `probeMcpTools(id)`,
   noms et descriptions affichés, jamais persistés ; un mode `forward` sans jeton disponible est signalé (422 de l'essai).
   Sous le champ des groupes, les groupes existants (`repo.listGroups()`, plus `all`) sont proposés : un clic ajoute le nom
-    au champ, un second le retire ; le champ reste saisissable. Un groupe saisi absent de la liste est signalé à côté du champ
+    au champ, un second le retire (`all` et `admin` REMPLACENT la liste, et un autre nom choisi ensuite les remplace) ; le champ reste saisissable. Un groupe saisi absent de la liste est signalé à côté du champ
     (l'envoi reste permis, le serveur tranche). Liste indisponible (403, ancienne application) : le champ seul, sans erreur.
   Hors mode `static`, `auth_ref` est envoyé `null` quelle que soit la valeur restée à l'écran.
   Les deux délais sont obligatoires (entiers positifs, préremplis à 60 et 10 en création) et toujours envoyés ; les champs
@@ -72,7 +72,8 @@ Scenario: référence sans le préfixe
   Then rien n'est envoyé et un message demande un nom `VNL_SECRET_…`
 
 Tasks:
-  [ ] 0.2.0 choisir les groupes existants (Scenario « choisir un groupe ») ; test d'abord.
+  [ ] 0.2.0 `all` et `admin` cliqués remplacent la liste ; test d'abord.
+  [x] 0.2.0 choisir les groupes existants (Scenario « choisir un groupe ») ; test d'abord.
   [x] Référence de secret au préfixe `VNL_SECRET_` (2026-12-11, test d'abord).
   [x] Seconde passe (2026-12-11, tests d'abord) : `auth_ref` hors static, délais, champs numériques.
   [x] `allowed_groups` obligatoire (2026-12-11, test d'abord).
@@ -81,4 +82,4 @@ Tasks:
 Scenario: choisir un groupe
   Given les groupes `admin` et `me`, et un champ vide
   When l'administrateur clique « me », puis « all », puis « me »
-  Then le champ vaut `all` ; saisir `default` le signale comme inconnu ; si `listGroups` échoue, aucune proposition ni erreur
+  Then le champ vaut `me` (chaque choix de `all` ou d'un autre nom après `all` remplace la liste) ; saisir `default` le signale comme inconnu ; si `listGroups` échoue, aucune proposition ni erreur

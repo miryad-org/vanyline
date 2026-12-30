@@ -36,7 +36,7 @@ Scenario: erreur_typee
 Tasks:
   [x] 0.2.0 renouvellement de session sans rechargement (Scenario « un 401 rafraîchit la session ») ; tests d'abord.
   [x] 0.2.0 après une reconnexion, revenir à la page quittée (Scenario « la reconnexion ramène où l'on était ») ; tests d'abord.
-  [ ] 0.2.0 pas de boucle de reconnexion (Scenario « une route qui rend toujours 401 ne boucle pas ») ; test d'abord.
+  [x] 0.2.0 pas de boucle de reconnexion (Scenario « une route qui rend toujours 401 ne boucle pas ») ; test d'abord.
 
 Scenario: la reconnexion ramène où l'on était
   Given l'utilisateur sur `/#/p/demo/s/base` et une session expirée
