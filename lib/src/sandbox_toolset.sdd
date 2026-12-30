@@ -22,11 +22,11 @@ Can modify:
 References:
   /dsd/app/sessions.md — `FR-14`, `DEC-12`, `DEC-13`, `AC-10`
   /dsd/cli/hote.md — `FR-11`
-  /sandbox/src/mcp.sdd — l'inventaire `tools/list` (17 outils)
+  /sandbox/src/mcp.sdd — l'inventaire `tools/list` (18 outils)
 
 Exposes:
   @SANDBOX_DEPENDENCY: `&str` = `"sandbox"` — nom de la capacité (le rôle MCP) que le toolset déclare en dépendance.
-  @SANDBOX_TOOLSET_VERSION: `&str` — semver du contrat des fonctions exposées, `"1.0.0"`.
+  @SANDBOX_TOOLSET_VERSION: `&str` — semver du contrat des fonctions exposées, `"1.1.0"`.
   @SANDBOX_TOOLSET_DESCRIPTION: `&str`, non blanche.
   @SANDBOX_TOOLSET_SOURCE: `&str` — `include_str!` de ./sandbox_toolset.rhai.
   @SANDBOX_SKILL_SOURCE: `&str` — `include_str!` de ./sandbox_skill.md : le skill `vanyline-sandbox` (texte brut avec son en-tête
@@ -38,7 +38,7 @@ Must:
     `tools/list` de la sandbox, de même nom : `read_file`, `write_file`, `edit_file`, `delete_file`,
     `list_directory`, `find_files`, `search`, `execute_command`, `lsp_diagnostics`, `lsp_definition`,
     `lsp_references`, `lsp_rename`, `lsp_document_symbols`, `lsp_workspace_symbols`, `inspect_symbol`,
-    `edit_and_check`, `code_health`.
+    `edit_and_check`, `code_health`, `view_image`.
   Chaque fonction prend un seul argument, une map, qu'elle transmet sans le transformer à la fonction de même nom
     de la dépendance, et rend sa valeur telle quelle ; une erreur de l'appel remonte inchangée.
   Chaque fonction est précédée d'un commentaire de documentation `///` qui dit ce qu'elle fait, nomme les champs
@@ -50,7 +50,7 @@ Must:
     en-tête `name: vanyline-sandbox` et `description` non blanche ; dit que toutes les fonctions prennent UNE map et que la sandbox valide ;
     couvre, par famille, `read_file` / `write_file` / `edit_file` / `delete_file` / `list_directory` / `find_files` / `search` (quoi utiliser pour
     lire, créer, modifier, retrouver ; modifier par `edit_file` ou `edit_and_check` plutôt que réécrire un fichier entier ; relire avant d'éditer),
-    `execute_command` (commandes courtes, jamais interactives, sortie bornée ; les toolchains sont sur le `PATH`), `lsp_*` / `inspect_symbol` /
+    `view_image` (montre une image du workspace au modèle : capture, rendu, icône), `execute_command` (commandes courtes, jamais interactives, sortie bornée ; les toolchains sont sur le `PATH`), `lsp_*` / `inspect_symbol` /
     `edit_and_check` et `code_health` ; chemins RELATIFS à la racine du workspace ; une courte liste des erreurs courantes et de leur remède.
     Il NOMME chacun des outils de `tools/list` (aucun oublié, aucun inventé) et ne recopie pas les commentaires `///` du toolset (il les complète).
 
@@ -76,6 +76,7 @@ Scenario: le source s'assemble sur la dépendance
   And il en va de même pour chacune des autres fonctions : chacune atteint la fonction de son propre nom
 
 Tasks:
+  [ ] 0.2.0 enrober `view_image` (version 1.1.0, skill) ; les inventaires de `app` (`toolsets.rs`, 17 → 18) suivent ; tests d'abord.
   [x] Tests d'abord, puis `sandbox_toolset.{rs,rhai}` et le test de correspondance.
   [x] alpha.21 : le skill `./sandbox_skill.md` et @SANDBOX_SKILL_SOURCE (Scenario `le skill nomme chaque outil de la sandbox`) ; tests d'abord. L'hôte `app` le rattache à
       `G_vanyline_sandbox` (`../../app/src/sessions/toolsets.sdd`) ; la CLI pourra faire de même (hors de cette tâche).
