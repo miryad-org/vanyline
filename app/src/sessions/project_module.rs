@@ -295,6 +295,13 @@ mod tests {
     use crate::db::test_support::real_db;
     use crate::sessions::host::{h_project_id, h_sandbox_id};
     use crate::sessions::tests::{etat_de_test, poser_etat_session};
+    use http::Method;
+    use miryad_core::lymaille::EventHub;
+    use miryad_core::lymaille::host_module::{HostModules, HostSelect, mount_host_modules};
+    use rhai::{Array, Engine, EvalAltResult, Scope};
+    use sea_orm::ActiveModelTrait;
+    use sea_orm::ActiveValue::{NotSet, Set};
+    use std::sync::{Arc, Mutex, PoisonError};
 
     /// Scenario « sans conversation de projet, rien ne se fait » : un appel sans session,
     /// une session dont le contexte est `G_home`, puis `H_sandbox_ana_web`, puis une
@@ -503,5 +510,289 @@ mod tests {
                 vscode: false,
             },
         )
+    }
+
+    // ── Apiserver simulé (motif `../api/me.rs`) — Scenario « l'isolation tient à
+    //    travers les fonctions » ──
+
+    /// Namespace d'application du client K8s simulé (motif `../api/me.rs`).
+    const APP_NS: &str = "vnl";
+    /// Namespace de l'Owner `ana` : `{app-ns}-{owner}` (`vanyline_crds::owner_namespace_name`).
+    const NS_ANA: &str = "vnl-ana";
+    /// Préfixe des API groupées vanyline.
+    const APIS: &str = "/apis/vanyline.solidite.fr/v1alpha1/namespaces";
+
+    /// Apiserver simulé (motif `../api/me.rs` — `kube::Client::new` sur
+    /// `tower::service_fn`) : porte une sandbox de `p` (`p-web`) et une de `q`
+    /// (`q-autre`), les deux projets portant l'Owner `ana` ; chaque requête est
+    /// journalisée (`METHODE chemin`). Les écritures (PATCH/DELETE) sont servies ET
+    /// journalisées — elles ne doivent JAMAIS avoir lieu sous ce Scenario : la
+    /// vérification d'appartenance ([`verifier_du_projet`]) les porte.
+    struct ApiserverSimule {
+        requetes: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl ApiserverSimule {
+        fn demarrer() -> (Self, kube::Client) {
+            let srv = Self {
+                requetes: Arc::new(Mutex::new(Vec::new())),
+            };
+            let service = tower::service_fn({
+                let requetes = Arc::clone(&srv.requetes);
+                move |req: http::Request<kube::client::Body>| {
+                    let requetes = Arc::clone(&requetes);
+                    async move {
+                        let (parts, _corps) = req.into_parts();
+                        let methode = parts.method;
+                        let chemin = parts.uri.path().to_string();
+                        requetes
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .push(format!("{methode} {chemin}"));
+                        let reponse = servir(methode, &chemin);
+                        Ok::<_, std::convert::Infallible>(reponse)
+                    }
+                }
+            });
+            (srv, kube::Client::new(service, APP_NS))
+        }
+
+        fn requetes(&self) -> Vec<String> {
+            self.requetes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }
+    }
+
+    /// Réponses de l'apiserver simulé : les listes et les lectures nommées du
+    /// namespace de l'Owner `ana` ; toute autre ressource est un 404.
+    fn servir(methode: Method, chemin: &str) -> http::Response<kube::client::Body> {
+        let Some(suffixe) = chemin.strip_prefix(&format!("{APIS}/{NS_ANA}/")) else {
+            return reponse_404();
+        };
+        match suffixe.split_once('/') {
+            // Collections : les listes du namespace de l'Owner.
+            None => match (methode, suffixe) {
+                (Method::GET, "projects") => {
+                    reponse_200(&liste("Project", &[projet_cr("p"), projet_cr("q")]))
+                }
+                (Method::GET, "sandboxes") => reponse_200(&liste(
+                    "Sandbox",
+                    &[sandbox_cr("p-web", "p"), sandbox_cr("q-autre", "q")],
+                )),
+                _ => reponse_404(),
+            },
+            // Ressources nommées : les lectures (GET) ET les écritures servies
+            // (PATCH/DELETE — journalisées, jamais attendues sous ce Scenario).
+            Some((espece, nom)) => match (methode, espece, nom) {
+                (Method::GET, "projects", "p" | "q") => reponse_200(&projet_cr(nom)),
+                (Method::GET | Method::PATCH, "sandboxes", "p-web") => {
+                    reponse_200(&sandbox_cr("p-web", "p"))
+                }
+                (Method::GET | Method::PATCH, "sandboxes", "q-autre") => {
+                    reponse_200(&sandbox_cr("q-autre", "q"))
+                }
+                (Method::DELETE, "sandboxes", "p-web" | "q-autre") => {
+                    reponse_200(&corps_statut("Success"))
+                }
+                _ => reponse_404(),
+            },
+        }
+    }
+
+    fn reponse_200(corps: &serde_json::Value) -> http::Response<kube::client::Body> {
+        let octets = serde_json::to_vec(corps).expect("JSON sérialisable");
+        http::Response::new(kube::client::Body::from(octets))
+    }
+
+    fn reponse_404() -> http::Response<kube::client::Body> {
+        let corps = serde_json::json!({
+            "kind": "Status",
+            "apiVersion": "v1",
+            "status": "Failure",
+            "message": "not found",
+            "reason": "NotFound",
+            "code": 404,
+        });
+        let octets = serde_json::to_vec(&corps).expect("JSON sérialisable");
+        http::Response::builder()
+            .status(404)
+            .body(kube::client::Body::from(octets))
+            .expect("réponse valide")
+    }
+
+    /// Corps `Status` d'un succès (réponse d'une DELETE servie).
+    fn corps_statut(status: &str) -> serde_json::Value {
+        serde_json::json!({
+            "kind": "Status",
+            "apiVersion": "v1",
+            "status": status,
+        })
+    }
+
+    /// CR Project `nom`, portant l'Owner `ana` (les deux champs requis de la spec).
+    fn projet_cr(nom: &str) -> serde_json::Value {
+        serde_json::json!({
+            "apiVersion": "vanyline.solidite.fr/v1alpha1",
+            "kind": "Project",
+            "metadata": { "name": nom },
+            "spec": { "owner": "ana", "repoUrl": "git@example.invalid:r.git" },
+        })
+    }
+
+    /// CR Sandbox `nom` du projet `projet` (les champs requis de la spec, branch `main`).
+    fn sandbox_cr(nom: &str, projet: &str) -> serde_json::Value {
+        serde_json::json!({
+            "apiVersion": "vanyline.solidite.fr/v1alpha1",
+            "kind": "Sandbox",
+            "metadata": { "name": nom },
+            "spec": { "project": projet, "branch": "main" },
+        })
+    }
+
+    /// Corps d'une liste : `{kind}List` avec ses CR.
+    fn liste(espece: &str, items: &[serde_json::Value]) -> serde_json::Value {
+        let kind = format!("{espece}List");
+        serde_json::json!({
+            "apiVersion": "vanyline.solidite.fr/v1alpha1",
+            "kind": kind,
+            "metadata": {},
+            "items": items,
+        })
+    }
+
+    /// Le module monté sur un moteur Rhai pour l'appelant — le montage même que
+    /// miryad-core (`mount_host_modules`, `HostSelect::All`), enrobage d'autorité
+    /// compris (motif `./ui_module.rs`) ; l'appel est lié à la session de l'appelant.
+    fn moteur(db: DatabaseConnection, etat: AppState, sujet: &str, session: &SessionId) -> Engine {
+        let hub = EventHub::new(None, 16);
+        hub.register(session, sujet);
+        let appel = HostCall::new(sujet).with_session(hub.host_session(session));
+        let mut registre = HostModules::new();
+        registre
+            .register(Arc::new(ProjectSandboxesModule::new(etat)))
+            .expect("le module d'hôte s'enregistre");
+        let mut moteur = Engine::new();
+        for (nom, module) in mount_host_modules(&registre, db, &appel, HostSelect::All) {
+            moteur.register_static_module(nom, Arc::new(module));
+        }
+        moteur
+    }
+
+    /// Texte de l'erreur d'un script qui doit échouer — forme de l'enrobage
+    /// miryad-core : le message porté par `ErrorRuntime`, ou le `Display` de
+    /// l'erreur de Rhai elle-même.
+    fn erreur_script(outcome: Result<Dynamic, Box<EvalAltResult>>) -> String {
+        match outcome {
+            Ok(valeur) => panic!("le script doit échouer, il a rendu {valeur:?}"),
+            Err(erreur) => match *erreur {
+                EvalAltResult::ErrorRuntime(valeur, _) => {
+                    valeur.into_string().unwrap_or_else(ToString::to_string)
+                }
+                autre => autre.to_string(),
+            },
+        }
+    }
+
+    /// Les noms portés par le tableau rendu au script par `list_sandboxes`.
+    fn noms_de_laliste(valeur: &Dynamic) -> Vec<String> {
+        let lignes = valeur
+            .clone()
+            .try_cast::<Array>()
+            .expect("list_sandboxes rend un tableau");
+        lignes
+            .iter()
+            .map(|ligne| {
+                let map = ligne
+                    .clone()
+                    .try_cast::<Map>()
+                    .expect("chaque ligne est une map");
+                map.get("name")
+                    .cloned()
+                    .and_then(Dynamic::try_cast::<String>)
+                    .expect("chaque ligne porte un nom")
+            })
+            .collect()
+    }
+
+    /// Scenario « l'isolation tient à travers les fonctions » : une session de
+    /// l'appelant sur `H_project_p`, un apiserver simulé portant une sandbox de `p`
+    /// (`p-web`) et une de `q` (`q-autre`). `list_sandboxes` ne porte que celle de
+    /// `p` ; `set_suspended` et `delete_sandbox` sur la sandbox de `q` rendent
+    /// `VNL-APP-DOM-002` sans AUCUNE requête d'écriture au cluster — c'est la
+    /// vérification d'appartenance ([`verifier_du_projet`]) qui porte l'isolation :
+    /// retirée, `set_suspended` patcherait `q-autre` (écriture au cluster) et
+    /// `delete_sandbox` rendrait `VNL-APP-DOM-005` au lieu de `VNL-APP-DOM-002`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn isolation_tient_a_travers_les_fonctions() {
+        // Compte de l'appelant et lien d'Owner : `sub-ana` porte l'Owner `ana`.
+        let db = real_db().await;
+        let ana = miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("le compte de l'appelant se résout");
+        crate::db::entities::owner_links::ActiveModel {
+            id: NotSet,
+            user_id: Set(ana.id),
+            k8s_owner_name: Set(Some("ana".to_string())),
+        }
+        .insert(&db)
+        .await
+        .expect("le lien d'Owner se pose");
+
+        // Apiserver simulé injecté dans le cache K8s de l'état (motif `../api/me.rs`).
+        let (serveur, client) = ApiserverSimule::demarrer();
+        let k8s = vanyline_lib::k8s::VnlK8sClient::from_client(client, APP_NS.to_string());
+        let etat = etat_de_test(db.clone());
+        *etat.k8s.lock().await = Some(k8s);
+
+        // La session de l'appelant, sur `H_project_p`.
+        let session = SessionId::new("session-isolation").expect("identifiant de session");
+        poser_etat_session(&db, &session, &h_project_id("p")).await;
+
+        // Le module monté pour l'appelant, l'appel lié à sa session.
+        let moteur = moteur(db, etat, "sub-ana", &session);
+
+        // `list_sandboxes` : la liste ne porte que la sandbox de `p`.
+        let rendu = moteur
+            .eval_with_scope::<Dynamic>(&mut Scope::new(), "project_sandboxes::list_sandboxes(#{})")
+            .expect("list_sandboxes réussit depuis la conversation de projet");
+        assert_eq!(
+            noms_de_laliste(&rendu),
+            ["p-web"],
+            "la liste ne porte que la sandbox de `p` : {rendu:?}"
+        );
+
+        // `set_suspended` sur la sandbox de `q` : introuvable, sans écriture.
+        let avant = serveur.requetes().len();
+        let message = erreur_script(moteur.eval_with_scope::<Dynamic>(
+            &mut Scope::new(),
+            "project_sandboxes::set_suspended(#{ name: \"q-autre\", suspended: true })",
+        ));
+        assert!(
+            message.contains("VNL-APP-DOM-002"),
+            "code DOM-002 : {message}"
+        );
+        let requetes = &serveur.requetes()[avant..];
+        assert!(
+            requetes.iter().all(|requete| requete.starts_with("GET ")),
+            "set_suspended n'écrit rien au cluster : {requetes:?}"
+        );
+
+        // `delete_sandbox` sur la sandbox de `q` : introuvable, sans écriture.
+        let avant = serveur.requetes().len();
+        let message = erreur_script(moteur.eval_with_scope::<Dynamic>(
+            &mut Scope::new(),
+            "project_sandboxes::delete_sandbox(#{ name: \"q-autre\" })",
+        ));
+        assert!(
+            message.contains("VNL-APP-DOM-002"),
+            "code DOM-002 : {message}"
+        );
+        let requetes = &serveur.requetes()[avant..];
+        assert!(
+            requetes.iter().all(|requete| requete.starts_with("GET ")),
+            "delete_sandbox n'écrit rien au cluster : {requetes:?}"
+        );
     }
 }
