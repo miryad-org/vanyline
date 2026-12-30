@@ -50,6 +50,7 @@ Exposes:
   @G_VANYLINE_WORKFLOWS: `&str` = `"G_workflows"`.
   @G_VANYLINE_SPECDD: `&str` = `"G_specdd"`.
   @G_VANYLINE_FEEDS: `&str` = `"G_feeds"`.
+  @G_VANYLINE_PROJECT_SANDBOXES: `&str` = `"G_project_sandboxes"` (0.2.0, `FR-21`).
   @publier_toolsets(db, provenance) -> `Result<(), AppError>` (async) — idempotent.
 
 Must:
@@ -95,6 +96,12 @@ Must:
     une fonction par fonction du module, mêmes noms et mêmes arités, argument transmis sans transformation, chacune
     documentée par un commentaire `///` (`dsd/app/sessions.md#DEC-15`).
 
+  `G_project_sandboxes` (0.2.0, `dsd/app/sessions.md#FR-21`, `FR-24`) : dépendance @PROJECT_SANDBOXES_MODULE (./project_module.sdd) ; son source
+  (./project_toolset.rhai) déclare une fonction par fonction du module, mêmes noms et arités, chacune documentée par `///` ; le skill
+  `vanyline-project-sandboxes` (./skills/vanyline-project-sandboxes.md) lui est rattaché : lister, créer, suspendre, supprimer les
+  sandboxes du projet ; seul le COMMITÉ sur une branche est visible d'une autre sandbox (commiter la tâche, créer les sandboxes de travail
+  à partir de cette branche, rassembler leurs branches, ne jamais pousser de soi-même) ; ne jamais commiter ni pousser pour débloquer un
+  refus de suppression.
   `G_authoring` (0.1.1) : aucune fonction, skills `config-sessions` et `toolset-authoring` ; neuf toolsets sont publiés (les sept d'origine, `G_feeds`, `G_authoring`).
 
 Must not:
@@ -220,6 +227,7 @@ Scenario: le module http
     montrer les modules réels, dont `http`)
 
 Tasks:
+  [ ] 0.2.0 `G_project_sandboxes` et son skill, adapter les comptes de toolsets publiés ; après ./project_module.sdd ; test d'abord.
   [x] 0.2.0 `G_resources` : identifiant non numérique expliqué ; skill sous-agent : `output_schema` obligatoire ; tests d'abord.
   [x] 0.2.0 skills : forme exacte d'un skill de toolset, types privés, chercher d'abord ; tests d'abord.
   [x] 0.2.0 le test des exemples assemble les toolsets créés ; test d'abord.

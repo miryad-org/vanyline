@@ -1,0 +1,64 @@
+Spec: Project Sandboxes Module — le module d'hôte `project_sandboxes`
+
+Platform: Rust/vanyline-app — miryad-core 0.13 (feature `lymaille`), rhai
+
+Purpose:
+  L'agent d'un PROJET liste, crée, suspend, reprend et supprime les sandboxes de ce projet, et celles-là seules
+  (`dsd/app/sessions.md#FR-21`). Le projet n'est jamais un argument : il est lu dans le contexte de la conversation qui appelle.
+  Module d'hôte accessible par le seul toolset `G_project_sandboxes` (./toolsets.sdd). Il agit par les MÊMES fonctions que
+  ./domain_module.sdd : aucune seconde logique d'autorisation, de nommage ni de suppression.
+
+Owns:
+  ./project_module.rs
+
+References:
+  /dsd/app/sessions.md — `FR-21`, `FR-24`
+  ./domain_module.sdd — projections, erreurs `VNL-APP-DOM-*`, refus de suppression, réutilisés
+  ./host.sdd — identifiant `H_project_<nom>` (`parse_project_id`)
+
+Exposes:
+  @PROJECT_SANDBOXES_MODULE: `&str` = `"project_sandboxes"`.
+  @ProjectSandboxesModule — `HostModule`, accès `Authenticated`, fonctions à un argument map :
+    `list_sandboxes(#{})` -> `[#{ name, project, branch, phase, vscode }]` ;
+    `create_sandbox(#{ name, branch, vscode? })` -> `#{ name, project, branch, vscode }` ;
+    `set_suspended(#{ name, suspended })` -> `#{ name, suspended }` ;
+    `delete_sandbox(#{ name })` -> `#{ name, deleted: true }`.
+
+Raises:
+  Les erreurs `VNL-APP-DOM-001` à `005` de ./domain_module.sdd, et `VNL-APP-PSB-001` : l'appel ne vient pas d'une conversation de
+  projet (aucune session, session illisible ou contexte d'un autre genre) — rien n'est lu dans le cluster.
+
+Must:
+  Déduire le projet, à CHAQUE appel, de la session de l'appel (`HostCall::session`) : état de session de l'APPELANT (magasin de
+  sessions de miryad-core, sujet de l'appel), son contexte, et `H_project_<nom>`. Aucun argument ne nomme un projet : un champ
+  `project` est un argument inconnu (`VNL-APP-DOM-001`).
+  Une sandbox d'un autre projet ou d'un autre Owner est introuvable (`VNL-APP-DOM-002`) pour `set_suspended` et `delete_sandbox`,
+  comme une sandbox absente.
+  `delete_sandbox` garde tous les refus de ./domain_module.sdd (travail qui serait perdu, état invérifiable).
+
+Must not:
+  Créer ou supprimer un projet ; offrir un moyen de forcer une suppression ; lire la session d'un autre sujet.
+
+Depends on:
+  miryad-core (`lymaille::host_module`, `lymaille::store`), ./domain_module.rs.
+
+Scenario: sans conversation de projet, rien ne se fait
+  Given un appel sans session, puis une session dont le contexte est `G_home`, puis `H_sandbox_ana_web`, puis une session absente
+  When chaque fonction est appelée
+  Then `VNL-APP-PSB-001`, sans appel au cluster
+
+Scenario: le projet vient du contexte
+  Given une session de l'appelant sur `H_project_p`
+  Then le projet lu est `p` ; la même session demandée par un autre sujet est absente
+
+Scenario: seules les sandboxes du projet
+  Given deux sandboxes de `p` et une de `q`
+  When l'agent de `p` les liste, puis suspend ou supprime celle de `q`
+  Then les deux de `p` ; pour `q` : `VNL-APP-DOM-002`, rien n'est écrit
+
+Scenario: les arguments
+  Given `create_sandbox(#{ name, branch })`, puis le même avec `project`
+  Then accepté (`vscode` à `false`), puis `VNL-APP-DOM-001` nommant le champ
+
+Tasks:
+  [ ] 0.2.0 le module (`FR-21`) ; tests d'abord. Les Scenario qui exigent un cluster se testent sur les fonctions pures de filtrage.

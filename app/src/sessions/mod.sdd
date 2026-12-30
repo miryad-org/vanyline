@@ -108,6 +108,7 @@ Scenario: chaque écran agit par ses toolsets (`AC-9`)
     sandbox, et n'existe pas sur les deux autres ; aucune des trois n'a d'avis « toolset omitted »
 
 Tasks:
+  [ ] 0.2.0 monter `project_sandboxes` (./project_module.sdd) partout où `domain` l'est ; test d'abord.
   [x] 0.2.0 ouvrir les types de contexte privés (`lymaille_context_types`) aux agents ; test d'abord.
   [x] 0.2.0 (`DEC-21`) : câbler la délégation interactive ; après la montée de `miryad-core` 0.11.0 ; test d'abord : un agent principal avec un sous-agent
     autorisé voit le module `delegate` et le run aboutit avec un fournisseur scripté. Validé 2026-12-28 : validator Sonnet.
