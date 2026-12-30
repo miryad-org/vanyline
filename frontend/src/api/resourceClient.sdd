@@ -38,6 +38,7 @@ Exposes:
   `me()` -> `{ isAdmin }` : `GET /api/v1/me`, vrai ssi le groupe `admin` y figure ; toute erreur ⇒ faux.
   `probeProviderModels(id)` -> `string[]` : `POST /api/v1/probes/providers/{id}/models` ; `probeMcpTools(id)` -> `{ name, description }[]` :
     `POST /api/v1/probes/mcp-servers/{id}/tools` (administrateur seulement, `app/src/api/probes.sdd`).
+  `listGroups()` -> `string[]` : `GET /api/groups` (administrateur seulement, `app/src/api/groups.sdd`).
   `activateToolset(name)` -> `{ name, version, previous_version }` : `POST /api/v1/lymaille/toolsets/{name}/activate` ;
     `discardToolsetDraft(name)` : `DELETE /api/v1/lymaille/toolsets/{name}/draft` (204 ; 404 sans brouillon). Les deux valent
     pour un toolset privé comme pour un `G_…` (administrateur).
@@ -88,5 +89,6 @@ Scenario: activer et abandonner un brouillon
   Then `POST …/toolsets/ops/activate` puis `DELETE …/toolsets/ops/draft`
 
 Tasks:
+  [ ] 0.2.0 `listGroups` ; test d'abord.
   [x] Duplication : renommer dans les définitions (2026-12-11, test d'abord). La création elle-même attend sebt3/miryad-core#128.
   [x] `resourceClient.ts` et ses tests (D2 de la configuration) ; retrait de `httpConfigRepo.ts` (+ spec, sdd) après bascule.

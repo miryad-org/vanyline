@@ -28,7 +28,7 @@ Owns:
   ./mod.rs
 
 Exposes:
-  - Déclarations `pub mod` (10) : ./agent_choices.rs, ./artifacts.rs, ./feeds.rs, ./me.rs,
+  - Déclarations `pub mod` (11) : ./agent_choices.rs, ./artifacts.rs, ./feeds.rs, ./groups.rs, ./me.rs,
     ./owners.rs, ./probes.rs, ./projects.rs, ./sandboxes.rs, ./usage.rs, ./workflows.rs —
     dans cet ordre
     alphabétique. `pub` est nécessaire y compris pour les modules sans route montée ici :
@@ -38,7 +38,7 @@ Exposes:
     dont AUCUN handler n'est branché sur une route de CE fichier — c'est une boîte à
     outils interne, pas un endpoint.
   - @fn api_router() -> @Router<@AppState> — Router d'état NON fixé construit par
-    30 enregistrements `.route` (les 29ᵉ et 30ᵉ : `/agent-choices` et `/agent-choices/effective` de ./agent_choices.sdd ; les 27ᵉ et 28ᵉ : les essais de connexion `/v1/probes/…` de ./probes.sdd ; la 25ᵉ et la 5ᵉ : `GET …/usage` de ./usage.sdd ; les 7ᵉ à 10ᵉ : les sources de veille `/projects/{project}/feeds…` de ./feeds.sdd ; la 15ᵉ : `/runs/by-key/{run_key}` de ./workflows.sdd) (table en Structure. `/dashboards/resolve` et `/widgets/run` ont QUITTÉ CE fichier avec les routes d'exécution passées à miryad-core — `d99c58b` — montées à la racine par `../main.rs`, crochet `../dashboards/host.sdd`).
+    31 enregistrements `.route` (le 31ᵉ : `GET /groups` de ./groups.sdd ; les 29ᵉ et 30ᵉ : `/agent-choices` et `/agent-choices/effective` de ./agent_choices.sdd ; les 27ᵉ et 28ᵉ : les essais de connexion `/v1/probes/…` de ./probes.sdd ; la 25ᵉ et la 5ᵉ : `GET …/usage` de ./usage.sdd ; les 7ᵉ à 10ᵉ : les sources de veille `/projects/{project}/feeds…` de ./feeds.sdd ; la 15ᵉ : `/runs/by-key/{run_key}` de ./workflows.sdd) (table en Structure. `/dashboards/resolve` et `/widgets/run` ont QUITTÉ CE fichier avec les routes d'exécution passées à miryad-core — `d99c58b` — montées à la racine par `../main.rs`, crochet `../dashboards/host.sdd`).
     Aucun état, aucune
     couche appliquée.
   - @fn api_v1_router : RETIRÉ en C3 du chantier lymaille (2026-11-12) — sa seule raison
