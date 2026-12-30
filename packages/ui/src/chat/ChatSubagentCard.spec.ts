@@ -3,8 +3,9 @@ import { mount, type VueWrapper } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import type { UIMessage } from 'ai';
 import ChatSubagentCard, { subSessionLoaderKey } from './ChatSubagentCard.vue';
-import ChatMarkdown from './ChatMarkdown.vue';
+import ChatMessageList from './ChatMessageList.vue';
 import ChatNotice from './ChatNotice.vue';
+import cardSource from './ChatSubagentCard.vue?raw';
 
 /** Contrats testés : `chatRender.sdd` — Scenario `carte de sous-agent`
  *  (tâche 0.2.0) : une carte HORS du bloc d'activité montre le nom de
@@ -129,13 +130,16 @@ describe('ChatSubagentCard — « Voir la conversation » (Scenario `carte de so
     expect(wrapper.text()).not.toContain('Voir la conversation');
   });
 
-  it('avec un chargeur : le bouton ouvre la sous-conversation en LECTURE seule ; elle n\'est chargée qu\'une fois', async () => {
+  it('avec un chargeur : le bouton ouvre la sous-conversation en LECTURE seule ; un run FINI n\'est chargée qu\'une fois', async () => {
     const loader = vi.fn(async () => SUB_MESSAGES);
-    const wrapper = mountCard({}, loader);
+    // Run fini : la conversation est chargée UNE seule fois (cache) — un run
+    // `running`/`detached` est rechargé à chaque réouverture (test dédié plus
+    // bas, Scenario `carte de sous-agent`, dernier `And`).
+    const wrapper = mountCard({ state: 'valid', durationMs: 120 }, loader);
     const button = wrapper.get('button');
     expect(button.text()).toBe('Voir la conversation');
     expect(button.attributes('aria-expanded')).toBe('false');
-    expect(wrapper.findComponent(ChatMarkdown).exists()).toBe(false);
+    expect(wrapper.findComponent(ChatMessageList).exists()).toBe(false);
 
     await button.trigger('click');
     expect(button.attributes('aria-expanded')).toBe('true');
@@ -158,7 +162,7 @@ describe('ChatSubagentCard — « Voir la conversation » (Scenario `carte de so
     expect(wrapper.find('[contenteditable]').exists()).toBe(false);
 
     // Replier puis rouvrir : la sous-conversation est conservée, le chargeur
-    // n'est rappelé qu'une seule fois (cache).
+    // n'est rappelé qu'une seule fois (cache — run fini).
     await button.trigger('click');
     expect(button.attributes('aria-expanded')).toBe('false');
     await button.trigger('click');
@@ -180,5 +184,111 @@ describe('ChatSubagentCard — « Voir la conversation » (Scenario `carte de so
     expect(notice.props('text')).toBe('Impossible de charger la sous-conversation');
     expect(wrapper.text()).not.toContain('boom');
     expect(wrapper.text()).not.toContain('http://interne');
+  });
+});
+
+describe('ChatSubagentCard — « comme le chat » (Scenario `carte de sous-agent`, `And`)', () => {
+  it('les messages chargés sont rendus par ChatMessageList, en status « ready »', async () => {
+    const loader = vi.fn(async () => SUB_MESSAGES);
+    const wrapper = mountCard({ state: 'valid', durationMs: 120 }, loader);
+    await wrapper.get('button').trigger('click');
+    await settle();
+
+    // Le rendu des messages passe par `ChatMessageList` — scripts, outils,
+    // raisonnement et notices compris (son propre contrat, `chat.sdd`) : la
+    // carte ne rend plus les messages elle-même.
+    const list = wrapper.findComponent(ChatMessageList);
+    expect(list.exists()).toBe(true);
+    expect(list.props('status')).toBe('ready');
+    expect(list.props('messages')).toEqual(SUB_MESSAGES);
+
+    // La demande est distinguée de la réponse : rendu par la liste (bulle
+    // utilisateur / bloc assistant), pas par des textes empilés.
+    expect(wrapper.text()).toContain('première question');
+    expect(wrapper.text()).toContain('réponse');
+    // Rendu défensif : la partie inconnue est sautée, jamais rendue comme
+    // bruit (contracté par `ChatMessageList`/`groupParts`).
+    expect(wrapper.text()).not.toContain('bruit');
+    expect(wrapper.text()).not.toContain('data-inconnue');
+  });
+
+  it('la conversation est rendue dans un cadre de hauteur bornée qui défile (garde sur la source)', () => {
+    // jsdom ne calcule pas les feuilles de style : la garde porte sur la
+    // source — le gabarit pose un cadre autour de la liste et sa règle CSS
+    // borne la hauteur (`max-height`) avec défilement (`overflow-y: auto`).
+    expect(cardSource).toContain('chat-subagent-card__conversation-frame');
+    const rule = /\.chat-subagent-card__conversation-frame\s*\{[^}]*\}/.exec(cardSource);
+    expect(rule, 'règle CSS du cadre absente de ChatSubagentCard.vue').not.toBeNull();
+    expect(rule![0]).toMatch(/max-height\s*:/);
+    expect(rule![0]).toMatch(/overflow-y\s*:\s*auto/);
+  });
+});
+
+describe('ChatSubagentCard — rechargement à la réouverture (Scenario `carte de sous-agent`, `And`)', () => {
+  it('run « running » : la conversation est rechargée à chaque réouverture', async () => {
+    const loader = vi.fn(async () => SUB_MESSAGES);
+    const wrapper = mountCard({ state: 'running' }, loader);
+    const button = wrapper.get('button');
+
+    await button.trigger('click'); // ouverture → chargement 1
+    await settle();
+    await button.trigger('click'); // repli
+    await button.trigger('click'); // réouverture → rechargement
+    await settle();
+
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it('run « detached » : la conversation est rechargée à chaque réouverture', async () => {
+    const loader = vi.fn(async () => SUB_MESSAGES);
+    const wrapper = mountCard({ state: 'detached' }, loader);
+    const button = wrapper.get('button');
+
+    await button.trigger('click');
+    await settle();
+    await button.trigger('click');
+    await button.trigger('click');
+    await settle();
+
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it('run fini (« valid ») : chargée une seule fois malgré les réouvertures', async () => {
+    const loader = vi.fn(async () => SUB_MESSAGES);
+    const wrapper = mountCard({ state: 'valid', durationMs: 120 }, loader);
+    const button = wrapper.get('button');
+
+    await button.trigger('click');
+    await settle();
+    await button.trigger('click');
+    await button.trigger('click');
+    await settle();
+
+    expect(loader).toHaveBeenCalledTimes(1);
+  });
+
+  it('après un échec de chargement, rouvrir réessaie', async () => {
+    let attempt = 0;
+    const loader = vi.fn(async () => {
+      attempt += 1;
+      if (attempt === 1) throw new Error('boom http://interne/session');
+      return SUB_MESSAGES;
+    });
+    const wrapper = mountCard({ state: 'valid', durationMs: 120 }, loader);
+    const button = wrapper.get('button');
+
+    await button.trigger('click');
+    await settle();
+    expect(wrapper.findComponent(ChatNotice).exists()).toBe(true);
+
+    // Réouverture : la tentative est rejouée (le cache ne bloque JAMAIS après
+    // un échec — Scenario `carte de sous-agent`, dernier `And`).
+    await button.trigger('click');
+    await button.trigger('click');
+    await settle();
+
+    expect(loader).toHaveBeenCalledTimes(2);
+    expect(wrapper.findComponent(ChatNotice).exists()).toBe(false);
+    expect(wrapper.text()).toContain('première question');
   });
 });

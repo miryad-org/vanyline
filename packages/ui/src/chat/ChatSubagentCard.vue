@@ -13,7 +13,7 @@ export const subSessionLoaderKey: InjectionKey<(session: string) => Promise<UIMe
 
 <script setup lang="ts">
 import { computed, inject, ref } from 'vue';
-import ChatMarkdown from './ChatMarkdown.vue';
+import ChatMessageList from './ChatMessageList.vue';
 import ChatNotice from './ChatNotice.vue';
 
 /** Carte d'un sous-agent (`chatRender.sdd`, Exposes — Scenario
@@ -24,11 +24,15 @@ import ChatNotice from './ChatNotice.vue';
  *  quel, jamais inventé) et, le run
  *  terminé, sa durée. Avec un chargeur de sous-conversation fourni par l'hôte
  *  (`subSessionLoaderKey` — l'UI ne connaît aucune URL), « Voir la
- *  conversation » l'ouvre en LECTURE seule (messages rendus comme le chat,
- *  aucune saisie), chargés une seule fois ; un chargement en échec affiche
- *  une notice — jamais l'erreur brute, qui peut fuir une URL. Sans chargeur,
- *  pas de bouton. Couleurs exclusivement par les jetons de
- *  `frontend/src/theme.css` (Must `chatRender.sdd`). Rien n'est journalisé :
+ *  conversation » l'ouvre en LECTURE seule : les messages sont rendus PAR
+ *  `ChatMessageList` (`status: 'ready'`) — scripts, outils, raisonnement et
+ *  notices compris, la demande distinguée de la réponse — dans un cadre de
+ *  hauteur bornée qui défile. La conversation d'un run `running` ou
+ *  `detached` est rechargée à chaque réouverture, celle d'un run fini une
+ *  seule fois ; après un échec de chargement, rouvrir réessaie — une notice
+ *  au texte fixe s'affiche alors, jamais l'erreur brute, qui peut fuir une
+ *  URL. Sans chargeur, pas de bouton. Couleurs exclusivement par les jetons
+ *  de `frontend/src/theme.css` (Must `chatRender.sdd`). Rien n'est journalisé :
  *  ni les messages de la sous-conversation, ni l'erreur. */
 const props = defineProps<{
   /** Identifiant du run du sous-agent (tel que produit par `groupParts`). */
@@ -81,45 +85,33 @@ const duration = computed<string | null>(() => {
  *  carte n'offre pas de bouton (Scenario `carte de sous-agent`). */
 const loader = inject(subSessionLoaderKey, null);
 
-/** La conversation est-elle ouverte ? Chargée UNE seule fois (cache) :
- *  replier puis rouvrir ne rappelle pas le chargeur. */
+/** La conversation est-elle ouverte ? */
 const open = ref(false);
 const loaded = ref<UIMessage[] | null>(null);
 const loadError = ref(false);
 
+/** États où le run peut encore évoluer : sa conversation est RECHARGÉE à
+ *  chaque réouverture (Scenario `carte de sous-agent`, dernier `And`). */
+const RELOADING_STATES: readonly string[] = ['running', 'detached'];
+
 async function toggle(): Promise<void> {
   open.value = !open.value;
-  if (!open.value || loader === null || loaded.value !== null || loadError.value) return;
+  if (!open.value || loader === null) return;
+  const finished = !RELOADING_STATES.includes(props.state);
+  // Un run FINI est chargé une seule fois (cache) ; un run `running` ou
+  // `detached` est rechargé à chaque réouverture. Après un échec de
+  // chargement, rouvrir réessaie TOUJOURS : le cache ne bloque jamais
+  // après un échec (Scenario `carte de sous-agent`).
+  if (finished && loaded.value !== null && !loadError.value) return;
   try {
     loaded.value = await loader(props.session);
+    loadError.value = false;
   } catch {
     // L'erreur brute peut fuir une URL interne : elle n'est JAMAIS affichée —
     // une notice au texte fixe, et rien n'est journalisé (Must).
     loadError.value = true;
   }
 }
-
-/** Texte d'un message de la sous-conversation : les parties `text` jointes
- *  par un saut de ligne. Défensif (même esprit que `chatParts.ts`) : toute
- *  partie qui n'est pas un texte est sautée — la carte ne rend aucun bruit
- *  et ne lève jamais d'exception. */
-function messageText(msg: UIMessage): string {
-  const parts: unknown[] = Array.isArray(msg.parts) ? msg.parts : [];
-  const texts: string[] = [];
-  for (const part of parts) {
-    if (part === null || typeof part !== 'object') continue;
-    const record = part as Record<string, unknown>;
-    if (record.type !== 'text') continue;
-    if (typeof record.text === 'string' && record.text !== '') texts.push(record.text);
-  }
-  return texts.join('\n');
-}
-
-/** Messages chargés, en texte — vides tant que rien n'est chargé. Rendus en
- *  LECTURE seule (Scenario `carte de sous-agent`) : aucune saisie. */
-const loadedTexts = computed(() =>
-  (loaded.value ?? []).map(messageText).filter((text) => text !== ''),
-);
 </script>
 
 <template>
@@ -143,9 +135,14 @@ const loadedTexts = computed(() =>
     <div v-if="open && loader !== null" class="chat-subagent-card__conversation">
       <!-- Chargement en échec : notice au texte fixe, jamais l'erreur brute. -->
       <ChatNotice v-if="loadError" kind="err" text="Impossible de charger la sous-conversation" />
-      <!-- Les messages sont rendus comme le chat, en lecture seule : aucun
-           champ de saisie dans la carte. -->
-      <ChatMarkdown v-for="(text, index) in loadedTexts" :key="index" :text="text" />
+      <!-- « Comme le chat » (Scenario `carte de sous-agent`) : les messages
+           chargés sont rendus PAR `ChatMessageList` (`status: 'ready'`) —
+           scripts, outils, raisonnement et notices compris, la demande
+           distinguée de la réponse — dans un cadre de hauteur bornée qui
+           défile. LECTURE seule : la liste ne porte aucun champ de saisie. -->
+      <div v-if="loaded !== null" class="chat-subagent-card__conversation-frame">
+        <ChatMessageList :messages="loaded" status="ready" />
+      </div>
     </div>
   </div>
 </template>
@@ -199,5 +196,16 @@ const loadedTexts = computed(() =>
   margin-top: 6px;
   padding-top: 6px;
   border-top: 1px solid var(--border);
+}
+
+/* Cadre de hauteur bornée qui défile (Scenario `carte de sous-agent`,
+   « comme le chat ») : la liste est bornée dans la carte et défile en son
+   sein — elle ne fait pas grandir la carte sans limite. Couleurs
+   exclusivement par les jetons (Must `chatRender.sdd`). */
+.chat-subagent-card__conversation-frame {
+  display: flex;
+  flex-direction: column;
+  max-height: 320px;
+  overflow-y: auto;
 }
 </style>
