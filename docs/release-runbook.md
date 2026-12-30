@@ -162,6 +162,12 @@ réconciliateur (passage toutes les 60 s) crée alors le lien et adopte les CR :
 kubectl -n media-test annotate owner.vanyline.solidite.fr <owner> vanyline.solidite.fr/user=<sujet OIDC>
 ```
 
+**Renouvellement de session sans rechargement (0.2.0).** La session n'est renouvelée en place que si
+le fournisseur OIDC rend un jeton de rafraîchissement : ajouter `offline_access` à la clé `scopes`
+du secret OIDC de l'Application (`OIDC_SCOPES`) et autoriser ce scope sur le fournisseur (Authentik :
+property mapping `offline_access` du provider). Sans cela, l'expiration repasse par la page de
+connexion, puis revient à la page quittée.
+
 ## 6. Limite structurelle à connaître : la création lazy ne se met jamais à jour
 
 `ensure_owner` (côté `app`, `app/src/api/owners.rs`) ne crée un Owner
