@@ -64,7 +64,7 @@ Scenario: un vrai écran de tableau
   Then le panneau s'ouvre et sa saisie montre la pièce ; sur un tableau sans `chat`, aucun bouton
 
 Tasks:
-  [ ] 0.2.0 fournisseur dans `DashboardScreen` (Scenario « un vrai écran de tableau ») ; test d'écran d'abord.
-  [ ] 0.2.0 composable, fournisseur dans `DashboardRenderer`, `ChatWidget` ; tests d'abord.
-  [ ] 0.2.0 boutons santé et mémoire ; après le composable ; tests d'abord.
-  [ ] 0.2.0 boutons flux et artefact ; après le composable ; tests d'abord.
+  [x] 0.2.0 fournisseur dans `DashboardScreen` (Scenario « un vrai écran de tableau ») ; test d'écran d'abord.
+  [x] 0.2.0 composable, fournisseur dans `DashboardRenderer`, `ChatWidget` ; tests d'abord.
+  [x] 0.2.0 boutons santé et mémoire ; après le composable ; tests d'abord.
+  [x] 0.2.0 boutons flux et artefact ; après le composable ; tests d'abord.
