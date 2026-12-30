@@ -7,6 +7,7 @@ import ChatMarkdown from './ChatMarkdown.vue';
 import ChatCodeBlock from './ChatCodeBlock.vue';
 import ChatActivity from './ChatActivity.vue';
 import ChatNotice from './ChatNotice.vue';
+import ChatSubagentCard from './ChatSubagentCard.vue';
 import { createAttachments } from './attachments';
 import listSource from './ChatMessageList.vue?raw';
 
@@ -360,7 +361,17 @@ describe('ChatMessageList — rendu des messages', () => {
     const activity = wrapper.findComponent(ChatActivity);
     expect(activity.exists()).toBe(true);
     expect(activity.props('steps')).toEqual([
-      { label: 'skill', detail: 'G_test', durationMs: 120, failed: false, body: 'ok', script: '', scriptTruncated: false, hasDetail: true },
+      {
+        label: 'skill',
+        detail: 'G_test',
+        durationMs: 120,
+        failed: false,
+        body: 'ok',
+        script: '',
+        scriptTruncated: false,
+        hasDetail: true,
+        inspection: false,
+      },
     ]);
   });
 
@@ -371,6 +382,31 @@ describe('ChatMessageList — rendu des messages', () => {
     const notice = wrapper.findComponent(ChatNotice);
     expect(notice.exists()).toBe(true);
     expect(notice.props('text')).toBe('Attention');
+  });
+
+  it('carte de sous-agent (Scenario) : une partie data-subagent est rendue par une carte hors du bloc d’activité', () => {
+    const wrapper = mountList({
+      messages: [
+        message('assistant', [
+          { type: 'data-script', data: { agent: 'G_a', calls: [], duration_ms: 10 } },
+          {
+            type: 'data-subagent',
+            data: { run: 'r1', session: 's1', agent: 'sous-agent', state: 'valid', durationMs: 120 },
+          },
+        ]),
+      ],
+    });
+    // L’activité porte uniquement le pas script ; le sous-agent casse le groupe.
+    const activity = wrapper.findComponent(ChatActivity);
+    expect(activity.exists()).toBe(true);
+    expect(activity.props('steps')).toHaveLength(1);
+    const card = wrapper.findComponent(ChatSubagentCard);
+    expect(card.exists()).toBe(true);
+    expect(card.props('run')).toBe('r1');
+    expect(card.props('session')).toBe('s1');
+    expect(card.props('agent')).toBe('sous-agent');
+    expect(card.props('state')).toBe('valid');
+    expect(card.props('durationMs')).toBe(120);
   });
 
   it('un bloc unavailable est une ChatNotice warn « Outils indisponibles (serveur) : raison »', () => {
@@ -412,7 +448,17 @@ describe('ChatMessageList — parties_malformees (rendu)', () => {
     const activity = wrapper!.findComponent(ChatActivity);
     expect(activity.exists()).toBe(true);
     expect(activity.props('steps')).toEqual([
-      { label: 'Script', detail: '', durationMs: 0, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false },
+      {
+        label: 'Script',
+        detail: '',
+        durationMs: 0,
+        failed: false,
+        body: '',
+        script: '',
+        scriptTruncated: false,
+        hasDetail: false,
+        inspection: false,
+      },
     ]);
     const notices = wrapper!.findAllComponents(ChatNotice);
     expect(notices).toHaveLength(1);

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';
 import ChatActivity from './ChatActivity.vue';
 import ChatCodeBlock from './ChatCodeBlock.vue';
+import activitySource from './ChatActivity.vue?raw';
 import type { ActivityEntry, ActivityStep } from './chatParts';
 
 /** Deux pas : un réussi (120 ms), un en échec (35 ms) — Scenario
@@ -17,6 +18,7 @@ const STEPS: ActivityStep[] = [
     script: '',
     scriptTruncated: false,
     hasDetail: true,
+    inspection: false,
   },
   {
     label: 'rhai_pad',
@@ -27,6 +29,7 @@ const STEPS: ActivityStep[] = [
     script: '',
     scriptTruncated: false,
     hasDetail: true,
+    inspection: false,
   },
 ];
 
@@ -51,6 +54,7 @@ describe('ChatActivity', () => {
         script: 'let x = 1;\nx',
         scriptTruncated: false,
         hasDetail: true,
+        inspection: false,
       },
       STEPS[1] as ActivityStep,
     ]);
@@ -112,7 +116,7 @@ describe('ChatActivity', () => {
 
   it('un pas sans échec : pas de pastille « ⚠ échec » au résumé', () => {
     const wrapper = mountActivity([
-      { label: 'Script', detail: '', durationMs: 5, failed: false, body: 'fin', script: '', scriptTruncated: false, hasDetail: true },
+      { label: 'Script', detail: '', durationMs: 5, failed: false, body: 'fin', script: '', scriptTruncated: false, hasDetail: true, inspection: false },
     ]);
     expect(wrapper.get('summary').text()).toBe('1 étape · 5 ms');
     expect(wrapper.get('summary').text()).not.toContain('⚠ échec');
@@ -132,6 +136,7 @@ describe('ChatActivity', () => {
         script: '',
         scriptTruncated: false,
         hasDetail: true,
+        inspection: false,
       },
       {
         label: 'liste des skills',
@@ -142,6 +147,7 @@ describe('ChatActivity', () => {
         script: '',
         scriptTruncated: false,
         hasDetail: true,
+        inspection: false,
       },
     ]);
     // Deux étapes : le bloc est replié, un clic le déplie.
@@ -179,6 +185,7 @@ describe('ChatActivity', () => {
         script: '',
         scriptTruncated: false,
         hasDetail: true,
+        inspection: false,
       },
     ]);
     // Pas seul : le groupe est déplié dès l'affichage (Scenario
@@ -207,6 +214,7 @@ describe('ChatActivity', () => {
         script: '',
         scriptTruncated: false,
         hasDetail: true,
+        inspection: false,
         ...over,
       };
     }
@@ -302,6 +310,7 @@ describe('ChatActivity', () => {
           script: 'let x = 1;\nx',
           scriptTruncated: false,
           hasDetail: true,
+          inspection: false,
         },
         {
           label: 'grep',
@@ -312,6 +321,7 @@ describe('ChatActivity', () => {
           script: '',
           scriptTruncated: false,
           hasDetail: true,
+          inspection: false,
         },
       ]);
       await wrapper.get('summary').trigger('click');
@@ -355,6 +365,7 @@ describe('ChatActivity', () => {
           script: '',
           scriptTruncated: false,
           hasDetail: true,
+          inspection: false,
         },
         {
           label: 'grep',
@@ -365,6 +376,7 @@ describe('ChatActivity', () => {
           script: '',
           scriptTruncated: false,
           hasDetail: true,
+          inspection: false,
         },
       ]);
       await wrapper.get('summary').trigger('click');
@@ -392,6 +404,7 @@ describe('ChatActivity', () => {
       script: 'let x = 1;\nx',
       scriptTruncated: false,
       hasDetail: true,
+      inspection: false,
     };
 
     it('un groupe d\'une seule étape : déplié dès l\'affichage, code visible', () => {
@@ -415,7 +428,7 @@ describe('ChatActivity', () => {
       await wrapper.setProps({
         steps: [
           { ...SINGLE, script: 'let y = 2;\ny' },
-          { label: 'grep', detail: '', durationMs: 5, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false },
+          { label: 'grep', detail: '', durationMs: 5, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false, inspection: false },
         ],
       });
       expect(wrapper.get('details').attributes('open')).toBeUndefined();
@@ -428,9 +441,9 @@ describe('ChatActivity', () => {
   describe('ChatActivity — raisonnement rangé dans le groupe', () => {
     it('replié sous « Raisonnement », absent du compte « N étapes »', async () => {
       const wrapper = mountActivity([
-        { label: 'skill', detail: '', durationMs: 120, failed: false, body: 'ok', script: '', scriptTruncated: false, hasDetail: true },
+        { label: 'skill', detail: '', durationMs: 120, failed: false, body: 'ok', script: '', scriptTruncated: false, hasDetail: true, inspection: false },
         { kind: 'reasoning', text: 'je réfléchis', streaming: false },
-        { label: 'grep', detail: '', durationMs: 30, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false },
+        { label: 'grep', detail: '', durationMs: 30, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false, inspection: false },
       ]);
       // Le raisonnement ne compte pas : deux étapes au résumé.
       expect(wrapper.get('summary').text()).toContain('2 étapes');
@@ -461,6 +474,7 @@ describe('ChatActivity', () => {
       script: '',
       scriptTruncated: false,
       hasDetail: false,
+      inspection: false,
     };
 
     it('pas sans détail : « rhai_pad » et « détail non conservé », aucun bouton, aucune étiquette, aucun <pre>', async () => {
@@ -499,7 +513,7 @@ describe('ChatActivity', () => {
 describe('ChatActivity — durée inconnue', () => {
   it('n\'affiche aucune durée nulle', async () => {
     const step: ActivityStep = {
-      label: 'Script', detail: '', durationMs: 0, failed: false, body: 'ok', script: '', scriptTruncated: false, hasDetail: true,
+      label: 'Script', detail: '', durationMs: 0, failed: false, body: 'ok', script: '', scriptTruncated: false, hasDetail: true, inspection: false,
     };
     const wrapper = mountActivity([step, step]);
     await wrapper.get('summary').trigger('click');
@@ -512,7 +526,7 @@ describe('ChatActivity — durée inconnue', () => {
 // Scenario « étape seule dépliée » : en direct, un groupe naît avec une étape puis grandit.
 describe('ChatActivity — pli pendant le flux', () => {
   const step = (label: string): ActivityStep => ({
-    label, detail: '', durationMs: 0, failed: false, body: '', script: 'x', scriptTruncated: false, hasDetail: true,
+    label, detail: '', durationMs: 0, failed: false, body: '', script: 'x', scriptTruncated: false, hasDetail: true, inspection: false,
   });
 
   it('se replie quand une deuxième étape arrive, sans choix de l\'utilisateur', async () => {
@@ -522,5 +536,60 @@ describe('ChatActivity — pli pendant le flux', () => {
     await wrapper.setProps({ steps: [step('a'), step('b')] });
 
     expect(wrapper.get('details').attributes('open')).toBeUndefined();
+  });
+});
+
+// Scenario « inspection visible » (chatRender.sdd, 0.2.0) : un pas dont
+// `data.inspection` vaut `true` porte une pastille « inspection » d'une
+// couleur distincte (jeton du thème), dont l'infobulle dit « Script
+// d'inspection : décrit les outils, n'exécute rien » ; un pas ordinaire n'a
+// rien.
+describe('ChatActivity — inspection visible', () => {
+  const TIP = "Script d'inspection : décrit les outils, n'exécute rien";
+
+  it('un pas inspection porte la pastille « inspection » et son infobulle exacte ; un pas ordinaire n’a rien', async () => {
+    const wrapper = mountActivity([
+      {
+        label: 'Script',
+        detail: '',
+        durationMs: 10,
+        failed: false,
+        body: '[]',
+        script: '',
+        scriptTruncated: false,
+        hasDetail: true,
+        inspection: true,
+      },
+      {
+        label: 'grep',
+        detail: '',
+        durationMs: 8,
+        failed: false,
+        body: 'ok',
+        script: '',
+        scriptTruncated: false,
+        hasDetail: true,
+        inspection: false,
+      },
+    ]);
+    // Deux étapes : le bloc est replié, un clic le déplie (les en-têtes de pas
+    // n'existent dans le DOM qu'à l'affichage).
+    expect(wrapper.find('.chat-activity__inspection').exists()).toBe(false);
+    await wrapper.get('summary').trigger('click');
+
+    const rows = wrapper.findAll('.chat-activity__step');
+    const badge = rows[0]!.get('.chat-activity__inspection');
+    expect(badge.text()).toBe('inspection');
+    expect(badge.attributes('title')).toBe(TIP);
+
+    // Le pas ordinaire : aucune pastille.
+    expect(rows[1]!.find('.chat-activity__inspection').exists()).toBe(false);
+  });
+
+  it('garde sur la feuille de style : la pastille est colorée par un jeton du thème (jsdom n’applique pas le CSS scopé)', () => {
+    expect(activitySource).toContain('.chat-activity__inspection');
+    expect(activitySource).toMatch(
+      /\.chat-activity__inspection\s*\{[^}]*color:\s*var\(--[a-z-]+\)/,
+    );
   });
 });

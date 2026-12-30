@@ -1,0 +1,179 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mount, type VueWrapper } from '@vue/test-utils';
+import { nextTick } from 'vue';
+import type { UIMessage } from 'ai';
+import ChatSubagentCard, { subSessionLoaderKey } from './ChatSubagentCard.vue';
+import ChatMarkdown from './ChatMarkdown.vue';
+import ChatNotice from './ChatNotice.vue';
+
+/** Contrats testés : `chatRender.sdd` — Scenario `carte de sous-agent`
+ *  (tâche 0.2.0) : une carte HORS du bloc d'activité montre le nom de
+ *  l'agent, son état (« en cours », « terminé », « annulé », « échec »,
+ *  « interrompu ») et, terminé, sa durée ; avec un chargeur de
+ *  sous-conversation fourni par l'hôte (injection sous la clé exportée
+ *  `subSessionLoaderKey` — l'UI ne connaît aucune URL), « Voir la
+ *  conversation » l'ouvre en LECTURE seule ; un chargement en échec affiche
+ *  une notice ; sans chargeur, pas de bouton. */
+
+const mounted: VueWrapper[] = [];
+
+afterEach(() => {
+  while (mounted.length > 0) mounted.pop()!.unmount();
+  document.body.innerHTML = '';
+});
+
+/** Propos de la carte, tels que produits par `groupParts` (`chatParts.ts`). */
+type CardProps = {
+  run: string;
+  session: string;
+  agent: string;
+  state: string;
+  durationMs: number | null;
+};
+
+/** Chargeur de sous-conversation : même type que la clé exportée. */
+type SubSessionLoader = (session: string) => Promise<UIMessage[]>;
+
+function mountCard(
+  over: Partial<CardProps> = {},
+  loader?: SubSessionLoader,
+): VueWrapper {
+  const wrapper = mount(ChatSubagentCard, {
+    props: {
+      run: 'r1',
+      session: 's1',
+      agent: 'sous-agent',
+      state: 'running',
+      durationMs: null,
+      ...over,
+    },
+    ...(loader === undefined
+      ? {}
+      : { global: { provide: { [subSessionLoaderKey]: loader } } }),
+  });
+  mounted.push(wrapper);
+  return wrapper;
+}
+
+/** Le composant `Markdown` (@comark/vue) a un setup async : sous `<Suspense>`
+ *  il ne rend qu'après des macrotâches — même attente que
+ *  `ChatMessageList.spec.ts`. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((r) => setTimeout(r, 20));
+    await nextTick();
+  }
+}
+
+function subMessage(id: string, role: 'user' | 'assistant', parts: unknown[]): UIMessage {
+  return { id, role, parts: parts as UIMessage['parts'] };
+}
+
+/** Sous-conversation factice : la seconde partie contient une partie
+ *  inconnue — la carte doit la sauter (rendu défensif, comme `chatParts.ts`). */
+const SUB_MESSAGES: UIMessage[] = [
+  subMessage('s-m1', 'user', [{ type: 'text', text: 'première question' }]),
+  subMessage('s-m2', 'assistant', [
+    { type: 'text', text: 'réponse' },
+    { type: 'data-inconnue', data: { bruit: true } },
+    { type: 'text', text: 'finale' },
+  ]),
+];
+
+describe('ChatSubagentCard — carte de sous-agent (Scenario `carte de sous-agent`)', () => {
+  it.each([
+    ['running', 'en cours'],
+    ['valid', 'terminé'],
+    ['cancelled', 'annulé'],
+    ['failed', 'échec'],
+    ['interrupted', 'interrompu'],
+    // État inconnu : le brut est affiché, jamais inventé.
+    ['etat-inconnu', 'etat-inconnu'],
+  ])('état %s → « %s »', (state, label) => {
+    const wrapper = mountCard({ state });
+    expect(wrapper.get('.chat-subagent-card__state').text()).toBe(label);
+    // Le nom de l'agent est montré.
+    expect(wrapper.text()).toContain('sous-agent');
+  });
+
+  it('terminé avec une durée connue : « 12,0 s » (format à virgule au-delà de 1000 ms)', () => {
+    const wrapper = mountCard({ state: 'valid', durationMs: 12000 });
+    expect(wrapper.get('.chat-subagent-card__duration').text()).toBe('12,0 s');
+  });
+
+  it('durée sous 1000 ms : « 350 ms »', () => {
+    const wrapper = mountCard({ state: 'valid', durationMs: 350 });
+    expect(wrapper.get('.chat-subagent-card__duration').text()).toBe('350 ms');
+  });
+
+  it('en cours : aucune durée, même connue', () => {
+    const wrapper = mountCard({ state: 'running', durationMs: 12000 });
+    expect(wrapper.find('.chat-subagent-card__duration').exists()).toBe(false);
+  });
+
+  it('durée inconnue (null) : aucune durée', () => {
+    const wrapper = mountCard({ state: 'valid', durationMs: null });
+    expect(wrapper.find('.chat-subagent-card__duration').exists()).toBe(false);
+  });
+});
+
+describe('ChatSubagentCard — « Voir la conversation » (Scenario `carte de sous-agent`)', () => {
+  it('sans chargeur fourni par l\'hôte : pas de bouton', () => {
+    const wrapper = mountCard({ state: 'valid', durationMs: 120 });
+    expect(wrapper.find('button').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Voir la conversation');
+  });
+
+  it('avec un chargeur : le bouton ouvre la sous-conversation en LECTURE seule ; elle n\'est chargée qu\'une fois', async () => {
+    const loader = vi.fn(async () => SUB_MESSAGES);
+    const wrapper = mountCard({}, loader);
+    const button = wrapper.get('button');
+    expect(button.text()).toBe('Voir la conversation');
+    expect(button.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.findComponent(ChatMarkdown).exists()).toBe(false);
+
+    await button.trigger('click');
+    expect(button.attributes('aria-expanded')).toBe('true');
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(loader).toHaveBeenCalledWith('s1');
+
+    // Markdown asynchrone sous `Suspense` : attente des macrotâches.
+    await settle();
+    expect(wrapper.text()).toContain('première question');
+    // Les parties texte sont rendues ; la partie inconnue est sautée, pas
+    // rendue ni affichée comme bruit.
+    expect(wrapper.text()).toContain('réponse');
+    expect(wrapper.text()).toContain('finale');
+    expect(wrapper.text()).not.toContain('bruit');
+    expect(wrapper.text()).not.toContain('data-inconnue');
+
+    // LECTURE seule : aucune saisie dans la carte ouverte.
+    expect(wrapper.find('textarea').exists()).toBe(false);
+    expect(wrapper.find('input').exists()).toBe(false);
+    expect(wrapper.find('[contenteditable]').exists()).toBe(false);
+
+    // Replier puis rouvrir : la sous-conversation est conservée, le chargeur
+    // n'est rappelé qu'une seule fois (cache).
+    await button.trigger('click');
+    expect(button.attributes('aria-expanded')).toBe('false');
+    await button.trigger('click');
+    expect(button.attributes('aria-expanded')).toBe('true');
+    expect(loader).toHaveBeenCalledTimes(1);
+  });
+
+  it('chargement en échec : une notice d\'erreur, jamais l\'erreur brute (elle peut fuir une URL)', async () => {
+    const loader = vi.fn(async () => {
+      throw new Error('boom http://interne/session');
+    });
+    const wrapper = mountCard({}, loader);
+    await wrapper.get('button').trigger('click');
+    await settle();
+
+    const notice = wrapper.findComponent(ChatNotice);
+    expect(notice.exists()).toBe(true);
+    expect(notice.props('kind')).toBe('err');
+    expect(notice.props('text')).toBe('Impossible de charger la sous-conversation');
+    expect(wrapper.text()).not.toContain('boom');
+    expect(wrapper.text()).not.toContain('http://interne');
+  });
+});

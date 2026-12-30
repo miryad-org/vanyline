@@ -1,17 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-/** Les cinq fichiers gardés par le Scenario `aucune_couleur_en_dur`
- *  (`chatRender.sdd`). */
+/** Les fichiers gardés par le Scenario `aucune_couleur_en_dur`
+ *  (`chatRender.sdd`). `ChatSubagentCard.vue` rejoint la liste avec la tâche
+ *  0.2.0 (carte de sous-agent) : même contrat — aucune couleur en dur. */
 const SOURCES = [
   'chatParts.ts',
   'ChatMarkdown.vue',
   'ChatCodeBlock.vue',
   'ChatActivity.vue',
   'ChatNotice.vue',
+  'ChatSubagentCard.vue',
 ] as const;
 
-/** Les deux composants de cette tâche existent obligatoirement. */
-const OWNED: readonly string[] = ['ChatActivity.vue', 'ChatNotice.vue'];
+/** Les composants de cette tâche existent obligatoirement. */
+const OWNED: readonly string[] = ['ChatActivity.vue', 'ChatNotice.vue', 'ChatSubagentCard.vue'];
 
 /** Sources brutes des fichiers gardés. `import.meta.glob` n'accepte qu'un
  *  tableau littéral de motifs et ne résout que les fichiers existants :
@@ -24,12 +26,17 @@ const sources = import.meta.glob(
     './ChatCodeBlock.vue',
     './ChatActivity.vue',
     './ChatNotice.vue',
+    './ChatSubagentCard.vue',
   ],
   { query: '?raw', import: 'default', eager: true },
 ) as Record<string, string>;
 
 const HEX_COLOR = /#[0-9a-fA-F]{3,8}\b/;
-const NUXT_UI_COMPONENT = /<U[A-Za-z]/;
+/** Composant Nuxt UI dans un gabarit : `<U` suivi d'un nom de composant
+ *  (lettres/chiffres) puis d'un espace, d'un `/` ou d'un `>`. Un nom suivi
+ *  de `[` est une syntaxe générique TypeScript (`Promise<UIMessage[]>`) —
+ *  pas un composant : le lookahead exige un délimiteur de balise. */
+const NUXT_UI_COMPONENT = /<U[A-Za-z][A-Za-z0-9]*(?=[\s/>])/;
 const CONSOLE_LOG = /console\.log/;
 
 describe('chatRender — aucune_couleur_en_dur', () => {

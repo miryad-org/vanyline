@@ -1,6 +1,10 @@
 export { default as ConfigShell } from './config/ConfigShell.vue';
 export { default as ChatWindow } from './chat/ChatWindow.vue';
 export { default as ChatSession, chatHeaderTarget } from './chat/ChatSession.vue';
+// Clé d'injection du chargeur de sous-conversation de la carte de sous-agent
+// (`chatRender.sdd`, Scenario « carte de sous-agent », tâche 0.2.0) : l'hôte
+// fournit `(session) => Promise<UIMessage[]>` — l'UI ne connaît aucune URL.
+export { subSessionLoaderKey } from './chat/ChatSubagentCard.vue';
 export { historyToAssistantParts, sessionEventsToUIStream } from './chat/sessionEventsToUIStream';
 export type {
   HostEventNotice,

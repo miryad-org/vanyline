@@ -34,6 +34,11 @@ export interface ActivityStep {
    *  la route d'historique ne rend que des `tool_call_summary`, DEC-30) affiche
    *  « détail non conservé » au lieu du bouton « Voir le détail ». */
   hasDetail: boolean;
+  /** Vrai si le pas est un script d'INSPECTION (`data.inspection === true`,
+   *  `chatRender.sdd`, Scenario `inspection visible`) : il décrit les outils,
+   *  n'exécute rien. La marque n'est jamais inventée : une autre valeur que le
+   *  booléen `true` (chaîne, nombre, absence) donne `false`. */
+  inspection: boolean;
 }
 
 /** Un raisonnement RANGÉ dans un groupe d'activité (`chatRender.sdd`,
@@ -72,7 +77,21 @@ export type ChatBlock =
    *  `chargement de skill`) : le nom du skill centré, le document demandé
    *  s'il y en a un, l'échec de chargement dit sur la ligne (`error`, chaîne
    *  vide s'il n'y en a pas). Jamais repliée dans un groupe d'activité. */
-  | { kind: 'skill'; name: string; document: string; error: string };
+  | { kind: 'skill'; name: string; document: string; error: string }
+  /** Carte d'un sous-agent (`chatRender.sdd`, Scenario `carte de sous-agent`,
+   *  tâche 0.2.0) : une partie `data-subagent` du flux lymaille. HORS du bloc
+   *  d'activité — elle coupe le groupe, comme une ligne de chargement de
+   *  skill. `state` : `running`, puis un état final (`valid`, `failed`,
+   *  `cancelled`) ou `interrupted` ; `durationMs` vaut `null` tant que le run
+   *  est en cours ou que la durée est inconnue. */
+  | {
+      kind: 'subagent';
+      run: string;
+      session: string;
+      agent: string;
+      state: string;
+      durationMs: number | null;
+    };
 
 /** Corps d'un pas après formatage : le texte (ré-indenté s'il est un JSON
  *  valide) et le drapeau de troncature — le composant ajoute « … tronqué ». */
@@ -123,7 +142,10 @@ function partData(part: unknown): Record<string, unknown> {
  *  Les parties `data-skill` (`chat.sdd`, Scenario 0.1.1) : les formes
  *  `search` et `list` sont des ÉTAPES du groupe d'activité ; la forme `load`
  *  est une LIGNE DE SÉPARATION (bloc `skill`) qui coupe le groupe — jamais
- *  repliée dans un groupe, entre ce qui précède et ce qui suit. */
+ *  repliée dans un groupe, entre ce qui précède et ce qui suit. Les parties
+ *  `data-subagent` (`chatRender.sdd`, Scenario `carte de sous-agent`) sont
+ *  des CARTES (bloc `subagent`) qui coupent elles aussi le groupe : un
+ *  sous-agent est hors du bloc d'activité. */
 export function groupParts(parts: readonly unknown[]): ChatBlock[] {
   const blocks: ChatBlock[] = [];
   /** Le groupe d'activité en cours, ou `null` hors groupe : les parties
@@ -178,6 +200,27 @@ export function groupParts(parts: readonly unknown[]): ChatBlock[] {
       for (const entry of pending) group.push(entry);
       pending = [];
       group.push(describeStep(part));
+      continue;
+    }
+    if (type === 'data-subagent') {
+      // Carte d'un sous-agent (`chatRender.sdd`, Scenario `carte de sous-agent`) :
+      // un bloc PROPRE, jamais replié dans un groupe d'activité — comme une
+      // ligne de chargement de skill, elle coupe le groupe en cours ; les
+      // raisonnements en attente sortent du groupe, avant elle. Défensif :
+      // toute partie malformée donne une carte vide, jamais une exception.
+      releasePending();
+      group = null;
+      const d = partData(part);
+      const duration = d.durationMs;
+      blocks.push({
+        kind: 'subagent',
+        run: str(d.run),
+        session: str(d.session),
+        agent: str(d.agent),
+        state: str(d.state),
+        durationMs:
+          typeof duration === 'number' && Number.isFinite(duration) ? duration : null,
+      });
       continue;
     }
     if (type === 'reasoning') {
@@ -256,6 +299,8 @@ function describeSkillStep(d: Record<string, unknown>, form: string): ActivitySt
     scriptTruncated: false,
     // Le résultat (ou l'erreur) est le détail de l'étape.
     hasDetail: body !== '',
+    // Un appel de skill n'est jamais un script d'inspection.
+    inspection: false,
   };
 }
 
@@ -266,8 +311,10 @@ function describeSkillStep(d: Record<string, unknown>, form: string): ActivitySt
  *  `detail` = l'agent quand il existe et diffère du libellé ; `failed` si
  *  `error` ; `body` = l'erreur, sinon le résultat ; `script` = le source du
  *  script (`data.script`, chaîne vide s'il est absent), `scriptTruncated` =
- *  `data.script_truncated === true` et `hasDetail` = `script` ou `body` non
- *  vide. L'agent n'est JAMAIS le libellé quand des
+ *  `data.script_truncated === true`, `hasDetail` = `script` ou `body` non
+ *  vide et `inspection` = `data.inspection === true` (script d'inspection :
+ *  il décrit les outils, n'exécute rien — Scenario `inspection visible`).
+ *  L'agent n'est JAMAIS le libellé quand des
  *  fonctions ou un outil sont connus (`chatRender.sdd`). */
 export function describeStep(part: unknown): ActivityStep {
   const d = partData(part);
@@ -299,6 +346,10 @@ export function describeStep(part: unknown): ActivityStep {
     // `script` ou `body` non vide : le détail est conservé (chatRender.sdd,
     // `pas_repris_sans_detail`).
     hasDetail: script !== '' || body !== '',
+    // Script d'INSPECTION (`chatRender.sdd`, Scenario `inspection visible`) :
+    // la marque n'est vraie que si la clé vaut exactement `true` — elle décrit
+    // les outils, n'exécute rien. Jamais inventée (chaîne, nombre, absence).
+    inspection: d.inspection === true,
   };
 }
 

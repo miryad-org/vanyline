@@ -29,6 +29,15 @@ function skillPart(data: Record<string, unknown>): Record<string, unknown> {
   return { type: 'data-skill', id: 'p-skill', data };
 }
 
+/** Partie `data-subagent` à la forme produite par `sessionEventsToUIStream.ts`
+ *  (chatRender.sdd, Scenario `carte de sous-agent`, miryad-core 0.13.0) :
+ *  `{ run, session, agent, state, durationMs }`, `state` valant `running` tant
+ *  que le run n'a pas terminé puis le résultat (`valid`, `failed`,
+ *  `cancelled`) ou `interrupted`, `durationMs` restant `null` en cours. */
+function subagentPart(data: Record<string, unknown>): Record<string, unknown> {
+  return { type: 'data-subagent', id: 'p-subagent', data };
+}
+
 /** Données `data-script` complètes (celles de `ScriptData`), avec remplacements. */
 function scriptData(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -214,9 +223,9 @@ describe('chatParts', () => {
   // Scenario: resume_d_activite
   it('resume_d_activite', () => {
     const steps: ActivityStep[] = [
-      { label: 'skill', detail: 'G_vanyline_home', durationMs: 120, failed: true, body: 'boom', script: '', scriptTruncated: false, hasDetail: true },
-      { label: 'grep', detail: '', durationMs: 30, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false },
-      { label: 'Script', detail: '', durationMs: 5, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false },
+      { label: 'skill', detail: 'G_vanyline_home', durationMs: 120, failed: true, body: 'boom', script: '', scriptTruncated: false, hasDetail: true, inspection: false },
+      { label: 'grep', detail: '', durationMs: 30, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false, inspection: false },
+      { label: 'Script', detail: '', durationMs: 5, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false, inspection: false },
     ];
     expect(summarizeActivity(steps)).toBe('3 étapes · 155 ms ⚠ échec');
   });
@@ -224,13 +233,13 @@ describe('chatParts', () => {
   // Exposes : « N étape(s) » (pluriel) et durée totale au-dessus de 1000 ms en secondes.
   it('resume_d_activite: singulier, pluriel et durée en secondes', () => {
     const one: ActivityStep[] = [
-      { label: 'a', detail: '', durationMs: 155, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false },
+      { label: 'a', detail: '', durationMs: 155, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false, inspection: false },
     ];
     expect(summarizeActivity(one)).toBe('1 étape · 155 ms');
 
     const two: ActivityStep[] = [
-      { label: 'a', detail: '', durationMs: 600, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false },
-      { label: 'b', detail: '', durationMs: 600, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false },
+      { label: 'a', detail: '', durationMs: 600, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false, inspection: false },
+      { label: 'b', detail: '', durationMs: 600, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false, inspection: false },
     ];
     expect(summarizeActivity(two)).toBe('2 étapes · 1,2 s');
   });
@@ -254,7 +263,7 @@ describe('chatParts', () => {
     expect(blocks).toHaveLength(2);
     expect(blocks[0]?.kind).toBe('activity');
     expect(activityStepsOf(blocks[0] as ChatBlock)).toEqual([
-      { label: 'Script', detail: '', durationMs: 0, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false },
+      { label: 'Script', detail: '', durationMs: 0, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false, inspection: false },
     ]);
     expect(blocks[1]).toEqual({ kind: 'notice', text: '' });
 
@@ -267,6 +276,7 @@ describe('chatParts', () => {
       script: '',
       scriptTruncated: false,
       hasDetail: false,
+      inspection: false,
     });
   });
 
@@ -482,6 +492,108 @@ describe('chatParts', () => {
         skillPart({ form: 'load', name: 'deploy' }),
       ]);
       expect(blocks.map((b) => b.kind)).toEqual(['activity', 'reasoning', 'skill']);
+    });
+  });
+
+  // Scenario: inspection visible (chatRender.sdd, 0.2.0) — `describeStep` rend
+  // `inspection: true` pour une partie `data-script` dont `data.inspection`
+  // vaut exactement `true` ; un pas ordinaire (script sans la clé, résumé
+  // d'outil, skill) ne la porte pas. La marque n'est jamais inventée.
+  describe('inspection visible (describeStep)', () => {
+    it("un data-script avec data.inspection === true rend inspection: true ; un pas ordinaire non", () => {
+      const inspection = describeStep(scriptPart(scriptData({ inspection: true })));
+      expect(inspection.inspection).toBe(true);
+
+      const ordinaire = describeStep(scriptPart(scriptData()));
+      expect(ordinaire.inspection).toBe(false);
+
+      // La marque n'est vraie que si la clé vaut exactement `true`.
+      const bidon = describeStep(scriptPart(scriptData({ inspection: 'true' })));
+      expect(bidon.inspection).toBe(false);
+
+      // Les autres pas ne portent pas la marque (outil seul, skill).
+      expect(
+        describeStep(toolSummaryPart({ tool: 'grep', call_id: 'c1', has_result: true })).inspection,
+      ).toBe(false);
+      expect(describeStep(skillPart({ form: 'search', query: 'x' })).inspection).toBe(false);
+
+      // Défensif : une partie malformée ne lève jamais d'exception.
+      expect(() => describeStep(null)).not.toThrow();
+      expect(describeStep(null).inspection).toBe(false);
+    });
+  });
+
+  // Scenario: carte de sous-agent (chatRender.sdd, 0.2.0) — une partie
+  // `data-subagent` (miryad-core 0.13.0) produit une CARTE HORS du bloc
+  // d'activité : un bloc `subagent` propre, jamais replié dans un groupe
+  // d'étapes. Elle porte le nom de l'agent, son état et la durée quand le run
+  // est terminé (`durationMs` non nul) ; en cours, `durationMs` vaut `null`.
+  describe('carte de sous-agent (groupParts)', () => {
+    it("une partie data-subagent produit une carte hors du bloc d'activité", () => {
+      const blocks = groupParts([
+        subagentPart({
+          run: 'run-1',
+          session: 's-run-1',
+          agent: 'sub_validation',
+          state: 'running',
+          durationMs: null,
+        }),
+      ]);
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]).toEqual({
+        kind: 'subagent',
+        run: 'run-1',
+        session: 's-run-1',
+        agent: 'sub_validation',
+        state: 'running',
+        durationMs: null,
+      });
+    });
+
+    it('la carte est terminée : elle porte la durée et se range entre deux activités', () => {
+      const blocks = groupParts([
+        scriptPart(scriptData({ duration_ms: 10 })),
+        subagentPart({
+          run: 'run-1',
+          session: 's-run-1',
+          agent: 'sub_validation',
+          state: 'valid',
+          durationMs: 12000,
+        }),
+        scriptPart(scriptData({ duration_ms: 20 })),
+      ]);
+      // La carte coupe le groupe : elle est hors du bloc d'activité.
+      expect(blocks.map((b) => b.kind)).toEqual(['activity', 'subagent', 'activity']);
+      expect(blocks[1]).toEqual({
+        kind: 'subagent',
+        run: 'run-1',
+        session: 's-run-1',
+        agent: 'sub_validation',
+        state: 'valid',
+        durationMs: 12000,
+      });
+    });
+
+    it('les états finaux passent tels quels (valid, failed, cancelled, interrupted)', () => {
+      for (const state of ['valid', 'failed', 'cancelled', 'interrupted']) {
+        const blocks = groupParts([
+          subagentPart({ run: 'r', session: 's', agent: 'a', state, durationMs: 5 }),
+        ]);
+        expect(blocks[0]).toMatchObject({ kind: 'subagent', state });
+      }
+    });
+
+    it('partie data-subagent malformée : aucune exception, carte vide', () => {
+      expect(() => groupParts([{ type: 'data-subagent', id: 'x' }])).not.toThrow();
+      const blocks = groupParts([{ type: 'data-subagent', id: 'x' }]);
+      expect(blocks[0]).toEqual({
+        kind: 'subagent',
+        run: '',
+        session: '',
+        agent: '',
+        state: '',
+        durationMs: null,
+      });
     });
   });
 });

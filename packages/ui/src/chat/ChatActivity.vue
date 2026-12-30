@@ -129,6 +129,16 @@ function bodyOf(step: ActivityStep) {
                  (Scenario `détail d'une étape sans second dépliage`). Le nom
                  de l'agent (`detail`) n'est pas affiché. -->
             <span v-if="entry.label !== 'Script'" class="chat-activity__label">{{ entry.label }}</span>
+            <!-- Pastille « inspection » (Scenario `inspection visible`,
+                 tâche 0.2.0) : un script d'inspection décrit les outils,
+                 n'exécute rien — l'infobulle le dit exactement. Couleur
+                 distincte par un jeton du thème (`--accent`), jamais en dur. -->
+            <span
+              v-if="entry.inspection"
+              class="chat-activity__inspection"
+              title="Script d'inspection : décrit les outils, n'exécute rien"
+              >inspection</span
+            >
             <span v-if="entry.durationMs > 0" class="chat-activity__duration">{{ formatDuration(entry.durationMs) }}</span>
             <span v-if="entry.failed" class="chat-activity__step-fail">⚠</span>
           </div>
@@ -265,6 +275,17 @@ function bodyOf(step: ActivityStep) {
   margin-left: auto;
   color: var(--muted);
   font-size: 12px;
+}
+
+/* Pastille « inspection » (Scenario `inspection visible`) : couleur distincte
+   par un jeton du thème — jamais de couleur en dur (Must `chatRender.sdd`). */
+.chat-activity__inspection {
+  color: var(--accent);
+  font-size: 11px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  padding: 0 4px;
+  cursor: help;
 }
 
 .chat-activity__step-fail {

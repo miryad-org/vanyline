@@ -2,7 +2,8 @@
 /** Liste de messages du chat (`chat.sdd`, Exposes `ChatMessageList`) : possède
  *  le défilement — la liste est le seul élément qui défile de la session
  *  (Handles « Mise en page ») — et rend les messages par `chatRender.sdd`
- *  (`groupParts`, `ChatMarkdown`, `ChatActivity`, `ChatNotice`). Le message de
+ *  (`groupParts`, `ChatMarkdown`, `ChatActivity`, `ChatNotice`,
+ *  `ChatSubagentCard`). Le message de
  *  l'utilisateur est rendu en markdown par le MÊME composant que l'assistant
  *  (`ChatMarkdown`) : aucun HTML brut (plugin `html` de comark désactivé),
  *  liens filtrés ; les retours à la ligne simples sont conservés par le
@@ -16,6 +17,7 @@ import type { UIMessage } from 'ai';
 import ChatMarkdown from './ChatMarkdown.vue';
 import ChatActivity from './ChatActivity.vue';
 import ChatNotice from './ChatNotice.vue';
+import ChatSubagentCard from './ChatSubagentCard.vue';
 import { groupParts } from './chatParts';
 import { parseMessage, type Attachment } from './attachments';
 
@@ -301,6 +303,19 @@ defineExpose({ scrollToBottom });
               </span>
               <span class="chat-message-list__skill-rule" aria-hidden="true"></span>
             </div>
+            <!-- Carte d'un sous-agent (Scenario `carte de sous-agent`,
+                 `chatRender.sdd`, tâche 0.2.0) : hors du bloc d'activité —
+                 `groupParts` lui-même coupe le groupe autour d'elle. Le
+                 chargeur de sous-conversation, s'il existe, est fourni par
+                 l'hôte (`subSessionLoaderKey`) : l'UI ne connaît aucune URL. -->
+            <ChatSubagentCard
+              v-else-if="block.kind === 'subagent'"
+              :run="block.run"
+              :session="block.session"
+              :agent="block.agent"
+              :state="block.state"
+              :duration-ms="block.durationMs"
+            />
           </template>
         </div>
       </div>
