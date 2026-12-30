@@ -157,3 +157,12 @@ fn edit_and_check(args) {
 fn code_health(args) {
     sandbox::code_health(args)
 }
+
+/// Usage: view_image(#{path: "shots/app.png"})
+/// Montre une image du workspace de la sandbox au modèle (capture, rendu,
+/// icône). Champ requis : `path`. PNG, JPEG et WebP seuls — reconnus à leur
+/// contenu, pas à l'extension — 4 Mio au plus ; tout autre contenu, fichier
+/// trop gros ou absent : erreur avec explication.
+fn view_image(args) {
+    sandbox::view_image(args)
+}

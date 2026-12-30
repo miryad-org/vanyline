@@ -6,7 +6,7 @@ description: Agir sur la sandbox de l'utilisateur — lire, créer, modifier et 
 # La sandbox : fichiers, commandes, symboles, santé
 
 La sandbox est l'environnement de travail de l'utilisateur : son workspace de
-projet, ses toolchains, ses serveurs LSP. Le toolset expose dix-sept
+projet, ses toolchains, ses serveurs LSP. Le toolset expose dix-huit
 fonctions — **chacune prend UNE map d'arguments** — et **la sandbox valide** :
 un champ inconnu ou mal typé est refusé, ne devine jamais un champ, emploie
 exactement ceux nommés ci-dessous.
@@ -67,6 +67,16 @@ sandbox::delete_file(#{ path: "src/old.rs" })   // fichier ou répertoire vide
 ```
 
 Ne supprime rien que l'utilisateur n'ait demandé.
+
+## Voir une image : `view_image`
+
+Montre une image du workspace au modèle — capture d'écran, rendu, icône.
+PNG, JPEG et WebP seuls (reconnus à leur contenu, pas à l'extension),
+4 Mio au plus.
+
+```rhai
+sandbox::view_image(#{ path: "shots/app.png" })
+```
 
 ## Exécuter : `execute_command`
 

@@ -210,10 +210,10 @@ pub async fn confine(sandbox_root: &Path, raw_path: &str) -> Result<String, Valu
         .map_err(|e| err_result(e.to_string()))
 }
 
-/// Dispatches a `tools/call` for one of the 5 filesystem tools
-/// (`read_file`, `write_file`, `edit_file`, `delete_file`, `list_directory`).
-/// Returns `None` if `name` isn't one of them, so the caller can try other
-/// tool families (search, command — added in follow-up tasks).
+/// Dispatches a `tools/call` for one of the 6 filesystem tools
+/// (`read_file`, `write_file`, `edit_file`, `delete_file`, `list_directory`,
+/// `view_image`). Returns `None` if `name` isn't one of them, so the caller
+/// can try other tool families (search, command — added in follow-up tasks).
 ///
 /// Les outils qui écrivent (`write_file`, `edit_file`, `delete_file`) notifient
 /// `health` sur SUCCÈS seulement (spec `./health.sdd` `Handles`, déclencheurs) —
@@ -343,9 +343,140 @@ pub async fn dispatch_filesystem(
             }
             Err(val) => Some(val),
         }
+    }
+    // --- view_image ---
+    else if name == "view_image" {
+        let opts: ViewImageArgs = match serde_json::from_value(arguments) {
+            Ok(o) => o,
+            Err(e) => return Some(err_result(format!("invalid arguments for {name}: {e}"))),
+        };
+        match confine(sandbox_root, &opts.path).await {
+            Ok(resolved) => Some(view_image_result(&resolved).await),
+            Err(val) => Some(val),
+        }
     } else {
         None
     }
+}
+
+/// Plafond d'une image `view_image` : 4 Mio (borne INCLUSIVE — le Scenario
+/// « voir une image de la sandbox » de `./tools_impl.sdd` dit « 4 Mio au
+/// plus »).
+const VIEW_IMAGE_MAX_BYTES: u64 = 4_194_304;
+
+/// Args de `view_image` : chemin seul, requis — confiné comme `read_file`.
+#[derive(serde::Deserialize)]
+struct ViewImageArgs {
+    /// Chemin de l'image dans le workspace (relatif ou absolu confiné).
+    path: String,
+}
+
+/// Type MIME d'une image reconnu à SES PREMIERS OCTETS — jamais à son
+/// extension (`./tools_impl.sdd`, Scenario « voir une image de la sandbox ») :
+/// PNG, JPEG et WebP seuls.
+fn image_mime_type(data: &[u8]) -> Option<&'static str> {
+    const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    if data.starts_with(&PNG_SIGNATURE) {
+        Some("image/png")
+    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// Encodage base64 (RFC 4648, alphabet standard, padding `=`) — porté dans le
+/// crate : aucune dépendance base64 n'est dans le `Depends on` de
+/// `./tools_impl.sdd`.
+fn base64_encode(data: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let chunks = data.len().div_ceil(3);
+    let mut out = String::with_capacity(chunks.saturating_mul(4));
+    for chunk in data.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = if chunk.len() > 1 {
+            u32::from(chunk[1])
+        } else {
+            0
+        };
+        let b2 = if chunk.len() > 2 {
+            u32::from(chunk[2])
+        } else {
+            0
+        };
+        let bits = (b0 << 16) | (b1 << 8) | b2;
+        out.push(char::from(
+            ALPHABET[usize::try_from((bits >> 18) & 0x3F).unwrap_or_default()],
+        ));
+        out.push(char::from(
+            ALPHABET[usize::try_from((bits >> 12) & 0x3F).unwrap_or_default()],
+        ));
+        out.push(if chunk.len() > 1 {
+            char::from(ALPHABET[usize::try_from((bits >> 6) & 0x3F).unwrap_or_default()])
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            char::from(ALPHABET[usize::try_from(bits & 0x3F).unwrap_or_default()])
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Rendu de l'outil `view_image` : lit le fichier DÉJÀ confiné, reconnaît le
+/// format à ses premiers octets et rend le bloc image
+/// `{content: [{type: "image", data, mimeType}], isError: false}`. Tout échec
+/// (illisible, > 4 Mio, format non image) ⇒ `err_result` avec un texte qui dit
+/// pourquoi, sans contenu image.
+async fn view_image_result(resolved: &str) -> Value {
+    let path = Path::new(resolved);
+    let meta = match tokio::fs::metadata(path).await {
+        Ok(m) => m,
+        Err(e) => return err_result(format!("view_image: cannot read file: {e}")),
+    };
+    if meta.len() > VIEW_IMAGE_MAX_BYTES {
+        return err_result(format!(
+            "view_image: image too large: {} bytes (limit {VIEW_IMAGE_MAX_BYTES} bytes = 4 MiB)",
+            meta.len()
+        ));
+    }
+    let data = match tokio::fs::read(path).await {
+        Ok(d) => d,
+        Err(e) => return err_result(format!("view_image: cannot read file: {e}")),
+    };
+    let Some(mime) = image_mime_type(&data) else {
+        return err_result(
+            "view_image: unsupported image format (PNG, JPEG and WebP only, \
+             identified by content, not by extension)"
+                .to_string(),
+        );
+    };
+    serde_json::json!({
+        "content": [{ "type": "image", "data": base64_encode(&data), "mimeType": mime }],
+        "isError": false,
+    })
+}
+
+/// Déclaration `tools/list` de l'outil `view_image` (famille filesystem,
+/// déclaré après `list_directory` — `./tools_impl.sdd`, Scenario « voir une
+/// image de la sandbox »).
+#[must_use]
+pub fn view_image_tool() -> serde_json::Value {
+    serde_json::json!({
+        "name": "view_image",
+        "description": "Show an image from the sandbox workspace to the model (screenshots, renders, icons). PNG, JPEG and WebP only, identified by content (not by extension), max 4 MiB. Unsupported content, oversized, missing or out-of-workspace file: isError with an explanatory text and no image content. Example: {\"path\": \"shots/app.png\"}",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path to the image file (relative to the workspace root)"}
+            },
+            "required": ["path"]
+        }
+    })
 }
 
 /// Dispatches a `tools/call` for `find_files` or `search`. Same shape as
@@ -7127,13 +7258,16 @@ mod tests {
                 tool["name"]
             );
         }
-        // 5 fs + 2 search + 1 command (vanyline_tools) + 8 lsp + 1 code_health.
+        // 5 fs + 1 view_image (famille filesystem, tools_impl.sdd « voir une
+        // image de la sandbox ») + 2 search + 1 command (vanyline_tools) + 8 lsp
+        // + 1 code_health.
         let total = vanyline_tools::mcp::filesystem_tools().len()
+            + 1
             + vanyline_tools::mcp::search_tools().len()
             + vanyline_tools::mcp::command_tools().len()
             + tools.len()
             + 1;
-        assert_eq!(total, 17);
+        assert_eq!(total, 18);
     }
 
     // Écart spec/code (question ouverte) : la spec exige VNL-SBX-LSP-006 dans
@@ -7308,7 +7442,7 @@ mod tests {
 
         // Outils de fichiers attendus. Toute nouvelle entrée doit être ajoutée ici
         // ET avoir un cas dans la table `cas` ci-dessous.
-        const FICHIER: [&str; 7] = [
+        const FICHIER: [&str; 8] = [
             "read_file",
             "write_file",
             "edit_file",
@@ -7316,6 +7450,7 @@ mod tests {
             "list_directory",
             "find_files",
             "search",
+            "view_image",
         ];
         // Outils hors périmètre fichier, classés explicitement (un nouvel outil
         // non classé fait échouer le test).
@@ -7439,6 +7574,7 @@ mod tests {
                 json!({ "pattern": "SECRET", "path": p }),
                 p.to_string(),
             ));
+            cas.push(("view_image", json!({ "path": p }), p.to_string()));
         }
         for p in [victim_abs, victim_rel] {
             cas.push((
@@ -7454,5 +7590,171 @@ mod tests {
             cas.push(("delete_file", json!({ "path": p }), p.to_string()));
         }
         cas
+    }
+
+    // Helpers de `view_image` : base64 RFC 4648 (vecteurs publics) et sniffing
+    // MIME aux premiers octets.
+    #[test]
+    fn base64_encode_vecteurs_rfc4648() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+        assert_eq!(base64_encode(&[0x00, 0x01, 0x02]), "AAEC");
+        assert_eq!(
+            base64_encode(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
+            "iVBORw0KGgo="
+        );
+    }
+
+    #[test]
+    fn image_mime_type_aux_premiers_octets() {
+        assert_eq!(
+            image_mime_type(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
+            Some("image/png")
+        );
+        assert_eq!(
+            image_mime_type(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some("image/jpeg")
+        );
+        let mut webp = b"RIFF".to_vec();
+        webp.extend_from_slice(&12u32.to_le_bytes());
+        webp.extend_from_slice(b"WEBP");
+        assert_eq!(image_mime_type(&webp), Some("image/webp"));
+        // RIFF sans WEBP, GIF, texte vide : pas une image supportée.
+        let riff = b"RIFFxxxxAVI ".to_vec();
+        assert_eq!(image_mime_type(&riff), None);
+        assert_eq!(image_mime_type(b"GIF89a"), None);
+        assert_eq!(image_mime_type(b""), None);
+        assert_eq!(image_mime_type(b"RIFF"), None);
+    }
+
+    // Scenario: voir une image de la sandbox
+    // `view_image` (18e outil, famille filesystem, déclaré après
+    // `list_directory`) : chemin confiné comme `read_file` ; formats PNG /
+    // JPEG / WebP reconnus à LEURS PREMIERS OCTETS (jamais à l'extension) ;
+    // 4 Mio au plus ; tout le reste (autre contenu, trop gros, absent, hors
+    // workspace) ⇒ `isError` + un texte qui dit pourquoi, sans contenu image.
+    #[tokio::test]
+    async fn voir_une_image_de_la_sandbox() {
+        use serde_json::json;
+
+        // Plafonds de octets : 4 Mio (borne incluse) et 4 Mio + 1 (refusé) ;
+        // paddings = plafond moins la signature PNG (8 octets).
+        const LIMITE: usize = 4_194_304;
+        const TROP_GROS: usize = 4_194_305;
+        const PAD_INCLUSE: usize = 4_194_296;
+        const PAD_TROP: usize = 4_194_297;
+
+        async fn call_view_image(state: &crate::AppState, path: &str) -> Value {
+            let params = json!({ "name": "view_image", "arguments": { "path": path } });
+            let resp = crate::mcp::handle_tools_call(Some(json!(1)), params, state).await;
+            resp.result
+                .unwrap_or_else(|| panic!("view_image sur `{path}` : pas de résultat d'outil"))
+        }
+
+        fn assert_sans_bloc_image(result: &Value) {
+            assert!(
+                result["content"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|bloc| bloc["type"] != "image"),
+                "aucun contenu image attendu : {result}"
+            );
+        }
+
+        // Signature PNG valide (8 octets) — suffisante pour la reconnaissance.
+        let png_sig = [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        let jpeg_head = [0xFFu8, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46];
+        let mut webp = b"RIFF".to_vec();
+        webp.extend_from_slice(&12u32.to_le_bytes());
+        webp.extend_from_slice(b"WEBP");
+
+        let (state, root) = make_empty_lsp_state().await;
+
+        // 1. PNG valide dans le workspace : bloc image, pas d'erreur.
+        std::fs::write(root.path().join("shot.png"), png_sig).unwrap();
+        let result = call_view_image(&state, "shot.png").await;
+        assert_eq!(result["isError"], false, "{result}");
+        let content = result["content"].as_array().unwrap();
+        assert_eq!(content.len(), 1, "un seul bloc, texte absent : {result}");
+        assert_eq!(content[0]["type"], "image");
+        assert_eq!(content[0]["mimeType"], "image/png");
+        // Signature PNG (8 octets) en base64 standard avec padding.
+        assert_eq!(content[0]["data"], "iVBORw0KGgo=", "{result}");
+
+        // 2. JPEG, reconnu à ses octets.
+        std::fs::write(root.path().join("photo.jpg"), jpeg_head).unwrap();
+        let result = call_view_image(&state, "photo.jpg").await;
+        assert_eq!(result["isError"], false, "{result}");
+        assert_eq!(result["content"][0]["mimeType"], "image/jpeg");
+
+        // 3. WebP, reconnu à ses octets.
+        std::fs::write(root.path().join("anim.webp"), &webp).unwrap();
+        let result = call_view_image(&state, "anim.webp").await;
+        assert_eq!(result["isError"], false, "{result}");
+        assert_eq!(result["content"][0]["mimeType"], "image/webp");
+
+        // 4. Reconnaissance aux octets, PAS à l'extension : du PNG dans un
+        // `.txt` reste une image PNG.
+        std::fs::write(root.path().join("photo.txt"), png_sig).unwrap();
+        let result = call_view_image(&state, "photo.txt").await;
+        assert_eq!(result["isError"], false, "{result}");
+        assert_eq!(result["content"][0]["mimeType"], "image/png");
+
+        // 5. Autre contenu : isError + texte explicatif, sans bloc image.
+        std::fs::write(root.path().join("notes.png"), b"ceci est du texte").unwrap();
+        let result = call_view_image(&state, "notes.png").await;
+        assert_eq!(result["isError"], true, "{result}");
+        let text = result["content"][0]["text"].as_str().unwrap_or_default();
+        assert!(!text.is_empty(), "un texte dit pourquoi : {result}");
+        assert_sans_bloc_image(&result);
+
+        // 6. Fichier trop gros (> 4 Mio) : isError + texte, sans bloc image.
+        let trop_gros = png_sig
+            .iter()
+            .copied()
+            .chain(std::iter::repeat_n(0u8, PAD_TROP))
+            .collect::<Vec<u8>>();
+        assert_eq!(trop_gros.len(), TROP_GROS);
+        std::fs::write(root.path().join("gros.png"), trop_gros).unwrap();
+        let result = call_view_image(&state, "gros.png").await;
+        assert_eq!(result["isError"], true, "{result}");
+        assert_sans_bloc_image(&result);
+
+        // 6bis. La borne est INCLUSIVE : exactement 4 Mio passe.
+        let exactement_4_mio = png_sig
+            .iter()
+            .copied()
+            .chain(std::iter::repeat_n(0u8, PAD_INCLUSE))
+            .collect::<Vec<u8>>();
+        assert_eq!(exactement_4_mio.len(), LIMITE);
+        std::fs::write(root.path().join("limite.png"), exactement_4_mio).unwrap();
+        let result = call_view_image(&state, "limite.png").await;
+        assert_eq!(result["isError"], false, "{result}");
+        assert_eq!(result["content"][0]["mimeType"], "image/png");
+
+        // 7. Fichier absent : isError + texte, sans bloc image.
+        let result = call_view_image(&state, "absent.png").await;
+        assert_eq!(result["isError"], true, "{result}");
+        assert_sans_bloc_image(&result);
+
+        // 8. Hors du workspace : la garde de confinement répond (VNL-SBX-001),
+        // jamais de lecture.
+        let outside = tempfile::TempDir::new().unwrap();
+        let hors = outside.path().join("shot.png");
+        std::fs::write(&hors, png_sig).unwrap();
+        let outside_name = outside
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let result = call_view_image(&state, &format!("../{outside_name}/shot.png")).await;
+        assert_eq!(result["isError"], true, "{result}");
+        let text = result["content"][0]["text"].as_str().unwrap_or_default();
+        assert!(text.contains("VNL-SBX-001"), "{text}");
     }
 }

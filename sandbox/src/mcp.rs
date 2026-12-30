@@ -125,6 +125,9 @@ pub(crate) fn handle_initialize(id: Option<Value>, _params: Value) -> JsonRpcRes
 
 pub(crate) fn handle_tools_list(id: Option<Value>) -> JsonRpcResponse {
     let mut tools = vanyline_tools::mcp::filesystem_tools();
+    // `view_image` (tools_impl.sdd, Scenario « voir une image de la sandbox ») :
+    // famille filesystem, déclaré après `list_directory`.
+    tools.push(tools_impl::view_image_tool());
     tools.extend(vanyline_tools::mcp::search_tools());
     tools.extend(vanyline_tools::mcp::command_tools());
     tools.extend(tools_impl::lsp_tools());
@@ -228,13 +231,14 @@ mod tests {
         let resp = handle_tools_list(Some(serde_json::json!(1)));
         let result = resp.result.unwrap();
         let tools = result["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 17);
+        assert_eq!(tools.len(), 18);
         let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"read_file"));
         assert!(names.contains(&"write_file"));
         assert!(names.contains(&"edit_file"));
         assert!(names.contains(&"delete_file"));
         assert!(names.contains(&"list_directory"));
+        assert!(names.contains(&"view_image"));
         assert!(names.contains(&"find_files"));
         assert!(names.contains(&"search"));
         assert!(names.contains(&"execute_command"));
@@ -433,6 +437,9 @@ mod tests {
     }
 
     // Scenario: outils_listes_en_noms_origine_et_17_entrees
+    // (tâche 0.2.0 : l'inventaire passe de 17 à 18 — `view_image`, famille
+    // filesystem, déclaré après `list_directory` ; le titre du Scenario de
+    // mcp.sdd reste tel que spéifié.)
     #[tokio::test]
     async fn outils_listes_en_noms_origine_et_17_entrees() {
         let dir = tempfile::tempdir().unwrap();
@@ -441,13 +448,32 @@ mod tests {
         let v = json_body(post_mcp_authed(dir.path(), body).await).await;
         let tools = v["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 17);
+        assert_eq!(names.len(), 18);
         assert!(names.iter().all(|n| !n.starts_with('/')));
         assert_eq!(names[0], "read_file");
-        assert_eq!(names[7], "execute_command");
-        assert_eq!(names[15], "edit_and_check");
-        assert_eq!(names[16], "code_health");
+        assert_eq!(names[5], "view_image");
+        assert_eq!(names[8], "execute_command");
+        assert_eq!(names[16], "edit_and_check");
+        assert_eq!(names[17], "code_health");
         assert!(v["result"].get("nextCursor").is_none());
+    }
+
+    // Tâche 0.2.0 (`mcp.sdd` Tasks) : `view_image` listé ET servi — un
+    // `tools/call` sur un PNG du workspace rend un bloc image, pas un refus
+    // « Unknown tool ».
+    #[tokio::test]
+    async fn view_image_liste_et_servi() {
+        let dir = tempfile::tempdir().unwrap();
+        let png_sig = [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        std::fs::write(dir.path().join("shot.png"), png_sig).unwrap();
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"view_image","arguments":{"path":"shot.png"}}}"#;
+        let resp = post_mcp_authed(dir.path(), body).await;
+        assert_eq!(resp.status(), axum::http::StatusCode::OK);
+        let v = json_body(resp).await;
+        assert!(v.get("error").is_none(), "{v}");
+        assert_eq!(v["result"]["isError"], false, "{v}");
+        assert_eq!(v["result"]["content"][0]["type"], "image");
+        assert_eq!(v["result"]["content"][0]["mimeType"], "image/png");
     }
 
     // Scenario: outils_appelles_par_nom_origine_sans_initialisation

@@ -119,7 +119,7 @@ fn fonctions_declarees(source: &str) -> BTreeSet<(String, usize)> {
 #[tokio::test]
 async fn chaque_outil_de_la_sandbox_est_enrobe() {
     let outils = inventaire_tools_list().await;
-    assert_eq!(outils.len(), 17, "l'inventaire MCP compte 17 outils");
+    assert_eq!(outils.len(), 18, "l'inventaire MCP compte 18 outils");
 
     let declarees = fonctions_declarees(SANDBOX_TOOLSET_SOURCE);
     let noms_declares: BTreeSet<String> = declarees.iter().map(|(nom, _)| nom.clone()).collect();
