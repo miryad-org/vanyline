@@ -101,7 +101,14 @@ Scenario: cluster injoignable
   When @open
   Then `OpenError::Cluster` (`VNL-K8S-001`), aucun verrou conservé
 
+Scenario: une grosse réponse de la sandbox passe
+  Given la sandbox demandée
+  When son connecteur est construit
+  Then la configuration du client MCP porte `max_response_bytes` = 6 Mio (une image de 4 Mio en base64 tient) ; la CLI
+    n'a pas de stockage d'images : le modèle apprend que l'image n'est pas visible
+
 Tasks:
+  [ ] 0.2.0 limite de réponse MCP à 6 Mio ; test d'abord.
   [x] Montée lymaille 0.7 (2026-12-10) : tests des deux Scenario ci-dessus, puis remplacer `Grants`/`GrantedModule`
     (disparus) par `Capabilities` + `assemble`. L'essai de montée n'a mesuré que les deux premières erreurs de
     compilation de la CLI : en attendre d'autres derrière.

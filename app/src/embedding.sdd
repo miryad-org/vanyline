@@ -47,7 +47,15 @@ Raises:
   `VNL-EMB-001` (422) fournisseur inconnu ; `VNL-EMB-002` (422) essai refusé ou injoignable, avec la raison sans secret ; `VNL-EMB-003` (422) dimension
   différente de celle rendue (la dimension rendue est dite) ; `VNL-EMB-004` (409) extension `vector` absente.
 
+Scenario: préfixes de requête et de document
+  Given un `PUT` avec `query_prefix: "query: "` et `passage_prefix: "passage: "` (facultatifs ; absents ou vides : aucun)
+  When le réglage est relu et une recherche faite
+  Then `GET` rend les deux préfixes dans `setting`, le fournisseur les applique (question par le premier, documents par le
+    second), et un réglage enregistré avant cet ajout se relit sans préfixe
+  And un préfixe de plus de 256 octets est refusé par `VNL-EMB-002`
+
 Tasks:
+  [ ] 0.2.0 préfixes de requête et de document (`lymaille::EmbeddingProfile::with_prefixes`) ; test d'abord.
   [x] 0.2.0 dimension mesurée quand elle n'est pas annoncée (Scenario « dimension mesurée ») ; test d'abord.
       Validé 2026-12-27 : validator Sonnet.
   [x] Tests d'abord, un par `Scenario`, puis `embedding.rs` et son montage.

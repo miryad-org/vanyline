@@ -275,7 +275,8 @@ Scenario: carte de sous-agent
   When le message est rendu
   Then une carte hors du bloc d'activité montre le nom de l'agent, son état (« en cours », « terminé », « annulé », « échec »,
     « interrompu ») et, terminé, sa durée
-  And avec un chargeur de sous-conversation fourni par l'hôte (injection, l'UI ne connaît aucune URL), « Voir la
+  And avec un chargeur de sous-conversation fourni par l'hôte (injection sous la clé exportée `subSessionLoaderKey`,
+    type `(session: string) => Promise<UIMessage[]>` ; l'UI ne connaît aucune URL), « Voir la
     conversation » l'ouvre en LECTURE seule (messages rendus comme le chat, aucune saisie) ; un chargement en échec affiche
     une notice ; sans chargeur, pas de bouton
 

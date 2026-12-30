@@ -74,7 +74,16 @@ Scenario: un profil choisi et non enregistré se déclare
   When l'administrateur choisit un autre profil, puis enregistre avec succès (ou revient au profil enregistré)
   Then le déclarant répond vrai tant que le choix diffère du réglage enregistré, puis il est retiré ; il l'est aussi au démontage
 
+Scenario: préfixes du modèle d'embedding
+  Given la section embedding
+  When l'administrateur saisit un préfixe de requête et un préfixe de document (deux champs facultatifs, dits comme tels)
+    et enregistre
+  Then le `PUT` porte `query_prefix` et `passage_prefix` (omis quand vides ; les espaces de fin sont conservés), les champs
+    se remplissent depuis `setting`, et changer le préfixe de document demande la même confirmation de revectorisation
+    qu'un changement de modèle ; changer seulement le préfixe de requête ne la demande pas
+
 Tasks:
+  [ ] 0.2.0 champs de préfixes d'embedding ; test d'abord.
   [x] 0.2.0 listes fournisseur / modèle, plus de dimension, champs visibles ; test d'abord.
       Validé 2026-12-27 : validator Sonnet (dont la sonde tardive).
   [x] 0.2.0 section « Recherche sémantique » (Scenarios ci-dessous), après les routes d'`app/src/embedding.sdd` ; test d'abord.

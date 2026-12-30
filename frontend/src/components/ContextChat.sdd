@@ -105,7 +105,14 @@ Scenario: feuille_plein_ecran_sous_md
   When ContextChat est ouvert
   Then il occupe tout l'écran, aucun défilement horizontal
 
+Scenario: la conversation d'un sous-agent s'ouvre
+  Given une conversation dont un message porte une carte de sous-agent
+  When « Voir la conversation » est activé
+  Then le chargeur fourni par `ContextChat` (`subSessionLoaderKey` de `@vanyline/ui`) lit l'historique de la session du
+    sous-agent avec ses scripts et rend ses messages (la tâche en premier), sans changer la conversation courante
+
 Tasks:
+  [ ] 0.2.0 : fournir `subSessionLoaderKey` ; après chatRender ; test d'abord.
   [x] `update:session` avec `null` à la fermeture ; état « aucun profil » sur liste de profils vide (validation du
     2026-12-11).
   [x] `v-model:session` (Scenario `session_imposee_par_l_appelant`).
