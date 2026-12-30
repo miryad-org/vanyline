@@ -437,6 +437,71 @@ describe('ContextChat', () => {
     expect(wrapper.findComponent(ChatWindow).exists()).toBe(true);
   });
 
+  // Scenario: la conversation d'un sous-agent s'ouvre
+  it('la_conversation_d_un_sous_agent_s_ouvre', async () => {
+    // La conversation courante porte une carte de sous-agent : sa reprise rend
+    // la partie `data-subagent` (`subagent_started`, clôturé par `run_ended` —
+    // `historyToAssistantParts`).
+    const mainEvents: lymaille.SessionEvent[] = [
+      { session: 'sess-main', at: '2026-12-01T00:00:00Z', kind: { type: 'user_message', turn: 1, text: 'inspecte le dépôt' } },
+      { session: 'sess-main', at: '2026-12-01T00:00:01Z', kind: { type: 'subagent_started', run: 'r1', session: 'sub-1', agent: 'analyste' } },
+      { session: 'sess-main', at: '2026-12-01T00:00:02Z', kind: { type: 'run_ended', run: 'r1', outcome: 'valid' } },
+      { session: 'sess-main', at: '2026-12-01T00:00:03Z', kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'le sous-agent a rendu son rapport' } },
+    ];
+    // La session du sous-agent : sa TÂCHE (premier message), un script, sa
+    // réponse.
+    const subEvents: lymaille.SessionEvent[] = [
+      { session: 'sub-1', at: '2026-12-01T00:00:00Z', kind: { type: 'user_message', turn: 1, text: 'la tâche confiée au sous-agent' } },
+      { session: 'sub-1', at: '2026-12-01T00:00:01Z', kind: { type: 'script', agent: 'analyste', script: 'lire()', script_truncated: false, duration_ms: 120, result: 'sortie', truncated: false, error: null } },
+      { session: 'sub-1', at: '2026-12-01T00:00:02Z', kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'rapport du sous-agent' } },
+    ];
+    on('GET', /\/conversations\/sess-main\/history/, () => json({ events: mainEvents }));
+    on('GET', /\/conversations\/sub-1\/history/, () => json({ events: subEvents }));
+
+    const wrapper = mount(ContextChat, {
+      props: { kind: 'project', data: { project_name: 'demo' }, session: 'sess-main' },
+    });
+    await settle();
+
+    // Garde anti-vacuité : la carte de sous-agent est bien rendue depuis
+    // l'historique (partie `data-subagent`) — sans chargeur fourni par l'hôte,
+    // elle n'offre PAS de bouton (« Voir la conversation » n'existe QUE si le
+    // chargeur `subSessionLoaderKey` est fourni).
+    expect(wrapper.find('.chat-subagent-card').exists()).toBe(true);
+    const toggle = wrapper.find('.chat-subagent-card__toggle');
+    expect(toggle.exists()).toBe(true);
+
+    await toggle.trigger('click');
+
+    // L'historique de la session du sous-agent est lu AVEC ses scripts
+    // (`?scripts=true`).
+    await vi.waitFor(() => {
+      const reads = calls.filter((c) => c.url.startsWith('/api/v1/lymaille/conversations/sub-1/history'));
+      expect(reads).toHaveLength(1);
+      expect(reads[0]?.url).toContain('scripts=true');
+    }, { timeout: 5000 });
+
+    // Ses messages sont rendus dans la carte — la TÂCHE en premier.
+    await vi.waitFor(() => {
+      const card = wrapper.get('.chat-subagent-card__conversation');
+      const text = card.text();
+      expect(text).toContain('la tâche confiée au sous-agent');
+      expect(text).toContain('rapport du sous-agent');
+      expect(text.indexOf('la tâche confiée au sous-agent')).toBeLessThan(
+        text.indexOf('rapport du sous-agent'),
+      );
+    }, { timeout: 5000 });
+
+    // Sans changer la conversation courante : aucune session créée, l'historique
+    // principal pas relu, ses messages et la saisie toujours là.
+    expect(calledWith('POST', '/api/v1/lymaille/conversations')).toHaveLength(0);
+    expect(
+      calls.filter((c) => c.url.startsWith('/api/v1/lymaille/conversations/sess-main/history')),
+    ).toHaveLength(1);
+    expect(wrapper.text()).toContain('inspecte le dépôt');
+    expect(wrapper.find('textarea').exists()).toBe(true);
+  });
+
   // Handles de ContextChat.sdd : les événements d'hôte du flux (`onHostEvent` du
   // transport) sont passés à `handleHostEvent` (`../uiActions.sdd`). Bout en bout :
   // le VRAI ContextChat, le VRAI transport lymaille, un événement d'hôte `navigate`

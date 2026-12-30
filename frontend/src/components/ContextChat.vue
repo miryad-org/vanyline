@@ -4,6 +4,7 @@ import type { ChatTransport, UIMessage, UIMessageChunk } from 'ai';
 import {
   ChatWindow,
   lymailleTransport,
+  subSessionLoaderKey,
   type AttachmentsRegistry,
   type LymailleChatPort,
 } from '@vanyline/ui';
@@ -80,6 +81,26 @@ provide('vanyline.chatBackend', {
   listConversations: () => backend.value.listConversations(),
   loadMessages: (id: string) => backend.value.loadMessages(id),
   createConversation: () => backend.value.createConversation(),
+});
+/** Chargeur de sous-conversation de la carte de sous-agent (`ContextChat.sdd`,
+ *  Scenario « la conversation d'un sous-agent s'ouvre » ; clé `subSessionLoaderKey`
+ *  de `@vanyline/ui` — l'UI ne connaît aucune URL) : lit l'historique de la
+ *  session du sous-agent AVEC ses scripts et le rend en messages — la conversion
+ *  historique → messages de `contextChatBackend.loadMessages` (scripts demandés),
+ *  puis la forme `UIMessage` de la reprise de `ChatSession` (parties si le
+ *  message en porte, sinon le texte seul). N'agit QUE sur la session demandée :
+ *  la conversation courante n'est pas changée. Une erreur se propage — la carte
+ *  affiche sa notice, jamais l'erreur brute (`chatRender.sdd`). */
+provide(subSessionLoaderKey, async (session: string): Promise<UIMessage[]> => {
+  const records = await backend.value.loadMessages(session);
+  return records.map((record) => ({
+    id: record.id,
+    role: record.role,
+    parts:
+      Array.isArray(record.parts) && record.parts.length > 0
+        ? record.parts
+        : [{ type: 'text' as const, text: record.content }],
+  })) as UIMessage[];
 });
 /** Coloration des blocs de code du chat : mêmes langages et même thème que
  *  l'éditeur de l'IDE (`chatRender.sdd`, Exposes `ChatCodeBlock`). */
