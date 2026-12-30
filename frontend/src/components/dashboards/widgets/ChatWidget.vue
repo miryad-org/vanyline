@@ -7,6 +7,7 @@
 // `DashboardRenderer` ; aucune valeur de `config` n'est interprétée comme du HTML
 // ou du code (`CON-1`). Le défilement est interne au widget (`layout.sdd`).
 import { computed, inject } from 'vue';
+import type { AttachmentsRegistry } from '@vanyline/ui';
 import ContextChat from '../../ContextChat.vue';
 import type { ContextKind } from '../../../api/contextChatBackend';
 import { useSandboxChatData } from '../../../composables/useSandboxChatData';
@@ -49,6 +50,13 @@ const data = computed<Record<string, unknown>>(() => {
  *  relais est alors ignoré. */
 const events = inject(dashboardEventsKey, null);
 
+/** Registre des pièces jointes (sendToAssistant.sdd, Handles) : fourni par
+ *  `DashboardRenderer` quand le tableau contient un widget `chat` (ou par la
+ *  coquille — IdeShell), transmis à `ContextChat` dont la saisie montre les
+ *  pièces en attente (`attachments.sdd`). Absent : le chat garde son registre
+ *  propre. */
+const ideAttachments = inject<AttachmentsRegistry | null>('ide-attachments', null);
+
 /** Relais de la fin de tour au tableau (rafraîchissement des widgets concernés). */
 function onTurnFinished(): void {
   events?.emitTurnFinished();
@@ -57,7 +65,12 @@ function onTurnFinished(): void {
 
 <template>
   <div class="chat-widget" data-widget="chat">
-    <ContextChat :kind="kind" :data="data" @turn-finished="onTurnFinished" />
+    <ContextChat
+      :kind="kind"
+      :data="data"
+      :attachments="ideAttachments ?? undefined"
+      @turn-finished="onTurnFinished"
+    />
   </div>
 </template>
 

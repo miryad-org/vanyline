@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mount } from '@vue/test-utils';
+import { createAttachments } from '@vanyline/ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ChatWidget from './ChatWidget.vue';
 import { dashboardEventsKey } from '../WidgetFrame.vue';
@@ -16,7 +17,7 @@ const chat = vi.hoisted(() => ({
   // La proxy reactive des props est conservée telle quelle : les assertions lisent
   // la valeur courante (les `data` d'une sandbox arrivent après GET /api/me).
   instances: [] as Array<{
-    props: { kind: string; data: unknown };
+    props: { kind: string; data: unknown; attachments?: unknown };
     emit: (event: 'turn-finished' | 'update:session') => void;
   }>,
 }));
@@ -29,6 +30,9 @@ vi.mock('../../ContextChat.vue', async () => {
       props: {
         kind: { type: String, default: '' },
         data: { type: Object, default: () => ({}) },
+        // Registre des pièces jointes relayé par le widget (sendToAssistant.sdd,
+        // Handles) : absent quand le widget n'en reçoit aucun.
+        attachments: { type: Object, default: undefined },
       },
       emits: ['turn-finished', 'update:session'],
       setup(props, { emit }) {
@@ -128,6 +132,26 @@ describe('ChatWidget', () => {
     const instance = chat.instances.at(-1)!;
     expect(instance.props.kind).toBe('home');
     expect(instance.props.data).toEqual({});
+  });
+
+  // Relais du registre « envoyer à l'assistant » (sendToAssistant.sdd, Handles,
+  // tâche 0.2.0) : le widget passe le registre injecté (`ide-attachments`, fourni
+  // par `DashboardRenderer` quand le tableau contient un chat, ou par IdeShell) à
+  // `ContextChat` — la saisie du chat montre alors les pièces jointes
+  // (`attachments.sdd` : la chaîne ChatWindow → ChatSession → ChatComposer est
+  // verrouillée par ses propres specs).
+  it('sendToAssistant.sdd Handles — transmet le registre injecté « ide-attachments » à ContextChat', () => {
+    const registry = createAttachments();
+    mount(ChatWidget, {
+      props: { config: {}, project: 'demo' },
+      global: { provide: { 'ide-attachments': registry } },
+    });
+    expect(chat.instances.at(-1)!.props.attachments).toBe(registry);
+  });
+
+  it('sans registre fourni, ContextChat est monté sans registre (il garde le sien)', () => {
+    mount(ChatWidget, { props: { config: {}, project: 'demo' } });
+    expect(chat.instances.at(-1)!.props.attachments).toBeUndefined();
   });
 });
 

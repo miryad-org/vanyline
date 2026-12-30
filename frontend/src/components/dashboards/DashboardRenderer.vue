@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, provide } from 'vue';
+import { computed, inject, provide, ref } from 'vue';
 import type { DashboardView, Widget } from '@vanyline/protocol';
+import { createAttachments, type AttachmentsRegistry } from '@vanyline/ui';
 import { canMount, lookup, type MountContext } from './widgetRegistry';
 import WidgetFrame from './WidgetFrame.vue';
 import { dashboardEventsKey, type DashboardEvents } from './WidgetFrame.vue';
 import { MD_MIN_WIDTH, useViewportWidth } from './viewport';
+import { CHAT_WIDGET_TYPE } from '../sendToAssistant';
 
 /** Moteur de rendu d'un tableau (`DashboardRenderer.sdd`) : place chaque widget sur la
  *  grille de 12 colonnes (ou en pile sous 768 px) et le monte dans un cadre qui isole ses
@@ -39,6 +41,32 @@ const events: DashboardEvents = {
   },
 };
 provide(dashboardEventsKey, events);
+
+// --- Registre des pièces jointes du tableau (sendToAssistant.sdd, Handles) -----
+// Fourni quand le tableau contient un widget `chat` et qu'aucun registre n'est
+// déjà fourni : dans l'IDE c'est IdeShell qui fournit `ide-attachments` (ce
+// provide ne s'y substitue pas). `open-assistant` amène le premier widget chat à
+// l'écran. Le type du widget est cité via la constante du composable — le moteur
+// n'importe aucun widget ni ne connaît leur contenu (`DashboardRenderer.sdd`,
+// Must not) ; la détection se fait sur la DEFINITION du tableau, au montage.
+const rootEl = ref<HTMLElement | null>(null);
+const registreDejaFourni = inject<AttachmentsRegistry | null>('ide-attachments', null);
+if (
+  registreDejaFourni === null &&
+  props.dashboard.widgets.some((w) => w.type === CHAT_WIDGET_TYPE)
+) {
+  provide('ide-attachments', createAttachments());
+  provide('open-assistant', () => {
+    const chat = props.dashboard.widgets.find((w) => w.type === CHAT_WIDGET_TYPE);
+    if (chat === undefined) return;
+    // La cellule du premier widget chat (ordre de la definition), amenée à
+    // l'écran par le défilement le plus court.
+    const cellule = [...(rootEl.value?.querySelectorAll('[data-widget-id]') ?? [])].find(
+      (element) => element.getAttribute('data-widget-id') === chat.id,
+    );
+    cellule?.scrollIntoView({ block: 'nearest' });
+  });
+}
 
 /** Sous 768 px : une colonne, dans l'ordre `y` puis `x` — sauf une disposition en
  *  colonnes (`DashboardRenderer.sdd`, Scenario `colonnes indépendantes`), qui
@@ -199,6 +227,7 @@ const frameStyle = computed(() =>
 
 <template>
   <div
+    ref="rootEl"
     class="dashboard-renderer"
     style="height: 100%; min-width: 0; overflow-y: auto; overflow-x: hidden; min-height: 0"
   >

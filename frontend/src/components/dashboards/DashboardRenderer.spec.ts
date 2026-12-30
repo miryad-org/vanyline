@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { h, inject, nextTick } from 'vue';
+import { createAttachments, type AttachmentsRegistry } from '@vanyline/ui';
 import DashboardRenderer from './DashboardRenderer.vue';
 import WidgetFrame, { dashboardEventsKey } from './WidgetFrame.vue';
 import type { DashboardView, Widget } from '@vanyline/protocol';
@@ -15,10 +16,29 @@ import type { DashboardView, Widget } from '@vanyline/protocol';
 const BoomComponent = { setup() { throw new Error('panne du widget'); }, render: () => null };
 
 /** Composant qui enregistre le canal d'événements fourni par le moteur (câblage). */
-const caught = vi.hoisted(() => ({ events: [] as Array<unknown> }));
+const caught = vi.hoisted(() => ({
+  events: [] as Array<unknown>,
+  /** Fournitures « envoyer à l'assistant » vues par les sondes (sendToAssistant.sdd,
+   *  Handles) : registre `ide-attachments` et action `open-assistant` injectés. */
+  assistants: [] as Array<{ registry: AttachmentsRegistry | null; open: (() => void) | null }>,
+}));
 const RelayProbe = {
   setup() {
     caught.events.push(inject(dashboardEventsKey, null));
+    return () => null;
+  },
+};
+
+/** Sonde des fournitures « envoyer à l'assistant » (sendToAssistant.sdd, Handles) :
+ *  enregistre le registre `ide-attachments` et l'action `open-assistant` que le moteur
+ *  fournit quand le tableau contient un widget `chat` et qu'aucun registre n'est déjà
+ *  fourni. */
+const AssistantProbe = {
+  setup() {
+    caught.assistants.push({
+      registry: inject<AttachmentsRegistry | null>('ide-attachments', null),
+      open: inject<(() => void) | null>('open-assistant', null),
+    });
     return () => null;
   },
 };
@@ -59,12 +79,17 @@ vi.mock('./widgetRegistry', async (importOriginal) => {
       if (type === 'chat') {
         return { component: FillProbe, needs: { project: false, sandbox: false }, source: 'shared' as const, fill: true };
       }
+      // Sonde des fournitures « envoyer à l'assistant » (sendToAssistant.sdd,
+      // Handles) : enregistre ce que le moteur fournit au tableau.
+      if (type === 'assistant-probe') {
+        return { component: AssistantProbe, needs: { project: false, sandbox: false }, source: 'config' as const, fill: false };
+      }
       return actual.lookup(type);
     },
     // `canMount` du registre réel consulte le VRAI `lookup` : les types de test doivent y
     // rester admis, sinon le moteur les rejetterait comme type inconnu.
     canMount: (type: string, ctx: { project?: string; sandbox?: string }) =>
-      type === 'boom' || type === 'relay' ? true : actual.canMount(type, ctx),
+      type === 'boom' || type === 'relay' || type === 'assistant-probe' ? true : actual.canMount(type, ctx),
   };
 });
 
@@ -91,6 +116,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   setViewportWidth(1024);
   caught.events.length = 0;
+  caught.assistants.length = 0;
 });
 
 describe('DashboardRenderer', () => {
@@ -481,6 +507,115 @@ describe('DashboardRenderer', () => {
       const source = readFileSync(chemin, 'utf8');
       expect(source, `${fichier} n'importe aucun widget`).not.toMatch(/(?:from\s+|import\()\s*['"]\.\/widgets\//);
     }
+  });
+});
+
+// Fournisseur du registre « envoyer à l'assistant » (sendToAssistant.sdd, Handles,
+// tâche 0.2.0) : `DashboardRenderer` fournit `ide-attachments` + `open-assistant`
+// quand le tableau contient un widget `chat` et qu'aucun registre n'est déjà fourni
+// (dans l'IDE, c'est IdeShell qui le fournit — ce provide ne s'y substitue pas).
+// `open-assistant` amène le premier widget chat à l'écran.
+describe('sendToAssistant — fournisseur du registre (sendToAssistant.sdd, Handles)', () => {
+  const json = (body: unknown): Response =>
+    new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+  function setupFeedFetch(): void {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : String(input);
+      // Le feed lit ses sources et ses entrées (`feedsClient.ts`) : liste vide,
+      // le widget se monte sans entrée à joindre (la tâche 0.2.2 portera le bouton).
+      if (url.includes('/feeds')) return json([]);
+      return new Response('<!doctype html><html></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      });
+    });
+  }
+
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  it("Scenario: sans chat à l'écran — aucun bouton « Envoyer à l'assistant » : aucun registre fourni", () => {
+    setViewportWidth(1200);
+    mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([
+          widget('p', 'assistant-probe', { x: 0, y: 0, w: 6, h: 4 }),
+          widget('m', 'markdown', { x: 6, y: 0, w: 6, h: 4 }),
+        ]),
+        context: {},
+      },
+    });
+
+    const fourni = caught.assistants[0];
+    expect(fourni, 'la sonde est montée').toBeTruthy();
+    expect(fourni!.registry, 'aucun registre : le bouton n\'est pas rendu').toBeNull();
+    expect(fourni!.open, 'aucune action d\'ouverture').toBeNull();
+  });
+
+  it("Scenario: tableau avec chat — un tableau avec chat et feed fournit le registre ; une pièce y attend", async () => {
+    setupFeedFetch();
+    setViewportWidth(1200);
+    const wrapper = mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([
+          widget('p', 'assistant-probe', { x: 0, y: 0, w: 6, h: 4 }),
+          widget('f', 'feed', { x: 6, y: 0, w: 6, h: 4 }),
+          widget('c', 'chat', { x: 0, y: 4, w: 12, h: 6 }),
+        ]),
+        context: { project: 'demo' },
+      },
+    });
+    await settle();
+
+    const fourni = caught.assistants[0];
+    expect(fourni!.registry, 'le tableau avec chat fournit le registre').not.toBeNull();
+    expect(fourni!.open, 'l\'action d\'ouverture est fournie').not.toBeNull();
+    expect(wrapper.find('[data-widget="feed"]').exists(), 'le feed est monté').toBe(true);
+
+    // Une pièce de flux y attend (le bouton flux de la tâche 0.2.2 la joindra ;
+    // la saisie du widget chat la montrera — registre transmis par ChatWidget).
+    fourni!.registry!.attach({ kind: 'flux', label: 'Entrée de flux', text: 'titre, source, date, résumé' });
+    expect(fourni!.registry!.pending.value).toHaveLength(1);
+    expect(fourni!.registry!.pending.value[0]!.kind).toBe('flux');
+    wrapper.unmount();
+  });
+
+  it('qu\'aucun registre n\'est déjà fourni : le registre existant (IdeShell) est conservé', () => {
+    setViewportWidth(1200);
+    const existant = createAttachments();
+    mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([
+          widget('p', 'assistant-probe', { x: 0, y: 0, w: 6, h: 4 }),
+          widget('c', 'chat', { x: 0, y: 4, w: 12, h: 6 }),
+        ]),
+        context: {},
+      },
+      global: { provide: { 'ide-attachments': existant } },
+    });
+
+    expect(caught.assistants[0]!.registry, 'le registre déjà fourni n\'est pas substitué').toBe(existant);
+  });
+
+  it('open-assistant amène le premier widget chat à l\'écran', () => {
+    setViewportWidth(1200);
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+    mount(DashboardRenderer, {
+      props: {
+        dashboard: dashboard([
+          widget('p', 'assistant-probe', { x: 0, y: 0, w: 12, h: 2 }),
+          widget('m', 'markdown', { x: 0, y: 2, w: 12, h: 2 }),
+          widget('c1', 'chat', { x: 0, y: 4, w: 12, h: 6 }),
+          widget('c2', 'chat', { x: 0, y: 10, w: 12, h: 6 }),
+        ]),
+        context: {},
+      },
+    });
+
+    caught.assistants[0]!.open!();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    const cible = scroll.mock.contexts[0] as HTMLElement;
+    expect(cible.getAttribute('data-widget-id'), 'le PREMIER widget chat est amené à l\'écran').toBe('c1');
   });
 });
 
