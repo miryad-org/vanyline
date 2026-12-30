@@ -1,6 +1,7 @@
 pub mod agent_choices;
 pub mod artifacts;
 pub mod feeds;
+pub mod groups;
 pub mod me;
 pub mod owners;
 pub mod probes;
@@ -130,6 +131,9 @@ pub fn api_router() -> Router<AppState> {
             "/agent-choices/effective",
             get(agent_choices::get_effective),
         )
+        // Noms des groupes pour les formulaires d'administration (api/groups.sdd —
+        // réservé à l'administrateur, 403 sinon).
+        .route("/groups", get(groups::handler_list_groups))
 }
 
 #[cfg(test)]
@@ -356,6 +360,18 @@ mod tests {
                 "{methode} {uri} doit être monté"
             );
         }
+    }
+
+    /// Route `GET /groups` (./groups.sdd — 31ᵉ enregistrement de la table de
+    /// ./mod.sdd) montée sur le router : le refus d'authentification ou de droit en aval
+    /// est le contrat de `./groups.rs`, pas de CE fichier.
+    #[tokio::test]
+    async fn api_router_expose_le_chemin_groups() {
+        assert_ne!(
+            ask("GET", "/api/groups").await,
+            StatusCode::NOT_FOUND,
+            "GET /api/groups doit être monté"
+        );
     }
 
     /// Chemins des choix d'agents (`./agent_choices.sdd` — `dsd/app/sessions.md#FR-17`,
