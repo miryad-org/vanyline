@@ -88,7 +88,12 @@ truncated: boolean,
 /**
  * Erreur levée par le script, masquée par l'amont, le cas échéant.
  */
-error: string | null, } | { "type": "mcp_call", 
+error: string | null, 
+/**
+ * Le script a tourné dans une inspection (`./event.sdd`, tâche 0.13.0) : omis du
+ * JSON quand faux.
+ */
+inspection?: boolean, } | { "type": "mcp_call", 
 /**
  * Rôle du serveur MCP dans la session.
  */
@@ -188,7 +193,19 @@ watchers: Array<string>, } | { "type": "watcher_disarmed",
 /**
  * Identifiant du watcher désarmé par le plafond horaire.
  */
-watcher: string, } | { "type": "reasoning_delta", 
+watcher: string, } | { "type": "subagent_started", 
+/**
+ * Identifiant du run lancé.
+ */
+run: string, 
+/**
+ * Identifiant de la session du sous-agent (dérivée par le registre).
+ */
+session: string, 
+/**
+ * Nom du sous-agent lancé.
+ */
+agent: string, } | { "type": "reasoning_delta", 
 /**
  * Rang du tour auquel appartient le fragment.
  */
