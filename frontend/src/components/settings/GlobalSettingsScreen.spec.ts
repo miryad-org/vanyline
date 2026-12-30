@@ -579,10 +579,65 @@ describe('GlobalSettingsScreen — préfixes du modèle d\'embedding', () => {
     vi.unstubAllGlobals();
   });
 
-  /** Valeur d'un champ texte porté par son `aria-label`. */
-  function valeurInput(wrapper: VueWrapper, libelle: string): string {
-    return (wrapper.get(`input[aria-label="${libelle}"]`).element as HTMLInputElement).value;
+  /** Valeur d'un champ multiligne (`textarea`) porté par son `aria-label`. */
+  function valeurTextarea(wrapper: VueWrapper, libelle: string): string {
+    return (wrapper.get(`textarea[aria-label="${libelle}"]`).element as HTMLTextAreaElement).value;
   }
+
+  // And : les deux champs sont multilignes (`textarea`) — un préfixe de consigne
+  // comme « Instruct: …\nQuery: » se saisit et revient avec son retour à la ligne.
+  it('les deux champs de préfixe sont des `textarea` : un préfixe à retour à la ligne se saisit et part tel quel', async () => {
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    const prefixe = 'Instruct: ...\nQuery: ';
+    const spy = mockServer({
+      'GET /api/v1/lymaille_profiles': () => json(paged([QWEN])),
+      'GET /api/v1/app-settings': () => json(paged([])),
+      [`GET ${ROUTE_PROVIDERS}`]: () => json(paged(FOURNISSEURS)),
+      [`GET ${ROUTE_EMBEDDING}`]: () => json(etat()),
+      'POST /api/v1/probes/providers/11/models': () => json(sonde(['modele-768'])),
+      [`PUT ${ROUTE_EMBEDDING}`]: () => json({}, 204),
+    });
+    const wrapper = mount(GlobalSettingsScreen);
+    await flush();
+
+    // Les deux champs sont multilignes.
+    expect(wrapper.find('textarea[aria-label="Préfixe de requête"]').exists()).toBe(true);
+    expect(wrapper.find('textarea[aria-label="Préfixe de document"]').exists()).toBe(true);
+    // Style de contrôle partagé (`Must` : tous les champs de l'écran).
+    expect(wrapper.get('textarea[aria-label="Préfixe de requête"]').classes()).toContain('field-input');
+    expect(wrapper.get('textarea[aria-label="Préfixe de document"]').classes()).toContain('field-input');
+
+    await wrapper.get(`select[aria-label="Fournisseur d'embedding"]`).setValue('mono');
+    await flush();
+    await wrapper.get(`select[aria-label="Modèle d'embedding"]`).setValue('modele-768');
+
+    // Un préfixe de consigne se saisit avec son retour à la ligne, et la `PUT` le
+    // porte tel quel (rien n'est retiré des retours à la ligne).
+    await wrapper.get('textarea[aria-label="Préfixe de requête"]').setValue(prefixe);
+    await wrapper.get('form').trigger('submit');
+    await flush();
+    const put = spy.mock.calls.find(([u, i]) => u === ROUTE_EMBEDDING && i?.method === 'PUT');
+    expect(put).toBeDefined();
+    expect(JSON.parse(String(put![1]?.body)).query_prefix).toBe(prefixe);
+  });
+
+  it('un préfixe enregistré avec retour à la ligne revient dans le champ avec son retour à la ligne', async () => {
+    const prefixe = 'Instruct: ...\nQuery: ';
+    const wrapper = await monterEcran({
+      [`GET ${ROUTE_EMBEDDING}`]: () =>
+        json(
+          etat({
+            setting: { ...REGLAGE, query_prefix: prefixe, passage_prefix: 'Instruct: ...\nPassage: ' },
+          }),
+        ),
+      'POST /api/v1/probes/providers/11/models': () => json(sonde(['modele-768'])),
+    });
+
+    // Les champs se remplissent depuis `setting` : le retour à la ligne revient tel
+    // quel (aucun trim, aucune normalisation).
+    expect(valeurTextarea(wrapper, 'Préfixe de requête')).toBe(prefixe);
+    expect(valeurTextarea(wrapper, 'Préfixe de document')).toBe('Instruct: ...\nPassage: ');
+  });
 
   it('deux champs facultatifs dits comme tels, remplis depuis `setting`', async () => {
     const wrapper = await monterEcran({
@@ -600,11 +655,11 @@ describe('GlobalSettingsScreen — préfixes du modèle d\'embedding', () => {
     expect(section.text()).toContain('Préfixe de requête (facultatif)');
     expect(section.text()).toContain('Préfixe de document (facultatif)');
     // Les champs se remplissent depuis `setting`.
-    expect(valeurInput(wrapper, 'Préfixe de requête')).toBe('query: ');
-    expect(valeurInput(wrapper, 'Préfixe de document')).toBe('passage: ');
+    expect(valeurTextarea(wrapper, 'Préfixe de requête')).toBe('query: ');
+    expect(valeurTextarea(wrapper, 'Préfixe de document')).toBe('passage: ');
     // Style de contrôle partagé (`Must` : tous les champs de l'écran).
-    expect(wrapper.get('input[aria-label="Préfixe de requête"]').classes()).toContain('field-input');
-    expect(wrapper.get('input[aria-label="Préfixe de document"]').classes()).toContain('field-input');
+    expect(wrapper.get('textarea[aria-label="Préfixe de requête"]').classes()).toContain('field-input');
+    expect(wrapper.get('textarea[aria-label="Préfixe de document"]').classes()).toContain('field-input');
   });
 
   it('un réglage sans préfixe laisse les champs vides', async () => {
@@ -613,8 +668,8 @@ describe('GlobalSettingsScreen — préfixes du modèle d\'embedding', () => {
       'POST /api/v1/probes/providers/11/models': () => json(sonde(['modele-768'])),
     });
 
-    expect(valeurInput(wrapper, 'Préfixe de requête')).toBe('');
-    expect(valeurInput(wrapper, 'Préfixe de document')).toBe('');
+    expect(valeurTextarea(wrapper, 'Préfixe de requête')).toBe('');
+    expect(valeurTextarea(wrapper, 'Préfixe de document')).toBe('');
   });
 
   it('la `PUT` porte les préfixes : omis quand vides, espaces de fin conservés', async () => {
@@ -635,7 +690,7 @@ describe('GlobalSettingsScreen — préfixes du modèle d\'embedding', () => {
 
     // Préfixe de requête seul : l'espace de fin est conservé, le préfixe de document
     // vide est OMIS du corps.
-    await wrapper.get('input[aria-label="Préfixe de requête"]').setValue('query: ');
+    await wrapper.get('textarea[aria-label="Préfixe de requête"]').setValue('query: ');
     await wrapper.get('form').trigger('submit');
     await flush();
     let put = spy.mock.calls.find(([u, i]) => u === ROUTE_EMBEDDING && i?.method === 'PUT');
@@ -647,7 +702,7 @@ describe('GlobalSettingsScreen — préfixes du modèle d\'embedding', () => {
     });
 
     // Puis les deux préfixes : tous deux portent, espaces de fin conservés.
-    await wrapper.get('input[aria-label="Préfixe de document"]').setValue('doc: ');
+    await wrapper.get('textarea[aria-label="Préfixe de document"]').setValue('doc: ');
     await wrapper.get('form').trigger('submit');
     await flush();
     const puts = spy.mock.calls.filter(([u, i]) => u === ROUTE_EMBEDDING && i?.method === 'PUT');
@@ -681,7 +736,7 @@ describe('GlobalSettingsScreen — préfixes du modèle d\'embedding', () => {
     // Modèle inchangé (présélectionné depuis `setting`), seul le préfixe de document
     // change.
     expect(valeur(wrapper.get(`select[aria-label="Modèle d'embedding"]`))).toBe('modele-768');
-    await wrapper.get('input[aria-label="Préfixe de document"]').setValue('doc: ');
+    await wrapper.get('textarea[aria-label="Préfixe de document"]').setValue('doc: ');
     await wrapper.get('form').trigger('submit');
     await flush();
 
@@ -719,7 +774,7 @@ describe('GlobalSettingsScreen — préfixes du modèle d\'embedding', () => {
 
     // Modèle, fournisseur et préfixe de document inchangés : seul le préfixe de
     // requête change.
-    await wrapper.get('input[aria-label="Préfixe de requête"]').setValue('recherche: ');
+    await wrapper.get('textarea[aria-label="Préfixe de requête"]').setValue('recherche: ');
     await wrapper.get('form').trigger('submit');
     await flush();
 

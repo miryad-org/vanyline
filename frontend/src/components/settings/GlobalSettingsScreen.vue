@@ -484,29 +484,29 @@ onBeforeUnmount(arreteVectorisation);
           </label>
 
           <!-- Les deux préfixes sont facultatifs, dits comme tels ; les espaces de fin
-               sont conservés (`Scenario: préfixes du modèle d'embedding`). -->
+               sont conservés (`Scenario: préfixes du modèle d'embedding`). Multilignes
+               (`textarea`) : un préfixe de consigne avec retour à la ligne se saisit
+               et revient tel quel — aucun trim, aucune normalisation. -->
           <label class="global-settings__field">
             <span>Préfixe de requête (facultatif)</span>
-            <input
+            <textarea
               v-model="formEmbedding.queryPrefix"
               class="field-input"
-              type="text"
               placeholder="placé devant les questions"
               aria-label="Préfixe de requête"
               :disabled="!embeddingDisponible"
-            />
+            ></textarea>
           </label>
 
           <label class="global-settings__field">
             <span>Préfixe de document (facultatif)</span>
-            <input
+            <textarea
               v-model="formEmbedding.passagePrefix"
               class="field-input"
-              type="text"
               placeholder="placé devant les documents"
               aria-label="Préfixe de document"
               :disabled="!embeddingDisponible"
-            />
+            ></textarea>
           </label>
 
           <!-- Tant que la sonde n'a pas répondu : les modèles se chargent, on
@@ -583,6 +583,11 @@ onBeforeUnmount(arreteVectorisation);
 .global-settings__field input {
   min-height: var(--ctl-h);
   max-width: 100%;
+}
+
+.global-settings__field textarea {
+  max-width: 100%;
+  resize: vertical;
 }
 
 .global-settings__save {
