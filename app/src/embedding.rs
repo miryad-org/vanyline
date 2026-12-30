@@ -81,11 +81,22 @@ struct Reglage {
     model: String,
     /// Dimension des vecteurs du modèle.
     dimensions: u64,
+    /// Préfixe placé devant les QUESTIONS (`Scenario` « préfixes de requête et de
+    /// document » ; côté client : spec `GlobalSettingsScreen.sdd` du frontend) ; `None`
+    /// quand le réglage a été enregistré avant l'ajout des préfixes ou qu'aucun n'est
+    /// donné — les clés sont alors absentes du JSON rendu.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    query_prefix: Option<String>,
+    /// Préfixe placé devant les DOCUMENTS (même Scenario) ; `None` quand aucun n'est donné.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    passage_prefix: Option<String>,
 }
 
-/// Corps de la `PUT` : `{provider, model, dimensions?}` (`Exposes`) — `dimensions` est
-/// optionnelle : sans elle, la dimension est mesurée (`Must` « dimension mesurée ») ; le
-/// réglage écrit porte toujours la dimension, annoncée ou mesurée.
+/// Corps de la `PUT` : `{provider, model, dimensions?, query_prefix?, passage_prefix?}`
+/// (`Exposes`) — `dimensions` est optionnelle : sans elle, la dimension est mesurée
+/// (`Must` « dimension mesurée ») ; le réglage écrit porte toujours la dimension, annoncée
+/// ou mesurée. Les deux préfixes sont optionnels : absents ou vides, aucun
+/// (`Scenario` « préfixes de requête et de document »).
 #[derive(Deserialize)]
 struct Corps {
     /// Nom du fournisseur lymaille qui sert le modèle.
@@ -94,6 +105,12 @@ struct Corps {
     model: String,
     /// Dimension annoncée des vecteurs du modèle ; `None` quand elle doit être mesurée.
     dimensions: Option<u64>,
+    /// Préfixe placé devant les questions ; `None` quand absent du corps.
+    #[serde(default)]
+    query_prefix: Option<String>,
+    /// Préfixe placé devant les documents ; `None` quand absent du corps.
+    #[serde(default)]
+    passage_prefix: Option<String>,
 }
 
 /// L'état rendu par `GET /api/v1/admin/embedding` (`Exposes`).
@@ -244,6 +261,8 @@ pub(crate) async fn monter(db: DatabaseConnection, secrets: &AppSecretResolver) 
                     &reglage.provider,
                     &reglage.model,
                     reglage.dimensions,
+                    reglage.query_prefix.as_deref(),
+                    reglage.passage_prefix.as_deref(),
                 )
                 .await
                 {
@@ -385,12 +404,14 @@ async fn obtenir(
     }))
 }
 
-/// `PUT /api/v1/admin/embedding` (`Exposes`) : corps `{provider, model, dimensions?}` —
-/// essai réel du modèle (`Must`), puis écriture du réglage et pose du fournisseur sans
-/// redémarrage (`Must` : `set_provider`). Sans `dimensions`, la dimension est d'abord
-/// mesurée (`Must` « dimension mesurée ») : elle suit ensuite l'essai et l'écriture comme
-/// une dimension annoncée. Un essai refusé ne laisse RIEN derrière lui (`Scenario` refus à
-/// l'essai) : le réglage et le fournisseur précédents restent.
+/// `PUT /api/v1/admin/embedding` (`Exposes`) : corps `{provider, model, dimensions?,
+/// query_prefix?, passage_prefix?}` — essai réel du modèle (`Must`), puis écriture du
+/// réglage et pose du fournisseur sans redémarrage (`Must` : `set_provider`). Les préfixes
+/// sont optionnels : absents ou vides, aucun ; un préfixe de plus de 256 octets est refusé
+/// (`Scenario` « préfixes de requête et de document »). Sans `dimensions`, la dimension est
+/// d'abord mesurée (`Must` « dimension mesurée ») : elle suit ensuite l'essai et l'écriture
+/// comme une dimension annoncée. Un essai refusé ne laisse RIEN derrière lui (`Scenario`
+/// refus à l'essai) : le réglage et le fournisseur précédents restent.
 async fn enregistrer(
     user: AuthUser,
     State(state): State<AppState>,
@@ -425,6 +446,8 @@ async fn enregistrer(
         &corps.provider,
         &corps.model,
         dimensions,
+        corps.query_prefix.as_deref(),
+        corps.passage_prefix.as_deref(),
     )
     .await?;
     essayer(&embedder).await?;
@@ -435,6 +458,8 @@ async fn enregistrer(
         provider: corps.provider,
         model: corps.model,
         dimensions,
+        query_prefix: corps.query_prefix,
+        passage_prefix: corps.passage_prefix,
     };
     ecrire_reglage(&state.auth.db, &reglage).await?;
     service
@@ -637,7 +662,8 @@ fn cle_fournisseur(
 /// [`Erreur::FournisseurInconnu`] si le fournisseur ne nomme aucun fournisseur déclaré ;
 /// [`Erreur::EssaiRefuse`] si l'annonce n'est pas essayable (bornes de
 /// `verifier_fournisseur` de miryad-core, repliées dans `VNL-EMB-002` avec une raison fixe),
-/// la définition est illisible ou le secret est introuvable — la raison ne porte aucun secret
+/// si un préfixe dépasse 256 octets (`Scenario` « préfixes de requête et de document »), la
+/// définition est illisible ou le secret est introuvable — la raison ne porte aucun secret
 /// (`Must not`).
 async fn construire_embedder(
     db: &DatabaseConnection,
@@ -645,6 +671,8 @@ async fn construire_embedder(
     fournisseur: &str,
     modele: &str,
     dimensions: u64,
+    query_prefix: Option<&str>,
+    passage_prefix: Option<&str>,
 ) -> Result<lymaille::RigEmbedder, Erreur> {
     // Bornes de `verifier_fournisseur` (miryad-core) : le service refuserait après coup un
     // modèle hors plage ou un nom vide/trop long — la `PUT` doit le dire avant l'essai, dans
@@ -654,6 +682,17 @@ async fn construire_embedder(
     if hors_bornes {
         return Err(Erreur::EssaiRefuse(
             "the embedding model name or the announced dimensions are out of bounds".to_string(),
+        ));
+    }
+    // `Scenario` « préfixes de requête et de document » : un préfixe de plus de 256 octets
+    // est refusé par `VNL-EMB-002` — même borne que le nom du modèle, même marqueur.
+    let prefixe_hors_bornes = [query_prefix, passage_prefix]
+        .into_iter()
+        .flatten()
+        .any(|prefixe| prefixe.len() > 256);
+    if prefixe_hors_bornes {
+        return Err(Erreur::EssaiRefuse(
+            "the embedding query prefix or the document prefix are out of bounds".to_string(),
         ));
     }
     let Some(moteur) = lire_fournisseur(db, fournisseur).await? else {
@@ -674,6 +713,13 @@ async fn construire_embedder(
         dimensions,
         LOT_MAX,
         LIMITE_CARACTERES,
+    )
+    // `Scenario` « préfixes de requête et de document » : le fournisseur applique les
+    // préfixes — question par le premier, documents par le second. Un préfixe absent ou
+    // vide envoie le texte inchangé (« absents ou vides : aucun » — contrat de l'amont).
+    .with_prefixes(
+        query_prefix.unwrap_or_default().to_string(),
+        passage_prefix.unwrap_or_default().to_string(),
     );
     // Le provider TLS que l'hôte pose en production (idempotent) : `rig` refuse de construire
     // son client sans lui — même motif que `./api/probes.rs`.
@@ -1625,6 +1671,74 @@ mod tests {
         );
     }
 
+    /// Scenario « préfixes de requête et de document » — banc PostgreSQL (`#[ignore]`) :
+    /// un `PUT` portant `query_prefix` et `passage_prefix` → le réglage est écrit, `GET`
+    /// rend les deux préfixes dans `setting` et le fournisseur les a appliqués (l'essai,
+    /// chemin document, a vectorisé [`ESSAI`] préfixé du préfixe de document).
+    #[tokio::test]
+    #[ignore = "exige PostgreSQL réel (MIRYAD_TEST_PG_URL) portant l'extension vector : le \
+                service d'embedding est PostgreSQL uniquement ; banc : MIRYAD_TEST_PG_URL=postgres://… \
+                cargo test -p vanyline-app --bin vanyline-app -- --ignored"]
+    async fn scenario_prefixes_de_put_puis_get() {
+        let Some(banc) = banc_embedding(ModeEmbeddings::Modele { dimensions: 768 }).await else {
+            saut_trace("préfixes de requête et de document");
+            return;
+        };
+        let db = &banc.db;
+        let state = etat_sur(db.clone());
+        let admin = cookie_session(&state, "admin-prefixes", true).await;
+        let app = super::router(Arc::clone(&banc.montage)).with_state(state);
+
+        // Given un `PUT` portant les deux préfixes…
+        let corps = json!({
+            "provider": "fournisseur-essai",
+            "model": "modele-768",
+            "dimensions": 768,
+            "query_prefix": "query: ",
+            "passage_prefix": "passage: ",
+        })
+        .to_string();
+        let (statut, _corps) = requeter(
+            &app,
+            "PUT",
+            "/api/v1/admin/embedding",
+            Some(&admin),
+            Some(&corps),
+        )
+        .await;
+        assert_eq!(
+            statut,
+            StatusCode::NO_CONTENT,
+            "le réglage s'enregistre après l'essai"
+        );
+
+        // … then `GET` rend les deux préfixes dans `setting`.
+        let (statut, corps_get) =
+            requeter(&app, "GET", "/api/v1/admin/embedding", Some(&admin), None).await;
+        assert_eq!(statut, StatusCode::OK);
+        let corps: serde_json::Value = serde_json::from_str(&corps_get).expect("corps JSON");
+        assert_eq!(
+            corps["setting"]["query_prefix"],
+            json!("query: "),
+            "le préfixe de requête est rendu : {corps}"
+        );
+        assert_eq!(
+            corps["setting"]["passage_prefix"],
+            json!("passage: "),
+            "le préfixe de document est rendu : {corps}"
+        );
+
+        // … et le fournisseur les a appliqués : l'essai (chemin document) portait le
+        // préfixe de document devant le texte fixe.
+        let recus = banc.faux.corps_recus();
+        assert!(!recus.is_empty(), "le fournisseur a bien été appelé");
+        assert_eq!(
+            recus[0]["input"][0],
+            json!("passage: vanyline"),
+            "l'essai a vectorisé le texte préfixé du préfixe de document"
+        );
+    }
+
     /// Scenario « les agents cherchent par le sens » (`./embedding.sdd`, `Must`
     /// « Recherche ») : le service monté est passé à l'assemblage des sessions, au
     /// sous-agent de workflow et au module d'hôte `project_feeds` — chacune de ces
@@ -1795,6 +1909,8 @@ mod tests {
             "fournisseur-essai",
             "modele-768",
             768,
+            None,
+            None,
         )
         .await
         .expect("le fournisseur se matérialise");
@@ -1821,6 +1937,8 @@ mod tests {
             "fournisseur-essai",
             "modele-inconnu",
             768,
+            None,
+            None,
         )
         .await
         .expect("le fournisseur se matérialise");
@@ -1851,6 +1969,8 @@ mod tests {
             "fournisseur-essai",
             "modele-768",
             512,
+            None,
+            None,
         )
         .await
         .expect("le fournisseur se matérialise");
@@ -2009,6 +2129,212 @@ mod tests {
         assert!(
             !faux.corps_recus().is_empty(),
             "la cible a bien été appelée"
+        );
+    }
+
+    /// Scenario « préfixes de requête et de document » — partie lecture : un réglage
+    /// enregistré AVANT l'ajout des préfixes (JSON sans les clés) se relit SANS préfixe —
+    /// `GET` rend `setting` sans les clés `query_prefix` / `passage_prefix`.
+    #[tokio::test]
+    async fn ancien_reglage_se_relit_sans_prefixe() {
+        let db = real_db().await;
+        // Ancienne forme : aucune clé de préfixe dans le JSON stocké.
+        semer_reglage(
+            &db,
+            json!({"provider": "fournisseur-ancien", "model": "modele", "dimensions": 768}),
+        )
+        .await;
+        let montage = super::monter(db.clone(), &AppSecretResolver).await;
+        let state = etat_sur(db);
+        let admin = cookie_session(&state, "admin-ancien-prefixe", true).await;
+        let app = super::router(montage).with_state(state);
+
+        let (statut, corps) =
+            requeter(&app, "GET", "/api/v1/admin/embedding", Some(&admin), None).await;
+        assert_eq!(statut, StatusCode::OK, "l'état est servi");
+        let corps: serde_json::Value = serde_json::from_str(&corps).expect("corps JSON");
+        let setting = corps["setting"]
+            .as_object()
+            .expect("un réglage est rendu")
+            .clone();
+        assert_eq!(
+            setting.get("provider").and_then(serde_json::Value::as_str),
+            Some("fournisseur-ancien"),
+            "le réglage est toujours rendu"
+        );
+        assert!(
+            !setting.contains_key("query_prefix"),
+            "un réglage enregistré avant l'ajout se relit sans préfixe de requête : {corps}"
+        );
+        assert!(
+            !setting.contains_key("passage_prefix"),
+            "un réglage enregistré avant l'ajout se relit sans préfixe de document : {corps}"
+        );
+    }
+
+    /// Scenario « préfixes de requête et de document » — partie rendu : `GET` rend les
+    /// deux préfixes dans `setting`.
+    #[tokio::test]
+    async fn get_rend_les_deux_prefixes_du_reglage() {
+        let db = real_db().await;
+        semer_reglage(
+            &db,
+            json!({
+                "provider": "fournisseur-prefixes",
+                "model": "modele",
+                "dimensions": 768,
+                "query_prefix": "query: ",
+                "passage_prefix": "passage: ",
+            }),
+        )
+        .await;
+        let montage = super::monter(db.clone(), &AppSecretResolver).await;
+        let state = etat_sur(db);
+        let admin = cookie_session(&state, "admin-prefixes-get", true).await;
+        let app = super::router(montage).with_state(state);
+
+        let (statut, corps) =
+            requeter(&app, "GET", "/api/v1/admin/embedding", Some(&admin), None).await;
+        assert_eq!(statut, StatusCode::OK, "l'état est servi");
+        let corps: serde_json::Value = serde_json::from_str(&corps).expect("corps JSON");
+        assert_eq!(
+            corps["setting"]["query_prefix"],
+            json!("query: "),
+            "le préfixe de requête est rendu dans `setting` : {corps}"
+        );
+        assert_eq!(
+            corps["setting"]["passage_prefix"],
+            json!("passage: "),
+            "le préfixe de document est rendu dans `setting` : {corps}"
+        );
+    }
+
+    /// Scenario « préfixes de requête et de document » — partie application : le
+    /// fournisseur les applique, question par le premier, documents par le second ; un
+    /// préfixe vide envoie le texte inchangé (« absents ou vides : aucun »). Le Scenario
+    /// entier (`PUT` → `GET`) est le test de banc `#[ignore]`
+    /// [`scenario_prefixes_de_put_puis_get`] ci-dessus.
+    #[tokio::test]
+    async fn fournisseur_applique_les_deux_prefixes() {
+        use lymaille::Embedder as _;
+        let faux = demarrer_faux_embeddings(ModeEmbeddings::Modele { dimensions: 768 }).await;
+        let db = real_db().await;
+        semer_fournisseur(&db, "fournisseur-prefixes", faux.adresse()).await;
+        let embedder = super::construire_embedder(
+            &db,
+            &AppSecretResolver,
+            "fournisseur-prefixes",
+            "modele-768",
+            768,
+            Some("query: "),
+            Some("passage: "),
+        )
+        .await
+        .expect("le fournisseur se matérialise");
+
+        // Documents par le second préfixe, question par le premier.
+        embedder
+            .embed(&[ESSAI.to_string()])
+            .await
+            .expect("le document se vectorise");
+        embedder
+            .embed_query(&[ESSAI.to_string()])
+            .await
+            .expect("la question se vectorise");
+
+        let recus = faux.corps_recus();
+        assert_eq!(recus.len(), 2, "deux appels au fournisseur");
+        assert_eq!(
+            recus[0]["input"][0],
+            json!("passage: vanyline"),
+            "les documents partent avec le préfixe de document"
+        );
+        assert_eq!(
+            recus[1]["input"][0],
+            json!("query: vanyline"),
+            "les questions partent avec le préfixe de requête"
+        );
+
+        // « absents ou vides : aucun » — un préfixe vide envoie le texte inchangé.
+        let sans_prefixes = super::construire_embedder(
+            &db,
+            &AppSecretResolver,
+            "fournisseur-prefixes",
+            "modele-768",
+            768,
+            Some(""),
+            Some(""),
+        )
+        .await
+        .expect("le fournisseur se matérialise");
+        sans_prefixes
+            .embed(&[ESSAI.to_string()])
+            .await
+            .expect("le document se vectorise");
+        let recus = faux.corps_recus();
+        assert_eq!(
+            recus[2]["input"][0],
+            json!("vanyline"),
+            "un préfixe vide envoie le texte inchangé"
+        );
+    }
+
+    /// Scenario « préfixes de requête et de document » : un préfixe de plus de 256 octets
+    /// est refusé par `VNL-EMB-002` — même borne que le nom du modèle ; exactement 256
+    /// octets reste admis (la borne ne refuse que le DELÀ).
+    #[tokio::test]
+    async fn prefixe_de_plus_de_256_octets_refuse() {
+        let db = real_db().await;
+        let faux = demarrer_faux_embeddings(ModeEmbeddings::Modele { dimensions: 768 }).await;
+        semer_fournisseur(&db, "fournisseur-bornes", faux.adresse()).await;
+
+        let trop_long = "x".repeat(257);
+        for (nom, query_prefix, passage_prefix) in [
+            ("query_prefix", Some(trop_long.as_str()), None),
+            ("passage_prefix", None, Some(trop_long.as_str())),
+        ] {
+            let erreur = super::construire_embedder(
+                &db,
+                &AppSecretResolver,
+                "fournisseur-bornes",
+                "modele-768",
+                768,
+                query_prefix,
+                passage_prefix,
+            )
+            .await
+            .expect_err("un préfixe de plus de 256 octets doit être refusé");
+            let reponse = erreur.into_response();
+            assert_eq!(
+                reponse.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "cas {nom} : 422"
+            );
+            let corps = axum::body::to_bytes(reponse.into_body(), usize::MAX)
+                .await
+                .expect("corps lisible");
+            let corps = String::from_utf8_lossy(&corps).into_owned();
+            assert!(
+                corps.contains("VNL-EMB-002"),
+                "cas {nom} : le marqueur est rendu : {corps}"
+            );
+        }
+
+        // Borne : exactement 256 octets est encore admis.
+        let exactement = "x".repeat(256);
+        let embedder = super::construire_embedder(
+            &db,
+            &AppSecretResolver,
+            "fournisseur-bornes",
+            "modele-768",
+            768,
+            Some(exactement.as_str()),
+            None,
+        )
+        .await;
+        assert!(
+            embedder.is_ok(),
+            "un préfixe de exactement 256 octets est admis"
         );
     }
 

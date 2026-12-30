@@ -24,18 +24,30 @@ const ROUTE_EMBEDDING = '/api/v1/admin/embedding';
 /** Intervalle de rafraîchissement du travail de vectorisation restant (`pending`). */
 const INTERVALLE_VECTORISATION_MS = 5_000;
 
-/** Corps de la `PUT` : `{provider, model}`. La dimension n'est jamais saisie — le
- *  serveur la mesure (`app/src/embedding.sdd`). */
+/** Corps de la `PUT` : `{provider, model, query_prefix?, passage_prefix?}`. La dimension
+ *  n'est jamais saisie — le serveur la mesure (`app/src/embedding.sdd`). Les préfixes sont
+ *  facultatifs : OMIS du corps quand vides ; les espaces de fin sont conservés
+ *  (`Scenario: préfixes du modèle d'embedding`). */
 interface CorpsEmbedding {
   provider: string;
   model: string;
+  /** Préfixe placé devant les questions ; absent du corps quand vide. */
+  query_prefix?: string;
+  /** Préfixe placé devant les documents ; absent du corps quand vide. */
+  passage_prefix?: string;
 }
 
-/** Le réglage relu dans l'état : la dimension y est portée, mesurée. */
+/** Le réglage relu dans l'état : la dimension y est portée, mesurée. Les préfixes sont
+ *  absents d'un réglage enregistré avant l'ajout des préfixes (`app/src/embedding.sdd`,
+ *  `Scenario: préfixes de requête et de document`). */
 interface ReglageEmbedding {
   provider: string;
   model: string;
   dimensions: number;
+  /** Préfixe placé devant les questions ; absent du réglage. */
+  query_prefix?: string;
+  /** Préfixe placé devant les documents ; absent du réglage. */
+  passage_prefix?: string;
 }
 
 /** L'état rendu par `GET /api/v1/admin/embedding`. */
@@ -135,7 +147,15 @@ onMounted(load);
 const etat = ref<EtatEmbedding | null>(null);
 /** Raison de l'échec de LECTURE de l'état (le réglage, lui, se signale par `etat.error`). */
 const etatLoadError = ref<string | null>(null);
-const formEmbedding = reactive({ provider: '', model: '' });
+const formEmbedding = reactive({
+  provider: '',
+  model: '',
+  /** Préfixe de requête — facultatif ; JAMAIS trimé (les espaces de fin sont conservés,
+   *  `Scenario: préfixes du modèle d'embedding`). */
+  queryPrefix: '',
+  /** Préfixe de document — facultatif ; jamais trimé. */
+  passagePrefix: '',
+});
 const savingEmbedding = ref(false);
 const embeddingError = ref<string | null>(null);
 const embeddingSaved = ref(false);
@@ -275,11 +295,15 @@ async function chargerEtat(): Promise<void> {
     etatLoadError.value = null;
     if (!formulePreselectionnee) {
       // Le réglage enregistré est présélectionné (une seule fois : le
-      // rafraîchissement périodique ne touche pas au formulaire).
+      // rafraîchissement périodique ne touche pas au formulaire). Les préfixes sont
+      // conservés tels quels — espaces de fin compris (`Scenario: préfixes du modèle
+      // d'embedding`) ; un réglage sans préfixe laisse les champs vides.
       formulePreselectionnee = true;
       const reglage = etat.value.setting;
       formEmbedding.provider = reglage?.provider ?? '';
       formEmbedding.model = reglage?.model ?? '';
+      formEmbedding.queryPrefix = reglage?.query_prefix ?? '';
+      formEmbedding.passagePrefix = reglage?.passage_prefix ?? '';
       await chargerModeles();
     }
   } catch (err) {
@@ -292,7 +316,10 @@ async function chargerEtat(): Promise<void> {
 }
 
 /** Enregistrer un modèle change le fournisseur en cours : tout est revectorisé. La
- *  confirmation le dit avant tout appel (`dsd/app/semantic.md#FR-2`). */
+ *  confirmation le dit avant tout appel (`dsd/app/semantic.md#FR-2`) — et,
+ *  `Scenario: préfixes du modèle d'embedding`, changer le préfixe de document demande la
+ *  MÊME confirmation ; changer seulement le préfixe de requête ne la demande pas (les
+ *  questions ne sont pas indexées). */
 async function enregistrerEmbedding(): Promise<void> {
   embeddingError.value = null;
   embeddingSaved.value = false;
@@ -302,15 +329,31 @@ async function enregistrerEmbedding(): Promise<void> {
     embeddingError.value = 'Choisis un fournisseur et un modèle.';
     return;
   }
-  const continueConfirmee = window.confirm(
-    'Enregistrer ce modèle revectorise tout le contenu déjà indexé : cela peut être '
-      + 'long et la recherche sémantique sera incomplète entre-temps. Continuer ?',
-  );
-  if (!continueConfirmee) return;
+  // Les préfixes ne sont PAS trimés : les espaces de fin font partie du préfixe
+  // (`Scenario: préfixes du modèle d'embedding`).
+  const prefixeRequete = formEmbedding.queryPrefix;
+  const prefixeDocument = formEmbedding.passagePrefix;
+  const enregistre = etat.value?.setting ?? null;
+  const revectorisation =
+    enregistre === null
+    || enregistre.provider !== fournisseur
+    || enregistre.model !== modele
+    || prefixeDocument !== (enregistre.passage_prefix ?? '');
+  if (revectorisation) {
+    const continueConfirmee = window.confirm(
+      'Enregistrer ce modèle revectorise tout le contenu déjà indexé : cela peut être '
+        + 'long et la recherche sémantique sera incomplète entre-temps. Continuer ?',
+    );
+    if (!continueConfirmee) return;
+  }
   savingEmbedding.value = true;
   try {
-    // Aucune dimension : la `PUT` porte `{provider, model}`, le serveur mesure.
-    await ecrireEtat({ provider: fournisseur, model: modele });
+    // Aucune dimension : la `PUT` porte `{provider, model}`, le serveur mesure. Les
+    // préfixes vides sont OMIS du corps ; les autres partent tels quels.
+    const corps: CorpsEmbedding = { provider: fournisseur, model: modele };
+    if (prefixeRequete !== '') corps.query_prefix = prefixeRequete;
+    if (prefixeDocument !== '') corps.passage_prefix = prefixeDocument;
+    await ecrireEtat(corps);
     embeddingSaved.value = true;
     await chargerEtat();
   } catch (err) {
@@ -436,6 +479,32 @@ onBeforeUnmount(arreteVectorisation);
               type="text"
               placeholder="nom du modèle"
               aria-label="Modèle d'embedding"
+              :disabled="!embeddingDisponible"
+            />
+          </label>
+
+          <!-- Les deux préfixes sont facultatifs, dits comme tels ; les espaces de fin
+               sont conservés (`Scenario: préfixes du modèle d'embedding`). -->
+          <label class="global-settings__field">
+            <span>Préfixe de requête (facultatif)</span>
+            <input
+              v-model="formEmbedding.queryPrefix"
+              class="field-input"
+              type="text"
+              placeholder="placé devant les questions"
+              aria-label="Préfixe de requête"
+              :disabled="!embeddingDisponible"
+            />
+          </label>
+
+          <label class="global-settings__field">
+            <span>Préfixe de document (facultatif)</span>
+            <input
+              v-model="formEmbedding.passagePrefix"
+              class="field-input"
+              type="text"
+              placeholder="placé devant les documents"
+              aria-label="Préfixe de document"
               :disabled="!embeddingDisponible"
             />
           </label>

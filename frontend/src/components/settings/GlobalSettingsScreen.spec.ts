@@ -162,7 +162,13 @@ function estTexteLibre(wrapper: VueWrapper, libelle: string): boolean {
 /** État rendu par `GET /api/v1/admin/embedding`, champs par défaut sains. */
 function etat(champs: {
   extension?: boolean;
-  setting?: { provider: string; model: string; dimensions: number } | null;
+  setting?: {
+    provider: string;
+    model: string;
+    dimensions: number;
+    query_prefix?: string;
+    passage_prefix?: string;
+  } | null;
   error?: string | null;
   pending?: number;
 } = {}): unknown {
@@ -560,6 +566,173 @@ describe('GlobalSettingsScreen — recherche sémantique (enregistrement)', () =
     // Le refus du serveur est affiché tel quel (corps brut, marqueur compris).
     expect(wrapper.get('[data-testid="semantic-save-error"]').text())
       .toBe('VNL-EMB-003: the embedding model returned vectors of dimension 384');
+  });
+});
+
+// Scenario: préfixes du modèle d'embedding — deux champs facultatifs dits comme tels,
+// présélectionnés depuis `setting` ; la `PUT` porte `query_prefix`/`passage_prefix` (omis
+// quand vides ; espaces de fin conservés) ; la confirmation de revectorisation ne vise que
+// le préfixe de document (et le modèle), jamais le seul préfixe de requête.
+describe('GlobalSettingsScreen — préfixes du modèle d\'embedding', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  /** Valeur d'un champ texte porté par son `aria-label`. */
+  function valeurInput(wrapper: VueWrapper, libelle: string): string {
+    return (wrapper.get(`input[aria-label="${libelle}"]`).element as HTMLInputElement).value;
+  }
+
+  it('deux champs facultatifs dits comme tels, remplis depuis `setting`', async () => {
+    const wrapper = await monterEcran({
+      [`GET ${ROUTE_EMBEDDING}`]: () =>
+        json(
+          etat({
+            setting: { ...REGLAGE, query_prefix: 'query: ', passage_prefix: 'passage: ' },
+          }),
+        ),
+      'POST /api/v1/probes/providers/11/models': () => json(sonde(['modele-768'])),
+    });
+
+    const section = wrapper.get('[data-testid="semantic-search"]');
+    // Les deux champs sont dits facultatifs.
+    expect(section.text()).toContain('Préfixe de requête (facultatif)');
+    expect(section.text()).toContain('Préfixe de document (facultatif)');
+    // Les champs se remplissent depuis `setting`.
+    expect(valeurInput(wrapper, 'Préfixe de requête')).toBe('query: ');
+    expect(valeurInput(wrapper, 'Préfixe de document')).toBe('passage: ');
+    // Style de contrôle partagé (`Must` : tous les champs de l'écran).
+    expect(wrapper.get('input[aria-label="Préfixe de requête"]').classes()).toContain('field-input');
+    expect(wrapper.get('input[aria-label="Préfixe de document"]').classes()).toContain('field-input');
+  });
+
+  it('un réglage sans préfixe laisse les champs vides', async () => {
+    const wrapper = await monterEcran({
+      [`GET ${ROUTE_EMBEDDING}`]: () => json(etat({ setting: REGLAGE })),
+      'POST /api/v1/probes/providers/11/models': () => json(sonde(['modele-768'])),
+    });
+
+    expect(valeurInput(wrapper, 'Préfixe de requête')).toBe('');
+    expect(valeurInput(wrapper, 'Préfixe de document')).toBe('');
+  });
+
+  it('la `PUT` porte les préfixes : omis quand vides, espaces de fin conservés', async () => {
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    const spy = mockServer({
+      'GET /api/v1/lymaille_profiles': () => json(paged([QWEN])),
+      'GET /api/v1/app-settings': () => json(paged([])),
+      [`GET ${ROUTE_PROVIDERS}`]: () => json(paged(FOURNISSEURS)),
+      [`GET ${ROUTE_EMBEDDING}`]: () => json(etat()),
+      'POST /api/v1/probes/providers/11/models': () => json(sonde(['modele-768'])),
+      [`PUT ${ROUTE_EMBEDDING}`]: () => json({}, 204),
+    });
+    const wrapper = mount(GlobalSettingsScreen);
+    await flush();
+    await wrapper.get(`select[aria-label="Fournisseur d'embedding"]`).setValue('mono');
+    await flush();
+    await wrapper.get(`select[aria-label="Modèle d'embedding"]`).setValue('modele-768');
+
+    // Préfixe de requête seul : l'espace de fin est conservé, le préfixe de document
+    // vide est OMIS du corps.
+    await wrapper.get('input[aria-label="Préfixe de requête"]').setValue('query: ');
+    await wrapper.get('form').trigger('submit');
+    await flush();
+    let put = spy.mock.calls.find(([u, i]) => u === ROUTE_EMBEDDING && i?.method === 'PUT');
+    expect(put).toBeDefined();
+    expect(JSON.parse(String(put![1]?.body))).toEqual({
+      provider: 'mono',
+      model: 'modele-768',
+      query_prefix: 'query: ',
+    });
+
+    // Puis les deux préfixes : tous deux portent, espaces de fin conservés.
+    await wrapper.get('input[aria-label="Préfixe de document"]').setValue('doc: ');
+    await wrapper.get('form').trigger('submit');
+    await flush();
+    const puts = spy.mock.calls.filter(([u, i]) => u === ROUTE_EMBEDDING && i?.method === 'PUT');
+    expect(puts).toHaveLength(2);
+    expect(JSON.parse(String(puts[1]![1]?.body))).toEqual({
+      provider: 'mono',
+      model: 'modele-768',
+      query_prefix: 'query: ',
+      passage_prefix: 'doc: ',
+    });
+  });
+
+  it('changer le préfixe de document demande la confirmation de revectorisation', async () => {
+    const confirmations: string[] = [];
+    vi.stubGlobal('confirm', vi.fn((message: string) => {
+      confirmations.push(message);
+      return true;
+    }));
+    const spy = mockServer({
+      'GET /api/v1/lymaille_profiles': () => json(paged([QWEN])),
+      'GET /api/v1/app-settings': () => json(paged([])),
+      [`GET ${ROUTE_PROVIDERS}`]: () => json(paged(FOURNISSEURS)),
+      [`GET ${ROUTE_EMBEDDING}`]: () =>
+        json(etat({ setting: { ...REGLAGE, passage_prefix: 'passage: ' } })),
+      'POST /api/v1/probes/providers/11/models': () => json(sonde(['modele-768'])),
+      [`PUT ${ROUTE_EMBEDDING}`]: () => json({}, 204),
+    });
+    const wrapper = mount(GlobalSettingsScreen);
+    await flush();
+
+    // Modèle inchangé (présélectionné depuis `setting`), seul le préfixe de document
+    // change.
+    expect(valeur(wrapper.get(`select[aria-label="Modèle d'embedding"]`))).toBe('modele-768');
+    await wrapper.get('input[aria-label="Préfixe de document"]').setValue('doc: ');
+    await wrapper.get('form').trigger('submit');
+    await flush();
+
+    // La MÊME confirmation de revectorisation que pour un changement de modèle.
+    expect(confirmations).toHaveLength(1);
+    expect(confirmations[0]).toContain('revectoris');
+    expect(confirmations[0]).toContain('long');
+    expect(confirmations[0]).toContain('incomplète');
+    expect(
+      spy.mock.calls.filter(([u, i]) => u === ROUTE_EMBEDDING && i?.method === 'PUT'),
+    ).toHaveLength(1);
+  });
+
+  it('changer seulement le préfixe de requête ne demande pas la confirmation', async () => {
+    const confirmations: string[] = [];
+    vi.stubGlobal('confirm', vi.fn((message: string) => {
+      confirmations.push(message);
+      return true;
+    }));
+    const spy = mockServer({
+      'GET /api/v1/lymaille_profiles': () => json(paged([QWEN])),
+      'GET /api/v1/app-settings': () => json(paged([])),
+      [`GET ${ROUTE_PROVIDERS}`]: () => json(paged(FOURNISSEURS)),
+      [`GET ${ROUTE_EMBEDDING}`]: () =>
+        json(
+          etat({
+            setting: { ...REGLAGE, query_prefix: 'query: ', passage_prefix: 'passage: ' },
+          }),
+        ),
+      'POST /api/v1/probes/providers/11/models': () => json(sonde(['modele-768'])),
+      [`PUT ${ROUTE_EMBEDDING}`]: () => json({}, 204),
+    });
+    const wrapper = mount(GlobalSettingsScreen);
+    await flush();
+
+    // Modèle, fournisseur et préfixe de document inchangés : seul le préfixe de
+    // requête change.
+    await wrapper.get('input[aria-label="Préfixe de requête"]').setValue('recherche: ');
+    await wrapper.get('form').trigger('submit');
+    await flush();
+
+    // Aucune confirmation ; la `PUT` part avec les deux préfixes.
+    expect(confirmations).toHaveLength(0);
+    const put = spy.mock.calls.find(([u, i]) => u === ROUTE_EMBEDDING && i?.method === 'PUT');
+    expect(put).toBeDefined();
+    expect(JSON.parse(String(put![1]?.body))).toEqual({
+      provider: 'mono',
+      model: 'modele-768',
+      query_prefix: 'recherche: ',
+      passage_prefix: 'passage: ',
+    });
   });
 });
 
