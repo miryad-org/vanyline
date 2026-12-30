@@ -699,8 +699,10 @@ pub(crate) fn parse_sandbox_id(id: &str) -> Option<(String, String)> {
 /// (`FR-13`, `DEC-12`, `./toolsets.sdd`) : `G_resources`, puis `G_ui`
 /// (`dsd/app/ui-actions.md#P-2`), `G_artifacts` (`dsd/app/artifacts.md#FR-3`),
 /// `G_specdd` (`dsd/app/planning.md#P-2`), `G_workflows`
-/// (`./workflows_module.sdd`) et `G_feeds` (`./feeds_module.sdd` : les flux
-/// sont portés par le projet, pas par la sandbox).
+/// (`./workflows_module.sdd`), `G_feeds` (`./feeds_module.sdd` : les flux
+/// sont portés par le projet, pas par la sandbox) et `G_project_sandboxes`
+/// (`./project_module.sdd` : les sandboxes du projet se pilotent depuis le
+/// projet, `dsd/app/sessions.md#FR-21`).
 fn project_context(
     id: &str,
     owner: &str,
@@ -716,6 +718,9 @@ fn project_context(
         .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_SPECDD.to_string()))
         .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_WORKFLOWS.to_string()))
         .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_FEEDS.to_string()))
+        .and_then(|c| {
+            c.with_toolset(crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES.to_string())
+        })
         .and_then(|c| with_namespace(c, entity));
     built.map_err(|e| {
         tracing::warn!("VNL-APP-SES-105: hôte lymaille — contexte projet {id} refusé par la crate toolsets: {e}");
@@ -1848,11 +1853,13 @@ mod tests {
 
     /// Scenario « les contextes d'écran nomment leurs toolsets » (`host.sdd`) — le contexte
     /// du Project nomme exactement `G_resources`, `G_ui`,
-    /// `G_artifacts`, `G_specdd`, `G_workflows` et
-    /// `G_feeds` ; celui de la Sandbox nomme ces cinq et `G_sandbox`,
-    /// JAMAIS `G_feeds` (`FR-13`, `DEC-12`, `dsd/app/ui-actions.md#P-2`,
-    /// `dsd/app/artifacts.md#FR-3`, `dsd/app/planning.md#P-2`, `./workflows_module.sdd`,
-    /// `./feeds_module.sdd` : les flux sont portés par le projet, pas par la sandbox).
+    /// `G_artifacts`, `G_specdd`, `G_workflows`, `G_feeds` et
+    /// `G_project_sandboxes` ; celui de la Sandbox nomme ces cinq et `G_sandbox`,
+    /// JAMAIS `G_feeds` ni `G_project_sandboxes` (`FR-13`, `DEC-12`,
+    /// `dsd/app/ui-actions.md#P-2`, `dsd/app/artifacts.md#FR-3`, `dsd/app/planning.md#P-2`,
+    /// `./workflows_module.sdd`, `./feeds_module.sdd` : les flux sont portés par le projet,
+    /// pas par la sandbox ; `./project_module.sdd` : les sandboxes du projet ne se pilotent
+    /// que depuis le projet, `dsd/app/sessions.md#FR-21`).
     #[tokio::test]
     async fn les_contextes_d_ecran_nomment_leurs_toolsets() {
         let (host, _state, ids, _) = host_with(&[("sub-ana", "ana")], |g| {
@@ -1878,8 +1885,9 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
             ],
-            "le contexte du projet nomme exactement les six toolsets de la spec"
+            "le contexte du projet nomme exactement les sept toolsets de la spec"
         );
         let sandbox = host
             .resolve_context(&h_sandbox_id("ana", "web"), &caller_for(&ids, "sub-ana"))
@@ -1896,7 +1904,8 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
             ],
-            "le contexte de la sandbox nomme ces cinq et G_sandbox — jamais G_feeds"
+            "le contexte de la sandbox nomme ces cinq et G_sandbox — jamais G_feeds ni \
+             G_project_sandboxes"
         );
     }
 
@@ -2497,8 +2506,8 @@ mod tests {
             .expect("le contexte du projet se résout");
         assert_eq!(
             sans.toolset_names().len(),
-            6,
-            "aucune préférence posée : les six toolsets de l'application"
+            7,
+            "aucune préférence posée : les sept toolsets de l'application"
         );
 
         poser_preference(
@@ -2522,6 +2531,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
                 "mes_outils",
             ],
             "la ligne posée entre deux résolutions est lue"
@@ -2996,6 +3006,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
                 "forge",
             ],
             "le contexte attribué nomme forge après les toolsets de l'application"
@@ -3131,6 +3142,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
             ],
             "rendu sans le contexte attribué disparu"
         );
@@ -3170,6 +3182,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
             ],
             "rendu sans le contexte attribué illisible"
         );
@@ -3273,7 +3286,7 @@ mod tests {
 
         let id = h_project_id("p");
         let caller = caller_for(&ids, "sub-ana");
-        // Sans ligne : les six toolsets de l'application.
+        // Sans ligne : les sept toolsets de l'application.
         let sans = host
             .resolve_context(&id, &caller)
             .await
@@ -3281,8 +3294,8 @@ mod tests {
             .expect("le contexte se rend");
         assert_eq!(
             sans.toolset_names().len(),
-            6,
-            "aucune attribution : les six toolsets de l'application"
+            7,
+            "aucune attribution : les sept toolsets de l'application"
         );
 
         // La ligne posée entre deux résolutions est lue.
@@ -3634,6 +3647,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
                 "forge",
             ],
             "le toolset du contexte du catalogue est nommé après ceux de l'application"
@@ -3689,6 +3703,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
                 "forge",
             ],
             "G_resources nommé une seule fois, forge ajouté après les toolsets de l'application"
@@ -3745,6 +3760,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
                 "forge",
                 "mes_outils",
             ],
@@ -4098,6 +4114,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
                 crate::sessions::toolsets::G_VANYLINE_DELEGATE,
             ],
             "le projet dont la liste nomme un sous-agent nomme `G_delegate` en plus des autres toolsets"
@@ -4118,6 +4135,7 @@ mod tests {
                     crate::sessions::toolsets::G_VANYLINE_SPECDD,
                     crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                     crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                    crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
                 ],
                 "le projet {projet} (liste vide, illisible ou sans ligne) ne nomme pas `G_delegate`"
             );
