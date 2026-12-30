@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, provide, ref } from 'vue';
+import { computed, defineComponent, onBeforeUnmount, provide, ref } from 'vue';
 import { useRouter } from 'vue-router';
+import { createAttachments } from '@vanyline/ui';
 import type { DashboardView, Origin, Widget } from '@vanyline/protocol';
 import { createApiClient } from '../../api/client';
 import { createResourceClient } from '../../api/resourceClient';
@@ -291,6 +292,34 @@ function setAssistantOpen(open: boolean): void {
   }
 }
 
+// --- Registre des pièces jointes de l'écran (sendToAssistant.sdd, Handles) -------------
+
+/** Registre des pièces jointes de l'écran (`sendToAssistant.sdd`, Handles) : un par
+ *  écran — il suit l'écran quand le tableau change (un rechargement remonte l'écran).
+ *  Fourni à la grille ET au chat du panneau seulement quand l'écran a un chat à part
+ *  (`AssistedBody` ci-dessous) ; sans chat, rien n'est fourni : aucun bouton. */
+const attachments = createAttachments();
+
+/** Corps du tableau avec son contexte d'assistant (`sendToAssistant.sdd`, Handles) :
+ *  fournit le registre `ide-attachments` et l'action `open-assistant` (ouvre le
+ *  panneau) à la grille ET au chat du panneau quand l'écran a un chat à part —
+ *  l'écran retire le widget `chat` du tableau qu'il passe au rendu et le monte dans
+ *  `AssistantPanel`, le moteur ne le voit donc jamais. Sans chat, rien n'est fourni :
+ *  aucun bouton « Envoyer à l'assistant » n'est rendu. Le composant monte avec le
+ *  corps (quand le tableau est prêt) : le provide suit l'écran quand le tableau
+ *  change — un rechargement démonte puis remonte le corps. */
+const AssistedBody = defineComponent({
+  name: 'AssistedBody',
+  props: { withChat: { type: Boolean, required: true } },
+  setup(props, { slots }) {
+    if (props.withChat) {
+      provide('ide-attachments', attachments);
+      provide('open-assistant', () => setAssistantOpen(true));
+    }
+    return () => slots.default?.();
+  },
+});
+
 const rootStyle = 'height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden';
 const bodyStyle = computed(() => ({
   flex: '1',
@@ -464,29 +493,35 @@ const bodyStyle = computed(() => ({
     />
 
     <main v-else data-test="screen-body" class="dashboard-screen__body" :style="bodyStyle">
-      <section class="dashboard-screen__grid" style="flex: 1; min-width: 0; min-height: 0">
-        <DashboardRenderer v-if="gridDashboard !== null" :dashboard="gridDashboard" :context="context" />
-      </section>
-      <!-- Colonne d'assistant (shell.sdd « Montage dans les écrans ») : le panneau ne
-           reçoit JAMAIS `open=false` — il ne rend rien quand fermé et détruirait la
-           session ; on le masque plutôt par `shown`, pour que le chat reste monté une
-           seule fois (fermé : il masque le contenu, il ne le détruit pas). -->
-      <AssistantPanel
-        v-if="screenChat !== null && view !== null"
-        :open="true"
-        :shown="assistantOpen"
-        title="Assistant"
-        @close="setAssistantOpen(false)"
-      >
-        <ChatWidget
-          :key="screenChat.id"
-          :config="screenChat.config"
-          :id="screenChat.id"
-          :dashboard="view.id ?? undefined"
-          :project="props.projectName"
-          :sandbox="props.sandboxName"
-        />
-      </AssistantPanel>
+      <!-- Corps avec le contexte d'assistant (sendToAssistant.sdd, Handles) : registre
+           et ouverture fournis à la grille ET au chat du panneau, seulement si l'écran
+           a un chat à part. Rendu en fragment : la mise en page de `main` (grille +
+           colonne d'assistant) est inchangée. -->
+      <AssistedBody :with-chat="screenChat !== null">
+        <section class="dashboard-screen__grid" style="flex: 1; min-width: 0; min-height: 0">
+          <DashboardRenderer v-if="gridDashboard !== null" :dashboard="gridDashboard" :context="context" />
+        </section>
+        <!-- Colonne d'assistant (shell.sdd « Montage dans les écrans ») : le panneau ne
+             reçoit JAMAIS `open=false` — il ne rend rien quand fermé et détruirait la
+             session ; on le masque plutôt par `shown`, pour que le chat reste monté une
+             seule fois (fermé : il masque le contenu, il ne le détruit pas). -->
+        <AssistantPanel
+          v-if="screenChat !== null && view !== null"
+          :open="true"
+          :shown="assistantOpen"
+          title="Assistant"
+          @close="setAssistantOpen(false)"
+        >
+          <ChatWidget
+            :key="screenChat.id"
+            :config="screenChat.config"
+            :id="screenChat.id"
+            :dashboard="view.id ?? undefined"
+            :project="props.projectName"
+            :sandbox="props.sandboxName"
+          />
+        </AssistantPanel>
+      </AssistedBody>
     </main>
   </div>
 </template>
