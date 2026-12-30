@@ -1,7 +1,7 @@
 Spec: tools_impl
 
 Purpose:
-  Backend des 17 tools MCP de la sandbox : le dispatch `tools/call` de ./mcp.rs
+  Backend des 18 tools MCP de la sandbox : le dispatch `tools/call` de ./mcp.rs
   (ordre strict filesystem → search → command → lsp → edit_and_check → code_health, premier `Some`
   gagnant) atterrit ici. Le fichier porte trois contrats distincts formant un seul
   périmètre — ils se partagent l'enveloppe MCP de résultat et la garde de confinement :
@@ -114,7 +114,7 @@ Exposes:
     inputSchema) : `lsp_diagnostics`, `lsp_definition`, `lsp_references`, `lsp_rename`,
     `lsp_document_symbols`, `lsp_workspace_symbols`, `inspect_symbol`, `edit_and_check`
     — concaténées par ./mcp.rs après les 8 de `vanyline_tools`, puis @code_health_tool
-    (17 au total — 16→17 aligné 2026-10-10, ./health.sdd `Exposes`)
+    (18 au total avec `view_image` — 16→17 aligné 2026-10-10, ./health.sdd `Exposes`)
   @toolchain_for_path — `pub fn toolchain_for_path(path: &str) ->
     Option<(&'static str, &'static str)>` : (nom de toolchain, languageId LSP)
   @resolve_position + @PositionResolution (`Unique`/`Ambiguous`) + @LspSymbolTarget +
@@ -425,6 +425,8 @@ Scenario: tout_dispatch_de_fichier_confine_son_chemin
   Then chacun est refusé par la garde de confinement (aucun accès au fichier hors racine), et le test échoue si un nouvel outil de fichiers est ajouté sans être couvert
 
 Tasks:
+  [ ] 0.2.0 `view_image` : fichier ordinaire seulement, lecture bornée, et les « 17 » restants de ce fichier et de `lib.rs` /
+    `tools_impl.rs` passent à 18 ; test FIFO d'abord.
   [ ] 0.2.0 outil `view_image` (Scenario « voir une image de la sandbox ») : 18e outil, famille filesystem, déclaré après
     `list_directory` ; chemin confiné comme `read_file` ; tests d'abord.
   [?] Couverture du verrou de confinement (validation 2026-10-18) : `tout_dispatch_de_fichier_confine_son_chemin` classe
@@ -906,7 +908,7 @@ Scenario: lsp_tools_declarent_huit_outils
   And chaque description de tool ciblé mentionne `VNL-SBX-LSP-006` pour les extensions
     non couvertes
   And @lsp_tools combiné aux 8 outils de `vanyline_tools` et à @code_health_tool fait
-    les 17 outils de `tools/list` de ./mcp.rs
+    les 18 outils de `tools/list` de ./mcp.rs
 
 Scenario: toolchain_for_path_ansible
   Given `roles/web/tasks/main.yml`, `SITE.YML`, `.github/workflows/test.yml`
@@ -918,4 +920,6 @@ Scenario: voir une image de la sandbox
   When `tools/call` de `view_image` avec `{"path": "shot.png"}`
   Then le résultat porte un bloc `{"type":"image","data":<base64>,"mimeType":"image/png"}` et pas d'erreur ;
     PNG, JPEG et WebP seuls, reconnus à leurs premiers octets (pas à l'extension) ; 4 Mio au plus ;
-    autre contenu, fichier trop gros, absent ou hors du workspace : `isError` et un texte qui dit pourquoi, sans contenu
+    autre contenu, fichier trop gros, absent ou hors du workspace : `isError` et un texte qui dit pourquoi, sans contenu ;
+    ce qui n'est pas un fichier ordinaire (FIFO, répertoire, périphérique) est refusé AVANT toute ouverture, et la lecture
+    elle-même est bornée à 4 Mio + 1 octet (un fichier qui grossit entre le contrôle et la lecture est refusé)
