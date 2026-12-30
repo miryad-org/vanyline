@@ -17,6 +17,10 @@ mod events;
 // « Recherche ».
 pub(crate) mod feeds_module;
 mod host;
+#[allow(dead_code)]
+// Non monté : le montage (registre `G_project_sandboxes`) est une tâche suivante
+// (`project_module.sdd` `Tasks` 0.2.0) — tooling.sdd
+mod project_module;
 mod toolsets;
 mod ui_module;
 mod workflows_module;

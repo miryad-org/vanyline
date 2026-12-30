@@ -125,7 +125,9 @@ impl HostModule for DomainModule {
 
 /// Enregistre le corps d'une fonction d'hôte sous son nom et son arité contractuelle (un
 /// argument map — `./domain_module.sdd` `Exposes`).
-fn fonction(
+// `pub(super)` : réutilisées à l'identique par `./project_module.sdd` (le module
+// `project_sandboxes` agit par les MÊMES fonctions — aucune seconde logique).
+pub(super) fn fonction(
     nom: &'static str,
     corps: impl Fn(&mut [Dynamic]) -> Result<Dynamic, HostCallError> + Send + Sync + 'static,
 ) -> HostFunction {
@@ -143,7 +145,7 @@ fn argument_inconnu(detail: &str) -> HostCallError {
 }
 
 /// `VNL-APP-DOM-002` : projet ou sandbox introuvable OU interdit, sans distinction.
-fn introuvable() -> HostCallError {
+pub(super) fn introuvable() -> HostCallError {
     HostCallError::new("VNL-APP-DOM-002: not found")
 }
 
@@ -185,7 +187,7 @@ const PHASE_RUNNING: &str = "Running";
 const BRANCH_DETACHEE: &str = "(detached)";
 
 /// L'argument unique d'un appel : une map.
-fn argument(valeur: &Dynamic) -> Result<Map, HostCallError> {
+pub(super) fn argument(valeur: &Dynamic) -> Result<Map, HostCallError> {
     valeur
         .clone()
         .try_cast::<Map>()
@@ -194,7 +196,7 @@ fn argument(valeur: &Dynamic) -> Result<Map, HostCallError> {
 
 /// Verrou de clés : toute clé hors de `attendues` est un champ inconnu — le message nomme
 /// le champ fautif ; les clés obligatoires sont vérifiées par les extracteurs appelés ensuite.
-fn verrouiller_cles(map: &Map, attendues: &[&str]) -> Result<(), HostCallError> {
+pub(super) fn verrouiller_cles(map: &Map, attendues: &[&str]) -> Result<(), HostCallError> {
     for cle in map.keys() {
         let nom = cle.to_string();
         if !attendues.contains(&nom.as_str()) {
@@ -205,7 +207,7 @@ fn verrouiller_cles(map: &Map, attendues: &[&str]) -> Result<(), HostCallError> 
 }
 
 /// Clé texte obligatoire.
-fn texte(map: &Map, cle: &str) -> Result<String, HostCallError> {
+pub(super) fn texte(map: &Map, cle: &str) -> Result<String, HostCallError> {
     map.get(cle)
         .cloned()
         .and_then(Dynamic::try_cast::<String>)
@@ -234,7 +236,7 @@ fn booleen(map: &Map, cle: &str) -> Result<bool, HostCallError> {
 
 /// Clé booléenne optionnelle (`vscode` de `create_sandbox`) : absente → `false` ;
 /// présente mais non booléenne → `VNL-APP-DOM-001` nommant le champ.
-fn option_booleen(map: &Map, cle: &str) -> Result<bool, HostCallError> {
+pub(super) fn option_booleen(map: &Map, cle: &str) -> Result<bool, HostCallError> {
     match map.get(cle) {
         None => Ok(false),
         Some(valeur) => valeur
@@ -295,7 +297,7 @@ fn arguments_creer_sandbox(map: &Map) -> Result<(String, SandboxSpec), HostCallE
 }
 
 /// Arguments de `set_suspended(#{ name, suspended })`.
-fn arguments_set_suspended(map: &Map) -> Result<(String, bool), HostCallError> {
+pub(super) fn arguments_set_suspended(map: &Map) -> Result<(String, bool), HostCallError> {
     verrouiller_cles(map, &["name", "suspended"])?;
     Ok((texte(map, "name")?, booleen(map, "suspended")?))
 }
@@ -311,7 +313,7 @@ fn arguments_set_vscode(map: &Map) -> Result<(String, bool), HostCallError> {
 /// Arguments de `delete_sandbox(#{ name })` : la seule clé est `name`
 /// (texte obligatoire) ; tout autre champ est refusé par `VNL-APP-DOM-001`
 /// nommant le champ fautif.
-fn arguments_supprimer_sandbox(map: &Map) -> Result<String, HostCallError> {
+pub(super) fn arguments_supprimer_sandbox(map: &Map) -> Result<String, HostCallError> {
     verrouiller_cles(map, &["name"])?;
     texte(map, "name")
 }
@@ -328,7 +330,7 @@ fn rejet_de_nom(detail: &str) -> bool {
 /// `VNL-APP-DOM-003` avec la cause d'origine lisible ; toute autre erreur K8s/réseau →
 /// `VNL-APP-DOM-004` au message fixe, la cause étant consignée en journal (JAMAIS une
 /// `repo_url` : elle peut porter des identifiants — `Must not`).
-fn traduire(erreur: &AppError) -> HostCallError {
+pub(super) fn traduire(erreur: &AppError) -> HostCallError {
     match erreur {
         // Introuvable ou interdit : sans distinction.
         AppError::Forbidden | AppError::K8sNotFound(_) => introuvable(),
@@ -434,7 +436,7 @@ fn pont<T>(
 /// DÉJÀ un [`HostCallError`] (les refus `VNL-APP-DOM-005` sont des erreurs de
 /// module, pas des erreurs de service — [`traduire`] ne s'y applique pas) ;
 /// seule une panne du pont devient `VNL-APP-DOM-004`.
-fn pont_host<T>(
+pub(super) fn pont_host<T>(
     requete: impl std::future::Future<Output = Result<T, HostCallError>>,
 ) -> Result<T, HostCallError> {
     vynil_core::rt::block_on(requete).map_err(|panne| {
@@ -472,7 +474,7 @@ async fn creer_projet(
 
 /// `list_sandboxes(#{ project? })` : les sandboxes de l'appelant (restreintes au projet
 /// demandé), `#{ name, project, branch, phase, vscode }` par sandbox.
-async fn lister_sandboxes(
+pub(super) async fn lister_sandboxes(
     state: AppState,
     sujet: String,
     projet: Option<String>,
@@ -487,7 +489,7 @@ async fn lister_sandboxes(
 
 /// `create_sandbox(#{ name, project, branch, vscode? })` : mêmes fonctions de service que la
 /// route, `#{ name, project, branch, vscode }` en sortie.
-async fn creer_sandbox(
+pub(super) async fn creer_sandbox(
     state: AppState,
     sujet: String,
     nom: String,
@@ -507,7 +509,7 @@ async fn creer_sandbox(
 
 /// `set_suspended(#{ name, suspended })` : `spec.suspended` suit, `#{ name, suspended }` en
 /// sortie.
-async fn suspendre(
+pub(super) async fn suspendre(
     state: AppState,
     sujet: String,
     nom: String,
@@ -573,7 +575,7 @@ fn reponse_suppression(nom: &str) -> Dynamic {
 /// Limites connues (spec) : une écriture entre la vérification et la
 /// suppression n'est pas vue ; les fichiers ignorés par git sont supprimés
 /// avec le worktree.
-async fn supprimer_sandbox(
+pub(super) async fn supprimer_sandbox(
     state: AppState,
     sujet: String,
     nom: String,
