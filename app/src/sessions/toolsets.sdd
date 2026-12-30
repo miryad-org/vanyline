@@ -102,7 +102,7 @@ Must:
   sandboxes du projet ; seul le COMMITÉ sur une branche est visible d'une autre sandbox (commiter la tâche, créer les sandboxes de travail
   à partir de cette branche, rassembler leurs branches, ne jamais pousser de soi-même) ; ne jamais commiter ni pousser pour débloquer un
   refus de suppression.
-  `G_authoring` (0.1.1) : aucune fonction, skills `config-sessions` et `toolset-authoring` ; neuf toolsets sont publiés (les sept d'origine, `G_feeds`, `G_authoring`).
+  `G_authoring` (0.1.1) : aucune fonction, skills `config-sessions` et `toolset-authoring` ; onze toolsets sont publiés (les sept d'origine, `G_feeds`, `G_authoring`, `G_delegate`, `G_project_sandboxes`).
 
 Must not:
   Enregistrer dans le registre de ressources des sessions une entité autre que les entités de configuration de
@@ -115,8 +115,8 @@ Depends on:
 Scenario: les toolsets sont publiés
   Given une base vide
   When @publier_toolsets s'exécute deux fois
-  Then le catalogue des toolsets compte exactement `G_artifacts`, `G_domain`, `G_resources`,
-    `G_sandbox`, `G_specdd`, `G_ui` et `G_workflows`, gérés par `vanyline`
+  Then le catalogue des toolsets compte exactement `G_artifacts`, `G_authoring`, `G_delegate`, `G_domain`, `G_feeds`,
+    `G_project_sandboxes`, `G_resources`, `G_sandbox`, `G_specdd`, `G_ui` et `G_workflows`, gérés par `vanyline`
 
 Scenario: le toolset d'un administrateur reste intact
   Given un administrateur a redéfini `G_sandbox`

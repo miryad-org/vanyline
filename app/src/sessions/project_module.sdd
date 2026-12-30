@@ -60,5 +60,11 @@ Scenario: les arguments
   Given `create_sandbox(#{ name, branch })`, puis le même avec `project`
   Then accepté (`vscode` à `false`), puis `VNL-APP-DOM-001` nommant le champ
 
+Scenario: l'isolation tient à travers les fonctions
+  Given une session de l'appelant sur `H_project_p`, et un apiserver simulé portant une sandbox de `p` et une de `q`
+  When `list_sandboxes`, `set_suspended` et `delete_sandbox` sont appelées par le module, les deux dernières sur la sandbox de `q`
+  Then la liste ne porte que celle de `p` ; les deux autres rendent `VNL-APP-DOM-002` sans aucune requête d'écriture au cluster
+
 Tasks:
+  [ ] 0.2.0 « l'isolation tient à travers les fonctions » : test sur apiserver simulé (comme `../api/me.rs`), qui échoue si la vérification d'appartenance est retirée.
   [ ] 0.2.0 le module (`FR-21`) ; tests d'abord. Les Scenario qui exigent un cluster se testent sur les fonctions pures de filtrage.
