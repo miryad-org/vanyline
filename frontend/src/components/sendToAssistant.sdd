@@ -1,0 +1,62 @@
+Spec: sendToAssistant — joindre ce qu'on regarde au prochain message
+
+Platform: TypeScript/Vue 3
+
+Purpose:
+  « Envoyer à l'assistant » depuis les widgets (`/dsd/app/assistant-context.md#FR-2`, `FR-4`) : santé du code, mémoire,
+  entrée de flux, artefact. La sélection de l'éditeur est déjà faite (`./ide.sdd`).
+
+Owns:
+  ./sendToAssistant.ts
+
+Can read:
+  /packages/ui/src/chat/attachments.sdd
+  ./dashboards/DashboardRenderer.sdd
+  ./dashboards/widgets/ChatWidget.sdd
+
+Exposes:
+  `useSendToAssistant()` → `null`, ou une fonction `send(attachment)` : joint au registre `ide-attachments` injecté puis
+    appelle `open-assistant` injecté. `null` sans registre : le bouton n'est pas rendu.
+
+Handles:
+  Fournisseurs du registre : `IdeShell` (déjà fait) ; `DashboardRenderer` quand le tableau contient un widget `chat` et
+    qu'aucun registre n'est déjà fourni (`open-assistant` : amène le premier widget chat à l'écran) ; `ChatWidget` passe
+    le registre injecté à `ContextChat`. Un tableau sans chat ne fournit rien : pas de bouton.
+  Sources (`kind`, `label`, `source`, `text`) :
+    santé : détail d'un diagnostic de `CodeHealthDiagnosticDetail` (et vérification sans issue) — `santé`,
+      « <sévérité> <vérification> <chemin:ligne> », `chemin:ligne:colonne`, message, code et sortie (`output_tail`).
+    mémoire : ligne de `MemoryWidget` — `mémoire`, titre ; le corps est chargé au clic s'il ne l'est pas ; un échec de
+      chargement s'affiche comme les autres erreurs du widget et rien n'est joint.
+    flux : entrée de `FeedWidget` — `flux`, titre, lien de l'entrée, titre, source, date et résumé en texte.
+    artefact : `ArtifactView` — `artefact`, titre, son contenu source.
+
+Must:
+  Bouton natif, nom accessible « Envoyer à l'assistant », utilisable au clavier et au doigt, jetons de `theme.css`.
+  Le texte part tel quel, en texte : bornes et délimitation sont celles de `attachments`.
+
+Must not:
+  Envoyer un message ; marquer une entrée de flux comme lue ; ajouter une requête autre que le corps d'une mémoire.
+
+Scenario: joindre une mémoire
+  Given un écran avec registre, une mémoire dont le corps n'est pas chargé
+  When on clique « Envoyer à l'assistant »
+  Then le corps est chargé, une pièce `mémoire` attend dans la saisie, l'assistant est ouvert, rien n'est envoyé
+
+Scenario: sans chat à l'écran
+  Given un tableau sans widget `chat`
+  Then aucun bouton « Envoyer à l'assistant »
+
+Scenario: tableau avec chat
+  Given un tableau avec `chat` et `feed`
+  When on envoie une entrée de flux
+  Then la pièce `flux` apparaît dans la saisie du widget chat
+
+Scenario: joindre un diagnostic et un artefact
+  Given dans l'IDE, la santé en onglet puis un artefact
+  When on envoie un diagnostic puis l'artefact
+  Then deux pièces `santé` et `artefact` attendent, l'origine du diagnostic porte chemin, ligne et colonne
+
+Tasks:
+  [ ] 0.2.0 composable, fournisseur dans `DashboardRenderer`, `ChatWidget` ; tests d'abord.
+  [ ] 0.2.0 boutons santé et mémoire ; après le composable ; tests d'abord.
+  [ ] 0.2.0 boutons flux et artefact ; après le composable ; tests d'abord.
