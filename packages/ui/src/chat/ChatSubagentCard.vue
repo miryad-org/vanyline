@@ -29,7 +29,9 @@ import ChatNotice from './ChatNotice.vue';
  *  notices compris, la demande distinguée de la réponse — dans un cadre de
  *  hauteur bornée qui défile. La conversation d'un run `running` ou
  *  `detached` est rechargée à chaque réouverture, celle d'un run fini une
- *  seule fois ; après un échec de chargement, rouvrir réessaie — une notice
+ *  seule fois — seul un chargement fait run fini est gardé : ouverte pendant
+ *  le run puis rouverte après sa fin, elle est relue ; après un échec de
+ *  chargement, rouvrir réessaie — une notice
  *  au texte fixe s'affiche alors, jamais l'erreur brute, qui peut fuir une
  *  URL. Sans chargeur, pas de bouton. Couleurs exclusivement par les jetons
  *  de `frontend/src/theme.css` (Must `chatRender.sdd`). Rien n'est journalisé :
@@ -89,6 +91,11 @@ const loader = inject(subSessionLoaderKey, null);
 const open = ref(false);
 const loaded = ref<UIMessage[] | null>(null);
 const loadError = ref(false);
+/** Le chargement en cache a-t-il été fait run fini ? SEUL un chargement fait
+ *  run fini est gardé (Scenario `carte de sous-agent`, dernier `And`) : un
+ *  chargement fait pendant le run n'est jamais mis en cache — ouverte pendant
+ *  le run puis rouverte après sa fin, la conversation est relue. */
+let loadedWhileFinished = false;
 
 /** États où le run peut encore évoluer : sa conversation est RECHARGÉE à
  *  chaque réouverture (Scenario `carte de sous-agent`, dernier `And`). */
@@ -98,18 +105,21 @@ async function toggle(): Promise<void> {
   open.value = !open.value;
   if (!open.value || loader === null) return;
   const finished = !RELOADING_STATES.includes(props.state);
-  // Un run FINI est chargé une seule fois (cache) ; un run `running` ou
-  // `detached` est rechargé à chaque réouverture. Après un échec de
-  // chargement, rouvrir réessaie TOUJOURS : le cache ne bloque jamais
-  // après un échec (Scenario `carte de sous-agent`).
-  if (finished && loaded.value !== null && !loadError.value) return;
+  // Un run FINI est chargé une seule fois — mais SEUL un chargement fait run
+  // fini est gardé : ouverte pendant le run puis rouverte après sa fin, la
+  // conversation est relue. Après un échec de chargement, rouvrir réessaie
+  // TOUJOURS : le cache ne bloque jamais après un échec (Scenario
+  // `carte de sous-agent`).
+  if (finished && loaded.value !== null && !loadError.value && loadedWhileFinished) return;
   try {
     loaded.value = await loader(props.session);
     loadError.value = false;
+    loadedWhileFinished = finished;
   } catch {
     // L'erreur brute peut fuir une URL interne : elle n'est JAMAIS affichée —
     // une notice au texte fixe, et rien n'est journalisé (Must).
     loadError.value = true;
+    loadedWhileFinished = false;
   }
 }
 </script>

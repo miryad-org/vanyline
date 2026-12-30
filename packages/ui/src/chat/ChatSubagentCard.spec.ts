@@ -253,6 +253,51 @@ describe('ChatSubagentCard — rechargement à la réouverture (Scenario `carte 
     expect(loader).toHaveBeenCalledTimes(2);
   });
 
+  it('ouverte pendant le run puis rouverte après sa fin : la conversation est RELUE — seul un chargement fait run fini est gardé', async () => {
+    // Deux lots distincts : la relecture doit afficher le SECOND, jamais le
+    // chargement fait pendant le run.
+    const pendantLeRun: UIMessage[] = [
+      subMessage('s-m1', 'user', [{ type: 'text', text: 'première question' }]),
+    ];
+    const apresLaFin: UIMessage[] = [
+      subMessage('s-m1', 'user', [{ type: 'text', text: 'première question' }]),
+      subMessage('s-m2', 'assistant', [{ type: 'text', text: 'réponse du run fini' }]),
+    ];
+    let appel = 0;
+    const loader = vi.fn(async () => {
+      appel += 1;
+      return appel === 1 ? pendantLeRun : apresLaFin;
+    });
+    const wrapper = mountCard({ state: 'running' }, loader);
+    const button = wrapper.get('button');
+
+    // Ouverture PENDANT le run : chargement — jamais gardé (Scenario
+    // `carte de sous-agent`, dernier `And` : « seul un chargement fait run
+    // fini est gardé »).
+    await button.trigger('click');
+    await settle();
+    await button.trigger('click'); // repli
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    // Le run se termine ENTRE les deux ouvertures.
+    await wrapper.setProps({ state: 'valid', durationMs: 120 });
+
+    // Réouverture après la fin : ouverte pendant le run puis rouverte après
+    // sa fin, la conversation est RELUE — le chargement fait pendant le run
+    // n'est pas le cache ; le second lot s'affiche.
+    await button.trigger('click');
+    await settle();
+    expect(loader).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).toContain('réponse du run fini');
+
+    // Le chargement venant d'être fait run fini EST gardé : repli puis
+    // réouverture, pas de rechargement.
+    await button.trigger('click');
+    await button.trigger('click');
+    await settle();
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
   it('run fini (« valid ») : chargée une seule fois malgré les réouvertures', async () => {
     const loader = vi.fn(async () => SUB_MESSAGES);
     const wrapper = mountCard({ state: 'valid', durationMs: 120 }, loader);
