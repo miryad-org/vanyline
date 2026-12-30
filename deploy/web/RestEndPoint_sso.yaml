@@ -47,6 +47,8 @@ spec:
       key: "?scope_name=profile"
     - name: openid
       key: "?scope_name=openid"
+    - name: offline
+      key: "?scope_name=offline_access"
   writes:
   - name: scope
     path: propertymappings/provider/scope
@@ -82,6 +84,7 @@ spec:
         - "{{json_query "results[0].pk" read.scopes.email}}"
         - "{{json_query "results[0].pk" read.scopes.openid}}"
         - "{{json_query "results[0].pk" read.scopes.profile}}"
+        - "{{json_query "results[0].pk" read.scopes.offline}}"
         - "{{write.scope.app.pk}}"
         sub_mode: "user_email"
         signing_key: "{{json_query "results[0].pk" read.keypair.ak}}"

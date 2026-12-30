@@ -67,6 +67,8 @@ Tasks:
     aligné sur test.yml, validation validator 2026-10-05.
   [x] Ajouter `toolchains-vscode` (`toolchains/vscode/Dockerfile`) à la matrice d'images de
     `release.yml` (contrat de l'image : `../../toolchains/toolchains.sdd`).
+  [x] La description de la release GitHub vient de la section de la version dans `CHANGELOG.md` (racine), à écrire avant
+    le tag ; une version sans section ne fait pas échouer la release.
   [ ] Documenter dans la spec de la release (`docs/release-runbook.md`, agent `release`)
     l'interaction entre CI rouge (dette) et tag de release — un tag ne part que sur CI
     verte, donc après purge des crates concernées.
