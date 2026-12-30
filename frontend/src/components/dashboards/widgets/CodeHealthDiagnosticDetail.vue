@@ -11,7 +11,8 @@
 // thème uniquement.
 
 import { computed, onBeforeUnmount, ref } from 'vue';
-import type { CheckResult, CheckStatus, Issue } from '@vanyline/protocol/generated/health-report';
+import type { CheckResult, CheckStatus, Issue, Severity } from '@vanyline/protocol/generated/health-report';
+import { useSendToAssistant } from '../../sendToAssistant';
 
 const props = defineProps<{
   /** L'issue choisie ; `null` pour une entrée « vérification en échec sans issue »
@@ -38,6 +39,12 @@ const STATUS_LABELS: Record<CheckStatus, string> = {
 };
 
 const statusLabel = computed(() => STATUS_LABELS[props.check.status]);
+
+/** Libellés de gravité d'une issue (`Issue.severity`, jamais reclassée). */
+const SEVERITY_LABELS: Record<Severity, string> = {
+  error: 'erreur',
+  warning: 'avertissement',
+};
 
 /** Code de sortie : « — » s'il est absent (non démarrée ou tuée par signal). */
 const exitCodeLabel = computed(() => (props.check.exit_code === null ? '—' : String(props.check.exit_code)));
@@ -83,6 +90,39 @@ function openIde(): void {
   emit('open-ide', props.issue.path, props.issue.line);
 }
 
+// --- « Envoyer à l'assistant » (sendToAssistant.sdd, Handles « santé ») ----------------
+
+/** Composable (`sendToAssistant.sdd`, Exposes) : fonction `send(attachment)` jointe
+ *  au registre `ide-attachments` injecté puis ouvrant l'assistant ; `null` sans
+ *  registre — le bouton n'est alors pas rendu. */
+const sendToAssistant = useSendToAssistant();
+
+/** « Envoyer à l'assistant » : joint le détail — une pièce `santé` dont l'origine
+ *  porte chemin, ligne et colonne de l'issue (si l'entrée en a une) — au registre
+ *  injecté puis ouvre l'assistant ; rien n'est envoyé (`sendToAssistant.sdd`,
+ *  Must not « envoyer un message »). Une vérification sans issue (entrée « vérification
+ *  en échec ») joint statut et sortie, sans origine fichier. */
+function sendDiagnosticToAssistant(): void {
+  if (sendToAssistant === null) return;
+  const issue = props.issue;
+  if (issue !== null) {
+    sendToAssistant({
+      kind: 'santé',
+      label: `${SEVERITY_LABELS[issue.severity]} ${props.check.id} ${issue.path}:${issue.line}`,
+      source: `${issue.path}:${issue.line}:${issue.column}`,
+      text: [issue.message, issue.code ?? '', props.check.output_tail]
+        .filter((part) => part !== '')
+        .join('\n'),
+    });
+    return;
+  }
+  sendToAssistant({
+    kind: 'santé',
+    label: `${STATUS_LABELS[props.check.status]} ${props.check.id}`,
+    text: props.check.output_tail,
+  });
+}
+
 onBeforeUnmount(() => {
   if (copyTimer !== undefined) window.clearTimeout(copyTimer);
 });
@@ -124,6 +164,15 @@ onBeforeUnmount(() => {
         Ouvrir dans l'IDE
       </button>
       <p v-if="!ideAvailable" data-test="ide-reason" class="chdd-reason">{{ IDE_UNAVAILABLE_REASON }}</p>
+    </div>
+
+    <!-- « Envoyer à l'assistant » (sendToAssistant.sdd) : joint le détail au chat de
+         l'écran — rendu pour une entrée avec issue ET pour une vérification sans
+         issue ; absent sans registre `ide-attachments` (tableau sans widget chat). -->
+    <div v-if="sendToAssistant !== null" class="chdd-actions">
+      <button type="button" data-test="send-to-assistant" class="chdd-btn" @click="sendDiagnosticToAssistant">
+        Envoyer à l'assistant
+      </button>
     </div>
   </div>
 </template>

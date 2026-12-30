@@ -22,6 +22,7 @@ import { ApiError } from '../../../api/client';
 import { getMemory, listMemories, removeMemory } from '../../../api/memoryClient';
 import type { MemoryEntry, MemoryScope, MemorySummary } from '../../../api/memoryClient';
 import type { IdeOpenFn } from '../../ideDocuments';
+import { useSendToAssistant } from '../../sendToAssistant';
 import DialogShell from '../../common/DialogShell.vue';
 import MemoryFormDialog from '../../common/MemoryFormDialog.vue';
 import WidgetHeader from '../../common/WidgetHeader.vue';
@@ -134,6 +135,33 @@ async function toggleView(entry: MemorySummary): Promise<void> {
     openKeys.value.delete(entry.id);
     actionError.value = messageOf(err);
   }
+}
+
+// --- « Envoyer à l'assistant » (sendToAssistant.sdd, Handles « mémoire ») -------------
+
+/** Composable (`sendToAssistant.sdd`, Exposes) : fonction `send(attachment)` jointe
+ *  au registre `ide-attachments` injecté puis ouvrant l'assistant ; `null` sans
+ *  registre — le bouton n'est alors pas rendu. */
+const sendToAssistant = useSendToAssistant();
+
+/** « Envoyer à l'assistant » : joint la ligne — une pièce `mémoire` (titre, corps).
+ *  Le corps est chargé au clic s'il ne l'est pas ; un échec de chargement s'affiche
+ *  comme les autres erreurs du widget et rien n'est joint. Rien n'est jamais envoyé
+ *  (`sendToAssistant.sdd`, Must not « envoyer un message »). */
+async function sendMemoryToAssistant(entry: MemorySummary): Promise<void> {
+  if (sendToAssistant === null) return;
+  let body = bodies.value[entry.id]?.body;
+  if (body === undefined) {
+    try {
+      const complet = await getMemory(entry.id, scopeProjet());
+      bodies.value[entry.id] = complet;
+      body = complet.body;
+    } catch (err) {
+      actionError.value = messageOf(err);
+      return;
+    }
+  }
+  sendToAssistant({ kind: 'mémoire', label: entry.title, text: body });
 }
 
 // --- Suppression : confirmation explicite qui nomme la mémoire ------------------------
@@ -280,6 +308,18 @@ function onSaved(entry: MemoryEntry): void {
                     @click="toggleView(entry)"
                   >
                     Voir
+                  </button>
+                  <!-- « Envoyer à l'assistant » (sendToAssistant.sdd, Handles « mémoire ») :
+                       joint la ligne au chat de l'écran ; absent sans registre
+                       `ide-attachments` (tableau sans widget chat). -->
+                  <button
+                    v-if="sendToAssistant !== null"
+                    type="button"
+                    class="mw-btn"
+                    data-test="memory-send"
+                    @click="sendMemoryToAssistant(entry)"
+                  >
+                    Envoyer à l'assistant
                   </button>
                   <button
                     type="button"

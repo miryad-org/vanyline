@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils';
+import { createAttachments, type AttachmentsRegistry } from '@vanyline/ui';
 import { ref } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import MemoryWidget from './MemoryWidget.vue';
@@ -581,5 +582,122 @@ describe('MemoryWidget', () => {
     await flushPromises();
     expect(mocks.listMemories).toHaveBeenCalledTimes(1);
     horsIde.unmount();
+  });
+});
+
+// -----------------------------------------------------------------------------
+// Bouton « Envoyer à l'assistant » de la ligne mémoire (sendToAssistant.sdd,
+// tâche 0.2.0 « boutons santé et mémoire ») : la ligne joint une pièce
+// `mémoire` (titre ; le corps est chargé au clic s'il ne l'est pas) au registre
+// `ide-attachments` injecté puis ouvre l'assistant — et n'envoie rien
+// (Must not « envoyer un message »). Un échec de chargement s'affiche comme
+// les autres erreurs du widget et rien n'est joint. Sans registre (tableau
+// sans widget chat), le bouton n'est pas rendu (Exposes « null sans registre »).
+describe('sendToAssistant — bouton mémoire (sendToAssistant.sdd)', () => {
+  function mountWithRegistry(registry: AttachmentsRegistry, open: () => void) {
+    return mount(MemoryWidget, {
+      props: { config: {}, project: 'demo' },
+      global: { provide: { 'ide-attachments': registry, 'open-assistant': open } },
+    });
+  }
+
+  it("Scenario: joindre une mémoire — le corps est chargé au clic, la pièce attend dans la saisie, l'assistant est ouvert, rien n'est envoyé", async () => {
+    mockListes({ shared: [mem('p-1', 'Convention du dépôt')], user: [] });
+    mocks.getMemory.mockResolvedValue({
+      id: 'p-1',
+      title: 'Convention du dépôt',
+      body: 'toujours formater avec rustfmt',
+    });
+
+    const registry = createAttachments();
+    const takeSpy = vi.spyOn(registry, 'takeMessage');
+    const open = vi.fn();
+    const wrapper = mountWithRegistry(registry, open);
+    await flushPromises();
+
+    // Bouton natif, nom accessible « Envoyer à l'assistant » (sendToAssistant.sdd, Must).
+    const bouton = wrapper.get('[data-test="memory-send"]');
+    expect(bouton.element.tagName).toBe('BUTTON');
+    expect(bouton.text()).toBe("Envoyer à l'assistant");
+
+    // Le corps n'est pas chargé avant le clic (Must not « afficher un corps avant « Voir » »).
+    expect(mocks.getMemory).not.toHaveBeenCalled();
+
+    await bouton.trigger('click');
+    await flushPromises();
+
+    // Le corps est chargé au clic (s'il ne l'est pas).
+    expect(mocks.getMemory).toHaveBeenCalledWith('p-1', PROJET_SCOPE);
+    // Une pièce `mémoire` attend dans la saisie : titre, corps.
+    expect(registry.pending.value).toHaveLength(1);
+    expect(registry.pending.value[0]).toMatchObject({
+      kind: 'mémoire',
+      label: 'Convention du dépôt',
+      text: 'toujours formater avec rustfmt',
+    });
+    // L'assistant est ouvert…
+    expect(open).toHaveBeenCalledTimes(1);
+    // …rien n'est envoyé : la composition (chemin de l'envoi) n'est jamais appelée.
+    expect(takeSpy).not.toHaveBeenCalled();
+  });
+
+  it('corps déjà chargé (« Voir ») : joindre ne relit pas la mémoire', async () => {
+    mockListes({ shared: [mem('p-1', 'Convention du dépôt')], user: [] });
+    mocks.getMemory.mockResolvedValue({
+      id: 'p-1',
+      title: 'Convention du dépôt',
+      body: 'corps retenu',
+    });
+
+    const registry = createAttachments();
+    const wrapper = mountWithRegistry(registry, vi.fn());
+    await flushPromises();
+
+    // « Voir » charge le corps (1re lecture).
+    await wrapper.get('[data-test="memory-view"]').trigger('click');
+    await flushPromises();
+    expect(mocks.getMemory).toHaveBeenCalledTimes(1);
+
+    // Joindre : le corps est déjà chargé — aucune relecture, la pièce est jointe.
+    await wrapper.get('[data-test="memory-send"]').trigger('click');
+    await flushPromises();
+    expect(mocks.getMemory).toHaveBeenCalledTimes(1);
+    expect(registry.pending.value).toHaveLength(1);
+    expect(registry.pending.value[0]).toMatchObject({
+      kind: 'mémoire',
+      label: 'Convention du dépôt',
+      text: 'corps retenu',
+    });
+  });
+
+  it("échec de chargement du corps : affiché comme les autres erreurs du widget, rien n'est joint", async () => {
+    mockListes({ shared: [mem('p-1', 'Convention du dépôt')], user: [] });
+    mocks.getMemory.mockRejectedValue(new Error('store hors service'));
+
+    const registry = createAttachments();
+    const open = vi.fn();
+    const wrapper = mountWithRegistry(registry, open);
+    await flushPromises();
+
+    await wrapper.get('[data-test="memory-send"]').trigger('click');
+    await flushPromises();
+
+    // L'échec s'affiche comme les autres erreurs du widget (même emplacement, role="alert").
+    const erreur = wrapper.get('[data-test="memory-action-error"]');
+    expect(erreur.text()).toContain('store hors service');
+    expect(erreur.attributes('role')).toBe('alert');
+    // Rien n'est joint, l'assistant n'est pas ouvert.
+    expect(registry.pending.value).toHaveLength(0);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("sans chat à l'écran (aucun registre fourni) : aucun bouton « Envoyer à l'assistant »", async () => {
+    mockListes({ shared: [mem('p-1', 'Convention du dépôt')], user: [] });
+
+    // Montage sans registre `ide-attachments` : le composable rend null, le
+    // bouton n'est pas rendu (sendToAssistant.sdd, Exposes).
+    const wrapper = mountWidget();
+    await flushPromises();
+    expect(wrapper.find('[data-test="memory-send"]').exists()).toBe(false);
   });
 });

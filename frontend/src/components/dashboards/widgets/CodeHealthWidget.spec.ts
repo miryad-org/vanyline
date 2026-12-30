@@ -1,6 +1,7 @@
 import { defineComponent, h } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
+import { createAttachments } from '@vanyline/ui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CheckStatus, HealthReport, HealthState, HealthSummary } from '@vanyline/protocol';
 import CodeHealthWidget from './CodeHealthWidget.vue';
@@ -987,5 +988,117 @@ describe('catégorie lint neutre', () => {
   it('ne nomme pas Clippy pour un outil d\'un autre langage', async () => {
     const src = (await import('./CodeHealthWidget.vue?raw')).default;
     expect(src).toMatch(/lint: 'Lint'/);
+  });
+});
+
+// -----------------------------------------------------------------------------
+// Bouton « Envoyer à l'assistant » du détail diagnostic (sendToAssistant.sdd,
+// tâche 0.2.0 « boutons santé et mémoire ») : le détail joint une pièce `santé`
+// — « <sévérité> <vérification> <chemin:ligne> », origine `chemin:ligne:colonne`,
+// texte : message, code et sortie (`output_tail`) — au registre `ide-attachments`
+// injecté puis ouvre l'assistant, sans rien envoyer. Une vérification sans issue
+// (entrée « vérification en échec ») a le même bouton. Sans registre (tableau
+// sans widget chat), le bouton n'est pas rendu (Exposes « null sans registre »).
+describe('sendToAssistant — bouton santé (sendToAssistant.sdd)', () => {
+  /** Monte le widget sous un hôte qui fournit le registre des pièces jointes et
+   *  l'action d'ouverture de l'assistant (comme IdeShell / DashboardRenderer). */
+  function mountWithRegistry(context: DashboardContext = {}) {
+    const registry = createAttachments();
+    const open = vi.fn();
+    const router = createTestRouter();
+    const Host = defineComponent({
+      setup() {
+        provideDashboardData(context);
+        return () => h(CodeHealthWidget, { config: {}, project: context.project, sandbox: context.sandbox });
+      },
+    });
+    const wrapper = mount(Host, {
+      global: { plugins: [router], provide: { 'ide-attachments': registry, 'open-assistant': open } },
+    });
+    return { wrapper, registry, open };
+  }
+
+  function servirEtat(etat: ReturnType<typeof healthState>): void {
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes/sb1/code-health' ? json(etat) : undefined,
+    );
+  }
+
+  it("Scenario: joindre un diagnostic — la pièce `santé` attend dans la saisie, son origine porte chemin, ligne et colonne ; rien n'est envoyé", async () => {
+    const etat = healthState('fresh', 'failed', [
+      { id: 'clippy', kind: 'lint', status: 'failed', exit_code: 1, duration_ms: 100, output_tail: 'sortie de clippy' },
+    ]);
+    etat.report.issues = [
+      issue({ check_id: 'clippy', path: 'src/a.rs', line: 92, column: 4, code: 'E0308', message: 'erreur de lint' }),
+    ];
+    servirEtat(etat);
+
+    const { wrapper, registry, open } = mountWithRegistry({ project: 'demo', sandbox: 'sb1' });
+    await settle();
+
+    // Bouton natif, nom accessible « Envoyer à l'assistant » (sendToAssistant.sdd, Must).
+    const bouton = wrapper.get('[data-test="send-to-assistant"]');
+    expect(bouton.element.tagName).toBe('BUTTON');
+    expect(bouton.text()).toBe("Envoyer à l'assistant");
+
+    const takeSpy = vi.spyOn(registry, 'takeMessage');
+    await bouton.trigger('click');
+
+    // Une pièce `santé` attend dans la saisie.
+    expect(registry.pending.value).toHaveLength(1);
+    const piece = registry.pending.value[0]!;
+    expect(piece.kind).toBe('santé');
+    // L'origine du diagnostic porte chemin, ligne et colonne.
+    expect(piece.source).toBe('src/a.rs:92:4');
+    // Libellé : « <sévérité> <vérification> <chemin:ligne> ».
+    expect(piece.label).toContain('erreur');
+    expect(piece.label).toContain('clippy');
+    expect(piece.label).toContain('src/a.rs:92');
+    // Texte : message, code et sortie (`output_tail`).
+    expect(piece.text).toContain('erreur de lint');
+    expect(piece.text).toContain('E0308');
+    expect(piece.text).toContain('sortie de clippy');
+    // L'assistant est ouvert…
+    expect(open).toHaveBeenCalledTimes(1);
+    // …rien n'est envoyé : la composition (chemin de l'envoi) n'est jamais appelée.
+    expect(takeSpy).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('joindre une vérification sans issue : la pièce `santé` porte statut, vérification et sortie, sans origine fichier', async () => {
+    const etat = healthState('fresh', 'failed', [
+      { id: 'coverage', kind: 'coverage', status: 'failed', exit_code: 2, duration_ms: 850, output_tail: 'lcov: introuvable' },
+    ]);
+    servirEtat(etat);
+
+    const { wrapper, registry } = mountWithRegistry({ project: 'demo', sandbox: 'sb1' });
+    await settle();
+
+    await wrapper.get('[data-test="send-to-assistant"]').trigger('click');
+
+    expect(registry.pending.value).toHaveLength(1);
+    const piece = registry.pending.value[0]!;
+    expect(piece.kind).toBe('santé');
+    // Entrée sans fichier : pas d'origine `chemin:ligne:colonne`.
+    expect(piece.source).toBeUndefined();
+    expect(piece.label).toContain('coverage');
+    expect(piece.text).toContain('lcov: introuvable');
+    wrapper.unmount();
+  });
+
+  it("sans chat à l'écran (aucun registre fourni) : aucun bouton « Envoyer à l'assistant » dans le détail", async () => {
+    const etat = healthState('fresh', 'failed', [
+      { id: 'clippy', kind: 'lint', status: 'failed', exit_code: 1, duration_ms: 100, output_tail: 'sortie de clippy' },
+    ]);
+    etat.report.issues = [issue({ check_id: 'clippy', path: 'src/a.rs', line: 1, column: 1 })];
+    servirEtat(etat);
+
+    // Montage sans registre `ide-attachments` : le composable rend null, le
+    // bouton n'est pas rendu (sendToAssistant.sdd, Exposes).
+    const { wrapper } = mountWidgetWithRouter({ project: 'demo', sandbox: 'sb1' });
+    await settle();
+    expect(wrapper.find('[data-test="diagnostic-detail"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="send-to-assistant"]').exists()).toBe(false);
+    wrapper.unmount();
   });
 });
