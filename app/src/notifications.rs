@@ -422,13 +422,19 @@ mod tests {
         .await
         .expect("l'événement de fin de run s'insère");
 
-        // Le dispatcher remet l'événement au consommateur `notifications`.
+        // Le dispatcher remet l'événement AUX DEUX consommateurs de la configuration
+        // (`notifications` et `metrics` — `../metrics.sdd` `Scenario consommateur_enregistre`) :
+        // `DispatchReport.delivered` compte un appel de `handle` par (événement × consommateur),
+        // soit deux remises pour un seul événement. Ce n'est PAS un doublon de notification :
+        // `RunMetricsConsumer` ne fait qu'incrémenter un compteur (`Must not` de
+        // `../metrics.sdd` : il ne modifie pas le comportement des notifications) — l'unicité de
+        // la notification est vérifiée ci-dessous sur `miryad_notifications`.
         let rapport = miryad_core::events::dispatch_once(&db)
             .await
             .expect("la remise réussit sur PostgreSQL");
         assert_eq!(
-            rapport.delivered, 1,
-            "un événement remis au consommateur notifications : {rapport:?}"
+            rapport.delivered, 2,
+            "un événement remis aux deux consommateurs (notifications + metrics) : {rapport:?}"
         );
         assert_eq!(rapport.failed, 0, "aucun échec de remise : {rapport:?}");
 
