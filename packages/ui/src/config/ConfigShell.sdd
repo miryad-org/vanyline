@@ -71,6 +71,7 @@ Scenario: navigation sur téléphone
   When la coque est affichée, menu replié ou ouvert
   Then le menu est au-dessus de l'écran, sur toute la largeur (la coque s'empile en colonne) : il ne réserve aucune
     colonne à côté de l'écran ; ouvert, il défile dans une hauteur bornée
+  And choisir un écran referme le menu
 
 Tasks:
   [ ] 0.2.0 : « navigation sur téléphone » ; test d'abord.
