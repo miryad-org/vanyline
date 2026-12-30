@@ -226,10 +226,11 @@ describe('McpServerForm', () => {
 
   // Scenario « choisir un groupe » (McpServerForm.sdd) : les groupes existants
   // (`repo.listGroups()`, plus `all`) sont proposés sous le champ ; un clic ajoute le
-  // nom au champ, un second le retire ; le champ reste saisissable. Un groupe saisi
-  // absent de la liste est signalé à côté du champ (l'envoi reste permis, le serveur
-  // tranche).
-  it('choisir un groupe : clic ajoute, second clic retire ; groupe saisi inconnu signalé', async () => {
+  // nom au champ, un second le retire — MAIS `all` et `admin` REMPLACENT la liste, et
+  // un autre nom choisi après `all`/`admin` les remplace aussi (ils ne se combinent
+  // avec aucun autre groupe) ; le champ reste saisissable. Un groupe saisi absent de
+  // la liste est signalé à côté du champ (l'envoi reste permis, le serveur tranche).
+  it('choisir un groupe : clic ajoute/retire ; `all` et `admin` remplacent la liste ; groupe saisi inconnu signalé', async () => {
     const repo = fakeRepo({ listGroups: vi.fn().mockResolvedValue(['admin', 'me']) });
     const wrapper = monter(repo);
     await flushPromises();
@@ -244,13 +245,25 @@ describe('McpServerForm', () => {
     expect(propositions).toContain('me');
     expect(propositions).toContain('all');
 
-    // Champ vide : clic « me » puis « all » puis « me » → le champ vaut `all`.
+    // Séquence du Scenario : champ vide → « me » → « all » → « me » → le champ vaut
+    // `me` (chaque choix de `all` ou d'un autre nom après `all` remplace la liste).
     await wrapper.get('[data-testid="group-suggestion-me"]').trigger('click');
     expect(valeurChamp()).toBe('me');
     await wrapper.get('[data-testid="group-suggestion-all"]').trigger('click');
-    expect(valeurChamp()).toBe('me, all');
-    await wrapper.get('[data-testid="group-suggestion-me"]').trigger('click');
     expect(valeurChamp()).toBe('all');
+    await wrapper.get('[data-testid="group-suggestion-me"]').trigger('click');
+    expect(valeurChamp()).toBe('me');
+
+    // `admin` remplace la liste aussi, et un nom choisi après `admin` la remplace.
+    await wrapper.get('[data-testid="group-suggestion-admin"]').trigger('click');
+    expect(valeurChamp()).toBe('admin');
+    await wrapper.get('[data-testid="group-suggestion-me"]').trigger('click');
+    expect(valeurChamp()).toBe('me');
+
+    // Toggle conservé pour un groupe ordinaire (liste sans `all`/`admin`) : un clic
+    // ajoute, un second retire.
+    await wrapper.get('[data-testid="group-suggestion-me"]').trigger('click');
+    expect(valeurChamp()).toBe('');
 
     // Saisir `default` (absent de la liste) le signale comme inconnu à côté du
     // champ ; `all`, connu, ne l'est pas.

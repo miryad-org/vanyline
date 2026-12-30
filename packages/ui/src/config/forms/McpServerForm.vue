@@ -95,9 +95,19 @@ onMounted(() => {
 });
 
 /** Un clic sur une proposition ajoute le nom au champ, un second le retire ; le
- *  champ reste saisissable (McpServerForm.sdd `Handles`). */
+ *  champ reste saisissable (McpServerForm.sdd `Handles`). Exception : `all` et
+ *  `admin` ne se combinent avec aucun autre groupe — cliqués, ils REMPLACENT la
+ *  liste, et un nom choisi après eux la remplace aussi. */
 function toggleGroup(group: string): void {
   const current = splitList(allowedGroupsText.value);
+  if (group === 'all' || group === 'admin') {
+    allowedGroupsText.value = group;
+    return;
+  }
+  if (current.includes('all') || current.includes('admin')) {
+    allowedGroupsText.value = group;
+    return;
+  }
   const next = current.includes(group) ? current.filter((g) => g !== group) : [...current, group];
   allowedGroupsText.value = next.join(', ');
 }
