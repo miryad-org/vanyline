@@ -81,9 +81,12 @@ Scenario: préfixes du modèle d'embedding
   Then le `PUT` porte `query_prefix` et `passage_prefix` (omis quand vides ; les espaces de fin sont conservés), les champs
     se remplissent depuis `setting`, et changer le préfixe de document demande la même confirmation de revectorisation
     qu'un changement de modèle ; changer seulement le préfixe de requête ne la demande pas
+  And les deux champs sont multilignes (`textarea`) : un préfixe de consigne comme « Instruct: …\nQuery: » se saisit et
+    revient avec son retour à la ligne
 
 Tasks:
   [ ] 0.2.0 champs de préfixes d'embedding ; test d'abord.
+  [ ] 0.2.0 champs de préfixes multilignes ; test d'abord.
   [x] 0.2.0 listes fournisseur / modèle, plus de dimension, champs visibles ; test d'abord.
       Validé 2026-12-27 : validator Sonnet (dont la sonde tardive).
   [x] 0.2.0 section « Recherche sémantique » (Scenarios ci-dessous), après les routes d'`app/src/embedding.sdd` ; test d'abord.

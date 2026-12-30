@@ -279,6 +279,11 @@ Scenario: carte de sous-agent
     type `(session: string) => Promise<UIMessage[]>` ; l'UI ne connaît aucune URL), « Voir la
     conversation » l'ouvre en LECTURE seule (messages rendus comme le chat, aucune saisie) ; un chargement en échec affiche
     une notice ; sans chargeur, pas de bouton
+  And « comme le chat » : la carte rend les messages chargés par `ChatMessageList` (`status: 'ready'`) — scripts, outils,
+    raisonnement et notices compris, la demande distinguée de la réponse — dans un cadre de hauteur bornée qui défile
+  And l'état `detached` s'affiche « lancé en arrière-plan »
+  And la conversation d'un run `running` ou `detached` est rechargée à chaque réouverture, celle d'un run fini une seule
+    fois ; après un échec de chargement, rouvrir réessaie
 
 Tasks:
   [ ] 0.2.0 : pastille « inspection » et carte de sous-agent (`data-subagent`) ; après lymailleTransport ; tests d'abord.

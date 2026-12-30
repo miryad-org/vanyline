@@ -188,6 +188,15 @@ Scenario: un script d'inspection est marqué
   When ils sont traduits, en direct puis par `historyToAssistantParts`
   Then la première partie `data-script` porte `data.inspection === true`, la seconde ne porte pas la clé
 
+Scenario: un sous-agent détaché quand le tour finit
+  Given `subagent_started` puis `turn_ended` sans `run_ended` de ce run
+  When le flux (direct) ou l'historique est traduit
+  Then la carte passe à `state: 'detached'` (`durationMs: null`) : elle n'affirme pas qu'il tourne encore, le flux ne le
+    dira plus
+  And `closeSubagentCards(messages, events)` (exportée par `@vanyline/ui`) met à jour, sur les messages d'un historique, la
+    carte de chaque `run_ended` / `run_interrupted` quel que soit le tour où il arrive (état et durée depuis
+    `subagent_started`) ; un run inconnu est ignoré
+
 Scenario: un sous-agent a sa carte
   Given `subagent_started` (`run-1`, session `s-run-1`, agent `sub_validation`) à l'instant T, puis `run_ended` (`run-1`,
     `valid`) à T + 12 s

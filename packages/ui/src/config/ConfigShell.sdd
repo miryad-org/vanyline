@@ -66,7 +66,14 @@ Scenario: un formulaire entamé se déclare
   Then le déclarant répond vrai, jusqu'à l'enregistrement, l'annulation ou le changement d'écran ; l'écran « Compte » et les listes ne comptent pas ;
     le déclarant est retiré au démontage
 
+Scenario: navigation sur téléphone
+  Given une largeur sous `md`
+  When la coque est affichée, menu replié ou ouvert
+  Then le menu est au-dessus de l'écran, sur toute la largeur (la coque s'empile en colonne) : il ne réserve aucune
+    colonne à côté de l'écran ; ouvert, il défile dans une hauteur bornée
+
 Tasks:
+  [ ] 0.2.0 : « navigation sur téléphone » ; test d'abord.
   [x] 0.1.1 déclaration de la saisie non enregistrée (Scenario ci-dessus), test d'abord.
   [x] Seconde passe (2026-12-11, tests d'abord) : `reload()` sans remonter le formulaire, prop `space`.
   [x] `open(name)` et `nav-change` (2026-12-11, test d'abord).
