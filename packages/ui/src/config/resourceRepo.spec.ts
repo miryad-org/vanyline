@@ -18,6 +18,7 @@ function fakeRepo(): ResourceRepo {
     me: vi.fn(),
     probeProviderModels: vi.fn(),
     probeMcpTools: vi.fn(),
+    listGroups: vi.fn().mockResolvedValue([]),
     activateToolset: vi.fn(),
     discardToolsetDraft: vi.fn(),
   };
@@ -75,6 +76,21 @@ describe('resourceRepo', () => {
     expect(received).toBeNull();
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toContain(RESOURCE_REPO_KEY);
+  });
+
+  // Contrat « listGroups » (resourceRepo.sdd `Exposes` : noms des groupes, `string[]`) :
+  // le port le porte et l'injection délègue à l'implémentation fournie.
+  it('injection : le dépôt injecté expose listGroups (noms des groupes)', async () => {
+    const repo = fakeRepo();
+    vi.mocked(repo.listGroups).mockResolvedValue(['admin', 'me']);
+    let received: ResourceRepo | null = null;
+    const Child = childSpy((r) => {
+      received = r;
+    });
+    mount(Child, { global: { provide: { [RESOURCE_REPO_KEY]: repo } } });
+    expect(received).not.toBeNull();
+    await expect(received!.listGroups()).resolves.toEqual(['admin', 'me']);
+    expect(repo.listGroups).toHaveBeenCalledTimes(1);
   });
 
   // Contrat « activer et abandonner un brouillon » (resourceClient.sdd) au port : les deux

@@ -18,6 +18,7 @@ function fakeRepo(overrides: Partial<ResourceRepo> = {}): ResourceRepo {
     me: vi.fn().mockResolvedValue({ isAdmin: true }),
     probeProviderModels: vi.fn().mockResolvedValue([]),
     probeMcpTools: vi.fn().mockResolvedValue([]),
+    listGroups: vi.fn().mockResolvedValue([]),
     activateToolset: vi.fn(),
     discardToolsetDraft: vi.fn(),
     ...overrides,
@@ -221,6 +222,59 @@ describe('McpServerForm', () => {
     const nom = wrapper.get('#mcp-name');
     expect(nom.attributes('readonly')).toBeUndefined();
     expect(nom.attributes('disabled')).toBeUndefined();
+  });
+
+  // Scenario « choisir un groupe » (McpServerForm.sdd) : les groupes existants
+  // (`repo.listGroups()`, plus `all`) sont proposés sous le champ ; un clic ajoute le
+  // nom au champ, un second le retire ; le champ reste saisissable. Un groupe saisi
+  // absent de la liste est signalé à côté du champ (l'envoi reste permis, le serveur
+  // tranche).
+  it('choisir un groupe : clic ajoute, second clic retire ; groupe saisi inconnu signalé', async () => {
+    const repo = fakeRepo({ listGroups: vi.fn().mockResolvedValue(['admin', 'me']) });
+    const wrapper = monter(repo);
+    await flushPromises();
+
+    expect(repo.listGroups).toHaveBeenCalledTimes(1);
+
+    const valeurChamp = () => (wrapper.get('#mcp-allowed-groups').element as HTMLTextAreaElement).value;
+
+    // Propositions : les groupes existants plus `all`.
+    const propositions = wrapper.get('[data-testid="group-suggestions"]').text();
+    expect(propositions).toContain('admin');
+    expect(propositions).toContain('me');
+    expect(propositions).toContain('all');
+
+    // Champ vide : clic « me » puis « all » puis « me » → le champ vaut `all`.
+    await wrapper.get('[data-testid="group-suggestion-me"]').trigger('click');
+    expect(valeurChamp()).toBe('me');
+    await wrapper.get('[data-testid="group-suggestion-all"]').trigger('click');
+    expect(valeurChamp()).toBe('me, all');
+    await wrapper.get('[data-testid="group-suggestion-me"]').trigger('click');
+    expect(valeurChamp()).toBe('all');
+
+    // Saisir `default` (absent de la liste) le signale comme inconnu à côté du
+    // champ ; `all`, connu, ne l'est pas.
+    await wrapper.get('#mcp-allowed-groups').setValue('all, default');
+    const inconnus = wrapper.get('[data-testid="unknown-groups"]').text();
+    expect(inconnus).toContain('default');
+    expect(inconnus).not.toContain('all');
+  });
+
+  // Scenario « choisir un groupe » (McpServerForm.sdd `Handles`) : liste indisponible
+  // (403, ancienne application) — le champ seul, sans erreur ni proposition.
+  it('choisir un groupe : liste indisponible (403) — aucune proposition, aucune erreur', async () => {
+    const refus = Object.assign(new Error('droits insuffisants'), { status: 403 });
+    const repo = fakeRepo({ listGroups: vi.fn().mockRejectedValue(refus) });
+    const wrapper = monter(repo);
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="group-suggestions"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="unknown-groups"]').exists()).toBe(false);
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+
+    // Le champ reste saisissable.
+    await wrapper.get('#mcp-allowed-groups').setValue('g1');
+    expect((wrapper.get('#mcp-allowed-groups').element as HTMLTextAreaElement).value).toBe('g1');
   });
 
   it('référence sans le préfixe : rien n\'est envoyé et un message demande un nom VNL_SECRET_…', async () => {

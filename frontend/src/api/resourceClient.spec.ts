@@ -281,6 +281,26 @@ describe('resourceClient', () => {
     ]);
   });
 
+  it('listGroups : GET /api/groups rend les noms des groupes (string[]), refus remonte tel quel', async () => {
+    const seen: string[] = [];
+    setupFetch((method, url) => {
+      seen.push(`${method} ${url}`);
+      if (method === 'GET' && url === '/api/groups') return json({ groups: ['admin', 'me'] });
+      return undefined;
+    });
+
+    const client = createResourceClient(createApiClient());
+    await expect(client.listGroups()).resolves.toEqual(['admin', 'me']);
+    expect(seen).toEqual(['GET /api/groups']);
+
+    // Un refus du serveur (403, « droits insuffisants ») remonte tel quel : c'est
+    // l'écran qui décide du repli (resourceClient.sdd `Must`).
+    setupFetch(() => text('MRD-REST-002: access denied', 403));
+    const err = await client.listGroups().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ResourceError);
+    expect(err).toMatchObject({ status: 403, code: 'MRD-REST-002' });
+  });
+
   it('get, remove et essais de connexion tapent les bonnes routes', async () => {
     const seen: string[] = [];
     setupFetch((method, url) => {

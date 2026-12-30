@@ -33,6 +33,7 @@ function fakeRepo(overrides: Partial<ResourceRepo> = {}): ResourceRepo {
     me: vi.fn().mockResolvedValue({ isAdmin: false }),
     probeProviderModels: vi.fn().mockResolvedValue([]),
     probeMcpTools: vi.fn().mockResolvedValue([]),
+    listGroups: vi.fn().mockResolvedValue([]),
     activateToolset: vi.fn(),
     discardToolsetDraft: vi.fn(),
     ...overrides,

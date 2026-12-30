@@ -77,6 +77,9 @@ export interface ResourceClient {
   me(): Promise<{ isAdmin: boolean }>;
   probeProviderModels(id: number): Promise<string[]>;
   probeMcpTools(id: number): Promise<{ name: string; description: string }[]>;
+  /** Noms des groupes existants (`GET /api/groups`, administrateur seulement,
+   *  `app/src/api/groups.sdd`) ; un refus du serveur remonte tel quel. */
+  listGroups(): Promise<string[]>;
   /** Active le brouillon d'un toolset (`POST /api/v1/lymaille/toolsets/{name}/activate`) ;
    *  vaut pour un toolset privé comme pour un `G_…` (administrateur). */
   activateToolset(name: string): Promise<lymaille.ActivationBody>;
@@ -268,6 +271,11 @@ export function createResourceClient(client: ApiClient = createApiClient()): Res
         `/api/v1/probes/mcp-servers/${id}/tools`,
       );
       return res?.tools ?? [];
+    },
+
+    async listGroups(): Promise<string[]> {
+      const res = await call<{ groups?: string[] }>(client, 'GET', '/api/groups');
+      return res?.groups ?? [];
     },
 
     async activateToolset(name: string): Promise<lymaille.ActivationBody> {

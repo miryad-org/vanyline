@@ -69,6 +69,9 @@ export interface ResourceRepo {
   me(): Promise<{ isAdmin: boolean }>;
   probeProviderModels(id: number): Promise<string[]>;
   probeMcpTools(id: number): Promise<{ name: string; description: string }[]>;
+  /** Noms des groupes existants (`GET /api/groups`, administrateur seulement —
+   *  `frontend/src/api/resourceClient.sdd`) ; un refus du serveur remonte tel quel. */
+  listGroups(): Promise<string[]>;
   /** Active le brouillon d'un toolset (`POST /api/v1/lymaille/toolsets/{name}/activate`) ;
    *  vaut pour un toolset privé comme pour un `G_…` (administrateur). */
   activateToolset(name: string): Promise<lymaille.ActivationBody>;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useResourceRepo } from '../resourceRepo';
 import { buildCreateBody, buildPatch } from '../config-forms';
 import type { FieldSchemaMap } from '../config-forms';
@@ -77,6 +77,38 @@ function splitList(text: string): string[] {
     .map((part) => part.trim())
     .filter((part) => part !== '');
 }
+
+/** Groupes existants (`repo.listGroups()`, plus `all`) proposés sous le champ
+ *  (McpServerForm.sdd `Handles`). `null` pendant le chargement et si la liste est
+ *  indisponible (403, ancienne application) : le champ seul, sans erreur. */
+const groupSuggestions = ref<string[] | null>(null);
+
+onMounted(() => {
+  repo
+    .listGroups()
+    .then((groups) => {
+      groupSuggestions.value = groups.includes('all') ? [...groups] : [...groups, 'all'];
+    })
+    .catch(() => {
+      groupSuggestions.value = null;
+    });
+});
+
+/** Un clic sur une proposition ajoute le nom au champ, un second le retire ; le
+ *  champ reste saisissable (McpServerForm.sdd `Handles`). */
+function toggleGroup(group: string): void {
+  const current = splitList(allowedGroupsText.value);
+  const next = current.includes(group) ? current.filter((g) => g !== group) : [...current, group];
+  allowedGroupsText.value = next.join(', ');
+}
+
+/** Groupes saisis absents de la liste : signalés à côté du champ (l'envoi reste
+ *  permis, le serveur tranche). Sans liste disponible, rien n'est signalé. */
+const unknownGroups = computed(() => {
+  const known = groupSuggestions.value;
+  if (known === null) return [];
+  return splitList(allowedGroupsText.value).filter((group) => !known.includes(group));
+});
 
 /** Nombre optionnel : accepte la valeur que rend un `<input type="number">` — nombre ou
  *  chaîne (y compris vidée) ; vide ou non numérique ⇒ `null`. */
@@ -210,6 +242,22 @@ async function save(): Promise<void> {
       <textarea id="mcp-allowed-groups" v-model="allowedGroupsText" class="field-input" rows="2" placeholder="noms séparés par des virgules" />
     </Field>
 
+    <div v-if="groupSuggestions" data-testid="group-suggestions" class="group-suggestions">
+      <button
+        v-for="group in groupSuggestions"
+        :key="group"
+        type="button"
+        class="group-chip"
+        :data-testid="`group-suggestion-${group}`"
+        @click="toggleGroup(group)"
+      >
+        {{ group }}
+      </button>
+    </div>
+    <p v-if="unknownGroups.length > 0" data-testid="unknown-groups" class="hint">
+      Groupes inconnus : {{ unknownGroups.join(', ') }} — l'envoi reste permis, le serveur tranche.
+    </p>
+
     <div class="actions">
       <button type="submit" class="btn btn-create">Enregistrer</button>
       <button
@@ -257,5 +305,23 @@ async function save(): Promise<void> {
 .tool-line {
   font-size: 13px;
   margin: 4px 0;
+}
+.group-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -4px 0 12px;
+}
+.group-chip {
+  font-size: 12px;
+  padding: 2px 10px;
+  border: 1px solid #2a2a3c;
+  border-radius: 999px;
+  background: #14141f;
+  color: #c8cddc;
+  cursor: pointer;
+}
+.group-chip:hover {
+  border-color: #4a4a66;
 }
 </style>
