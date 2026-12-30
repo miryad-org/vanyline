@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { UIMessage, UIMessageChunk } from 'ai';
 import type { lymaille } from '@vanyline/protocol';
 import {
+  closeSubagentCards,
   historyToAssistantParts,
   sessionEventsToUIStream,
   type SessionStreamItem,
@@ -885,6 +886,65 @@ describe('sessionEventsToUIStream', () => {
       .map((p) => loose(p).data?.text);
     expect(replayedNotices).toEqual(['Un sous-agent a été interrompu.']);
   });
+
+  // Scenario: un sous-agent détaché quand le tour finit (lymailleTransport.sdd,
+  // tâche 0.2.0) : `subagent_started` puis `turn_ended` SANS `run_ended` de ce
+  // run — le flux (et l'historique) ne dira plus si le run tourne : la carte
+  // passe à `detached`, sans durée. Au direct, le morceau de détachement
+  // réutilise l'`id` de la carte (une SEULE partie après fusion par id).
+  it('un sous-agent détaché quand le tour finit — au direct', async () => {
+    const T0 = '2026-12-30T10:00:00.000Z';
+    const T12 = '2026-12-30T10:00:12.000Z';
+    const chunks = await drain(
+      sessionEventsToUIStream(
+        iterable([
+          evAt({ type: 'subagent_started', run: 'run-1', session: 's-run-1', agent: 'sub_validation' }, T0),
+          // Aucun `run_ended` de ce run avant la fin du tour.
+          evAt({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'fini' }, T12),
+        ]),
+      ),
+    );
+
+    const cards = chunks.map(looseChunk).filter((c) => c.type === 'data-subagent');
+    // Ouverture (`running`), puis détachement — MÊME `id` : une seule partie.
+    expect(cards).toHaveLength(2);
+    expect(cards[0].data).toEqual({
+      run: 'run-1',
+      session: 's-run-1',
+      agent: 'sub_validation',
+      state: 'running',
+      durationMs: null,
+    });
+    expect(cards[1].id).toBe(cards[0].id);
+    expect(cards[1].data).toEqual({
+      run: 'run-1',
+      session: 's-run-1',
+      agent: 'sub_validation',
+      state: 'detached',
+      durationMs: null,
+    });
+    // Le tour se termine normalement malgré le détachement.
+    expect(chunks.some((c) => c.type === 'finish')).toBe(true);
+  });
+
+  it('un sous-agent détaché quand le tour finit — à la relecture', () => {
+    const T0 = '2026-12-30T10:00:00.000Z';
+    const T12 = '2026-12-30T10:00:12.000Z';
+    const parts = historyToAssistantParts([
+      sesAt({ type: 'subagent_started', run: 'run-1', session: 's-run-1', agent: 'sub_validation' }, T0),
+      sesAt({ type: 'turn_ended', turn: 1, outcome: 'valid', response: '' }, T12),
+    ]);
+    // UNE SEULE partie (mise à jour en place), à `detached`, sans durée.
+    const cards = parts.filter((p) => p.type === 'data-subagent').map(loose);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].data).toEqual({
+      run: 'run-1',
+      session: 's-run-1',
+      agent: 'sub_validation',
+      state: 'detached',
+      durationMs: null,
+    });
+  });
 });
 
 // `historyToAssistantParts` (lymailleTransport.sdd) : la reprise d'une session
@@ -1241,5 +1301,107 @@ describe('historyToAssistantParts — skill relu', () => {
     expect(skills).toHaveLength(2);
     expect(loose(skills[0]!).data).toMatchObject({ form: 'load', name: 'deploy', document: 'runbook.md' });
     expect(loose(skills[1]!).data).toMatchObject({ form: 'load', name: 'backup', error: 'skill introuvable' });
+  });
+});
+
+// Scenario: un sous-agent détaché quand le tour finit (And,
+// lymailleTransport.sdd, tâche 0.2.0) : `closeSubagentCards(messages, events)`
+// met à jour, sur les messages d'un historique, la carte de chaque `run_ended`
+// / `run_interrupted` QUEL QUE SOIT le tour où il arrive (état et durée depuis
+// `subagent_started`) ; un run inconnu est ignoré.
+describe('closeSubagentCards', () => {
+  it('met à jour la carte d\'un run clos dans un tour postérieur', () => {
+    const T0 = '2026-12-30T10:00:00.000Z';
+    const T12 = '2026-12-30T10:00:12.000Z';
+    const T20 = '2026-12-30T10:00:20.000Z';
+
+    const turn1: lymaille.SessionEvent[] = [
+      sesAt({ type: 'subagent_started', run: 'run-1', session: 's-run-1', agent: 'sub_validation' }, T0),
+      sesAt({ type: 'turn_ended', turn: 1, outcome: 'valid', response: '' }, T12),
+    ];
+    const turn2: lymaille.SessionEvent[] = [
+      sesAt({ type: 'run_ended', run: 'run-1', outcome: 'valid' }, T20),
+      sesAt({ type: 'turn_ended', turn: 2, outcome: 'valid', response: '' }, T20),
+    ];
+    const messages: UIMessage[] = [
+      { id: 'm1', role: 'assistant', parts: historyToAssistantParts(turn1) },
+      { id: 'm2', role: 'assistant', parts: historyToAssistantParts(turn2) },
+    ];
+
+    // Avant : la carte du premier message est `detached` (son tour a fini sans
+    // `run_ended` de ce run).
+    const before = messages[0]!.parts.filter((p) => p.type === 'data-subagent').map(loose);
+    expect(before[0]?.data?.state).toBe('detached');
+
+    closeSubagentCards(messages, [...turn1, ...turn2]);
+
+    // La carte du PREMIER message porte l'état et la durée du `run_ended` du
+    // second tour : durée écoulée depuis `subagent_started` (T0 → T20).
+    const after = messages[0]!.parts.filter((p) => p.type === 'data-subagent').map(loose);
+    expect(after).toHaveLength(1);
+    expect(after[0]?.data).toEqual({
+      run: 'run-1',
+      session: 's-run-1',
+      agent: 'sub_validation',
+      state: 'valid',
+      durationMs: 20000,
+    });
+  });
+
+  it('un run_interrupted postérieur met la carte à interrupted', () => {
+    const T0 = '2026-12-30T10:00:00.000Z';
+    const T12 = '2026-12-30T10:00:12.000Z';
+    const T20 = '2026-12-30T10:00:20.000Z';
+
+    const turn1: lymaille.SessionEvent[] = [
+      sesAt({ type: 'subagent_started', run: 'run-1', session: 's-run-1', agent: 'sub_validation' }, T0),
+      sesAt({ type: 'turn_ended', turn: 1, outcome: 'cancelled', response: '' }, T12),
+    ];
+    const turn2: lymaille.SessionEvent[] = [
+      sesAt({ type: 'run_interrupted', run: 'run-1', session: 's-run-1' }, T20),
+      sesAt({ type: 'turn_ended', turn: 2, outcome: 'valid', response: '' }, T20),
+    ];
+    const messages: UIMessage[] = [
+      { id: 'm1', role: 'assistant', parts: historyToAssistantParts(turn1) },
+      { id: 'm2', role: 'assistant', parts: historyToAssistantParts(turn2) },
+    ];
+
+    closeSubagentCards(messages, [...turn1, ...turn2]);
+
+    const card = messages[0]!.parts.filter((p) => p.type === 'data-subagent').map(loose);
+    expect(card).toHaveLength(1);
+    expect(card[0]?.data).toMatchObject({ state: 'interrupted', durationMs: 20000 });
+  });
+
+  it('un run inconnu est ignoré : aucune exception, aucune carte modifiée', () => {
+    const T0 = '2026-12-30T10:00:00.000Z';
+    const T12 = '2026-12-30T10:00:12.000Z';
+    const T20 = '2026-12-30T10:00:20.000Z';
+
+    const turn1: lymaille.SessionEvent[] = [
+      sesAt({ type: 'subagent_started', run: 'run-1', session: 's-run-1', agent: 'sub_validation' }, T0),
+      sesAt({ type: 'turn_ended', turn: 1, outcome: 'valid', response: '' }, T12),
+    ];
+    const turn2: lymaille.SessionEvent[] = [
+      // `run_ended` sans `subagent_started` dans les événements : run inconnu.
+      sesAt({ type: 'run_ended', run: 'inconnu', outcome: 'valid' }, T20),
+      sesAt({ type: 'turn_ended', turn: 2, outcome: 'valid', response: '' }, T20),
+    ];
+    const messages: UIMessage[] = [
+      { id: 'm1', role: 'assistant', parts: historyToAssistantParts(turn1) },
+    ];
+
+    expect(() => closeSubagentCards(messages, [...turn1, ...turn2])).not.toThrow();
+
+    // La carte existante est intacte (reste `detached`).
+    const card = messages[0]!.parts.filter((p) => p.type === 'data-subagent').map(loose);
+    expect(card).toHaveLength(1);
+    expect(card[0]?.data).toEqual({
+      run: 'run-1',
+      session: 's-run-1',
+      agent: 'sub_validation',
+      state: 'detached',
+      durationMs: null,
+    });
   });
 });

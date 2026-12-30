@@ -109,8 +109,10 @@ function toolCallSummaryPart(
 
 /** L'état d'une carte de sous-agent (`data-subagent`, miryad-core 0.13.0) :
  *  `running` tant que le run n'a pas terminé, puis le résultat du run
- *  (`valid`, `failed`, `cancelled`) ou `interrupted`. */
-type SubagentState = 'running' | lymaille.SessionOutcome | 'interrupted';
+ *  (`valid`, `failed`, `cancelled`), `interrupted`, ou `detached` — le tour a
+ *  fini sans que le run n'ait terminé : le flux ne le dira plus, la carte
+ *  n'affirme pas qu'il tourne encore (`lymailleTransport.sdd`). */
+type SubagentState = 'running' | 'detached' | lymaille.SessionOutcome | 'interrupted';
 
 /** Un run ouvert dans le flux (ou l'historique) : ce qu'il faut pour clore sa
  *  carte. `part` est la carte poussée à `subagent_started` — la clôture met
@@ -239,7 +241,8 @@ function failedTurnMessage(response: string): string {
  *  `data-notice`, …) ou un événement d'hôte. Un run délégué ouvre sa carte
  *  `data-subagent` (`subagent_started`) ; `run_ended` et `run_interrupted` la
  *  closent — même `id`, le SDK fusionne par id : une SEULE partie par run ; un
- *  run inconnu du flux est ignoré.
+ *  run inconnu du flux est ignoré. À la fin d'un tour, les runs encore ouverts
+ *  passent à `detached` : le flux ne dira plus s'ils tournent.
  *  Total : toute séquence, même inattendue, laisse un flux valide et clos. */
 export function sessionEventsToUIStream(
   items: AsyncIterable<SessionStreamItem>,
@@ -320,6 +323,23 @@ export function sessionEventsToUIStream(
         });
       };
 
+      /** Détache les cartes des runs encore ouverts à la fin d'un tour : le
+       *  flux se ferme sans plus les annoncer — la carte passe à `detached`
+       *  (sans durée), elle n'affirme pas que le run tourne encore et le flux
+       *  ne le dira plus (`lymailleTransport.sdd`, Scenario « un sous-agent
+       *  détaché quand le tour finit »). Même `id` : une SEULE partie par
+       *  run. */
+      const detachOpenRuns = () => {
+        for (const [run, open] of openRuns) {
+          openRuns.delete(run);
+          enqueue(ctrl, {
+            type: 'data-subagent',
+            id: open.part.id,
+            data: { ...open.part.data, state: 'detached', durationMs: null },
+          });
+        }
+      };
+
       const close = () => {
         if (closed) return;
         closed = true;
@@ -382,6 +402,10 @@ export function sessionEventsToUIStream(
             // Les appels MCP restants (jamais joints à un script) forment une
             // partie « script » sans résultat.
             flushPendingCalls();
+            // Les runs encore ouverts passent à `detached` : le flux se ferme
+            // sans plus annoncer leurs runs — la carte n'affirme pas qu'ils
+            // tournent encore (`lymailleTransport.sdd`).
+            detachOpenRuns();
             if (kind.outcome === 'failed') {
               // Le texte déjà reçu est closé, puis le message lisible : le
               // `response` du serveur n'est jamais affiché comme réponse, et
@@ -615,7 +639,10 @@ export function sessionEventsToUIStream(
  *  `skill` remplace le résumé d'appel `skill` qui le précède, parité avec
  *  `rhai_pad`), `data-notice` (dont `context_compacted`), `data-tool_call_summary`, la carte `data-subagent`
  *  (`subagent_started`, mise à jour en place par `run_ended` /
- *  `run_interrupted` — une SEULE partie par run, un run inconnu ignoré), les appels MCP restants
+ *  `run_interrupted` — une SEULE partie par run, un run inconnu ignoré) ; à la
+ *  fin d'un tour, les runs encore ouverts passent à `detached` — un
+ *  `run_ended` / `run_interrupted` postérieur les clôt via `closeSubagentCards` ;
+ *  les appels MCP restants
  *  vidés en partie « script » sans résultat, puis le texte de
  *  `turn_ended.response` — TOUJOURS en dernière partie quand il est non vide,
  *  qu'il y ait eu des `text_delta` ou non (l'historique ne rend le texte FINAL
@@ -757,6 +784,14 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
         break;
       case 'turn_ended': {
         ended = true;
+        // Les runs encore ouverts : leur carte passe à `detached`, mise à jour
+        // EN PLACE — le flux ne dira plus s'ils tournent. Un `run_ended` /
+        // `run_interrupted` postérieur (tour suivant) mettra la carte à jour
+        // via `closeSubagentCards` (`lymailleTransport.sdd`).
+        for (const open of openRuns.values()) {
+          open.part.data = { ...open.part.data, state: 'detached', durationMs: null };
+        }
+        openRuns.clear();
         // Les appels MCP restants (jamais joints à un script) forment une
         // partie « script » sans résultat, avant le texte.
         if (pendingCalls.length > 0) {
@@ -797,4 +832,42 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
   }
 
   return parts;
+}
+/** Clôture les cartes de sous-agent sur les messages d'un historique
+ *  (`lymailleTransport.sdd`, Scenario « un sous-agent détaché quand le tour
+ *  finit ») : chaque événement `run_ended` / `run_interrupted` met à jour EN
+ *  PLACE la carte de son run — QUEL QUE SOIT le tour où il arrive — avec son
+ *  état final et la durée écoulée depuis le `subagent_started` du run. Un run
+ *  sans `subagent_started` dans les événements (inconnu), ou sans carte dans
+ *  les messages, est ignoré. Total : ne lève jamais d'exception. */
+export function closeSubagentCards(
+  messages: UIMessage[],
+  events: lymaille.SessionEvent[],
+): void {
+  /** Instant de lancement de chaque run annoncé par un `subagent_started`. */
+  const startedAt = new Map<string, string>();
+  for (const event of events) {
+    if (event.kind.type === 'subagent_started') {
+      startedAt.set(event.kind.run, event.at);
+    }
+  }
+  for (const event of events) {
+    const kind = event.kind;
+    if (kind.type !== 'run_ended' && kind.type !== 'run_interrupted') continue;
+    const start = startedAt.get(kind.run);
+    // Run inconnu du flux : ignoré (aucune carte, aucune durée inventée).
+    if (start === undefined) continue;
+    const state: SubagentState = kind.type === 'run_ended' ? kind.outcome : 'interrupted';
+    const durationMs = runDurationMs(start, event.at);
+    for (const message of messages) {
+      for (const part of message.parts) {
+        // Vue lâche : seules les parties `data-subagent` portant ce run sont
+        // mises à jour ; le reste du message est intact.
+        const loose = part as unknown as { type?: string; data?: Record<string, unknown> };
+        if (loose.type !== 'data-subagent') continue;
+        if (loose.data?.run !== kind.run) continue;
+        loose.data = { ...loose.data, state, durationMs };
+      }
+    }
+  }
 }

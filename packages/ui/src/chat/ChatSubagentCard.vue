@@ -20,7 +20,8 @@ import ChatNotice from './ChatNotice.vue';
  *  `carte de sous-agent`, tâche 0.2.0) : une partie `data-subagent` du flux
  *  lymaille, rendue HORS du bloc d'activité. Elle montre le nom de l'agent,
  *  son état (« en cours », « terminé », « annulé », « échec »,
- *  « interrompu » — un état inconnu passe tel quel, jamais inventé) et, le run
+ *  « interrompu », « lancé en arrière-plan » — un état inconnu passe tel
+ *  quel, jamais inventé) et, le run
  *  terminé, sa durée. Avec un chargeur de sous-conversation fourni par l'hôte
  *  (`subSessionLoaderKey` — l'UI ne connaît aucune URL), « Voir la
  *  conversation » l'ouvre en LECTURE seule (messages rendus comme le chat,
@@ -37,8 +38,9 @@ const props = defineProps<{
   session: string;
   /** Nom de l'agent sous-agent. */
   agent: string;
-  /** État du run : `running`, puis `valid`, `failed`, `cancelled` ou
-   *  `interrupted`. Un état inconnu est affiché tel quel. */
+  /** État du run : `running`, puis `valid`, `failed`, `cancelled`,
+   *  `interrupted` ou `detached` (le tour a fini sans que le run n'ait
+   *  terminé). Un état inconnu est affiché tel quel. */
   state: string;
   /** Durée du run en millisecondes ; `null` tant qu'il est en cours ou que la
    *  durée est inconnue — rien n'est affiché dans ce cas. */
@@ -53,6 +55,10 @@ const STATE_LABELS: Record<string, string> = {
   cancelled: 'annulé',
   failed: 'échec',
   interrupted: 'interrompu',
+  // Le tour a fini sans que le run n'ait terminé : la carte n'affirme pas
+  // qu'il tourne encore (`lymailleTransport.sdd`, Scenario « un sous-agent
+  // détaché quand le tour finit » ; libellé : `chatRender.sdd`).
+  detached: 'lancé en arrière-plan',
 };
 
 const stateLabel = computed(() => STATE_LABELS[props.state] ?? props.state);

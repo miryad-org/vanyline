@@ -5,7 +5,7 @@ export { default as ChatSession, chatHeaderTarget } from './chat/ChatSession.vue
 // (`chatRender.sdd`, Scenario « carte de sous-agent », tâche 0.2.0) : l'hôte
 // fournit `(session) => Promise<UIMessage[]>` — l'UI ne connaît aucune URL.
 export { subSessionLoaderKey } from './chat/ChatSubagentCard.vue';
-export { historyToAssistantParts, sessionEventsToUIStream } from './chat/sessionEventsToUIStream';
+export { closeSubagentCards, historyToAssistantParts, sessionEventsToUIStream } from './chat/sessionEventsToUIStream';
 export type {
   HostEventNotice,
   SessionEventsToUIStreamOptions,

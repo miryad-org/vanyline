@@ -9,7 +9,8 @@ import ChatNotice from './ChatNotice.vue';
 /** Contrats testés : `chatRender.sdd` — Scenario `carte de sous-agent`
  *  (tâche 0.2.0) : une carte HORS du bloc d'activité montre le nom de
  *  l'agent, son état (« en cours », « terminé », « annulé », « échec »,
- *  « interrompu ») et, terminé, sa durée ; avec un chargeur de
+ *  « interrompu », « lancé en arrière-plan ») et, terminé, sa durée ; avec un
+ *  chargeur de
  *  sous-conversation fourni par l'hôte (injection sous la clé exportée
  *  `subSessionLoaderKey` — l'UI ne connaît aucune URL), « Voir la
  *  conversation » l'ouvre en LECTURE seule ; un chargement en échec affiche
@@ -87,6 +88,10 @@ describe('ChatSubagentCard — carte de sous-agent (Scenario `carte de sous-agen
     ['cancelled', 'annulé'],
     ['failed', 'échec'],
     ['interrupted', 'interrompu'],
+    // Tour fini sans `run_ended` (lymailleTransport.sdd, Scenario
+    // « un sous-agent détaché quand le tour finit ») : la carte ne dit plus
+    // qu'il tourne — « lancé en arrière-plan ».
+    ['detached', 'lancé en arrière-plan'],
     // État inconnu : le brut est affiché, jamais inventé.
     ['etat-inconnu', 'etat-inconnu'],
   ])('état %s → « %s »', (state, label) => {
