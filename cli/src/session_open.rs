@@ -43,6 +43,9 @@ const LYMAILLE: &str = "VNL-CLI-SES-002";
 const SANDBOX: &str = "VNL-CLI-SES-003";
 /// Taille maximale du rendu d'un résultat, en caractères (budget du contexte).
 pub const RENDU_MAX_CARACTERES: u64 = 12_000;
+/// Borne de la réponse d'un serveur MCP, en octets : 6 Mio, pour qu'une image de 4 Mio en base64 tienne
+/// (`session_open.sdd`, Scenario « une grosse réponse de la sandbox passe »).
+const PLAFOND_REPONSE_MCP_OCTETS: usize = 6 * 1024 * 1024;
 
 /// Fournisseur de la session, partagé avec son résumeur : le tour et la compaction interrogent le MÊME fournisseur
 /// (`summarizer.sdd`, `session_open.sdd`, Handles).
@@ -142,10 +145,16 @@ impl OpenEnv for KubeEnv {
     ) -> Result<Arc<RmcpConnector<OwnerAuth>>, String> {
         let auth = Arc::new(OwnerAuth::new(cluster.clone(), owner.to_owned()));
         Ok(Arc::new(RmcpConnector::new(
-            McpClientConfig::new(url),
+            config_connecteur_sandbox(url),
             auth,
         )))
     }
+}
+
+/// Configuration du client MCP du connecteur de la sandbox (`session_open.sdd`, Scenario
+/// « une grosse réponse de la sandbox passe »).
+fn config_connecteur_sandbox(url: &str) -> McpClientConfig {
+    McpClientConfig::new(url).with_max_response_bytes(PLAFOND_REPONSE_MCP_OCTETS)
 }
 
 /// Ce que l'appelant demande pour ouvrir une session.
@@ -626,7 +635,9 @@ mod tests {
     use serde_json::json;
     use vanyline_crds::{Project, ProjectSpec, Sandbox, SandboxSpec, SandboxStatus};
 
-    use super::{OpenEnv, OpenError, Resume, SessionRequest, accorder, open};
+    use super::{
+        OpenEnv, OpenError, Resume, SessionRequest, accorder, config_connecteur_sandbox, open,
+    };
     use crate::host::catalog_store::FileCatalog;
     use crate::host::context_derive::{
         ClusterRefusal, ClusterSource, DerivedContext, cli_context_type, derive_context,
@@ -1271,6 +1282,20 @@ mod tests {
         assert!(
             resultat.contains("sandbox") && resultat.contains("not found"),
             "`sandbox` n'existe pas : le script échoue, obtenu {resultat:?}"
+        );
+    }
+
+    /// Scenario (`session_open.sdd`) : une grosse réponse de la sandbox passe — la configuration du
+    /// client MCP construite pour le connecteur de la sandbox porte `max_response_bytes` = 6 Mio
+    /// (une image de 4 Mio en base64 tient). `McpClientConfig` n'a pas d'accesseur : la borne se lit
+    /// via `Debug`, comme les tests de lymaille le font eux-mêmes.
+    #[test]
+    fn grosse_reponse_de_la_sandbox_passe_plafond_a_six_mio() {
+        let config = config_connecteur_sandbox("http://sandbox.invalid/mcp");
+        let affichage = format!("{config:?}");
+        assert!(
+            affichage.contains("max_response_bytes: 6291456"),
+            "la borne du client MCP doit valoir 6 Mio (une image de 4 Mio en base64 tient), obtenu {affichage}"
         );
     }
 
