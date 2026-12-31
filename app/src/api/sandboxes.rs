@@ -748,6 +748,17 @@ fn code_health_url(mcp_url: &str, suffix: &str) -> Result<String, AppError> {
     Ok(format!("{base}/code-health{suffix}"))
 }
 
+/// URL interne de `GET /specdd` de la sandbox, dérivée de son URL `/mcp`
+/// (`VnlK8sClient::sandbox_mcp_url`, même service et même port) — même patron que
+/// [`code_health_url`]. Une URL MCP d'une autre forme est une erreur interne,
+/// jamais une requête devinée.
+fn specdd_url(mcp_url: &str) -> Result<String, AppError> {
+    let base = mcp_url
+        .strip_suffix("/mcp")
+        .ok_or_else(|| AppError::InternalError("URL MCP de sandbox inattendue".into()))?;
+    Ok(format!("{base}/specdd"))
+}
+
 /// Relais REST `GET /api/sandboxes/{name}/code-health` (`./sandboxes.sdd`
 /// §Exposes `code_health`) : scoping owner, jeton du SA de l'Owner en Bearer,
 /// statut + JSON de la sandbox transmis tels quels. Jamais l'`id_token`.
@@ -818,6 +829,37 @@ pub async fn code_health_refresh(
         reqwest::Method::POST,
         headers,
         payload,
+        &owner_token.token,
+    )
+    .await?;
+    Ok((status, Json(value)).into_response())
+}
+
+/// Relais REST `GET /api/sandboxes/{name}/specdd` (`./sandboxes.sdd`, tâche
+/// 0.2.0, Scenario « relais specdd ») : même patron que [`code_health`] —
+/// scoping owner (`scope_owned_sandbox`, mêmes refus : 403 sans jeton ni appel
+/// pour un non-owner), jeton du SA de l'Owner en Bearer, statut + JSON de la
+/// sandbox (`GET /specdd`) transmis tels quels. Jamais l'`id_token`.
+pub async fn specdd(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(name): Path<String>,
+) -> Result<axum::response::Response, AppError> {
+    let (owner, client) =
+        scope_owned_sandbox(&state, &user.subject, user.email.as_deref(), &name).await?;
+    let mcp_url = client.sandbox_mcp_url(&owner, &name).await?;
+    let url = specdd_url(&mcp_url)?;
+    let owner_token = client.owner_token(&owner).await?;
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(AppError::RequestError)?;
+    let (status, value) = proxy_git_request(
+        &http,
+        &url,
+        reqwest::Method::GET,
+        Vec::new(),
+        Bytes::new(),
         &owner_token.token,
     )
     .await?;
@@ -966,6 +1008,7 @@ mod tests {
                 "/sandboxes/{name}/code-health/refresh",
                 post(code_health_refresh),
             )
+            .route("/sandboxes/{name}/specdd", get(specdd))
             .with_state(state)
     }
 
@@ -1207,6 +1250,71 @@ mod tests {
             "http://sandbox-s1.own.svc:3000/code-health/refresh"
         );
         assert!(code_health_url("http://sandbox-s1.own.svc:3000/autre", "").is_err());
+    }
+
+    // ── Scenario: relais specdd ──
+    // Deux branches, sur le patron exact du relais `/code-health` : la sandbox de
+    // l'utilisateur (statut + JSON tels quels, `GET /specdd` avec le Bearer du
+    // jeton du SA de l'Owner — partie hors cluster, même découpage que
+    // `code_health_relaye_get_avec_jeton_owner_et_passthrough`), puis celle d'un
+    // autre (le même refus que `/code-health` : 403 AVANT tout client K8s et
+    // avant toute demande de jeton, sandbox non contactée).
+    #[tokio::test]
+    async fn relais_specdd() {
+        // Branche 1 : passthrough du statut et du JSON de la sandbox.
+        let (base, cap) = spawn_sandbox_capture(
+            200,
+            "application/json",
+            r#"{"items":[{"path":"a.sdd","kind":"task_open"}],"unreadable":[]}"#,
+        )
+        .await;
+        let url = specdd_url(&format!("{base}/mcp")).unwrap();
+        let (status, value) = proxy_git_request(
+            &reqwest::Client::new(),
+            &url,
+            reqwest::Method::GET,
+            Vec::new(),
+            Bytes::new(),
+            "owner-sa-jeton-alice",
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, StatusCode::OK, "statut 200 transmis");
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "items": [{"path": "a.sdd", "kind": "task_open"}],
+                "unreadable": []
+            }),
+            "JSON de la sandbox inchangé"
+        );
+        let seen = cap.lock().unwrap().remove(0);
+        assert_eq!(seen.method, "GET");
+        assert_eq!(seen.path_and_query, "/specdd");
+        // Égalité EXACTE du header reçu par la sandbox : `Bearer <jeton du SA>`, rien de plus.
+        assert_eq!(
+            seen.authorization.as_deref(),
+            Some("Bearer owner-sa-jeton-alice"),
+            "le header Authorization reçu est exactement `Bearer <jeton du SA de l'Owner>`"
+        );
+
+        // Branche 2 : la sandbox d'un autre Owner — le même refus que `/code-health`.
+        // Base réelle sans lien Owner : refus 403 AVANT tout client K8s et AVANT
+        // toute demande de jeton.
+        let db = crate::db::test_support::real_db().await;
+        let state = test_state_with_db(db);
+        let Err(err) = specdd(State(state.clone()), test_user(), Path("s1".to_string())).await
+        else {
+            panic!("la sandbox d'un autre Owner doit être refusée");
+        };
+        assert!(
+            matches!(err, AppError::Forbidden),
+            "attendu Forbidden, obtenu {err:?}"
+        );
+        assert!(
+            state.k8s.lock().await.is_none(),
+            "aucun client K8s (donc aucun jeton ni appel sandbox) pour un non-owner"
+        );
     }
 
     #[tokio::test]

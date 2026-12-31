@@ -104,6 +104,9 @@ pub fn api_router() -> Router<AppState> {
             "/sandboxes/{name}/code-health/refresh",
             post(sandboxes::code_health_refresh),
         )
+        // Éléments ouverts SpecDD/DSD du worktree de la sandbox (api/sandboxes.sdd,
+        // tâche 0.2.0) : relais de `GET /specdd`, même patron que `/code-health`.
+        .route("/sandboxes/{name}/specdd", get(sandboxes::specdd))
         // Consommation d'une sandbox depuis Prometheus (api/usage.sdd —
         // `@sandbox_usage`).
         .route("/sandboxes/{name}/usage", get(usage::sandbox_usage))
