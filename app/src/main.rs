@@ -636,9 +636,10 @@ fn resources_router() -> Router<AppState> {
             AppState,
         >())
         // Groupes de projets personnels de l'utilisateur
-        // (`../db/entities/project_groups.sdd`) — monté « comme `project-subagents` » sur
-        // la seule surface REST (`project_groups.sdd`, Tasks) : jamais dans le registre de
-        // ressources des sessions, jamais au registre MCP de configuration.
+        // (`../db/entities/project_groups.sdd`) — monté « comme `project-subagents` » et
+        // OUVERT aux agents : registre de ressources des sessions (`sessions/mod.rs`) et
+        // registre MCP de configuration (`mcp_config_router`) — `project_groups.sdd`
+        // `Exposes`, tâche 0.2.0.
         .merge(resource_router::<
             db::entities::project_groups::Entity,
             AppState,
@@ -652,13 +653,14 @@ fn resources_router() -> Router<AppState> {
         >())
 }
 
-/// `POST /mcp` : CRUD de la configuration (les DIX-SEPT entités de configuration) par le
+/// `POST /mcp` : CRUD de la configuration (les DIX-HUIT entités de configuration) par le
 /// serveur MCP générique de miryad-core, avec l'identité de l'appelant (`main.sdd`) : les
 /// onze définitions lymaille (`lymaille_context_types` depuis miryad-core 0.11.0),
 /// `app-settings`, `dashboards`, `screen-toolsets`
 /// (`../db/entities/screen_toolsets.sdd`, monté « comme `app-settings` »),
 /// `project-contexts` / `project-subagents`
-/// (`../db/entities/project_contexts.sdd`, `../db/entities/project_subagents.sdd`) et
+/// (`../db/entities/project_contexts.sdd`, `../db/entities/project_subagents.sdd`),
+/// `project-groups` (`../db/entities/project_groups.sdd`, tâche 0.2.0) et
 /// `workflow_triggers` (miryad-core 0.7.0 / #145) ; `artifacts`
 /// jamais ici — REST + `OpenAPI` seuls.
 pub(crate) fn mcp_config_router() -> Router<AppState> {
@@ -689,7 +691,11 @@ pub(crate) fn mcp_config_router() -> Router<AppState> {
         .register::<db::entities::project_subagents::Entity>()
         // Déclencheurs de workflow (miryad-core 0.7.0 / #145, `dsd/app/workflows.md#DEC-5`) :
         // dix-septième entité de configuration du registre.
-        .register::<miryad_core::triggers::entity::Entity>();
+        .register::<miryad_core::triggers::entity::Entity>()
+        // Groupes de projets personnels de l'utilisateur
+        // (`../db/entities/project_groups.sdd`, tâche 0.2.0 — l'agent d'accueil range les
+        // projets) : dix-huitième entité de configuration du registre.
+        .register::<db::entities::project_groups::Entity>();
     // Outils MCP des notifications (`notifications.sdd`, lot 14) — mêmes opérations que le
     // REST de la crate, avec l'identité de l'appelant ; aucune création (`FR-7`).
     notifications::enregistrer_outils_mcp(&mut registry);
@@ -2076,19 +2082,20 @@ mod tests {
             .collect()
     }
 
-    /// Scenario: le registre MCP de configuration expose les DIX-SEPT entités de
+    /// Scenario: le registre MCP de configuration expose les DIX-HUIT entités de
     /// configuration — `POST /mcp` (serveur générique miryad-core, `main.sdd` Exposes) :
     /// 401 sans session (jamais 404) ; avec une session, `tools/list` rend 200 avec les
-    /// cinq outils `workflow_triggers` (miryad-core 0.7.0 / #145, `dsd/app/workflows.md#DEC-5`)
-    /// et les cinq outils `screen-toolsets` (`../db/entities/screen_toolsets.sdd`, monté « comme
-    /// `app-settings` » — jamais dans le registre de ressources des sessions). Redimensionné
-    /// « quatorze »→« seize » le 2026-12-28 (`project-contexts` et `project-subagents`
-    /// rejoignent le registre — `../db/entities/project_contexts.sdd`,
-    /// `../db/entities/project_subagents.sdd`), puis « seize »→« dix-sept » pour
-    /// `lymaille_context_types` (miryad-core 0.11.0, `main.sdd` Tasks — `main.sdd` doit être
-    /// alignée par spec-dd).
+    /// cinq outils `project-groups` (`../db/entities/project_groups.sdd`, tâche 0.2.0 —
+    /// l'agent range les projets), les cinq outils `workflow_triggers` (miryad-core 0.7.0 /
+    /// #145, `dsd/app/workflows.md#DEC-5`) et les cinq outils `screen-toolsets`
+    /// (`../db/entities/screen_toolsets.sdd`, monté « comme `app-settings` » — jamais dans
+    /// le registre de ressources des sessions). Redimensionné « quatorze »→« seize » le
+    /// 2026-12-28 (`project-contexts` et `project-subagents` rejoignent le registre —
+    /// `../db/entities/project_contexts.sdd`, `../db/entities/project_subagents.sdd`), puis
+    /// « seize »→« dix-sept » pour `lymaille_context_types` (miryad-core 0.11.0), puis
+    /// « dix-sept »→« dix-huit » pour `project-groups` (retour d'alpha.7, 2026-12-31).
     #[tokio::test]
-    async fn mcp_config_registre_expose_dix_sept_entites_de_configuration() {
+    async fn mcp_config_registre_expose_dix_huit_entites_de_configuration() {
         use axum::body::Body;
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt;
@@ -2141,17 +2148,18 @@ mod tests {
             .filter_map(|outil| outil["name"].as_str().map(String::from))
             .collect();
 
-        // Dix-sept entités × cinq outils (`{resource}_list/_get/_create/_update/_delete`) :
+        // Dix-huit entités × cinq outils (`{resource}_list/_get/_create/_update/_delete`) :
         // les dix définitions lymaille, `app-settings`, `dashboards`, `screen-toolsets`,
         // `workflow_triggers` (miryad-core 0.7.0 / #145), `project-contexts`,
-        // `project-subagents` et `lymaille_context_types` (miryad-core 0.11.0) —
-        // `artifacts` n'est jamais au registre (REST + OpenAPI seuls).
+        // `project-subagents`, `project-groups` (`../db/entities/project_groups.sdd`) et
+        // `lymaille_context_types` (miryad-core 0.11.0) — `artifacts` n'est jamais au
+        // registre (REST + OpenAPI seuls).
         // S'y ajoutent les dix outils des notifications de miryad-core (`notifications.sdd`,
         // lot 14 : `register_notification_tools` — inbox, marquage, préférences/coupures).
         assert_eq!(
             noms.len(),
-            95,
-            "dix-sept entités × cinq outils + dix outils de notifications attendus : {noms:?}"
+            100,
+            "dix-huit entités × cinq outils + dix outils de notifications attendus : {noms:?}"
         );
         for suffix in ["list", "get", "create", "update", "delete"] {
             assert!(
@@ -2169,6 +2177,10 @@ mod tests {
             assert!(
                 noms.contains(&format!("project-subagents_{suffix}")),
                 "l'outil project-subagents_{suffix} doit être exposé par le registre : {noms:?}"
+            );
+            assert!(
+                noms.contains(&format!("project-groups_{suffix}")),
+                "l'outil project-groups_{suffix} doit être exposé par le registre : {noms:?}"
             );
             assert!(
                 noms.contains(&format!("lymaille_context_types_{suffix}")),

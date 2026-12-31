@@ -4,7 +4,7 @@
 // projets de l'utilisateur : les fonctions agissent sous son identité. Aucune
 // lecture globale des abonnements n'est exposée et le contenu tiers n'est jamais
 // rendu au modèle — ni résumé, ni corps, seulement titre, lien, date et libellé
-// de source (skill `vanyline-feeds`).
+// de source (skill `feeds`).
 
 import "project_feeds" as f;
 

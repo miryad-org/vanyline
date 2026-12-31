@@ -1,5 +1,5 @@
 ---
-name: vanyline-delegate
+name: delegate
 description: Déléguer du travail à un sous-agent du projet — lister les sous-agents delegables, lancer un run dans le contexte de la conversation ou sur une sandbox désignée du projet, suivre et attendre son résultat, annuler un run et lire la capacité. Avec les fonctions du toolset G_delegate, la cible sandbox désignée ou aucune (FR-23) et la règle du contenu commité sur la branche visible d'une sandbox à l'autre (FR-24).
 ---
 

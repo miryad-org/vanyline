@@ -260,9 +260,9 @@ Returns:
     de workflow et MCP » ci-dessous) : `miryad_core::mcp::@mcp_router` sur @route
     `"/mcp"`, `POST` seul, registre @McpToolRegistry (@OutputFormat::Json) avec les
     entités de configuration (les définitions lymaille, types de contexte privés compris, +
-    project-contexts + project-subagents + workflow_triggers + app_settings +
+    project-contexts + project-subagents + project-groups + workflow_triggers + app_settings +
     dashboards + screen-toolsets — toolsets personnels 2026-12-17 ; `artifacts` jamais ici) — CRUD de la configuration par MCP avec l'identité de l'appelant
-    (401 sans jeton, jamais 404 ; test `mcp_config_registre_expose_dix_sept_entites_de_configuration` (le test cité en historique, `mcp_config_monte_et_authentifie`, a été retiré en C2 — le garde de registre et le 401 sans session sont repris par ce test et `routeur_de_production_assemble_sans_panique`)) ; sans collision
+    (401 sans jeton, jamais 404 ; test `mcp_config_registre_expose_dix_huit_entites_de_configuration` (le test cité en historique, `mcp_config_monte_et_authentifie`, a été retiré en C2 — le garde de registre et le 401 sans session sont repris par ce test et `routeur_de_production_assemble_sans_panique`)) ; sans collision
     avec `/mcp/domain` (chemins distincts, pas de préfixe partagé en service).
   - @merge(mcp_domain::@mcp_domain_router()) — monté M1 2026-10-11 (avant les deux
     @nest) ; le routeur interne porte @route(`"/mcp/domain"`, @post(@handle)) : MCP de
@@ -504,7 +504,7 @@ Tasks:
   [x] 0.2.0 filtre par défaut `warn,vanyline_app=debug` (Scenario « les avertissements des bibliothèques sortent ») ; test d'abord.
       Validé 2026-12-27 : validator Sonnet.
   [x] Ressources `project-contexts` (`./db/entities/project_contexts.sdd`) et `lymaille_context_types` (miryad-core 0.11.0) : REST, registre MCP, OpenAPI,
-    comme `screen-toolsets` ; skill `vanyline-config` mis à jour (types, contextes, attribution). Approuvé le 2026-12-27 ; test d'abord. Validé 2026-12-28 : validator Sonnet.
+    comme `screen-toolsets` ; skill `config` mis à jour (types, contextes, attribution). Approuvé le 2026-12-27 ; test d'abord. Validé 2026-12-28 : validator Sonnet.
   [x] Ressource `project-subagents` (`./db/entities/project_subagents.sdd`) : montée comme `project-contexts`, skill mis à jour ; test d'abord.
       Validé 2026-12-28 : validator Sonnet.
   [x] Déclencheurs de workflow (miryad-core 0.7.0, #145, 2026-12-22, `dsd/app/workflows.md#DEC-5`) : monter la ressource `workflow_triggers` (`miryad_core::triggers::entity::Entity`) dans `resources_router` (REST `/api/v1/workflow_triggers`), dans le registre de `mcp_config_router` (QUATORZE entités) et dans `openapi_spec` (QUINZE fragments, schémas dédoublonnés comme les autres) ; renommer les tests `…fourteen…` en `…fifteen…` et `mcp_config_registre_expose_treize_entites_de_configuration` en `…quatorze…`. Tests d'abord (Scenarios « workflow_triggers monté et authentifié » ci-dessous et le Scenario OpenAPI à quinze).

@@ -1,5 +1,5 @@
 ---
-name: vanyline-workflows
+name: workflows
 description: Lire, créer, modifier, lancer, suivre et annuler les workflows d'un projet de l'utilisateur et leurs runs — avec les fonctions du toolset G_workflows, les portées project et sandbox, les kinds par portée, le format des steps, les variables des scripts rhai, la planification, les erreurs VNL-APP-WFM-001 à 005 et leurs corrections.
 ---
 

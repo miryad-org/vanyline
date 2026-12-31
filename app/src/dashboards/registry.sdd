@@ -74,8 +74,8 @@ Depends on:
   miryad-core (`WidgetRegistry`, `WidgetTypeDef`, `TimeseriesLimits`) ; ./screen.rs ; @serde_json.
 
 Tasks:
-  [x] alpha.21 : enregistrer le type `memory` (admis sur `project/…`, schéma `{"type":"object"}`) ; compter dix types et mettre à jour le skill `vanyline-config` ; tests d'abord.
-  [x] alpha.21 : enregistrer le type `feed` (admis sur `project/…`, schéma `{"type":"object"}`) ; adapter les tests de comptage (neuf types) et le test de cohérence du skill `vanyline-config`
+  [x] alpha.21 : enregistrer le type `memory` (admis sur `project/…`, schéma `{"type":"object"}`) ; compter dix types et mettre à jour le skill `config` ; tests d'abord.
+  [x] alpha.21 : enregistrer le type `feed` (admis sur `project/…`, schéma `{"type":"object"}`) ; adapter les tests de comptage (neuf types) et le test de cohérence du skill `config`
     (`../sessions/toolsets.sdd`, liste « Types de widget ») ; tests d'abord.
   [x] Artefacts (décidé 2026-12-19, alpha.20) : enregistrer le type `artifacts`, admis sur `project/…`, schéma `{"type":"object"}` (huit types
     de domaine, quatorze en tout) ; le test de cohérence de `./defaults.sdd` suit.

@@ -1,5 +1,5 @@
 ---
-name: vanyline-ajouter-modele
+name: ajouter-modele
 description: Ajouter un fournisseur de modèles (API compatible OpenAI) et un profil qui désigne un de ses modèles.
 ---
 

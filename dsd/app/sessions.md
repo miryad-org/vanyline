@@ -400,7 +400,7 @@ Hors périmètre :
       utilisateur, serveurs MCP et tableaux de bord. Jamais `app-settings`, `screen-toolsets` ni `artifacts` (déjà contractés
       ailleurs). Aucune valeur de secret n'est lisible : les définitions ne portent que des références. (2) Les projets et les
       sandboxes, qui sont des CR Kubernetes, s'ouvrent par un module d'hôte `domain` (`./domain_module.sdd`), enrobé par le
-      toolset `G_vanyline_domain` et expliqué par le skill `vanyline-domain`, nommés par `G_home`. Aucune suppression : geste de
+      toolset `G_vanyline_domain` et expliqué par le skill `domain`, nommés par `G_home`. Aucune suppression : geste de
       l'utilisateur.
     - **Alternatives:** brancher `/mcp/domain` comme serveur MCP (jeton d'API par session, outils MCP bruts hors du pad) ;
       n'ouvrir que la lecture. Écartées par le développeur principal : « les outils devraient être des modules accessibles depuis

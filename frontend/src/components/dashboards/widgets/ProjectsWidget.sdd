@@ -26,7 +26,8 @@ Handles:
     groupe » ; sans aucun groupe, l'affichage actuel, sans titre. Le menu d'une carte offre « Ranger dans… » (groupes existants,
     « Nouveau groupe… », « Aucun ») ; le menu d'un titre de groupe offre « Renommer » et « Supprimer le groupe » (les projets
     restent). Un groupe sans projet existant n'est pas affiché. Un échec de la ressource laisse la liste des projets entière,
-    non groupée, avec le message.
+    non groupée, avec le message. À la fin d'un tour de chat de l'écran (`turns` de `useDashboardData`), les groupes sont
+    relus : un rangement fait par l'agent apparaît sans recharger la page.
 
 Must:
   Ne jamais afficher un état par la couleur seule.
@@ -61,6 +62,11 @@ Scenario: menu d'une carte dans la carte
   When le menu et son formulaire « Nouveau groupe… » sont ouverts
   Then le menu est ancré sur la carte et jamais plus large qu'elle : aucune entrée n'est coupée par le bord du widget
   And le « … » d'une autre carte ne passe pas par-dessus
+
+Scenario: rangement fait par l'agent
+  Given le widget affiché, puis un groupe créé côté serveur
+  When `refreshAfterTurn()` est appelé
+  Then les groupes sont relus et le titre du nouveau groupe apparaît
 
 Scenario: état vide
   Given aucun projet

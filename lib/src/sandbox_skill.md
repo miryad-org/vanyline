@@ -1,5 +1,5 @@
 ---
-name: vanyline-sandbox
+name: sandbox
 description: Agir sur la sandbox de l'utilisateur — lire, créer, modifier et retrouver les fichiers, exécuter des commandes, naviguer les symboles via le LSP, lire la santé du code — avec les fonctions du toolset sandbox, les erreurs VNL-TLS/VNL-SBX et leurs remèdes.
 ---
 

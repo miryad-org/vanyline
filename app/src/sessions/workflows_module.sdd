@@ -6,7 +6,7 @@ Purpose:
   La façon dont un agent lit, écrit, lance et annule les workflows d'un projet de l'utilisateur et lit leurs runs
   (décision du développeur principal, 2026-12-19 : constaté au test, l'assistant de sandbox répondait n'avoir « aucun outil lié aux
   workflows »). Module d'hôte accessible par le seul toolset `G_workflows` (./toolsets.sdd), expliqué par le skill
-  `vanyline-workflows`, nommé par les contextes de session projet et sandbox (./host.sdd). Il agit par les MÊMES fonctions de service que les routes REST
+  `workflows`, nommé par les contextes de session projet et sandbox (./host.sdd). Il agit par les MÊMES fonctions de service que les routes REST
   (../api/workflows.sdd : @list_workflows, @create_workflow_db, @get_workflow, @update_workflow, @launch_workflow, @list_runs, @get_run,
   @cancel_run_inner) : aucune seconde logique d'autorisation, de validation de portée ou de kinds.
 
@@ -94,7 +94,7 @@ Scenario: liste bornée
 
 Tasks:
   [x] Tests d'abord (un par Scenario ; les cas qui exigent le moteur Restate ou le cluster utilisent le séam de test de `launch_inner`, comme ../api/workflows.sdd), puis ./workflows_module.rs,
-    `workflows_toolset.rhai`, le skill `./skills/vanyline-workflows.md` et la publication de `G_vanyline_workflows` (./toolsets.sdd).
+    `workflows_toolset.rhai`, le skill `./skills/workflows.md` et la publication de `G_vanyline_workflows` (./toolsets.sdd).
   [x] Montage : le module est enregistré avec l'état d'application dans @deps_assemblage_des_sessions (./mod.sdd), comme `domain`.
-  [x] Skill `vanyline-workflows` : portées `project` et `sandbox` ; kinds par portée (`shell` et `gate` en sandbox seulement) ; format des `steps` (celui de `../workflow/run_context.sdd`) ;
+  [x] Skill `workflows` : portées `project` et `sandbox` ; kinds par portée (`shell` et `gate` en sandbox seulement) ; format des `steps` (celui de `../workflow/run_context.sdd`) ;
     la sandbox doit être `Running` ; éditer un workflow n'affecte pas ses runs en cours ; annoncer à l'utilisateur ce qu'on lance avant de le lancer ; aucune suppression possible.

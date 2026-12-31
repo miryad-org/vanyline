@@ -29,7 +29,7 @@ Exposes:
   @SANDBOX_TOOLSET_VERSION: `&str` — semver du contrat des fonctions exposées, `"1.1.0"`.
   @SANDBOX_TOOLSET_DESCRIPTION: `&str`, non blanche.
   @SANDBOX_TOOLSET_SOURCE: `&str` — `include_str!` de ./sandbox_toolset.rhai.
-  @SANDBOX_SKILL_SOURCE: `&str` — `include_str!` de ./sandbox_skill.md : le skill `vanyline-sandbox` (texte brut avec son en-tête
+  @SANDBOX_SKILL_SOURCE: `&str` — `include_str!` de ./sandbox_skill.md : le skill `sandbox` (texte brut avec son en-tête
     `---`, que l'hôte passe à `lymaille::Skill::parse` : ce module n'a toujours aucune dépendance à `lymaille`).
 
 Must:
@@ -46,8 +46,8 @@ Must:
     forme que l'introspection de `lymaille` reconnaît) : le LLM ne voit plus le schéma d'entrée du serveur MCP à
     travers l'enrobage.
 
-  Le skill `vanyline-sandbox` (alpha.21, demande du développeur principal : le modèle ne doit pas avoir à chercher comment manipuler les fichiers) :
-    en-tête `name: vanyline-sandbox` et `description` non blanche ; dit que toutes les fonctions prennent UNE map et que la sandbox valide ;
+  Le skill `sandbox` (alpha.21, demande du développeur principal : le modèle ne doit pas avoir à chercher comment manipuler les fichiers) :
+    en-tête `name: sandbox` et `description` non blanche ; dit que toutes les fonctions prennent UNE map et que la sandbox valide ;
     couvre, par famille, `read_file` / `write_file` / `edit_file` / `delete_file` / `list_directory` / `find_files` / `search` (quoi utiliser pour
     lire, créer, modifier, retrouver ; modifier par `edit_file` ou `edit_and_check` plutôt que réécrire un fichier entier ; relire avant d'éditer),
     `view_image` (montre une image du workspace au modèle : capture, rendu, icône), `execute_command` (commandes courtes, jamais interactives, sortie bornée ; les toolchains sont sur le `PATH`), `lsp_*` / `inspect_symbol` /
@@ -66,7 +66,7 @@ Scenario: chaque outil de la sandbox est enrobé (`AC-10`)
 Scenario: le skill nomme chaque outil de la sandbox
   Given le résultat de `tools/list` du serveur MCP de la sandbox et @SANDBOX_SKILL_SOURCE
   When le skill est lu
-  Then chaque nom d'outil y figure (backticks), aucune fonction citée entre `sandbox::` ou en `Usage:` n'est absente de `tools/list`, l'en-tête porte `name: vanyline-sandbox` ;
+  Then chaque nom d'outil y figure (backticks), aucune fonction citée entre `sandbox::` ou en `Usage:` n'est absente de `tools/list`, l'en-tête porte `name: sandbox` ;
     test dans `sandbox/tests/toolset.rs` (rouge démontré en retirant un outil du texte)
 
 Scenario: le source s'assemble sur la dépendance

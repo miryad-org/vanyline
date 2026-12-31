@@ -1,5 +1,5 @@
 ---
-name: vanyline-feeds
+name: feeds
 description: Lister, ajouter et retirer les sources de veille d'un projet de l'utilisateur, lire leurs entrées et chercher par le sens dans celles de ses abonnements — avec les fonctions du toolset G_feeds, les formes d'URL des flux (GitHub, Gitea), les filtres unread et limit, la recherche search et son repli degraded, les erreurs VNL-APP-FDS-001 à 014 et leurs corrections.
 ---
 

@@ -1,5 +1,5 @@
 ---
-name: vanyline-ui
+name: ui
 description: Ouvrir les écrans de l'application et présenter des tableaux de bord éphémères avec le toolset G_ui — destinations d'open, format de définition (grille de 12 colonnes), les cinq types de widget et leur config, exemple complet.
 ---
 
@@ -47,7 +47,7 @@ Les cinq types acceptés, et leur `config` :
 Le sixième type générique, `scripted`, est REFUSÉ dans un tableau éphémère :
 un script agit sous tous les droits de son spectateur. Les types de domaine
 (`projects`, `chat`, `runs`, …) n'existent que dans les tableaux ENREGISTRÉS
-(toolset `G_resources`, skill `vanyline-config`).
+(toolset `G_resources`, skill `config`).
 
 ## Exemple complet
 

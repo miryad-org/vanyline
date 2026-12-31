@@ -45,5 +45,5 @@ liste les modules.
 
 Relis d'abord ce que les sessions passées ont découvert — variables et
 fonctions listées par l'inspection — puis vérifie la forme exacte sur la
-cible : `G_resources::describe()` d'abord (skill `vanyline-config`), et
+cible : `G_resources::describe()` d'abord (skill `config`), et
 jamais un nom de champ deviné.

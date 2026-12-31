@@ -7,7 +7,7 @@
 // Le défilement est interne au widget (`layout.sdd`) : aucune largeur fixe, tout
 // s'enroule à 360 px.
 
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { DialogClose } from 'reka-ui';
 import { ApiError, createApiClient } from '../../../api/client';
@@ -189,6 +189,16 @@ async function loadGroups(): Promise<void> {
 }
 
 void loadGroups();
+
+// Fin d'un tour de chat de l'écran (`turns` de `useDashboardData`) : les groupes
+// sont relus — un rangement fait par l'agent apparaît sans recharger la page
+// (ProjectsWidget.sdd « Groupes »). Le chargement initial reste celui du montage.
+watch(
+  () => data.turns.value,
+  () => {
+    void loadGroups();
+  },
+);
 
 /** Affichage groupé : vrai ssi la ressource a répondu et porte au moins un groupe. */
 const grouped = computed<boolean>(() => groupsError.value === null && groupRows.value.length > 0);

@@ -5,7 +5,7 @@ Platform: Rust/vanyline-app — miryad-core 0.6 (feature `lymaille`), rhai
 Purpose:
   La façon dont un agent crée et pilote les projets et les sandboxes de l'utilisateur (`dsd/app/sessions.md#DEC-15`).
   Projets et sandboxes sont des CR Kubernetes : ils ne sont pas des entités du registre de ressources. Module d'hôte
-  accessible par le seul toolset `G_domain` (./toolsets.sdd), expliqué par le skill `vanyline-domain`. Il agit par
+  accessible par le seul toolset `G_domain` (./toolsets.sdd), expliqué par le skill `domain`. Il agit par
   les MÊMES fonctions que les routes REST (`../api/projects.sdd`, `../api/sandboxes.sdd`) : aucune seconde logique
   d'autorisation ni de nommage.
 
@@ -45,7 +45,7 @@ Must:
     différer. Sans effet pour un utilisateur qui a déjà un Owner (le lien est réutilisé).
 
   `set_vscode` écrit `spec.vscode` (@set_sandbox_vscode_for, `../api/sandboxes.sdd`) sans redémarrer le Pod, qui est immuable (`workspaces/sandboxes#FR-11`) : `restart_required`
-    vaut `true` quand la sandbox a un Pod (phase autre que suspendue) et que la valeur change, `false` sinon. Le skill `vanyline-domain` dit comment appliquer : `set_suspended`
+    vaut `true` quand la sandbox a un Pod (phase autre que suspendue) et que la valeur change, `false` sinon. Le skill `domain` dit comment appliquer : `set_suspended`
     à `true` puis à `false` recrée le Pod avec l'option (le bouton « VS Code » de l'écran n'apparaît qu'ensuite). Une sandbox d'un autre Owner : `VNL-APP-DOM-002`.
 
 Must not:
@@ -62,7 +62,7 @@ Must not:
 
   **État d'un projet (0.2.0)** : la projection d'un Project est `#{ name, repo_url, phase, last_fetch }`. `phase` vaut `Cloned` (`status.cloned`),
     `Cloning` (status présent, pas cloné) ou `Unknown` (sans status) ; `last_fetch` est la date RFC 3339 de `status.lastFetch`, ou `()`.
-    Cette règle remplace la mention « vaut toujours Unknown ». Le skill `skills/vanyline-domain.md` la décrit.
+    Cette règle remplace la mention « vaut toujours Unknown ». Le skill `skills/domain.md` la décrit.
 
 Depends on:
   miryad-core (`lymaille::host_module`), `vanyline-lib` (client Kubernetes), ../api/projects.rs, ../api/sandboxes.rs,
@@ -147,16 +147,16 @@ Tasks:
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] 0.1.1 corrections de validation : ces trois Scenario, tests d'abord ; `../../../sandbox/src/git.sdd` porte le champ.
   [x] 0.1.1 `delete_sandbox` sans perte (2026-12-24) : tests d'abord (la décision en fonction pure), puis module, `domain_toolset.rhai` (documenté), et le skill
-    `vanyline-domain` : demander l'accord de l'utilisateur avant de supprimer, ne jamais commiter ou pousser de soi-même pour débloquer un refus.
+    `domain` : demander l'accord de l'utilisateur avant de supprimer, ne jamais commiter ou pousser de soi-même pour débloquer un refus.
   [x] Refactor préalable : extraire des handlers de `../api/projects.rs` et `../api/sandboxes.rs` des fonctions de service
     prenant l'identité et l'accès Kubernetes (sans extracteur axum), que les routes ET le module appellent ; les tests
     des routes restent verts, inchangés.
   [x] Tests d'abord (un par Scenario testable hors cluster : `argument inconnu`, `aucune suppression`, nommage des codes `VNL-APP-DOM-*`,
     arguments manquants ou mal typés ; les autres sont d'intégration), puis `domain_module.rs`, `domain_toolset.rhai`, le skill
-    `./skills/vanyline-domain.md` et la publication de `G_vanyline_domain` (`./toolsets.sdd`).
+    `./skills/domain.md` et la publication de `G_vanyline_domain` (`./toolsets.sdd`).
   [x] Montage : @deps_assemblage_des_sessions reçoit l'accès Kubernetes de l'app (`./mod.sdd`).
   [x] alpha.21 : `vscode?` à `create_sandbox`, `vscode` dans la liste, `set_vscode` (+ `set_sandbox_vscode_for`, `VnlK8sClient::set_sandbox_vscode`), `domain_toolset.rhai` documenté,
-    skill `vanyline-domain` (section VS Code : créer avec, activer sur l'existante, appliquer par suspendre/reprendre, ne pas redémarrer sans l'accord de l'utilisateur) ;
+    skill `domain` (section VS Code : créer avec, activer sur l'existante, appliquer par suspendre/reprendre, ne pas redémarrer sans l'accord de l'utilisateur) ;
     adapter `aucune_fonction_de_suppression` (six fonctions) ; tests d'abord.
   [?] Nom de l'Owner créé par l'agent pour un utilisateur sans Owner (limite ci-dessus) : porter `preferred_username` dans le
     contexte d'hôte (miryad-core), le mémoriser à la connexion, ou exiger un premier projet créé depuis l'interface ?

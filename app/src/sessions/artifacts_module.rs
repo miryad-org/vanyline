@@ -156,7 +156,7 @@ fn verrouiller_cles(map: &Map, attendues: &[&str]) -> Result<(), HostCallError> 
 }
 
 /// La référence `project` d'un appel : le NOM du projet — la façon dont l'agent le
-/// désigne partout ailleurs (skill `vanyline-artifacts`) — ou son identifiant entier
+/// désigne partout ailleurs (skill `artifacts`) — ou son identifiant entier
 /// (`Exposes` : « l'identifiant entier reste accepté »).
 enum ProjetRef {
     /// Le nom du projet, résolu parmi les projets de l'appelant.
@@ -1095,7 +1095,7 @@ mod tests {
     }
 
     /// Scenario « les exemples du skill s'exécutent » — chaque bloc `rhai` du skill
-    /// `vanyline-artifacts` qui appelle `G_artifacts::` est extrait du fichier source
+    /// `artifacts` qui appelle `G_artifacts::` est extrait du fichier source
     /// (LU, pas recopié — même patron que `les_exemples_des_skills_s_executent` de
     /// `toolsets.rs`) et exécuté par le module d'hôte monté sous le nom `G_artifacts`
     /// (le toolset `G_artifacts` transmet l'argument sans transformation,
@@ -1103,7 +1103,7 @@ mod tests {
     /// (Given : « un projet du nom qu'ilemploie »). Aucun exemple ne doit échouer.
     #[tokio::test(flavor = "multi_thread")]
     async fn les_exemples_du_skill_s_executent() {
-        let skill = include_str!("./skills/vanyline-artifacts.md");
+        let skill = include_str!("./skills/artifacts.md");
 
         // Le nom du projet que le skill emploie dans ses exemples — c'est lui que le
         // test sème. Extrait du texte (pas recopié) : un renommage fait échouer ce test.
@@ -1122,7 +1122,7 @@ mod tests {
         // exemple exécutable ; une extraction qui ne trouve rien échoue ici.
         assert!(
             !blocs.is_empty(),
-            "le skill `vanyline-artifacts` cite `G_artifacts::` mais aucun bloc \
+            "le skill `artifacts` cite `G_artifacts::` mais aucun bloc \
              d'exemple n'est extrait"
         );
 
@@ -1137,7 +1137,7 @@ mod tests {
             // échoue porte la dernière erreur avec le bloc fautif.
             if let Err(erreur) = engine.eval_with_scope::<Dynamic>(&mut Scope::new(), bloc) {
                 panic!(
-                    "l'exemple du skill `vanyline-artifacts` échoue : {erreur}\n\
+                    "l'exemple du skill `artifacts` échoue : {erreur}\n\
                      --- bloc ---\n{bloc}"
                 );
             }

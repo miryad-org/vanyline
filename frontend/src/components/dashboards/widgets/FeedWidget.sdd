@@ -84,7 +84,7 @@ Tasks:
       Validé 2026-12-28 : validator Sonnet.
   [x] Retours UI 2026-12-24, lot G : tests des Scenario ci-dessus d'abord, puis le code.
   [x] Tests d'abord (un par Scenario), puis `FeedWidget.vue`, `feedsClient.ts`, l'enregistrement dans `../widgetRegistry.ts` (type `feed`, besoin : un projet) et le widget dans le tableau de projet par défaut (`../../../../../app/src/dashboards/defaults.sdd`, Tasks alpha.21).
-  [x] Skill `vanyline-config` : ajouter `feed` à la liste « Types de widget » (le test de cohérence avec le registre le vérifie) ; `../../../../../app/src/sessions/toolsets.sdd`.
+  [x] Skill `config` : ajouter `feed` à la liste « Types de widget » (le test de cohérence avec le registre le vérifie) ; `../../../../../app/src/sessions/toolsets.sdd`.
 
 Scenario: déplier le contenu d'une entrée
   Given une entrée sans résumé dont `content` vaut `<h2>Ajouts</h2><ul><li>images</li></ul><img src=x onerror=alert(1)>`

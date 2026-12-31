@@ -1,5 +1,5 @@
 ---
-name: vanyline-brancher-mcp
+name: brancher-mcp
 description: Donner à des agents l'accès à un serveur MCP (déclarer un toolset avec un rôle, le lier au serveur dans un contexte). À lire dès qu'on parle d'un serveur MCP.
 ---
 
@@ -26,7 +26,7 @@ G_resources::list("lymaille_mcp_servers", "")
 
 Prends le champ `name`. Ici `grafana`. La liste des serveurs est réservée aux administrateurs : si elle est refusée,
 demande le nom à l'utilisateur. Pour voir ses outils : `inspect::open_mcp("grafana")` dans `rhai_pad`, puis
-`modules()` et `functions()` dans `rhai_prod_inspect` (skill `vanyline-inspecter`).
+`modules()` et `functions()` dans `rhai_prod_inspect` (skill `inspecter`).
 
 ## Étape 2 — le toolset
 
@@ -71,4 +71,4 @@ G_resources::create("lymaille_contexts", #{
 })
 ```
 
-Pour que des agents s'en servent, attribue ce contexte à un projet (skill `vanyline-contexte-projet`).
+Pour que des agents s'en servent, attribue ce contexte à un projet (skill `contexte-projet`).

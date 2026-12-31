@@ -1,5 +1,5 @@
 ---
-name: vanyline-inspecter
+name: inspecter
 description: Voir sans rien exécuter les modules réels de l'application, les outils d'un serveur MCP, ou ce qu'un contexte donne à un agent.
 ---
 

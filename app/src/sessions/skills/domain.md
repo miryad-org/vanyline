@@ -1,5 +1,5 @@
 ---
-name: vanyline-domain
+name: domain
 description: Créer et piloter les projets et les sandboxes de l'utilisateur — lister, créer un projet puis une sandbox, suspendre et reprendre, supprimer une sandbox sans rien perdre — avec les fonctions du toolset G_domain, les erreurs VNL-APP-DOM-001 à 005 et leurs corrections.
 ---
 
@@ -18,6 +18,21 @@ let projets = G_domain::list_projects(#{})
 // projet est cloné), "Cloning" (clone en cours) ou "Unknown" (sans status) ;
 // `last_fetch` est la date RFC 3339 du dernier fetch, ou () si aucun.
 ```
+
+## Ranger les projets en groupes
+
+Les groupes sont personnels ; l'écran d'accueil range les projets sous leur titre. Ils se
+manient avec `G_resources`, ressource `project-groups` :
+
+```rhai
+let groupes = G_resources::list("project-groups", "")
+G_resources::create("project-groups", #{ name: "maison", projects: ["home", "box"] })
+// modifier : relire avec get, puis update avec la liste COMPLÈTE des projets du groupe
+```
+
+Un projet est dans un groupe au plus : pour le DÉPLACER, le retirer d'abord de son groupe
+(`update`), puis l'ajouter à l'autre. Les noms de projets viennent de `list_projects`.
+Supprimer un groupe ne supprime aucun projet.
 
 ## Créer un projet, PUIS une sandbox
 

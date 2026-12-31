@@ -1,5 +1,5 @@
 ---
-name: vanyline-artifacts
+name: artifacts
 description: Créer, lister, lire et mettre à jour les artefacts d'un projet avec le toolset G_artifacts — pages HTML autonomes ou dessins SVG (`format`), forme des arguments, limites (200 octets pour les noms, 1 Mio pour le contenu, 200 artefacts par projet) et exemples complets.
 ---
 

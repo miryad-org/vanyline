@@ -5,7 +5,11 @@ import { mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ProjectsWidget from './ProjectsWidget.vue';
-import { provideDashboardData, type DashboardContext } from '../useDashboardData';
+import {
+  provideDashboardData,
+  type DashboardContext,
+  type DashboardData,
+} from '../useDashboardData';
 
 // Scenarios de ProjectsWidget.sdd. Le widget lit ses données via `useDashboardData` :
 // on le monte sous un hôte qui fournit le store (comme le fait un écran), avec le VRAI
@@ -59,17 +63,20 @@ function createTestRouter() {
 }
 
 /** Monte le widget sous un hôte qui fournit les données du tableau (racine d'écran),
- *  avec le routeur installé : le widget navigue lui-même vers l'écran du projet. */
+ *  avec le routeur installé : le widget navigue lui-même vers l'écran du projet.
+ *  Renvoie aussi le store fourni (`data`) : les tests l'appellent directement
+ *  (`refreshAfterTurn()` pour le Scenario « rangement fait par l'agent »). */
 function mountWidget(context: DashboardContext = {}, extraProps: Record<string, unknown> = {}) {
   const router = createTestRouter();
+  let store: DashboardData | undefined;
   const Host = defineComponent({
     setup() {
-      provideDashboardData(context);
+      store = provideDashboardData(context);
       return () => h(ProjectsWidget, { config: {}, ...extraProps });
     },
   });
   const wrapper = mount(Host, { global: { plugins: [router] } });
-  return { wrapper, router };
+  return { wrapper, router, data: store as DashboardData };
 }
 
 function project(name: string, cloned: boolean | null, repoUrl = `https://git.test/${name}`) {
@@ -473,6 +480,50 @@ describe('ProjectsWidget', () => {
     // Le message de la ressource est affiché dans le widget.
     const message = wrapper.get('[data-test="project-groups-error"]');
     expect(message.text()).toContain('VNL-APP-PGR-003');
+  });
+
+  it("Scenario: rangement fait par l'agent — fin de tour : les groupes sont relus, le titre du nouveau groupe apparaît", async () => {
+    // État serveur tenu par le responder : d'abord aucun groupe, puis un groupe créé
+    // « côté serveur » (par l'agent de chat) pendant que le widget est affiché.
+    const groups: { id: number; name: string; projects: string[] }[] = [];
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/projects') {
+        return json([project('a', true), project('b', true)]);
+      }
+      if (method === 'GET' && url === '/api/sandboxes') return json([]);
+      if (method === 'GET' && url === '/api/v1/project-groups') {
+        return json({
+          items: groups.map((g) => ({ ...g, owner_id: 1, created_at: '2026-12-30T00:00:00Z' })),
+          total_items: groups.length,
+          page: 1,
+          per_page: 50,
+          total_pages: 1,
+        });
+      }
+      return undefined;
+    });
+
+    const { wrapper, data } = mountWidget();
+    await settle();
+
+    // Aucun groupe côté serveur : affichage plat, sans titre de groupe.
+    expect(wrapper.findAll('[data-test="project-card"]')).toHaveLength(2);
+    expect(wrapper.find('[data-test="project-group"]').exists()).toBe(false);
+
+    // Un groupe est créé côté serveur (rangement fait par l'agent).
+    groups.push({ id: 7, name: 'travail', projects: ['a'] });
+
+    // Fin d'un tour de chat : le store incrémente son compteur `turns`
+    // (useDashboardData.sdd : « refreshAfterTurn() … incrémente le compteur turns,
+    // que les widgets observent pour relire leurs propres données »).
+    await data.refreshAfterTurn();
+    await settle();
+
+    // Les groupes sont relus : le titre du nouveau groupe apparaît, sans recharger la page.
+    const titres = wrapper
+      .findAll('[data-test="project-group"]')
+      .map((section) => section.attributes('data-group'));
+    expect(titres).toContain('travail');
   });
 });
 // Garde CSS (jsdom ne calcule aucune mise en page).

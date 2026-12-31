@@ -1,5 +1,5 @@
 ---
-name: vanyline-sous-agent
+name: sous-agent
 description: Créer un sous-agent (relecteur, validateur, chercheur…) et le rendre disponible dans les conversations d'un projet.
 ---
 

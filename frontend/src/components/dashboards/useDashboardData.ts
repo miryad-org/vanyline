@@ -95,6 +95,10 @@ export interface DashboardDataDeps {
 /** Les données partagées d'un tableau (`useDashboardData.sdd`, `Exposes`). */
 export interface DashboardData {
   context: DashboardContext;
+  /** Compteur de tours de chat : incrémenté par chaque `refreshAfterTurn()` ; les
+   *  widgets l'observent pour relire leurs propres données (`useDashboardData.sdd`,
+   *  `Exposes` — lecture seule). */
+  turns: Readonly<Ref<number>>;
   /** Liste des projets, relue sur chaque événement `project` du flux. */
   projects(): Ref<LoadState<ProjectInfo[]>>;
   /** État de clonage d'un projet (relue sur chaque événement `project` du flux). */
@@ -112,7 +116,8 @@ export interface DashboardData {
    *  `runs:project:<nom>` / `runs:sandbox:<nom>` / `runs:all`, `code-health:<nom>`). */
   refresh(key: string): Promise<void>;
   /** Relit les clés `workflows:*` et `runs:*` déjà lues (fin d'un tour de chat :
-   *  `DashboardScreen.sdd`). Les autres clés ne sont pas relues. */
+   *  `DashboardScreen.sdd`). Les autres clés ne sont pas relues. Incrémente le
+   *  compteur `turns`, que les widgets observent pour relire leurs propres données. */
   refreshAfterTurn(): Promise<void>;
 }
 
@@ -156,6 +161,9 @@ export function provideDashboardData(
   const client = deps.client ?? createApiClient();
   const workflows: WorkflowsClient = deps.workflows ?? createWorkflowsClient(client);
   const entries = new Map<string, Entry>();
+  /** Tours de chat terminés : incrémenté par `refreshAfterTurn()` ; les widgets
+   *  l'observent pour relire leurs propres données (`useDashboardData.sdd`, `Exposes`). */
+  const turns = ref(0);
 
   function entryFor(keyName: string): Entry {
     const existing = entries.get(keyName);
@@ -330,6 +338,7 @@ export function provideDashboardData(
 
   const data: DashboardData = {
     context,
+    turns,
 
     projects() {
       return ensure('projects', loadProjects).state as Ref<LoadState<ProjectInfo[]>>;
@@ -393,7 +402,10 @@ export function provideDashboardData(
 
     async refreshAfterTurn() {
       // Fin d'un tour de chat (`DashboardScreen.sdd`) : les workflows et les runs déjà
-      // lus sont relus (sans squelette) ; les autres clés ne le sont pas.
+      // lus sont relus (sans squelette) ; les autres clés ne le sont pas. Le compteur
+      // `turns` est incrémenté : les widgets qui l'observent relisent leurs propres
+      // données (ex. les groupes de `ProjectsWidget`).
+      turns.value += 1;
       const targets = [...entries.entries()].filter(
         ([keyName]) => keyName.startsWith('workflows:') || keyName.startsWith('runs:'),
       );

@@ -180,14 +180,15 @@ fn table_delegation(
 /// miryad-core — dont les types de contexte PRIVÉS (`private_context_type`, ressource
 /// `lymaille_context_types`, tâche 0.2.0 : l'agent de configuration les crée ; un type privé
 /// ne donne aucun droit de script) —, les tableaux de bord, et les ressources de l'app
-/// `project-contexts` et `project-subagents` (l'agent de configuration les écrit, `FR-27`),
-/// enregistrées en LECTURE ET ÉCRITURE (`register`) — les mêmes politiques que la REST et le
-/// MCP (`resource_module` ne prend aucune décision d'accès propre), donc un
-/// non-administrateur ne modifie que ce que ses droits permettent. JAMAIS `app-settings`,
-/// `screen-toolsets` ni `artifacts` (`toolsets.sdd` `Must not`) ; les registres de
-/// `../workflow/runtime.rs` et `../widgets/runtime.rs` restent vides (`Must not` de leurs
-/// specs). Fonction pure : aucune entrée par défaut dans miryad-core, l'application choisit
-/// celles qu'elle ouvre aux agents.
+/// `project-contexts` et `project-subagents` (l'agent de configuration les écrit, `FR-27`)
+/// et `project-groups` (`../db/entities/project_groups.sdd`, tâche 0.2.0 — l'agent d'accueil
+/// range les projets), enregistrées en LECTURE ET ÉCRITURE (`register`) — les mêmes
+/// politiques que la REST et le MCP (`resource_module` ne prend aucune décision d'accès
+/// propre), donc un non-administrateur ne modifie que ce que ses droits permettent. JAMAIS
+/// `app-settings`, `screen-toolsets` ni `artifacts` (`toolsets.sdd` `Must not`) ; les
+/// registres de `../workflow/runtime.rs` et `../widgets/runtime.rs` restent vides
+/// (`Must not` de leurs specs). Fonction pure : aucune entrée par défaut dans miryad-core,
+/// l'application choisit celles qu'elle ouvre aux agents.
 fn registre_des_sessions() -> ResourceRegistry {
     use miryad_core::lymaille::definitions;
 
@@ -206,7 +207,8 @@ fn registre_des_sessions() -> ResourceRegistry {
         .register::<definitions::mcp_server::Entity>()
         .register::<miryad_core::dashboards::entity::Entity>()
         .register::<crate::db::entities::project_contexts::Entity>()
-        .register::<crate::db::entities::project_subagents::Entity>();
+        .register::<crate::db::entities::project_subagents::Entity>()
+        .register::<crate::db::entities::project_groups::Entity>();
     registre
 }
 
@@ -924,11 +926,12 @@ mod tests {
     /// la liste EXACTE des noms rendus par `describe()` du registre construit par
     /// `registre_des_sessions` — les onze définitions lymaille de miryad-core (dont les types
     /// de contexte privés, `lymaille_context_types`), les tableaux de bord, et les ressources
-    /// de l'app `project-contexts` et `project-subagents` (l'agent de configuration les
-    /// écrit, `FR-27`), triées (`BTreeMap` du registre), et JAMAIS `app-settings`,
-    /// `screen-toolsets` ni `artifacts`. `describe()` est rendu par un utilisateur
-    /// administrateur (toutes les ressources sont lisibles par un admin), via le module Rhai
-    /// `resources` de miryad-core — mêmes chemins que l'assemblage d'une session.
+    /// de l'app `project-contexts`, `project-subagents` (l'agent de configuration les
+    /// écrit, `FR-27`) et `project-groups` (`../db/entities/project_groups.sdd`, tâche 0.2.0
+    /// — l'agent d'accueil range les projets), triées (`BTreeMap` du registre), et JAMAIS
+    /// `app-settings`, `screen-toolsets` ni `artifacts`. `describe()` est rendu par un
+    /// utilisateur administrateur (toutes les ressources sont lisibles par un admin), via le
+    /// module Rhai `resources` de miryad-core — mêmes chemins que l'assemblage d'une session.
     #[tokio::test(flavor = "multi_thread")]
     async fn le_registre_des_sessions_verrouille_sa_liste() {
         use miryad_core::users::{ADMIN_GROUP_NAME, resolve_user, sync_group_memberships};
@@ -976,6 +979,7 @@ mod tests {
                 "lymaille_providers",
                 "lymaille_toolsets",
                 "project-contexts",
+                "project-groups",
                 "project-subagents",
             ],
             "la liste exacte des ressources ouvertes aux agents (`DEC-15`)"

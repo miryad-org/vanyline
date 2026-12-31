@@ -28,7 +28,7 @@ fn open(choix) {
 /// `markdown` : `#{ text }` ;
 /// `mermaid` : `#{ title?, source }` ;
 /// `timeseries` : `#{ title?, unit?, series: [#{ name, points: [[t, v]] }] }`.
-/// Exemple complet : skill `vanyline-ui`.
+/// Exemple complet : skill `ui`.
 fn show_dashboard(tableau) {
     u::show_dashboard(tableau)
 }

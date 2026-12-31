@@ -4,7 +4,7 @@ Platform: Rust/vanyline-app — miryad-core 0.6 (feature `lymaille`), rhai
 
 Purpose:
   La façon dont un agent gère les sources de veille d'un projet de l'utilisateur (`dsd/app/feeds.md#P-5`). Module d'hôte accessible par le seul toolset `G_feeds` (./toolsets.sdd), expliqué par le skill
-  `vanyline-feeds`. Il agit par les MÊMES fonctions de service que les routes (`../feeds/sources.sdd`) : aucune seconde logique d'autorisation. Distinct du module `feeds` de la crate (lecture des abonnements de l'utilisateur).
+  `feeds`. Il agit par les MÊMES fonctions de service que les routes (`../feeds/sources.sdd`) : aucune seconde logique d'autorisation. Distinct du module `feeds` de la crate (lecture des abonnements de l'utilisateur).
 
 Owns:
   ./feeds_module.rs
@@ -63,7 +63,7 @@ Scenario: aucune fonction de lecture globale
 Tasks:
   [x] 0.2.0 (`dsd/app/semantic.md`, FR-3) : fonction `search(requête)` sur les entrées des flux auxquels l'utilisateur est abonné, dégradée en mots-clés et le disant quand il n'y a pas de modèle ; même fonction déclarée par `./feeds_toolset.rhai`. Test d'abord.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
-  [x] Tests d'abord, puis `feeds_module.rs`, `feeds_toolset.rhai`, le skill `./skills/vanyline-feeds.md`, la publication de `G_vanyline_feeds` (`./toolsets.sdd`) et le montage dans @deps_assemblage_des_sessions (`./mod.sdd`).
+  [x] Tests d'abord, puis `feeds_module.rs`, `feeds_toolset.rhai`, le skill `./skills/feeds.md`, la publication de `G_vanyline_feeds` (`./toolsets.sdd`) et le montage dans @deps_assemblage_des_sessions (`./mod.sdd`).
 
 Scenario: chercher dans ses abonnements seulement
   Given des entrées de deux comptes, sans fournisseur puis avec

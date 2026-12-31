@@ -38,7 +38,7 @@ La cible se pilote par quatre fonctions du module `inspect` :
 - referme la cible (`inspect::close`).
 
 Les outils d'un serveur MCP se voient avec `inspect::open_mcp("<nom>")`, sans
-contexte ni toolset (skill `vanyline-inspecter`).
+contexte ni toolset (skill `inspecter`).
 
 ## Écrire un toolset et ses skills
 
@@ -48,14 +48,14 @@ ou plusieurs dépendances, zéro ou plusieurs skills.
 - le source déclare une fonction par besoin, chacune documentée par un
   commentaire `///`, et n'importe que des modules réellement déclarés :
   un module de l'application dans `dependencies` ; un serveur MCP comme RÔLE,
-  dont le nom va dans `roles` ET dans `dependencies` (skill `vanyline-brancher-mcp`) ;
+  dont le nom va dans `roles` ET dans `dependencies` (skill `brancher-mcp`) ;
 - un skill, DANS UN TOOLSET, s'écrit dans le champ `skills` : une carte
   nom → `#{ name, description, body, metadata: #{}, annexes: #{} }` ; le
   format d'un `SKILL.md` (frontmatter YAML) n'est pas la forme à écrire dans un toolset ;
   le corps explique au modèle les formes exactes des arguments, les erreurs et
   leurs corrections, et un exemple complet ;
 - un toolset livré porte AU MOINS UN skill : sans lui, le modèle tâtonne —
-  c'est le cas du skill `vanyline-config`, né d'une quinzaine d'essais refusés.
+  c'est le cas du skill `config`, né d'une quinzaine d'essais refusés.
 
 Exemple complet — un toolset et son skill :
 

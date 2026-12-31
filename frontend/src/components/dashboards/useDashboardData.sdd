@@ -23,7 +23,8 @@ Exposes:
     `workflows(project)`, `runs(project?, sandbox?)` (14 jours, 50 au plus ; sans projet ni sandbox : une lecture par projet de l'utilisateur,
     fusionnées, triées du plus récent au plus ancien, chaque run portant son projet, un projet en échec n'effaçant pas les
     autres), `codeHealth(sandbox)` (relais de l'app `GET /api/sandboxes/{name}/code-health`) et
-    `refresh(key)` et `refreshAfterTurn()` (relit les clés `workflows:*` et `runs:*` déjà lues).
+    `refresh(key)` et `refreshAfterTurn()` (relit les clés `workflows:*` et `runs:*` déjà lues, et incrémente le compteur `turns`, que les widgets
+    observent pour relire leurs propres données).
 
 Handles:
   Rythmes : phases de sandbox et état des projets par le flux `/api/ws/sandbox-state` (`useSandboxState`) ; statuts de runs par interrogation toutes

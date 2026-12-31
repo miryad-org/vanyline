@@ -14,7 +14,9 @@ Can read:
 
 Exposes:
   Ressource `project-groups`, table `vanyline_project_groups` : `id`, `owner_id`, `name: String`, `projects: liste de String`
-  (noms de projets), `created_at`. Lecture et écriture `OwnerOnly`, tri `name`.
+  (noms de projets), `created_at`. Lecture et écriture `OwnerOnly`, tri `name`. Montée sur la REST, et ouverte aux agents
+  comme `project-subagents` : registre de ressources des sessions et registre MCP de configuration (retour d'alpha.7,
+  2026-12-31 : l'agent d'accueil ne pouvait pas ranger les projets), avec les droits de l'utilisateur.
 
 Must:
   `name` non blanc, 100 octets au plus, unique par utilisateur. 100 noms de projets au plus, doublons retirés.
@@ -35,5 +37,11 @@ Scenario: invisible d'autrui
   When Bob le liste ou le lit par son identifiant
   Then rien et 404
 
+Scenario: l'agent range les projets
+  Given une session d'agent d'un utilisateur
+  When il crée un groupe par les ressources
+  Then le groupe est le sien et les mêmes refus s'appliquent ; `describe()` nomme `project-groups`
+
 Tasks:
+  [ ] 0.2.0 ouvrir `project-groups` aux agents (registre des sessions, MCP de configuration) ; test d'abord.
   [ ] 0.2.0 ressource, migration (../../migration/m20261229_000002_create_vanyline_project_groups.sdd), montage REST ; tests d'abord.

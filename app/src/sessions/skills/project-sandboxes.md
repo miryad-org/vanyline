@@ -1,5 +1,5 @@
 ---
-name: vanyline-project-sandboxes
+name: project-sandboxes
 description: Piloter les sandboxes du projet de la conversation — lister, créer, suspendre, reprendre et supprimer les sandboxes de CE projet avec les fonctions du toolset G_project_sandboxes ; le projet vient de la session, jamais un argument ; seul le COMMITÉ sur une branche est visible d'une autre sandbox ; erreurs VNL-APP-PSB-001 et VNL-APP-DOM-001/002/005 et leurs corrections.
 ---
 

@@ -1,5 +1,5 @@
 ---
-name: vanyline-config
+name: config
 description: Configurer vanyline avec le toolset G_resources — fournisseurs de modèles, profils, agents, toolsets, serveurs MCP, types de contexte, contextes, tableaux de bord, contextes et sous-agents par projet ; l'ordre de création, les noms exacts des ressources, le format d'un tableau de bord et les erreurs courantes.
 ---
 
@@ -21,9 +21,9 @@ G_resources::get("lymaille_providers", 1)
 
 ## Une action = un skill
 
-Pour ces actions, lis le skill dédié AVANT d'écrire : `vanyline-brancher-mcp`,
-`vanyline-sous-agent`, `vanyline-contexte-projet`, `vanyline-creer-agent`,
-`vanyline-ajouter-modele`, `toolset-authoring`, `vanyline-inspecter`.
+Pour ces actions, lis le skill dédié AVANT d'écrire : `brancher-mcp`,
+`sous-agent`, `contexte-projet`, `creer-agent`,
+`ajouter-modele`, `toolset-authoring`, `inspecter`.
 
 ## Les ressources, et à quoi elles servent
 
@@ -41,6 +41,7 @@ Pour ces actions, lis le skill dédié AVANT d'écrire : `vanyline-brancher-mcp`
 | `dashboards` | un tableau de bord personnalisé ou complémentaire (voir plus bas) |
 | `project-contexts` | le contexte attribué à un projet (voir plus bas) |
 | `project-subagents` | les sous-agents disponibles dans les conversations d'un projet (voir plus bas) |
+| `project-groups` | les groupes dans lesquels l'utilisateur range ses projets (voir `domain`) |
 
 Les ressources « catalogue » sont partagées et réservées aux administrateurs ; les
 ressources sans « catalog » sont celles de l'utilisateur.
@@ -149,7 +150,7 @@ rien en conversation de projet) ou sur une sandbox désignée du projet, que tu
 ne sais pas lister : demande son nom à l'utilisateur. D'une sandbox à l'autre,
 seul le commité est visible.
 
-Exemples : skills `vanyline-contexte-projet` et `vanyline-sous-agent`.
+Exemples : skills `contexte-projet` et `sous-agent`.
 
 ## Erreurs courantes
 

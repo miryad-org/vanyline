@@ -59,7 +59,7 @@ Tasks:
     projet lui-même ; il peut écrire dans un autre projet DU MÊME utilisateur que celui de la session (aucune fuite entre
     utilisateurs). Restreindre au projet de la session demanderait que miryad-core passe le contexte aux modules d'hôte :
     à rouvrir seulement si un cas d'abus apparaît.
-  [x] 0.2.0 `format` (Scenario « créer un SVG ») ; `./toolsets.sdd` : description, version `1.1.0` et skill `vanyline-artifacts` disent les deux formats ; tests d'abord.
+  [x] 0.2.0 `format` (Scenario « créer un SVG ») ; `./toolsets.sdd` : description, version `1.1.0` et skill `artifacts` disent les deux formats ; tests d'abord.
 
 Scenario: créer un SVG
   Given un projet `web` de l'appelant
@@ -73,7 +73,7 @@ Scenario: désigner le projet par son nom
     `VNL-APP-ART-002`
 
 Scenario: les exemples du skill s'exécutent
-  Given le skill `vanyline-artifacts` et un projet du nom qu'il emploie
+  Given le skill `artifacts` et un projet du nom qu'il emploie
   When chacun de ses exemples est exécuté par le module
   Then aucun n'échoue
 

@@ -1,5 +1,5 @@
 ---
-name: vanyline-contexte-projet
+name: contexte-projet
 description: Donner à un projet (ou à ses sandboxes) des toolsets ou des serveurs MCP en plus, en lui attribuant un contexte.
 ---
 
@@ -9,7 +9,7 @@ Un nom de toolset, de contexte ou d'agent ne contient PAS de tiret : écris `mon
 
 Le contexte attribué S'AJOUTE à celui de l'application : on n'y met que ce qu'on veut en plus.
 
-1. Le contexte doit exister (skill `vanyline-brancher-mcp`, étape 3). Exemple minimal :
+1. Le contexte doit exister (skill `brancher-mcp`, étape 3). Exemple minimal :
 
 ```rhai
 G_resources::create("lymaille_contexts", #{

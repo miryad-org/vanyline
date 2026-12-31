@@ -1,5 +1,5 @@
 ---
-name: vanyline-creer-agent
+name: creer-agent
 description: Créer un agent personnel (consignes et modèle) que l'utilisateur pourra choisir pour ses conversations.
 ---
 
@@ -7,7 +7,7 @@ description: Créer un agent personnel (consignes et modèle) que l'utilisateur 
 
 Un nom de toolset, de contexte ou d'agent ne contient PAS de tiret : écris `mon_nom`.
 
-`kind` vaut `"work"` pour un agent de conversation (`"sub"` : voir `vanyline-sous-agent`).
+`kind` vaut `"work"` pour un agent de conversation (`"sub"` : voir `sous-agent`).
 
 ```rhai
 G_resources::create("lymaille_agents", #{
