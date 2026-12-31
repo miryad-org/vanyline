@@ -154,13 +154,14 @@ pub fn validate_branch(name: &str) -> Result<(), MaintError> {
     }
 }
 
-/// Remplace la partie `utilisateur:secret@` d'une URL par `***@` dans tout
-/// texte destiné à un message d'erreur (spec `./maint.sdd`, Must : aucune
-/// erreur de `vanyline-maint` ne porte les identifiants d'une URL). Seule la
-/// forme `schéma://utilisateur:secret@…` est masquée : une URL sans secret
-/// (`utilisateur@hôte`, `hôte:port/chemin`) ne porte aucun identifiant
-/// sensible, et les credentials d'une URL s'arrêtent au premier `/` — une
-/// partie `@` contenant `/` n'est donc pas des credentials.
+/// Remplace les identifiants d'une URL par `***@` dans tout texte destiné à
+/// un message d'erreur (spec `./maint.sdd`, Must : aucune erreur de
+/// `vanyline-maint` ne porte les identifiants d'une URL). Pour `http`/`https`,
+/// toute la partie avant `@` est masquée, avec ou sans `:` (un jeton seul est
+/// un secret), jusqu'au DERNIER `@` de l'autorité (un mot de passe peut
+/// contenir `@`) ; les autres schémas gardent leur utilisateur
+/// (`ssh://git@hôte`) et ne masquent que `utilisateur:secret@`. L'autorité
+/// s'arrête au premier `/` ; chaque URL d'un texte est traitée séparément.
 #[must_use]
 pub(crate) fn masquer_identifiants(texte: &str) -> String {
     const SCHEME: &str = "://";
@@ -171,18 +172,39 @@ pub(crate) fn masquer_identifiants(texte: &str) -> String {
         let Some(apres_scheme) = apres.get(SCHEME.len()..) else {
             break;
         };
-        let Some((credentials, apres_arobase)) = apres_scheme.split_once('@') else {
-            break;
-        };
+        // Début du schéma : run de caractères de schéma se terminant avant `://`.
+        let debut_scheme = avant
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+            .last()
+            .map_or(0, |(i, _)| i);
+        let scheme = &avant[debut_scheme..];
+        // Autorité : de la fin de `://` au premier `/` (les identifiants
+        // s'arrêtent avant le chemin).
+        let fin_autorite = apres_scheme.find('/').unwrap_or(apres_scheme.len());
+        let autorite = &apres_scheme[..fin_autorite];
         resultat.push_str(avant);
         resultat.push_str(SCHEME);
-        if credentials.contains(':') && !credentials.contains('/') {
-            resultat.push_str("***");
-        } else {
-            resultat.push_str(credentials);
+        match autorite.rfind('@') {
+            Some(pos_arobase) => {
+                let identifiants = &autorite[..pos_arobase];
+                // http/https : toute la partie avant `@` est un secret ;
+                // autres schémas : seulement `utilisateur:secret`.
+                let masque = scheme.eq_ignore_ascii_case("http")
+                    || scheme.eq_ignore_ascii_case("https")
+                    || identifiants.contains(':');
+                if masque {
+                    resultat.push_str("***");
+                } else {
+                    resultat.push_str(identifiants);
+                }
+                // La tranche restante commence par l'`@` de l'autorité.
+                resultat.push_str(&autorite[pos_arobase..]);
+            }
+            None => resultat.push_str(autorite),
         }
-        resultat.push('@');
-        reste = apres_arobase;
+        reste = &apres_scheme[fin_autorite..];
     }
     resultat.push_str(reste);
     resultat
@@ -1343,10 +1365,11 @@ mod tests {
             masquer_identifiants("https://user:FAKEPASS@host.invalid/x.git"),
             "https://***@host.invalid/x.git"
         );
-        // Sans secret (`utilisateur@hôte`) : rien à masquer.
+        // Pour http/https, la partie avant `@` est masquée MÊME SANS `:`
+        // (un jeton seul est un secret — spec `./maint.sdd`, Must).
         assert_eq!(
             masquer_identifiants("https://user@host.invalid/x.git"),
-            "https://user@host.invalid/x.git"
+            "https://***@host.invalid/x.git"
         );
         // `hôte:port` (pas de `@`) : inchangé.
         assert_eq!(
@@ -1366,6 +1389,32 @@ mod tests {
                 "voir https://u:FAKEPASS@a.invalid/x.git puis https://u:S2@b.invalid/y.git"
             ),
             "voir https://***@a.invalid/x.git puis https://***@b.invalid/y.git"
+        );
+    }
+
+    // Scenario `maint.sdd` « un jeton seul et un mot de passe à arobase sont
+    // masqués » : pour `http`/`https`, TOUTE la partie avant `@` est masquée,
+    // avec ou sans `:` (un jeton seul est un secret), jusqu'au DERNIER `@` de
+    // l'autorité (un mot de passe peut contenir `@`) ; les autres schémas
+    // gardent leur utilisateur et ne masquent que `utilisateur:secret@`.
+    #[test]
+    fn un_jeton_seul_et_un_mot_de_passe_a_arobase_sont_masques() {
+        let texte = "https://host/a https://ghp_FAKETOKEN@host/x.git \
+                      https://u:FAKE@PASS@host/y ssh://git@host/z";
+        let masque = masquer_identifiants(texte);
+        for secret in ["FAKETOKEN", "FAKE", "PASS"] {
+            assert!(
+                !masque.contains(secret),
+                "le secret {secret} fuit dans la sortie masquée : {masque}"
+            );
+        }
+        assert!(
+            masque.contains("ssh://git@host/z"),
+            "les autres schémas gardent leur utilisateur : {masque}"
+        );
+        assert!(
+            masque.contains("https://host/a"),
+            "une URL sans identifiant est inchangée : {masque}"
         );
     }
 
