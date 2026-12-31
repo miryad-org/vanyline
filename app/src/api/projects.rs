@@ -44,6 +44,16 @@ pub struct CreateProjectBody {
     pub egress: Vec<EgressRule>,
 }
 
+/// Body de `PATCH /api/projects/{name}` (`./projects.sdd`, tâche 0.2.0) : le
+/// corps ne porte QUE `repoUrl` — toute autre clé est refusée par serde
+/// (`deny_unknown_fields` : rejet d'extraction axum 422, pas l'enveloppe
+/// `{"error"}`), comme `repoUrl` manquant ou mal typé.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateProjectBody {
+    pub repo_url: String,
+}
+
 /// Résultat de l'écriture immédiate de l'identité d'un projet (bloc « Identité » de
 /// `./projects.sdd`, 2026-12-18) : l'`id` de la ligne `vanyline_projects` et le fait que
 /// CET appel l'ait réellement insérée (sinon la ligne préexistait et doit être réutilisée,
@@ -328,6 +338,72 @@ pub async fn delete_project(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Vrai quand l'URL du dépôt peut être posée (`./projects.sdd`, tâche 0.2.0) :
+/// non vide, non blanche et ne commençant pas par `-` (injection d'option git)
+/// — sinon `AppError::ProjectRepoUrlInvalid` (`VNL-APP-PRJ-001`, 422). PURE :
+/// aucun I/O, aucun appel d'écriture.
+#[must_use]
+pub(crate) fn depot_valide(repo_url: &str) -> bool {
+    !repo_url.trim().is_empty() && !repo_url.starts_with('-')
+}
+
+/// Change l'URL du dépôt d'un projet de l'utilisateur (`./projects.sdd`,
+/// tâche 0.2.0) : validation PURE de l'URL d'abord (`VNL-APP-PRJ-001`, 422,
+/// SANS aucun appel d'écriture), puis résolution du compte, Owner résolu
+/// (pas de provisioning — réservé à la création), lecture + contrôle
+/// d'appartenance (mêmes refus que la suppression), puis merge patch K8s de
+/// `spec.repoUrl` (`VnlK8sClient::set_project_repo_url`). La route REST
+/// `PATCH /api/projects/{name}`, le module d'hôte `domain` (`update_project`,
+/// `../sessions/domain_module.sdd`) et `/mcp/domain` l'appellent — la MÊME
+/// fonction (`../sessions/domain_module.sdd`, `./mcp_domain.sdd`).
+///
+/// # Errors
+/// `AppError::ProjectRepoUrlInvalid` (URL vide, blanche ou commençant par `-`),
+/// `AppError::Forbidden` (aucun Owner, ou projet d'un autre Owner), panne de
+/// base (`VNL-DB-006`), client K8s indisponible (`VNL-K8S-001` → 502), projet
+/// absent (`VNL-K8S-003` → 404) ou erreur de l'API Kubernetes.
+pub(crate) async fn update_project_for(
+    state: &AppState,
+    subject: &str,
+    email: Option<&str>,
+    name: &str,
+    repo_url: &str,
+) -> Result<Project, AppError> {
+    if !depot_valide(repo_url) {
+        return Err(AppError::ProjectRepoUrlInvalid);
+    }
+    let principal_user = resolve_user(&state.auth.db, subject, email)
+        .await
+        .map_err(AppError::from)?;
+    let Some(owner) = owners::resolve_owner_name(state, principal_user.id).await? else {
+        return Err(AppError::Forbidden);
+    };
+    let client = k8s::client(state).await?;
+    let project = client.get_project(&owner, name).await?;
+    if project.spec.owner != owner {
+        return Err(AppError::Forbidden);
+    }
+    let updated = client.set_project_repo_url(&owner, name, repo_url).await?;
+    Ok(updated)
+}
+
+pub async fn update_project(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(name): Path<String>,
+    Json(body): Json<UpdateProjectBody>,
+) -> Result<Json<Project>, AppError> {
+    let project = update_project_for(
+        &state,
+        &user.subject,
+        user.email.as_deref(),
+        &name,
+        &body.repo_url,
+    )
+    .await?;
+    Ok(Json(project))
+}
+
 /// Délai maximal d'attente que l'Owner soit prêt (namespace + `Ready=True`) avant la
 /// création du Project (projects.sdd, 2026-10-19 : 403 du premier Project sur un Owner neuf).
 const OWNER_READY_TIMEOUT_SECS: u64 = 30;
@@ -381,6 +457,7 @@ async fn wait_owner_ready(client: &VnlK8sClient, owner: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::test_support::real_db;
     use axum::{
         Router,
         body::Body,
@@ -442,7 +519,12 @@ mod tests {
 
         Router::new()
             .route("/projects", get(list_projects).post(create_project))
-            .route("/projects/{name}", get(get_project).delete(delete_project))
+            .route(
+                "/projects/{name}",
+                get(get_project)
+                    .patch(update_project)
+                    .delete(delete_project),
+            )
             .with_state(state)
     }
 
@@ -491,6 +573,141 @@ mod tests {
             .unwrap();
         let resp = app.oneshot(del_req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    // Scenario: `changer l'URL de son projet` (clause refus sans cookie — le
+    // PATCH monte le handler, l'extracteur @AuthUser refuse AVANT le corps :
+    // rien écrit ni demandé au cluster, l'@AppState est hors-ligne).
+    #[tokio::test]
+    async fn patch_projet_sans_cookie_retourne_401() {
+        let app = make_app(test_key());
+        let req = Request::builder()
+            .method("PATCH")
+            .uri("/projects/p1")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"repoUrl":"git@example.invalid:b.git"}"#))
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    // Scenario: `changer l'URL de son projet` (clause 422 hors cluster — le
+    // PATCH réel, le 200 et le 403 sur le projet d'un autre relèvent de
+    // l'intégration cluster, convention anti-mock kube de `../k8s.sdd`).
+    // Une URL vide, faite de blancs ou commençant par `-` est refusée
+    // (`VNL-APP-PRJ-001`, 422) SANS appel d'écriture : la validation est PURE.
+    #[test]
+    fn depot_valide_refuse_vide_blanc_ou_option() {
+        for refusee in ["", "   ", "\t\n", "-x", "--upload-pack=touch /tmp/x"] {
+            assert!(!depot_valide(refusee), "URL refusée attendue : {refusee:?}");
+        }
+        for acceptee in [
+            "git@example.invalid:b.git",
+            "https://github.com/org/repo.git",
+            "/srv/depots/local.git",
+        ] {
+            assert!(
+                depot_valide(acceptee),
+                "URL acceptée attendue : {acceptee:?}"
+            );
+        }
+    }
+
+    // Must 0.2.0 (`./projects.sdd`) : le corps de `PATCH /projects/{name}` ne
+    // porte QUE `repoUrl` — toute clé inconnue est refusée par serde (rejet
+    // d'extraction axum 422, pas l'enveloppe `{"error"}`), comme `repoUrl`
+    // manquant ou mal typé.
+    #[test]
+    fn update_project_body_ne_porte_que_repo_url() {
+        assert!(
+            serde_json::from_str::<UpdateProjectBody>(r#"{"repoUrl":"git@example.invalid:b.git"}"#)
+                .is_ok(),
+            "corps minimal valide"
+        );
+        assert!(
+            serde_json::from_str::<UpdateProjectBody>(r#"{"repoUrl":"u","owner":"x"}"#).is_err(),
+            "clé inconnue refusée"
+        );
+        assert!(
+            serde_json::from_str::<UpdateProjectBody>(r#"{"name":"p"}"#).is_err(),
+            "repoUrl manquant refusé"
+        );
+        assert!(
+            serde_json::from_str::<UpdateProjectBody>(r#"{"repoUrl":1}"#).is_err(),
+            "repoUrl mal typé refusé"
+        );
+    }
+
+    // Scenario: `changer l'URL de son projet` (clause 403 hors cluster — « pour
+    // le projet de Bob 403 » : ici l'utilisateur n'a AUCUN lien Owner, le
+    // refus porte avant tout appel kube, comme la suppression). Le projet de
+    // Bob existant et le 404 sont des Scenarios d'intégration cluster.
+    #[tokio::test]
+    async fn changer_l_url_sans_lien_owner_retourne_403() {
+        let state = etat_sans_lien(real_db().await);
+        let err = update_project_for(
+            &state,
+            "sub-sans-lien",
+            None,
+            "p1",
+            "git@example.invalid:b.git",
+        )
+        .await
+        .expect_err("aucun lien Owner ⇒ 403");
+        assert!(
+            matches!(err, AppError::Forbidden),
+            "refus attendu Forbidden, obtenu {err:?}"
+        );
+    }
+
+    /// `AppState` hors-ligne avec une base réelle SANS aucun lien Owner
+    /// (même forme que `suppression_flux_tests::etat` — helper privé, recréé
+    /// ici) : `resolve_user` résout le compte, `resolve_owner_name` rend
+    /// `None` → le service refuse avant tout appel kube.
+    fn etat_sans_lien(db: sea_orm::DatabaseConnection) -> AppState {
+        AppState {
+            config: crate::config::Config {
+                oidc_issuer_url: "https://issuer.example.com".to_string(),
+                oidc_client_id: "client-id".to_string(),
+                oidc_client_secret: "client-secret".to_string(),
+                oidc_redirect_url: "https://app.example.com/callback".to_string(),
+                oidc_scopes: vec![],
+                oidc_ca_cert: None,
+                oidc_connect_timeout: std::time::Duration::from_secs(5),
+                oidc_timeout: std::time::Duration::from_secs(15),
+                cookie_secret: "0".repeat(64),
+                database_url: "sqlite::memory:".to_string(),
+                listen_addr: "0.0.0.0:8080".to_string(),
+                static_dir: "./static".to_string(),
+                k8s_namespace: None,
+                application_name: None,
+                default_home_storage_class: None,
+                default_home_access_mode: None,
+                default_project_storage_class: None,
+                default_project_access_mode: None,
+                restate_admin_url: None,
+                restate_ingress_url: None,
+                workflow_listen: "0.0.0.0:9080".to_string(),
+                workflow_deployment_url: None,
+                subagent_max_secs: 2700,
+                widget_max_duration: std::time::Duration::from_secs(300),
+                widget_max_operations: 0,
+                widget_max_result_bytes: 1_048_576,
+                metrics_listen: "0.0.0.0:9090".to_string(),
+                prometheus_url: None,
+                prometheus_tenant: None,
+                prometheus_token: None,
+                prometheus_username: None,
+                prometheus_password: None,
+            },
+            cookie_key: cookie::Key::from(&[0u8; 64]),
+            k8s: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
+            auth: crate::auth::test_support::test_auth_state_with_db(db),
+            shared_sandbox_state: crate::ws::sandbox_state::SharedState::new(),
+            workflow: None,
+            feeds: None,
+            widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
+        }
     }
 }
 

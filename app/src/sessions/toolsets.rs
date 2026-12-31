@@ -114,11 +114,15 @@ const VERSION_SPECDD: &str = "1.0.0";
 /// refusée à la construction d'un `Toolset` lymaille).
 const DESCRIPTION_SPECDD: &str = "Méthode SpecDD + DSD : skills de planification — lire le bootstrap du dépôt, écrire et suivre des specs `.sdd`, tests d'abord depuis les Scenario, lancer `specdd lint`.";
 /// Version du contrat des fonctions du toolset du domaine (`toolsets.sdd` `Must`) :
-/// les sept fonctions du module `domain`, mêmes noms et mêmes arités.
-const VERSION_DOMAIN: &str = "1.0.0";
+/// les huit fonctions du module `domain`, mêmes noms et mêmes arités — 1.1.0 :
+/// `update_project` (tâche 0.2.0 de `./domain_module.sdd`). Le bump est requis :
+/// `ensure_toolset` ne met à jour qu'à version SUPERIEURE — sans lui, les
+/// installations existantes ne recevraient pas la nouvelle fonction.
+const VERSION_DOMAIN: &str = "1.1.0";
 /// Description du toolset du domaine — non blanche (une description blanche est
-/// refusée à la construction d'un `Toolset` lymaille).
-const DESCRIPTION_DOMAIN: &str = "Domaine de l'utilisateur : lister et créer ses projets et ses sandboxes, les suspendre et les reprendre, supprimer une sandbox sans rien perdre — aucune suppression de projet.";
+/// refusée à la construction d'un `Toolset` lymaille) ; elle dit le changement
+/// d'URL du dépôt (tâche 0.2.0 `update_project` de `./domain_module.sdd`).
+const DESCRIPTION_DOMAIN: &str = "Domaine de l'utilisateur : lister et créer ses projets, changer l'URL de leur dépôt, créer et piloter leurs sandboxes, les suspendre et les reprendre, supprimer une sandbox sans rien perdre — aucune suppression de projet.";
 /// Version du contrat des fonctions du toolset des workflows (`toolsets.sdd` `Must`) :
 /// les huit fonctions du module `workflows`, mêmes noms et mêmes arités.
 const VERSION_WORKFLOWS: &str = "1.0.0";
@@ -2289,12 +2293,12 @@ mod tests {
     }
 
     /// Le `Must` de `toolsets.sdd` pour `G_domain` : le source déclare
-    /// exactement `list_projects/1`, `create_project/1`, `list_sandboxes/1`,
-    /// `create_sandbox/1`, `set_suspended/1`, `delete_sandbox/1`,
-    /// `set_vscode/1` — les sept fonctions du module `domain`, mêmes noms et
-    /// mêmes arités — et dit que la suppression d'une sandbox est refusée si du
-    /// travail serait perdu, qu'aucune suppression de projet n'est exposée
-    /// (`./domain_module.sdd` `Must not`).
+    /// exactement `list_projects/1`, `create_project/1`, `update_project/1`,
+    /// `list_sandboxes/1`, `create_sandbox/1`, `set_suspended/1`,
+    /// `delete_sandbox/1`, `set_vscode/1` — les huit fonctions du module
+    /// `domain`, mêmes noms et mêmes arités — et dit que la suppression d'une
+    /// sandbox est refusée si du travail serait perdu, qu'aucune suppression de
+    /// projet n'est exposée (`./domain_module.sdd` `Must not`).
     #[test]
     fn le_source_domain_declare_les_fonctions_du_module() {
         let source = include_str!("./domain_toolset.rhai");
@@ -2320,6 +2324,7 @@ mod tests {
             ("list_sandboxes".to_string(), 1),
             ("set_suspended".to_string(), 1),
             ("set_vscode".to_string(), 1),
+            ("update_project".to_string(), 1),
         ];
         attendues.sort();
         assert_eq!(
@@ -2329,6 +2334,7 @@ mod tests {
         for nom in [
             "list_projects",
             "create_project",
+            "update_project",
             "list_sandboxes",
             "create_sandbox",
             "set_suspended",
@@ -2373,6 +2379,7 @@ mod tests {
             // Les fonctions du toolset, nommées.
             "list_projects",
             "create_project",
+            "update_project",
             "list_sandboxes",
             "create_sandbox",
             "set_suspended",
@@ -3634,12 +3641,13 @@ mod tests {
 
     /// Le module factice enregistré sous `domain` : enregistre le nom et l'argument
     /// (représentation Rhai) de chaque appel, et rend un marqueur qui nomme la
-    /// fonction — les sept fonctions du contrat (`./domain_module.sdd` `Exposes`).
+    /// fonction — les huit fonctions du contrat (`./domain_module.sdd` `Exposes`).
     fn module_factice_domain(journal: &Journal) -> rhai::Shared<rhai::Module> {
         let mut module = rhai::Module::new();
         for nom in [
             "list_projects",
             "create_project",
+            "update_project",
             "list_sandboxes",
             "create_sandbox",
             "set_suspended",
@@ -3701,6 +3709,11 @@ mod tests {
                 "create_project",
                 "G_domain::create_project(#{ name: \"vynil\", repo_url: \"git@github.com:vynil-org/vynil.git\" })",
                 "#{\"name\": \"vynil\", \"repo_url\": \"git@github.com:vynil-org/vynil.git\"}",
+            ),
+            (
+                "update_project",
+                "G_domain::update_project(#{ name: \"vynil\", repo_url: \"git@example.invalid:b.git\" })",
+                "#{\"name\": \"vynil\", \"repo_url\": \"git@example.invalid:b.git\"}",
             ),
             (
                 "list_sandboxes",

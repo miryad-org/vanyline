@@ -24,6 +24,14 @@ fn create_project(args) {
     d::create_project(args)
 }
 
+/// Change l'URL du dépôt d'un projet depuis `#{ name, repo_url }` et rend
+/// `#{ name, repo_url }` ; mêmes refus que la route REST : projet d'un autre
+/// (`VNL-APP-DOM-002`), URL vide, blanche ou commençant par `-`
+/// (`VNL-APP-DOM-003`).
+fn update_project(args) {
+    d::update_project(args)
+}
+
 /// Liste les sandboxes de l'utilisateur : `#{ project: "nom" }` restreint à un
 /// projet, `#{}` les liste toutes ; rend
 /// `[{ name, project, branch, phase, vscode }]`.

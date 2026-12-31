@@ -18,7 +18,9 @@ use rhai::{Dynamic, Map};
 use vanyline_crds::{Project, Sandbox, SandboxSpec};
 
 use crate::AppState;
-use crate::api::projects::{CreateProjectBody, create_project_for, list_projects_for};
+use crate::api::projects::{
+    CreateProjectBody, create_project_for, list_projects_for, update_project_for,
+};
 use crate::api::sandboxes::{
     create_sandbox_for, delete_sandbox_for, list_sandboxes_for, read_sandbox_git_for,
     set_sandbox_suspended_for, set_sandbox_vscode_for,
@@ -28,7 +30,7 @@ use crate::error::AppError;
 /// Nom du module d'hôte (`./domain_module.sdd` `Exposes`).
 pub(crate) const DOMAIN_MODULE: &str = "domain";
 
-/// Le module d'hôte `domain` : les sept fonctions du contrat, sous l'identité de l'appelant,
+/// Le module d'hôte `domain` : les huit fonctions du contrat, sous l'identité de l'appelant,
 /// construites sur un `AppState` cloné. `delete_sandbox` refuse toute suppression où du
 /// travail serait perdu (`VNL-APP-DOM-005`, `Must not`).
 pub(crate) struct DomainModule {
@@ -72,6 +74,15 @@ impl HostModule for DomainModule {
                     let corps = arguments_creer_projet(&map)?;
                     let (state, sujet) = (state.clone(), sujet.clone());
                     pont(async move { creer_projet(state, sujet, corps).await })
+                }
+            }),
+            fonction("update_project", {
+                let (state, sujet) = (state.clone(), sujet.clone());
+                move |args: &mut [Dynamic]| {
+                    let map = argument(&args[0])?;
+                    let (nom, depot) = arguments_update_projet(&map)?;
+                    let (state, sujet) = (state.clone(), sujet.clone());
+                    pont(async move { changer_depot(state, sujet, nom, depot).await })
                 }
             }),
             fonction("list_sandboxes", {
@@ -270,6 +281,14 @@ fn arguments_creer_projet(map: &Map) -> Result<CreateProjectBody, HostCallError>
     })
 }
 
+/// Arguments de `update_project(#{ name, repo_url })` (0.2.0) : les deux clés
+/// sont obligatoires et textuelles ; un champ manquant, inconnu ou mal typé
+/// nomme le champ fautif (`VNL-APP-DOM-001`).
+fn arguments_update_projet(map: &Map) -> Result<(String, String), HostCallError> {
+    verrouiller_cles(map, &["name", "repo_url"])?;
+    Ok((texte(map, "name")?, texte(map, "repo_url")?))
+}
+
 /// Arguments de `list_sandboxes(#{ project? })` : le projet optionnel restreint la liste.
 fn arguments_list_sandboxes(map: &Map) -> Result<Option<String>, HostCallError> {
     verrouiller_cles(map, &["project"])?;
@@ -334,8 +353,11 @@ pub(super) fn traduire(erreur: &AppError) -> HostCallError {
     match erreur {
         // Introuvable ou interdit : sans distinction.
         AppError::Forbidden | AppError::K8sNotFound(_) => introuvable(),
-        // Branche vide ou blanche : nom invalide, cause lisible (422).
-        AppError::SandboxBranchEmpty => invalide(&erreur.to_string()),
+        // Branche vide ou blanche, URL de dépôt vide/blanche/`-` : nom invalide,
+        // cause lisible (422).
+        AppError::SandboxBranchEmpty | AppError::ProjectRepoUrlInvalid => {
+            invalide(&erreur.to_string())
+        }
         // Conflit 409 (nom déjà pris) ou validation 422 (nom invalide) de l'apiserver :
         // `VNL-APP-DOM-003` suivi de la cause d'origine.
         AppError::K8sApiError(detail) if rejet_de_nom(detail) => invalide(detail),
@@ -469,6 +491,26 @@ async fn creer_projet(
     let mut map = Map::new();
     map.insert("name".into(), Dynamic::from(nom));
     map.insert("repo_url".into(), Dynamic::from(depot));
+    Ok(Dynamic::from(map))
+}
+
+/// `update_project(#{ name, repo_url })` (0.2.0) : change l'URL du dépôt via la
+/// fonction de service `update_project_for` (`../api/projects.rs`) — la MÊME que
+/// la route REST `PATCH /api/projects/{name}` et `/mcp/domain` ; mêmes refus
+/// (`VNL-APP-DOM-002` projet d'un autre, `VNL-APP-DOM-003` URL vide/blanche/`-`
+/// traduite depuis `VNL-APP-PRJ-001`). `#{ name, repo_url }` en sortie (la
+/// `repo_url` rendue est celle demandée).
+async fn changer_depot(
+    state: AppState,
+    sujet: String,
+    nom: String,
+    depot: String,
+) -> Result<Dynamic, AppError> {
+    let rendu = depot.clone();
+    update_project_for(&state, &sujet, None, &nom, &depot).await?;
+    let mut map = Map::new();
+    map.insert("name".into(), Dynamic::from(nom));
+    map.insert("repo_url".into(), Dynamic::from(rendu));
     Ok(Dynamic::from(map))
 }
 
@@ -909,8 +951,8 @@ mod tests {
     }
 
     /// Scenario « aucune suppression de projet » — la seule fonction de
-    /// suppression du module est `delete_sandbox` (sept fonctions du contrat,
-    /// `delete_sandbox` ajoutée en 0.1.1) ; aucune fonction ne supprime un
+    /// suppression du module est `delete_sandbox` (huit fonctions du contrat,
+    /// `update_project` ajoutée en 0.2.0) ; aucune fonction ne supprime un
     /// projet (geste de l'utilisateur, `Must not`).
     #[test]
     fn aucune_suppression_de_projet() {
@@ -932,8 +974,9 @@ mod tests {
                 "list_sandboxes",
                 "set_suspended",
                 "set_vscode",
+                "update_project",
             ],
-            "exactement les sept fonctions du contrat, obtenus : {noms:?}"
+            "exactement les huit fonctions du contrat, obtenus : {noms:?}"
         );
         for nom in &noms {
             let basse = nom.to_lowercase();
@@ -1362,6 +1405,78 @@ mod tests {
         NonPoussesLu { commits }
     }
 
+    /// `Raises` — `update_project(#{ name, repo_url })` (0.2.0) : `repo_url`
+    /// manquant ou mal typé, champ inconnu → `VNL-APP-DOM-001` nommant le
+    /// champ fautif ; arguments valides → `(name, repo_url)`.
+    #[test]
+    fn argument_de_update_projet() {
+        // `repo_url` manquant.
+        let mut map = Map::new();
+        map.insert("name".into(), Dynamic::from("vynil"));
+        let message = arguments_update_projet(&map)
+            .expect_err("repo_url manquant")
+            .message()
+            .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-001"),
+            "code DOM-001 : {message}"
+        );
+        assert!(message.contains("repo_url"), "champ nommé : {message}");
+
+        // `name` manquant.
+        let mut map = Map::new();
+        map.insert("repo_url".into(), Dynamic::from("u"));
+        let message = arguments_update_projet(&map)
+            .expect_err("name manquant")
+            .message()
+            .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-001"),
+            "code DOM-001 : {message}"
+        );
+        assert!(message.contains("name"), "champ nommé : {message}");
+
+        // `repo_url` mal typé (entier).
+        let mut map = Map::new();
+        map.insert("name".into(), Dynamic::from("vynil"));
+        map.insert("repo_url".into(), Dynamic::from(1));
+        let message = arguments_update_projet(&map)
+            .expect_err("repo_url non texte")
+            .message()
+            .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-001"),
+            "code DOM-001 : {message}"
+        );
+        assert!(message.contains("repo_url"), "champ nommé : {message}");
+
+        // Champ inconnu.
+        let mut map = Map::new();
+        map.insert("name".into(), Dynamic::from("vynil"));
+        map.insert("repo_url".into(), Dynamic::from("u"));
+        map.insert("couleur".into(), Dynamic::from("rouge"));
+        let message = arguments_update_projet(&map)
+            .expect_err("champ inconnu")
+            .message()
+            .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-001"),
+            "code DOM-001 : {message}"
+        );
+        assert!(message.contains("couleur"), "champ nommé : {message}");
+
+        // Arguments valides : le nom et l'URL ressortent.
+        let mut map = Map::new();
+        map.insert("name".into(), Dynamic::from("vynil"));
+        map.insert(
+            "repo_url".into(),
+            Dynamic::from("git@example.invalid:b.git"),
+        );
+        let (nom, depot) = arguments_update_projet(&map).expect("arguments valides");
+        assert_eq!(nom, "vynil");
+        assert_eq!(depot, "git@example.invalid:b.git");
+    }
+
     /// `Raises` — `VNL-APP-DOM-002` : introuvable OU interdit, sans distinction.
     #[test]
     fn traduire_introuvable_ou_interdit_sans_distinction() {
@@ -1378,7 +1493,8 @@ mod tests {
     }
 
     /// `Raises` — `VNL-APP-DOM-003` : nom invalide ou déjà pris, avec la cause d'origine
-    /// lisible (conflit 409, branche vide `SandboxBranchEmpty`).
+    /// lisible (conflit 409, branche vide `SandboxBranchEmpty`, URL de dépôt vide/
+    /// blanche/`-` `ProjectRepoUrlInvalid`).
     #[test]
     fn traduire_nom_invalide_ou_pris_porte_la_cause() {
         let message = traduire(&AppError::SandboxBranchEmpty)
@@ -1389,6 +1505,19 @@ mod tests {
             "code DOM-003 : {message}"
         );
         assert!(message.contains("branch"), "cause lisible : {message}");
+
+        // URL du dépôt refusée (0.2.0) : même traduction, cause lisible.
+        let message = traduire(&AppError::ProjectRepoUrlInvalid)
+            .message()
+            .to_string();
+        assert!(
+            message.contains("VNL-APP-DOM-003"),
+            "code DOM-003 : {message}"
+        );
+        assert!(
+            message.contains("repo URL"),
+            "cause lisible (URL du dépôt) : {message}"
+        );
 
         // Conflit 409 de l'apiserver (nom déjà pris) : la cause d'origine suit.
         let conflit = AppError::K8sApiError(

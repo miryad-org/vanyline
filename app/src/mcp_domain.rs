@@ -345,9 +345,9 @@ fn arg_err(tool: &str, msg: &str) -> Value {
     ))
 }
 
-// ── Déclaration tools/list — les 21 outils de l'Exposes ──────────────────────
+// ── Déclaration tools/list — les 22 outils de l'Exposes ──────────────────────
 
-/// Les 21 outils de l'`Exposes` avec leurs schémas ; mention « destructif » portée par
+/// Les 22 outils de l'`Exposes` avec leurs schémas ; mention « destructif » portée par
 /// les trois destructifs promis (`delete_project`/`delete_sandbox`/`delete_workflow`).
 fn tools_spec() -> Vec<Value> {
     let mut tools = projets_tools();
@@ -389,6 +389,18 @@ fn projets_tools() -> Vec<Value> {
                     "name": { "type": "string", "description": "nom du projet" },
                     "repo_url": { "type": "string", "description": "URL du dépôt git" },
                     "default_branch": { "type": "string", "description": "branche par défaut (optionnel)" }
+                },
+                "required": ["name", "repo_url"]
+            }
+        }),
+        serde_json::json!({
+            "name": "update_project",
+            "description": "Change l'URL du dépôt git d'un projet de l'Owner de l'appelant (mêmes refus que la route REST).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "nom du projet" },
+                    "repo_url": { "type": "string", "description": "nouvelle URL du dépôt git" }
                 },
                 "required": ["name", "repo_url"]
             }
@@ -631,6 +643,7 @@ async fn dispatch_tool(
         "list_projects" => t_list_projects(state, principal).await,
         "get_project" => t_get_project(state, principal, &args).await,
         "create_project" => t_create_project(state, principal, &args).await,
+        "update_project" => t_update_project(state, principal, &args).await,
         "delete_project" => t_delete_project(state, principal, &args).await,
         // ── sandboxes ─
         "list_sandboxes" => t_list_sandboxes(state, principal, &args).await,
@@ -706,6 +719,27 @@ async fn t_create_project(state: &AppState, principal: &AuthPrincipal, args: &Va
     };
     match api::projects::create_project(State(state.clone()), principal.clone(), Json(body)).await {
         Ok((_created, Json(project))) => tool_ok_json(&project),
+        Err(e) => tool_err_app(&e),
+    }
+}
+
+async fn t_update_project(state: &AppState, principal: &AuthPrincipal, args: &Value) -> Value {
+    let (name, repo_url) = match (arg_str(args, "name"), arg_str(args, "repo_url")) {
+        (Ok(n), Ok(r)) => (n, r),
+        (Err(msg), _) | (_, Err(msg)) => return arg_err("update_project", &msg),
+    };
+    let body = api::projects::UpdateProjectBody {
+        repo_url: repo_url.to_string(),
+    };
+    match api::projects::update_project(
+        State(state.clone()),
+        auth_user(principal),
+        Path(name.to_string()),
+        Json(body),
+    )
+    .await
+    {
+        Ok(Json(project)) => tool_ok_json(&project),
         Err(e) => tool_err_app(&e),
     }
 }
@@ -1925,11 +1959,11 @@ mod tests {
     }
 
     // ── Scenario: tools_list ─────────────────────────────────────────────────
-    // Les 21 outils de l'`Exposes`, avec schémas ; les 3 destructifs
-    // (delete_project/delete_sandbox/delete_workflow) portent « destructif », cancel_run
-    // ne le porte PAS (lettre de l'Exposes).
+    // Les 22 outils de l'`Exposes` (update_project ajouté en 0.2.0), avec
+    // schémas ; les 3 destructifs (delete_project/delete_sandbox/delete_workflow)
+    // portent « destructif », cancel_run ne le porte PAS (lettre de l'Exposes).
     #[tokio::test]
-    async fn tools_list_les_21_outils_avec_schemas_et_destructifs_marques() {
+    async fn tools_list_les_22_outils_avec_schemas_et_destructifs_marques() {
         let state = state_with(
             sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::Sqlite).into_connection(),
         );
@@ -1941,12 +1975,13 @@ mod tests {
         )
         .await;
         let tools = resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 21, "21 outils promis par l'Exposes");
+        assert_eq!(tools.len(), 22, "22 outils promis par l'Exposes");
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
         for expected in [
             "list_projects",
             "get_project",
             "create_project",
+            "update_project",
             "delete_project",
             "list_sandboxes",
             "get_sandbox",
@@ -2039,6 +2074,21 @@ mod tests {
         assert!(
             tool_text(&out).contains("VNL-DB-006"),
             "chemin set_sandbox_suspended atteint"
+        );
+
+        // update_project (0.2.0) : URL valide ⇒ la validation pure passe, le
+        // premier I/O est `resolve_user` — la panne de base simulée (`VNL-DB-006`)
+        // prouve que le dispatch atteint bien le chemin REST partagé.
+        let out = call_tool(
+            &state,
+            "update_project",
+            serde_json::json!({"name": "p", "repo_url": "git@example.invalid:b.git"}),
+        )
+        .await;
+        assert_eq!(out["isError"], serde_json::json!(true));
+        assert!(
+            tool_text(&out).contains("VNL-DB-006"),
+            "chemin projects.rs update_project atteint"
         );
     }
 

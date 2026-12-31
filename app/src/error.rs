@@ -31,6 +31,12 @@ pub enum AppError {
     SandboxBranchEmpty,
     #[error("VNL-SBX-003: invalid git path segment")]
     GitPathInvalid,
+    /// URL du dépôt d'un projet refusée (422, `./api/projects.sdd` 0.2.0) : vide,
+    /// faite de blancs ou commençant par `-` (injection d'option git). Amendement
+    /// de `./error.sdd` à faire ratifier par spec-dd (la spec n'énumère pas encore
+    /// cette plage).
+    #[error("VNL-APP-PRJ-001: repo URL must not be empty, blank, or start with '-'")]
+    ProjectRepoUrlInvalid,
     /// Panne de RELAIS app→sandbox (transport, timeout, statut de la frappe du ticket) —
     /// `./api/sandboxes.sdd` §Must « Erreurs du RELAIS opaques ». SANS champ embarqué : le
     /// `Display` de `reqwest::Error` porte l'URL interne de la sandbox, qui ne sort JAMAIS
@@ -162,6 +168,7 @@ impl IntoResponse for AppError {
             | Self::ProbeResourceNotFound
             | Self::WorkflowNotFound => (StatusCode::NOT_FOUND, self.to_string()),
             Self::SandboxBranchEmpty
+            | Self::ProjectRepoUrlInvalid
             | Self::WorkflowKindForbidden(_)
             | Self::ProbeKindUnsupported(_)
             | Self::ProbeSecretUnresolved(_) => {
@@ -257,6 +264,14 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
+    /// `./api/projects.sdd` 0.2.0 — URL du dépôt vide, blanche ou commençant par
+    /// `-` : `VNL-APP-PRJ-001`, 422 (même patron que `SandboxBranchEmpty`).
+    #[test]
+    fn project_repo_url_invalid_maps_to_422() {
+        let resp = AppError::ProjectRepoUrlInvalid.into_response();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
     fn reqwest_error() -> reqwest::Error {
         // Builder invalide (URL non parsable) : aucune I/O réseau, `send` échoue avant.
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -328,6 +343,11 @@ mod tests {
                 AppError::GitPathInvalid,
                 "VNL-SBX-003: invalid git path segment".into(),
                 StatusCode::BAD_REQUEST,
+            ),
+            (
+                AppError::ProjectRepoUrlInvalid,
+                "VNL-APP-PRJ-001: repo URL must not be empty, blank, or start with '-'".into(),
+                StatusCode::UNPROCESSABLE_ENTITY,
             ),
             (
                 AppError::SandboxRelayUnavailable,
@@ -464,12 +484,13 @@ mod tests {
         ]
     }
 
-    /// Garde : une variante ajoutée à `AppError` impose sa ligne de fixture (34 variantes —
+    /// Garde : une variante ajoutée à `AppError` impose sa ligne de fixture (35 variantes —
     /// `VNL-APP-DSH-010` et `VNL-APP-WDG-001`/`002` retirées avec les routes de tableaux
-    /// passées à la crate, `../dashboards/host.sdd`).
+    /// passées à la crate, `../dashboards/host.sdd` ; `VNL-APP-PRJ-001` ajoutée en 0.2.0,
+    /// `./api/projects.sdd`).
     #[test]
     fn une_fixture_par_variante() {
-        assert_eq!(fixtures().len(), 34);
+        assert_eq!(fixtures().len(), 35);
     }
 
     #[test]
@@ -584,7 +605,7 @@ mod tests {
             .split("#[cfg(test)]")
             .next()
             .expect("production part precedes tests");
-        let expected: [(&str, usize); 35] = [
+        let expected: [(&str, usize); 36] = [
             ("VNL-AUTH-004", 1),
             ("VNL-MCP-001", 1),
             ("VNL-REQ-001", 1),
@@ -596,6 +617,7 @@ mod tests {
             ("VNL-SBX-002", 1),
             ("VNL-SBX-003", 1),
             ("VNL-SBX-017", 1),
+            ("VNL-APP-PRJ-001", 1),
             ("VNL-WFA-002", 1),
             ("VNL-WFA-003", 1),
             ("VNL-WFA-004", 1),

@@ -33,7 +33,9 @@ pub fn api_router() -> Router<AppState> {
         )
         .route(
             "/projects/{name}",
-            get(projects::get_project).delete(projects::delete_project),
+            get(projects::get_project)
+                .patch(projects::update_project)
+                .delete(projects::delete_project),
         )
         // Espace projet et home depuis Prometheus (api/usage.sdd — `@project_usage`).
         .route("/projects/{project}/usage", get(usage::project_usage))
@@ -393,5 +395,19 @@ mod tests {
                 "{methode} {uri} doit être monté"
             );
         }
+    }
+
+    /// Chemin `PATCH /api/projects/{name}` (`./projects.sdd`, tâche 0.2.0) monté sur le
+    /// router : l'extracteur d'authentification refuse AVANT tout (401) — la méthode
+    /// doit être enregistrée, sinon le `MethodRouter` répond 405. La résolution et
+    /// les refus 403/404/422 en aval sont le contrat de `./projects.rs`, pas de CE
+    /// fichier.
+    #[tokio::test]
+    async fn api_router_expose_le_patch_projects() {
+        assert_eq!(
+            ask("PATCH", "/api/projects/p1").await,
+            StatusCode::UNAUTHORIZED,
+            "PATCH /api/projects/{{name}} doit être monté : l'authentification refuse avant tout"
+        );
     }
 }

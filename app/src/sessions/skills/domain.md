@@ -1,12 +1,12 @@
 ---
 name: domain
-description: Créer et piloter les projets et les sandboxes de l'utilisateur — lister, créer un projet puis une sandbox, suspendre et reprendre, supprimer une sandbox sans rien perdre — avec les fonctions du toolset G_domain, les erreurs VNL-APP-DOM-001 à 005 et leurs corrections.
+description: Créer et piloter les projets et les sandboxes de l'utilisateur — lister, créer un projet puis une sandbox, changer l'URL de son dépôt, suspendre et reprendre, supprimer une sandbox sans rien perdre — avec les fonctions du toolset G_domain, les erreurs VNL-APP-DOM-001 à 005 et leurs corrections.
 ---
 
 # Le domaine de l'utilisateur : projets et sandboxes
 
 Les projets et les sandboxes sont des ressources Kubernetes de l'utilisateur.
-Le toolset `G_domain` les expose par sept fonctions — toutes prennent
+Le toolset `G_domain` les expose par huit fonctions — toutes prennent
 UNE map d'arguments, en rendent une map ou une liste de maps, et agissent sous
 l'identité de l'utilisateur (son Owner est créé au premier besoin).
 
@@ -55,6 +55,22 @@ let sandbox = G_domain::create_sandbox(#{
 // => #{ name, project, branch, vscode }
 // `vscode: true` (optionnel, booléen) crée la sandbox avec l'option VS Code.
 ```
+
+## Changer l'URL du dépôt
+
+`update_project` change l'URL du dépôt git d'un projet existant :
+
+```rhai
+G_domain::update_project(#{
+    name: "vynil",
+    repo_url: "git@github.com:vynil-org/vynil.git"
+})
+// => #{ name, repo_url }
+```
+
+Le projet doit être tien (`VNL-APP-DOM-002` sinon) ; une URL vide, faite de
+blancs ou commençant par `-` est refusée (`VNL-APP-DOM-003`). Demande à
+l'utilisateur la nouvelle URL avant de changer — c'est son dépôt.
 
 ## Lister les sandboxes
 
@@ -132,9 +148,11 @@ Chaque échec rend un code `VNL-APP-DOM-00N` dans le message :
   Correction : vérifie les listes (`list_projects`, `list_sandboxes`) ; si le
   nom y est, ne réessaie pas — c'est peut-être la ressource d'un autre
   utilisateur, ne le demande pas davantage.
-- **`VNL-APP-DOM-003`** — nom invalide ou déjà pris ; la cause d'origine suit le
-  code. Correction : choisis un autre nom (un nom déjà pris laisse l'existant
-  intact), ou une branche vide/non valide pour une sandbox.
+- **`VNL-APP-DOM-003`** — nom invalide ou déjà pris, ou URL du dépôt vide,
+  blanche ou commençant par `-` ; la cause d'origine suit le code. Correction :
+  choisis un autre nom (un nom déjà pris laisse l'existant intact), une branche
+  vide/non valide pour une sandbox, ou une URL de dépôt non vide et ne
+  commençant pas par `-` (`update_project`).
 - **`VNL-APP-DOM-004`** — cluster indisponible. Ce n'est pas ta faute et rien
   dans tes arguments ne le corrige : préviens l'utilisateur et propose de
   réessayer plus tard.

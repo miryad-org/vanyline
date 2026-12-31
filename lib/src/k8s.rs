@@ -339,6 +339,34 @@ impl VnlK8sClient {
         let ns = self.owner_namespace(owner)?;
         delete::<Project>(&self.client, &ns, name).await
     }
+    /// Change l'URL du dépôt d'un Project de l'Owner `owner` (merge patch
+    /// `spec.repoUrl`, même patron que [`VnlK8sClient::set_sandbox_vscode`] :
+    /// pas de remplacement complet de la spec). Retourne l'objet patché. Pas
+    /// de vérification d'existence préalable : un Project absent aplati
+    /// l'erreur `NotFound` dans `K8sApiError`.
+    ///
+    /// # Errors
+    ///
+    /// `VnyError::K8sApiError` (`VNL-K8S-002`) si le nom d'Owner produit un
+    /// namespace invalide, si le projet est absent (404 de l'apiserver) ou
+    /// si l'appel API échoue.
+    pub async fn set_project_repo_url(
+        &self,
+        owner: &str,
+        name: &str,
+        repo_url: &str,
+    ) -> Result<Project, VnyError> {
+        let ns = self.owner_namespace(owner)?;
+        let api: kube::Api<Project> = kube::Api::namespaced(self.client.clone(), &ns);
+        let patch = repo_url_patch_body(repo_url);
+        api.patch(
+            name,
+            &kube::api::PatchParams::default(),
+            &kube::api::Patch::Merge(&patch),
+        )
+        .await
+        .map_err(|e| kube_error(&e))
+    }
 
     /// Liste les Sandboxes du namespace de l'Owner `owner`.
     ///
@@ -801,6 +829,16 @@ pub(crate) fn apply_body<S: serde::Serialize>(
     })
 }
 
+/// Corps du merge patch `spec.repoUrl` d'un Project (`k8s.sdd`, 0.2.0,
+/// Scenario `changer l'URL d'un projet`) : exactement
+/// `{"spec":{"repoUrl":<url>}}` — rien d'autre, le merge patch conserve le
+/// reste de la spec. Pure et testable seule ; l'appel API relève de
+/// l'intégration cluster.
+#[must_use]
+fn repo_url_patch_body(repo_url: &str) -> serde_json::Value {
+    serde_json::json!({ "spec": { "repoUrl": repo_url } })
+}
+
 /// Corps du merge patch `spec.vscode` d'une Sandbox (`k8s.sdd`,
 /// `set_sandbox_vscode_patche_et_preserve_le_reste`) : exactement
 /// `{"spec":{"vscode":<bool>}}` — rien d'autre, le merge patch conserve le
@@ -901,6 +939,21 @@ mod tests {
         assert_eq!(corps["metadata"]["name"], "depot");
         assert_eq!(corps["spec"]["owner"], "alice");
         assert_eq!(corps["spec"]["repoUrl"], "https://example.invalid/d.git");
+    }
+
+    // ── set_project_repo_url (0.2.0, k8s.sdd) ──
+
+    /// Scenario `changer l'URL d'un projet` (portion pure sans cluster — le
+    /// PATCH réel et le `NotFound` d'un projet absent relèvent de l'intégration
+    /// cluster, convention projet : aucun mock kube). Le corps du merge patch
+    /// est exactement `{"spec":{"repoUrl":<url>}}` — rien d'autre.
+    #[test]
+    fn changer_l_url_d_un_projet() {
+        assert_eq!(
+            repo_url_patch_body("git@example.invalid:b.git"),
+            serde_json::json!({ "spec": { "repoUrl": "git@example.invalid:b.git" } }),
+            "corps du patch repoUrl"
+        );
     }
 
     // ── set_sandbox_vscode (alpha.21, k8s.sdd) ──
