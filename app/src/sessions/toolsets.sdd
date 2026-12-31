@@ -102,6 +102,9 @@ Must:
   sandboxes du projet ; seul le COMMITÉ sur une branche est visible d'une autre sandbox (commiter la tâche, créer les sandboxes de travail
   à partir de cette branche, rassembler leurs branches, ne jamais pousser de soi-même) ; ne jamais commiter ni pousser pour débloquer un
   refus de suppression.
+  `G_agent_choices` (0.2.0) : dépendance `agent_choices` (./choices_module.sdd) ; son source (./choices_toolset.rhai) déclare
+    `list_agent_choices` et `set_agent_choice` ; skill `choix-agents` (./skills/choix-agents.md). Douze toolsets sont publiés ; `G_config` et
+    `G_home` le nomment.
   `G_authoring` (0.1.1) : aucune fonction, skills `config-sessions` et `toolset-authoring` ; onze toolsets sont publiés (les sept d'origine, `G_feeds`, `G_authoring`, `G_delegate`, `G_project_sandboxes`).
 
 Must not:

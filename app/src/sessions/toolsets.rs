@@ -1,5 +1,5 @@
 //! Les toolsets de catalogue par lesquels les agents de `app` agissent — contrat :
-//! `./toolsets.sdd`. Onze toolsets : `G_resources` (dépendance
+//! `./toolsets.sdd`. Douze toolsets : `G_resources` (dépendance
 //! `resources`, tous les écrans, skills `config` et les cinq skills
 //! d'action — Scenario « un skill par action »), `G_sandbox` (dépendance `sandbox`,
 //! écran sandbox seulement — source et skill `sandbox` portés par `vanyline-lib`),
@@ -16,10 +16,13 @@
 //! Scenario « toolset d'écriture pour la configuration » et Scenario « un skill
 //! par action »), `G_delegate` (dépendance du module brut `delegate` —
 //! `dsd/app/sessions.md#DEC-21`, skill `delegate` ; nommé seulement par
-//! les contextes dont la liste de sous-agents du projet n'est pas vide — `host.sdd`)
-//! et `G_project_sandboxes` (dépendance du module d'hôte `project_sandboxes` —
+//! les contextes dont la liste de sous-agents du projet n'est pas vide — `host.sdd`),
+//! `G_project_sandboxes` (dépendance du module d'hôte `project_sandboxes` —
 //! `./project_module.sdd`, skill `project-sandboxes` ; nommé seulement
-//! par le contexte `H_project_…` — `host.sdd`, `dsd/app/sessions.md#FR-21`).
+//! par le contexte `H_project_…` — `host.sdd`, `dsd/app/sessions.md#FR-21`)
+//! et `G_agent_choices` (dépendance du module d'hôte `agent_choices` —
+//! `./choices_module.sdd`, skill `choix-agents` ; nommé par les contextes
+//! `G_config` et `G_home` — `catalog.sdd`).
 
 use lymaille::{RoleDecl, Toolset};
 use miryad_core::lymaille::store::publish::{Provenance, ensure_toolset};
@@ -30,6 +33,7 @@ use vanyline_lib::sandbox_toolset::{
 };
 
 use super::artifacts_module::ARTIFACTS_MODULE;
+use super::choices_module::AGENT_CHOICES_MODULE;
 use super::domain_module::DOMAIN_MODULE;
 use super::feeds_module::FEEDS_MODULE;
 use super::project_module::PROJECT_SANDBOXES_MODULE;
@@ -77,6 +81,11 @@ pub(crate) const G_VANYLINE_DELEGATE: &str = "G_delegate";
 /// `dsd/app/sessions.md#FR-21`) ; nommé par le seul contexte `H_project_…`
 /// (`host.sdd`), jamais par celui d'une sandbox.
 pub(crate) const G_VANYLINE_PROJECT_SANDBOXES: &str = "G_project_sandboxes";
+/// Identifiant du toolset des choix d'agents — le seul accès des agents aux choix
+/// d'agents de l'appelant (`toolsets.sdd` `Exposes`, 0.2.0,
+/// `./choices_module.sdd`) ; nommé par les contextes `G_config` et `G_home`
+/// (`catalog.sdd`, Scenario « les choix d'agent à l'accueil et à la configuration »).
+pub(crate) const G_VANYLINE_AGENT_CHOICES: &str = "G_agent_choices";
 /// Version du contrat des fonctions du toolset des ressources (`toolsets.sdd` `Must`) :
 /// les sept fonctions du module `resources`, mêmes noms et mêmes arités.
 const VERSION_RESSOURCES: &str = "1.0.0";
@@ -151,6 +160,14 @@ const VERSION_PROJECT_SANDBOXES: &str = "1.0.0";
 /// blanche est refusée à la construction d'un `Toolset` lymaille) ; elle dit que
 /// le projet vient de la session, jamais un argument.
 const DESCRIPTION_PROJECT_SANDBOXES: &str = "Sandboxes du projet de la conversation : lister, créer, suspendre et supprimer les sandboxes de CE projet — le projet est lu dans la session de l'appel, aucun argument ne le nomme ; seul le contenu commité sur une branche est visible d'une autre sandbox.";
+/// Version du contrat des fonctions du toolset des choix d'agents
+/// (`toolsets.sdd` `Must`, 0.2.0) : les deux fonctions du module `agent_choices`,
+/// mêmes noms et mêmes arités.
+const VERSION_AGENT_CHOICES: &str = "1.0.0";
+/// Description du toolset des choix d'agents — non blanche (une description
+/// blanche est refusée à la construction d'un `Toolset` lymaille) ; elle dit que
+/// l'emplacement `config` se lit mais ne se règle que depuis l'écran.
+const DESCRIPTION_AGENT_CHOICES: &str = "Choix d'agents de l'appelant : lister les choix et régler, à la demande de l'utilisateur, quel agent ouvre l'accueil, la vue projet et la vue sandbox — par défaut ou pour un projet ; l'emplacement `config` se lit mais ne se règle que depuis l'écran de configuration.";
 
 /// Publie les toolsets du catalogue, de façon idempotente, avec la provenance du
 /// catalogue : mêmes règles que les agents (une ligne modifiée ou créée par un
@@ -199,6 +216,11 @@ pub(crate) async fn publier_toolsets(
     // `project-sandboxes` — dépendance sans rôle (le module vit dans
     // l'app — pas un serveur MCP à déclarer).
     let project_sandboxes = toolset_project_sandboxes()?;
+    // Le toolset des choix d'agents enrobe le module d'hôte `agent_choices`
+    // (`./choices_module.sdd`, tâche 0.2.0 de `toolsets.sdd`) : une fonction
+    // par fonction du module, plus le skill `choix-agents` — dépendance sans
+    // rôle (le module vit dans l'app — pas un serveur MCP à déclarer).
+    let agent_choices = toolset_agent_choices()?;
     ensure_toolset(db, provenance, &ressources)
         .await
         .map(|_| ())
@@ -240,6 +262,10 @@ pub(crate) async fn publier_toolsets(
         .map(|_| ())
         .map_err(panne_crate)?;
     ensure_toolset(db, provenance, &project_sandboxes)
+        .await
+        .map(|_| ())
+        .map_err(panne_crate)?;
+    ensure_toolset(db, provenance, &agent_choices)
         .await
         .map(|_| ())
         .map_err(panne_crate)?;
@@ -1463,6 +1489,31 @@ fn toolset_project_sandboxes() -> Result<Toolset, crate::error::AppError> {
     .map_err(panne_crate)
 }
 
+/// Construit le toolset `G_agent_choices` : source `./choices_toolset.rhai`,
+/// dépendance du module d'hôte `agent_choices` (`./choices_module.sdd`), skill
+/// `choix-agents` rattaché (`toolsets.sdd` `Must`, 0.2.0). Consommé par
+/// [`publier_toolsets`] et par les tests d'assemblage du source.
+///
+/// # Errors
+///
+/// [`crate::error::AppError::InternalError`] citant `VNL-APP-SES-108` quand la
+/// construction est refusée — même fatalité que la publication.
+fn toolset_agent_choices() -> Result<Toolset, crate::error::AppError> {
+    Toolset::new(
+        G_VANYLINE_AGENT_CHOICES.to_string(),
+        DESCRIPTION_AGENT_CHOICES.to_string(),
+        vynil_core::Semver::parse(VERSION_AGENT_CHOICES).map_err(panne_crate)?,
+        include_str!("./choices_toolset.rhai").to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_dependency(AGENT_CHOICES_MODULE.to_string())
+    .map_err(panne_crate)?
+    .with_skill(
+        lymaille::Skill::parse(include_str!("./skills/choix-agents.md")).map_err(panne_crate)?,
+    )
+    .map_err(panne_crate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1800,9 +1851,10 @@ mod tests {
     }
 
     /// Scenario « les toolsets sont publiés » (`toolsets.sdd`) : une base vide, deux
-    /// exécutions, exactement les onze toolsets du catalogue (la tâche 0.2.0 de
-    /// `toolsets.sdd` adapte le comptage de dix à onze — `G_project_sandboxes` ; la
-    /// tâche 0.2.0 précédente l'avait adapté de neuf à dix — `G_delegate`), gérés par
+    /// exécutions, exactement les douze toolsets du catalogue (la tâche 0.2.0 de
+    /// `toolsets.sdd` adapte le comptage de onze à douze — `G_agent_choices` ; la
+    /// tâche 0.2.0 précédente l'avait adapté de dix à onze — `G_project_sandboxes` ;
+    /// celle d'avant, de neuf à dix — `G_delegate`), gérés par
     /// `vanyline`, et la seconde exécution ne change rien.
     #[tokio::test]
     async fn les_toolsets_sont_publies() {
@@ -1839,13 +1891,16 @@ mod tests {
             // `G_project_sandboxes` (`toolsets.sdd`, 0.2.0, `dsd/app/sessions.md#FR-21`) :
             // le onzième toolset, dépendance du module d'hôte `project_sandboxes`.
             G_VANYLINE_PROJECT_SANDBOXES.to_string(),
+            // `G_agent_choices` (`toolsets.sdd`, 0.2.0, `./choices_module.sdd`) :
+            // le douzième toolset, dépendance du module d'hôte `agent_choices`.
+            G_VANYLINE_AGENT_CHOICES.to_string(),
         ];
         expectes.sort();
         let mut observes = noms;
         observes.sort();
         assert_eq!(
             observes, expectes,
-            "exactement les onze toolsets du catalogue, sans doublon"
+            "exactement les douze toolsets du catalogue, sans doublon"
         );
         for id in [
             &G_VANYLINE_RESOURCES,
@@ -1859,6 +1914,7 @@ mod tests {
             &"G_authoring",
             &G_VANYLINE_DELEGATE,
             &G_VANYLINE_PROJECT_SANDBOXES,
+            &G_VANYLINE_AGENT_CHOICES,
         ] {
             assert_eq!(
                 managed_by(&db, id).await.as_deref(),
@@ -1878,6 +1934,7 @@ mod tests {
         verifier_toolset_authoring(&db).await;
         verifier_toolset_delegate(&db).await;
         verifier_toolset_project_sandboxes(&db).await;
+        verifier_toolset_agent_choices(&db).await;
     }
 
     /// Le toolset des sandboxes du projet (`toolsets.sdd`, `G_project_sandboxes` 0.2.0,
@@ -1910,6 +1967,39 @@ mod tests {
             noms,
             vec!["project-sandboxes"],
             "exactement le skill des sandboxes du projet, rattaché à son toolset"
+        );
+    }
+
+    /// Le toolset des choix d'agents (`toolsets.sdd`, `G_agent_choices` 0.2.0,
+    /// `./choices_module.sdd`) : dépendance du module d'hôte `agent_choices`,
+    /// sans rôle, source = `./choices_toolset.rhai`, et le skill `choix-agents`
+    /// rattaché.
+    async fn verifier_toolset_agent_choices(db: &DatabaseConnection) {
+        let (_, brut) = ligne(db, G_VANYLINE_AGENT_CHOICES)
+            .await
+            .expect("le toolset des choix d'agents est publié");
+        let toolset: Toolset =
+            serde_json::from_value(brut).expect("la colonne active relit un Toolset");
+        assert_eq!(
+            toolset.dependencies().iter().collect::<Vec<_>>().as_slice(),
+            [super::super::choices_module::AGENT_CHOICES_MODULE],
+            "dépendance du module d'hôte `agent_choices`"
+        );
+        assert!(
+            toolset.roles().is_empty(),
+            "les choix d'agents ne sont pas un rôle MCP"
+        );
+        assert_eq!(
+            toolset.source(),
+            include_str!("./choices_toolset.rhai"),
+            "le source publié est celui de `./choices_toolset.rhai`"
+        );
+        let mut noms: Vec<&str> = toolset.skills().keys().map(String::as_str).collect();
+        noms.sort_unstable();
+        assert_eq!(
+            noms,
+            vec!["choix-agents"],
+            "exactement le skill des choix d'agents, rattaché à son toolset"
         );
     }
 
@@ -2679,6 +2769,109 @@ mod tests {
         }
     }
 
+    /// Le source de `G_agent_choices` (`toolsets.sdd`, `G_agent_choices` 0.2.0,
+    /// `./choices_module.sdd`) : `list_agent_choices/1` et `set_agent_choice/1` —
+    /// les deux fonctions du module `agent_choices`, mêmes noms et mêmes arités —
+    /// chacune documentée par un commentaire `///`, et importe le module sous son
+    /// nom contractuel.
+    #[test]
+    fn le_source_agent_choices_declare_les_fonctions_du_module() {
+        let source = include_str!("./choices_toolset.rhai");
+        let mut declarees: Vec<(String, usize)> = source
+            .lines()
+            .filter_map(|ligne| {
+                let declaration = ligne.trim().strip_prefix("fn ")?;
+                let (nom, apres) = declaration.split_once('(')?;
+                let params = apres.split(')').next().unwrap_or("");
+                let arity = params
+                    .split(',')
+                    .filter(|param| !param.trim().is_empty())
+                    .count();
+                Some((nom.trim().to_string(), arity))
+            })
+            .collect();
+        declarees.sort();
+        let mut attendues = vec![
+            ("list_agent_choices".to_string(), 1usize),
+            ("set_agent_choice".to_string(), 1),
+        ];
+        attendues.sort();
+        assert_eq!(
+            declarees, attendues,
+            "une fonction par fonction du module `agent_choices`, mêmes noms et arités"
+        );
+        for nom in ["list_agent_choices", "set_agent_choice"] {
+            let lignes: Vec<&str> = source.lines().collect();
+            let index = lignes
+                .iter()
+                .position(|ligne| ligne.trim().starts_with(&format!("fn {nom}(")))
+                .unwrap_or_else(|| panic!("`fn {nom}(` est déclarée"));
+            let precedente = lignes[..index]
+                .iter()
+                .rfind(|ligne| !ligne.trim().is_empty())
+                .copied()
+                .unwrap_or_default();
+            assert!(
+                precedente.trim_start().starts_with("///"),
+                "`{nom}` est documentée par un commentaire `///` : {precedente}"
+            );
+        }
+        assert!(
+            source.contains(&format!(
+                "import \"{}\"",
+                super::super::choices_module::AGENT_CHOICES_MODULE
+            )),
+            "le source importe le module `agent_choices` sous son nom contractuel"
+        );
+    }
+
+    /// Le skill `choix-agents` (`toolsets.sdd`, `G_agent_choices` 0.2.0,
+    /// `./choices_module.sdd`) : un `SKILL.md` lisible (`Skill::parse` —
+    /// frontmatter `name`/`description`) qui explique au modèle régler, à la
+    /// demande de l'utilisateur, quel agent ouvre ses conversations d'accueil, de
+    /// projet et de sandbox ; que l'emplacement `config` se lit mais ne se règle
+    /// que depuis l'écran ; et les erreurs `VNL-APP-AGM-001` et
+    /// `VNL-APP-AGC-010/011/012` avec leurs corrections.
+    #[test]
+    fn le_skill_choix_agents_explique_les_choix() {
+        let skill = lymaille::Skill::parse(include_str!("./skills/choix-agents.md"))
+            .expect("un SKILL.md valide se lit");
+        assert_eq!(skill.name(), "choix-agents", "le nom du frontmatter");
+        let corps = skill.body();
+        assert!(
+            corps.len() < 8000,
+            "le corps du skill reste d'une taille raisonnable : {}",
+            corps.len()
+        );
+        for attestation in [
+            // Les deux fonctions du toolset, nommées.
+            "list_agent_choices",
+            "set_agent_choice",
+            // Un exemple de script rhai sous le nom du toolset.
+            "G_agent_choices::",
+            // Les emplacements offerts.
+            "home",
+            "project",
+            "sandbox",
+            // L'emplacement `config` se lit mais ne se règle que depuis l'écran.
+            "config",
+            "écran de configuration",
+            // La clé `agent` est obligatoire ; `()` retire.
+            "obligatoire",
+            "retrait",
+            // Les erreurs et leurs corrections.
+            "VNL-APP-AGM-001",
+            "VNL-APP-AGC-010",
+            "VNL-APP-AGC-011",
+            "VNL-APP-AGC-012",
+        ] {
+            assert!(
+                corps.contains(attestation),
+                "le corps du skill doit mentionner `{attestation}`"
+            );
+        }
+    }
+
     /// Le source de `G_delegate` (`toolsets.sdd`, `G_delegate` 0.2.0,
     /// `dsd/app/sessions.md#DEC-21`) : une fonction par fonction du module `delegate`
     /// de miryad-core, mêmes noms et mêmes arités — `agents` (0), `start` (2 et 3,
@@ -3082,10 +3275,10 @@ mod tests {
     }
 
     /// Le registre de capacités des tests d'assemblage du catalogue : `resources` et
-    /// les huit dépendances des toolsets enveloppants (`sandbox`, `ui`,
+    /// les neuf dépendances des toolsets enveloppants (`sandbox`, `ui`,
     /// `artifacts`, `domain`, `workflows`, `project_feeds`, `delegate`,
-    /// `project_sandboxes`), chacune sous un module factice vide — l'assemblage n'a
-    /// besoin que des NOMS de dépendances.
+    /// `project_sandboxes`, `agent_choices`), chacune sous un module factice vide —
+    /// l'assemblage n'a besoin que des NOMS de dépendances.
     fn capacites_du_catalogue() -> Capabilities {
         Capabilities::compiled()
             .with_module("resources", module_factice_vide())
@@ -3106,6 +3299,8 @@ mod tests {
             .expect("un nom frais au registre")
             .with_module(PROJECT_SANDBOXES_MODULE, module_factice_vide())
             .expect("un nom frais au registre")
+            .with_module(AGENT_CHOICES_MODULE, module_factice_vide())
+            .expect("un nom frais au registre")
     }
 
     /// La feature `http` de lymaille (déclarée dans `app/Cargo.toml`) compile le module
@@ -3119,10 +3314,10 @@ mod tests {
         );
     }
 
-    /// Les onze toolsets du catalogue, construits par les MÊMES helpers que
+    /// Les douze toolsets du catalogue, construits par les MÊMES helpers que
     /// `publier_toolsets` (mêmes sources, mêmes dépendances, mêmes skills) — pour
     /// l'assemblage pur.
-    fn les_toolsets_du_catalogue() -> [Toolset; 11] {
+    fn les_toolsets_du_catalogue() -> [Toolset; 12] {
         [
             toolset_ressources().expect("le toolset ressources se construit"),
             toolset_sandbox().expect("le toolset sandbox se construit"),
@@ -3135,15 +3330,16 @@ mod tests {
             toolset_authoring().expect("le toolset d'écriture se construit"),
             toolset_delegate().expect("le toolset de délégation se construit"),
             toolset_project_sandboxes().expect("le toolset des sandboxes du projet se construit"),
+            toolset_agent_choices().expect("le toolset des choix d'agents se construit"),
         ]
     }
 
     /// Scenario « les sources s'assemblent » (`toolsets.sdd`) : un registre de
     /// capacités portant `resources` et des modules factices `sandbox`, `ui`,
-    /// `artifacts`, `domain`, `workflows`, `project_feeds`, `delegate` et
-    /// `project_sandboxes` ; les onze toolsets assemblés — aucun n'est omis
-    /// (failures vides), la présentation porte les modules et les skills
-    /// `specdd`, `dsd`, `domain`, `workflows`,
+    /// `artifacts`, `domain`, `workflows`, `project_feeds`, `delegate`,
+    /// `project_sandboxes` et `agent_choices` ; les douze toolsets assemblés —
+    /// aucun n'est omis (failures vides), la présentation porte les modules et les
+    /// skills `specdd`, `dsd`, `domain`, `workflows`,
     /// `feeds`, `config` (rattaché à `G_resources`,
     /// `toolsets.sdd` `Must`), les cinq skills d'action
     /// `brancher-mcp`, `sous-agent`, `contexte-projet`,
@@ -3151,18 +3347,19 @@ mod tests {
     /// `G_resources`, Scenario « un skill par action », 0.2.0), `sandbox`
     /// (rattaché à `G_sandbox`, alpha.21), `artifacts` (rattaché à
     /// `G_artifacts`), `ui` (rattaché à `G_ui`), `delegate`
-    /// (rattaché à `G_delegate`, 0.2.0) et `project-sandboxes`
-    /// (rattaché à `G_project_sandboxes`, 0.2.0) — « chaque toolset livré a un
+    /// (rattaché à `G_delegate`, 0.2.0), `project-sandboxes`
+    /// (rattaché à `G_project_sandboxes`, 0.2.0) et `choix-agents`
+    /// (rattaché à `G_agent_choices`, 0.2.0) — « chaque toolset livré a un
     /// skill » —, et `config-sessions`, `toolset-authoring` (rattachés à
     /// `G_authoring`, 0.1.1) et `inspecter` (rattaché à `G_authoring`,
     /// Scenario « un skill par action »).
     ///
     /// Clause « la présentation porte les modules hôtes » : la présentation de
     /// lymaille nomme chaque module d'après son toolset (`Presentation::modules`)
-    /// — donc onze modules nommés `G_*`, portant les neuf modules hôtes
+    /// — donc douze modules nommés `G_*`, portant les dix modules hôtes
     /// (`resources`, `sandbox`, `ui`, `artifacts`, `domain`, `workflows`,
-    /// `project_feeds`, `delegate`, `project_sandboxes`) consommés par les neuf
-    /// toolsets enveloppants.
+    /// `project_feeds`, `delegate`, `project_sandboxes`, `agent_choices`)
+    /// consommés par les dix toolsets enveloppants.
     /// Les deux autres (`G_specdd`, `G_authoring`) ne consomment aucun module : ils
     /// portent les skills.
     #[test]
@@ -3180,7 +3377,7 @@ mod tests {
         );
         assert!(
             assemblage.failures().is_empty(),
-            "aucun des onze toolsets n'est omis : {:?}",
+            "aucun des douze toolsets n'est omis : {:?}",
             assemblage.failures()
         );
         let presentation = assemblage.presentation();
@@ -3202,16 +3399,17 @@ mod tests {
             "G_authoring",
             G_VANYLINE_DELEGATE,
             G_VANYLINE_PROJECT_SANDBOXES,
+            G_VANYLINE_AGENT_CHOICES,
         ];
         attendus.sort_unstable();
         assert_eq!(
             modules, attendus,
-            "la présentation nomme chaque module d'après son toolset — les onze"
+            "la présentation nomme chaque module d'après son toolset — les douze"
         );
         assert_eq!(
             presentation.toolsets().len(),
-            11,
-            "les onze toolsets sont présentés"
+            12,
+            "les douze toolsets sont présentés"
         );
         let mut skills: Vec<(&str, Option<&str>)> = presentation
             .skills()
@@ -3225,6 +3423,7 @@ mod tests {
                 ("ajouter-modele", Some(G_VANYLINE_RESOURCES)),
                 ("artifacts", Some(G_VANYLINE_ARTIFACTS)),
                 ("brancher-mcp", Some(G_VANYLINE_RESOURCES)),
+                ("choix-agents", Some(G_VANYLINE_AGENT_CHOICES)),
                 ("config", Some(G_VANYLINE_RESOURCES)),
                 ("config-sessions", Some("G_authoring")),
                 ("contexte-projet", Some(G_VANYLINE_RESOURCES)),
@@ -3242,11 +3441,12 @@ mod tests {
                 ("ui", Some(G_VANYLINE_UI)),
                 ("workflows", Some(G_VANYLINE_WORKFLOWS)),
             ],
-            "les dix-neuf skills suivent leur toolset — `config` et les cinq \
+            "les vingt skills suivent leur toolset — `config` et les cinq \
              skills d'action au toolset des ressources, `sandbox` au toolset de \
              la sandbox, `artifacts` et `ui` à leurs toolsets, \
              `delegate` au toolset de délégation, \
              `project-sandboxes` au toolset des sandboxes du projet, \
+             `choix-agents` au toolset des choix d'agents, \
              `config-sessions`, `toolset-authoring` et `inspecter` à \
              `G_authoring`"
         );
@@ -4251,10 +4451,11 @@ mod tests {
     // suivent le renommage » (`toolsets.sdd`) ─────────────────────────────────
 
     /// Scenario « noms courts (0.1.1) » : le catalogue publié s'appelle en noms courts —
-    /// toolsets `G_*`, agents `G_*`, et aucun nom ne porte plus `vanyline_`. Les onze
-    /// toolsets livrés, `G_authoring`, `G_delegate` et `G_project_sandboxes` compris
-    /// (`toolsets.sdd`, Scénarios « toolset d'écriture pour la configuration » 0.1.1,
-    /// `G_delegate` 0.2.0 et `G_project_sandboxes` 0.2.0).
+    /// toolsets `G_*`, agents `G_*`, et aucun nom ne porte plus `vanyline_`. Les douze
+    /// toolsets livrés, `G_authoring`, `G_delegate`, `G_project_sandboxes` et
+    /// `G_agent_choices` compris (`toolsets.sdd`, Scénarios « toolset d'écriture pour la
+    /// configuration » 0.1.1, `G_delegate` 0.2.0, `G_project_sandboxes` 0.2.0 et
+    /// `G_agent_choices` 0.2.0).
     #[tokio::test]
     async fn noms_cours_du_catalogue_publie() {
         use miryad_core::lymaille::definitions::{agent, catalog_context, context_type, toolset};
@@ -4276,6 +4477,7 @@ mod tests {
         assert_eq!(
             toolsets,
             vec![
+                "G_agent_choices",
                 "G_artifacts",
                 "G_authoring",
                 "G_delegate",
@@ -4288,7 +4490,7 @@ mod tests {
                 "G_ui",
                 "G_workflows",
             ],
-            "exactement les onze toolsets du catalogue, en noms courts"
+            "exactement les douze toolsets du catalogue, en noms courts"
         );
 
         let mut agents: Vec<String> = agent::Entity::find()

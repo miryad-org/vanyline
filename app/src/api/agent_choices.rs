@@ -562,7 +562,9 @@ pub async fn list(
 }
 
 /// Cœur de [`list`] : relit les lignes de l'appelant et les groupe (`Exposes`).
-async fn listar(db: &DatabaseConnection, subject: &str) -> Result<Vue, AppError> {
+/// `pub(crate)` : réutilisé à l'identique par le module d'hôte `agent_choices`
+/// (`../sessions/choices_module.sdd` — aucune seconde logique de lecture).
+pub(crate) async fn listar(db: &DatabaseConnection, subject: &str) -> Result<Vue, AppError> {
     let lignes = entities::agent_choices::Entity::find()
         .filter(entities::agent_choices::Column::Subject.eq(subject))
         .all(db)
@@ -614,7 +616,9 @@ pub async fn put(
 
 /// Cœur de [`put`] : validations dans l'ordre de la table `Raises` (`./agent_choices.sdd`),
 /// puis écriture (upsert — une ligne par (`subject`, `project`, `slot`), `Must`).
-async fn inscrire(
+/// `pub(crate)` : réutilisé à l'identique par le module d'hôte `agent_choices`
+/// (`../sessions/choices_module.sdd` — aucun second contrôle).
+pub(crate) async fn inscrire(
     db: &DatabaseConnection,
     subject: &str,
     corps: &CorpsChoix,

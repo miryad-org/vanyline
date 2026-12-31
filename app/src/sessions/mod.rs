@@ -6,6 +6,7 @@
 
 mod artifacts_module;
 pub(crate) mod catalog;
+mod choices_module;
 mod domain_module;
 #[allow(dead_code)]
 // `publish_host`/`HostEvent` : aucun publieur branché avant la Solution `app/ui-actions`
@@ -293,19 +294,23 @@ pub(crate) fn deps_du_session_manager(
 /// Les modules d'hôte des écrans (`ui`, `artifacts`) enregistrés dans les `host_modules`
 /// des dépendances du `SessionManager` (tâches de `mod.sdd`), plus les modules d'hôte
 /// `domain` (`./domain_module.sdd`), `workflows` (`./workflows_module.sdd`, tâche
-/// « Montage »), `project_feeds` (`./feeds_module.sdd`, tâche « Montage ») et
-/// `project_sandboxes` (`./project_module.sdd`, tâche « Montage ») quand l'état de
+/// « Montage »), `project_feeds` (`./feeds_module.sdd`, tâche « Montage »),
+/// `project_sandboxes` (`./project_module.sdd`, tâche « Montage ») et `agent_choices`
+/// (`./choices_module.sdd`, tâche 0.2.0) quand l'état de
 /// l'app est fourni — chemin de production (`../main.rs`) : sans eux l'assemblage
 /// omet `G_domain`, que `G_home` nomme (`catalog.sdd`), `G_workflows`, que les
-/// contextes `H_` nomment (`host.sdd`), et `G_project_sandboxes`, que le contexte
-/// `H_project_` nomme (`host.sdd`, `dsd/app/sessions.md#FR-21`). Sans
+/// contextes `H_` nomment (`host.sdd`), `G_project_sandboxes`, que le contexte
+/// `H_project_` nomme (`host.sdd`, `dsd/app/sessions.md#FR-21`), et `G_agent_choices`,
+/// que `G_config` et `G_home` nomment (`catalog.sdd`, Scenario « les choix d'agent à
+/// l'accueil et à la configuration » 0.2.0). Sans
 /// `AppState` (appelants sans domaine — registre vide exigé par leurs specs), seuls
 /// `ui` et `artifacts` sont montés. `embedding` voyage jusqu'à `project_feeds` : sa
 /// fonction `search` (`./feeds_module.sdd`) en a besoin (`../embedding.sdd`, `Must`
 /// « Recherche ») ; sans `pgvector`, le module la rend indisponible. Les noms sont
 /// valides et non réservés
 /// (`./ui_module.sdd`, `./artifacts_module.sdd`, `./domain_module.sdd`,
-/// `./workflows_module.sdd`, `./feeds_module.sdd`, `./project_module.sdd`) :
+/// `./workflows_module.sdd`, `./feeds_module.sdd`, `./project_module.sdd`,
+/// `./choices_module.sdd`) :
 /// l'enregistrement ne peut échouer que d'un bug de construction — propagé quand
 /// même (fatalité de montage, échec fermé).
 fn modules_hote_des_ecrans(
@@ -332,6 +337,11 @@ fn modules_hote_des_ecrans(
             .map_err(|cause| enregistrement_module_refuse(&cause))?;
         modules
             .register(Arc::new(project_module::ProjectSandboxesModule::new(
+                state.clone(),
+            )))
+            .map_err(|cause| enregistrement_module_refuse(&cause))?;
+        modules
+            .register(Arc::new(choices_module::AgentChoicesModule::new(
                 state.clone(),
             )))
             .map_err(|cause| enregistrement_module_refuse(&cause))?;
@@ -859,8 +869,9 @@ mod tests {
     /// est fourni — le chemin de production, `../main.rs` —
     /// `deps_assemblage_des_sessions` monte `domain` (`./domain_module.sdd`, tâche
     /// « Domaine »), `workflows` (`./workflows_module.sdd`, tâche « Montage » de
-    /// `mod.sdd`), `project_feeds` (`./feeds_module.sdd`, tâche « Montage ») et
-    /// `project_sandboxes` (`./project_module.sdd`, tâche « Montage ») à côté de
+    /// `mod.sdd`), `project_feeds` (`./feeds_module.sdd`, tâche « Montage »),
+    /// `project_sandboxes` (`./project_module.sdd`, tâche « Montage ») et
+    /// `agent_choices` (`./choices_module.sdd`, tâche 0.2.0) à côté de
     /// `ui` et `artifacts` ; sans `AppState` (appelants sans domaine — registre
     /// vide exigé par leurs specs), ces modules ne sont pas montés.
     #[tokio::test]
@@ -868,7 +879,7 @@ mod tests {
         let db = real_db().await;
 
         // Avec un AppState : les modules d'hôte `domain`, `workflows`,
-        // `project_feeds` et `project_sandboxes`.
+        // `project_feeds`, `project_sandboxes` et `agent_choices`.
         let deps =
             deps_assemblage_des_sessions(None, db.clone(), Some(etat_de_test(db.clone())), None)
                 .expect("les dépendances d'assemblage se montent");
@@ -890,13 +901,17 @@ mod tests {
             "le module d'hôte `project_sandboxes` est monté avec un AppState, obtenus : {noms:?}"
         );
         assert!(
+            noms.contains(&"agent_choices"),
+            "le module d'hôte `agent_choices` est monté avec un AppState, obtenus : {noms:?}"
+        );
+        assert!(
             noms.contains(&"ui") && noms.contains(&"artifacts"),
             "`ui` et `artifacts` restent montés, obtenus : {noms:?}"
         );
 
         // Sans AppState : `ui` et `artifacts` seulement — ni le domaine, ni les
-        // workflows, ni les sources de veille, ni les sandboxes du projet ne sont
-        // montés.
+        // workflows, ni les sources de veille, ni les sandboxes du projet, ni les
+        // choix d'agents ne sont montés.
         let deps = deps_assemblage_des_sessions(None, db, None, None)
             .expect("les dépendances d'assemblage se montent");
         let noms = deps.host_modules.names();
@@ -915,6 +930,10 @@ mod tests {
         assert!(
             !noms.contains(&"project_sandboxes"),
             "sans AppState le module `project_sandboxes` n'est pas monté, obtenus : {noms:?}"
+        );
+        assert!(
+            !noms.contains(&"agent_choices"),
+            "sans AppState le module `agent_choices` n'est pas monté, obtenus : {noms:?}"
         );
         assert!(
             noms.contains(&"ui") && noms.contains(&"artifacts"),

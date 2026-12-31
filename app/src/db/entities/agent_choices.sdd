@@ -19,7 +19,8 @@ Must:
   Une seule ligne par (`subject`, `project`, `slot`).
 
 Must not:
-  Être exposée par le CRUD générique de miryad-core ni par MCP : seules les routes de `agent_choices` l'écrivent.
+  Être exposée par le CRUD générique de miryad-core ni par MCP : seules les routes de `agent_choices` l'écrivent, et le module
+  d'hôte `../../sessions/choices_module.sdd` qui passe par la même fonction.
 
 Tasks:
   [x] Avec `../../api/agent_choices.sdd`.

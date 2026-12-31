@@ -21,4 +21,6 @@ G_resources::create("lymaille_agents", #{
 
 `profile: "nom-du-profil"` fixe son modèle (liste : `G_resources::list("lymaille_profiles", "")`). Les toolsets ne se
 mettent PAS sur l'agent : ils viennent du contexte. L'utilisateur choisit ensuite cet agent dans les réglages
-(choix des agents) : tu ne peux pas le faire à sa place.
+(choix des agents) — ou te le demande : `G_agent_choices::set_agent_choice(#{ slot: "home", agent: "relecteur_de_specs" })`
+règle l'agent qui ouvre ses conversations d'accueil, de projet et de sandbox (par défaut ou pour un projet via
+`project`) ; l'emplacement `config` se règle seulement à l'écran de configuration, jamais par toi.

@@ -90,6 +90,10 @@ Exposes:
   @agent_pour_contexte — correspondance `H_` → agent (`DEC-6`) ; `None` pour un contexte stocké,
     dont la nature et l'agent viennent du type lui-même.
 
+Scenario: les choix d'agent à l'accueil et à la configuration
+  Given le catalogue publié (0.2.0, ./choices_module.sdd)
+  Then `G_config` et `G_home` nomment aussi `G_agent_choices`, les écrans de projet et de sandbox non
+
 Scenario: démarrage répété idempotent (`AC-4`)
   Given une base vide puis trois démarrages successifs
   When @ensure_catalog s'exécute à chaque fois

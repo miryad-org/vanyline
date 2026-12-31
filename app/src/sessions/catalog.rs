@@ -58,13 +58,20 @@ pub(crate) async fn ensure_catalog_version(
     toolsets::publier_toolsets(db, &provenance).await?;
     publier_type(db, &provenance, G_HOME, G_VANYLINE_HOME, SessionKind::Work).await?;
     // `G_home` nomme `G_ui` et `G_domain` en plus (`catalog.sdd` `Must`,
-    // `dsd/app/sessions.md#DEC-15`) ; `G_config` nomme `G_ui` et `G_authoring` en plus
-    // (`catalog.sdd`, Scenario « aide de l'agent de configuration (0.1.1) »).
+    // `dsd/app/sessions.md#DEC-15`) et `G_agent_choices` (Scenario « les choix
+    // d'agent à l'accueil et à la configuration » 0.2.0, `./choices_module.sdd`) ;
+    // `G_config` nomme `G_ui` et `G_authoring` en plus (`catalog.sdd`, Scenario
+    // « aide de l'agent de configuration (0.1.1) ») et `G_agent_choices` (même
+    // Scenario 0.2.0).
     publier_contexte(
         db,
         &provenance,
         G_HOME,
-        &[toolsets::G_VANYLINE_UI, toolsets::G_VANYLINE_DOMAIN],
+        &[
+            toolsets::G_VANYLINE_UI,
+            toolsets::G_VANYLINE_DOMAIN,
+            toolsets::G_VANYLINE_AGENT_CHOICES,
+        ],
     )
     .await?;
     publier_type(
@@ -79,7 +86,11 @@ pub(crate) async fn ensure_catalog_version(
         db,
         &provenance,
         G_CONFIG,
-        &[toolsets::G_VANYLINE_UI, toolsets::G_VANYLINE_AUTHORING],
+        &[
+            toolsets::G_VANYLINE_UI,
+            toolsets::G_VANYLINE_AUTHORING,
+            toolsets::G_VANYLINE_AGENT_CHOICES,
+        ],
     )
     .await?;
     // Types d'écran sans contexte stocké : ils portent les `script_grants` des contextes `H_…`
@@ -307,9 +318,9 @@ mod tests {
     use crate::db::test_support::real_db;
     use crate::sessions::host::{h_project_id, h_sandbox_id};
     use crate::sessions::toolsets::{
-        G_VANYLINE_ARTIFACTS, G_VANYLINE_DELEGATE, G_VANYLINE_DOMAIN, G_VANYLINE_FEEDS,
-        G_VANYLINE_PROJECT_SANDBOXES, G_VANYLINE_RESOURCES, G_VANYLINE_SANDBOX, G_VANYLINE_SPECDD,
-        G_VANYLINE_UI, G_VANYLINE_WORKFLOWS,
+        G_VANYLINE_AGENT_CHOICES, G_VANYLINE_ARTIFACTS, G_VANYLINE_DELEGATE, G_VANYLINE_DOMAIN,
+        G_VANYLINE_FEEDS, G_VANYLINE_PROJECT_SANDBOXES, G_VANYLINE_RESOURCES, G_VANYLINE_SANDBOX,
+        G_VANYLINE_SPECDD, G_VANYLINE_UI, G_VANYLINE_WORKFLOWS,
     };
     use chrono::{DateTime, Utc};
     use lymaille::{AgentDefinition, AgentKind, ContextType, SessionKind, ToolsetContext};
@@ -442,15 +453,21 @@ mod tests {
                 // `dsd/app/sessions.md#FR-21`) : le onzième toolset, dépendance du
                 // module d'hôte `project_sandboxes`.
                 G_VANYLINE_PROJECT_SANDBOXES,
+                // `G_agent_choices` (`toolsets.sdd`, 0.2.0,
+                // `./choices_module.sdd`) : le douzième toolset, dépendance du
+                // module d'hôte `agent_choices`.
+                G_VANYLINE_AGENT_CHOICES,
             ]),
-            "exactement les onze toolsets du catalogue"
+            "exactement les douze toolsets du catalogue"
         );
     }
 
     /// Scenario « les contextes d'écran nomment leur toolset » (`catalog.sdd`) — après
-    /// `ensure_catalog`, `G_config` nomme exactement `G_resources`, `G_ui` et
-    /// `G_authoring`, et `G_home` nomme exactement `G_resources`, `G_ui` et `G_domain`
-    /// (`dsd/app/sessions.md#DEC-15`). Aucun des deux contextes ne nomme `G_sandbox`.
+    /// `ensure_catalog`, `G_config` nomme exactement `G_resources`, `G_ui`,
+    /// `G_authoring` et `G_agent_choices`, et `G_home` nomme exactement `G_resources`,
+    /// `G_ui`, `G_domain` et `G_agent_choices` (`dsd/app/sessions.md#DEC-15`,
+    /// Scenario « les choix d'agent à l'accueil et à la configuration » 0.2.0). Aucun
+    /// des deux contextes ne nomme `G_sandbox`.
     #[tokio::test]
     async fn les_contextes_d_ecran_nomment_leur_toolset() {
         let db = real_db().await;
@@ -462,6 +479,7 @@ mod tests {
                     G_VANYLINE_RESOURCES.to_string(),
                     G_VANYLINE_UI.to_string(),
                     "G_authoring".to_string(),
+                    G_VANYLINE_AGENT_CHOICES.to_string(),
                 ],
             ),
             (
@@ -470,6 +488,7 @@ mod tests {
                     G_VANYLINE_RESOURCES.to_string(),
                     G_VANYLINE_UI.to_string(),
                     G_VANYLINE_DOMAIN.to_string(),
+                    G_VANYLINE_AGENT_CHOICES.to_string(),
                 ],
             ),
         ] {
@@ -492,7 +511,8 @@ mod tests {
     /// Scenario « un catalogue d'avant la montée reçoit ses toolsets » (`catalog.sdd`) — des
     /// contextes publiés par `vanyline` en version inférieure, sans toolset et non modifiés,
     /// sont mis à jour par `ensure_catalog` à la version courante et nomment alors
-    /// `G_resources`, `G_ui` et leur toolset en plus.
+    /// `G_resources`, `G_ui`, leur toolset en plus et `G_agent_choices` (Scenario
+    /// « les choix d'agent à l'accueil et à la configuration » 0.2.0).
     #[tokio::test]
     async fn un_catalogue_d_avant_la_montee_recoit_ses_toolsets() {
         let db = real_db().await;
@@ -546,6 +566,7 @@ mod tests {
                     G_VANYLINE_RESOURCES.to_string(),
                     G_VANYLINE_UI.to_string(),
                     "G_authoring".to_string(),
+                    G_VANYLINE_AGENT_CHOICES.to_string(),
                 ],
             ),
             (
@@ -554,6 +575,7 @@ mod tests {
                     G_VANYLINE_RESOURCES.to_string(),
                     G_VANYLINE_UI.to_string(),
                     G_VANYLINE_DOMAIN.to_string(),
+                    G_VANYLINE_AGENT_CHOICES.to_string(),
                 ],
             ),
         ] {
@@ -868,16 +890,18 @@ mod tests {
     }
 
     /// Scenario « aide de l'agent de configuration (0.1.1) » (`catalog.sdd`) : le
-    /// contexte `G_config` nomme exactement `G_resources`, `G_ui` et `G_authoring`,
-    /// et le prompt de `G_config` dit de lire le skill `toolset-authoring` avant
-    /// d'écrire un toolset, `config-sessions` avant d'exploiter l'historique, et
-    /// qu'il dispose de `rhai_prod_inspect` pour découvrir sans exécuter.
+    /// contexte `G_config` nomme exactement `G_resources`, `G_ui`, `G_authoring` et
+    /// `G_agent_choices` (Scenario « les choix d'agent à l'accueil et à la
+    /// configuration » 0.2.0), et le prompt de `G_config` dit de lire le skill
+    /// `toolset-authoring` avant d'écrire un toolset, `config-sessions` avant
+    /// d'exploiter l'historique, et qu'il dispose de `rhai_prod_inspect` pour
+    /// découvrir sans exécuter.
     #[tokio::test]
     async fn aide_de_l_agent_de_configuration() {
         let db = real_db().await;
         ensure_catalog(&db).await.expect("démarrage");
 
-        // Le contexte de configuration nomme les trois toolsets.
+        // Le contexte de configuration nomme les quatre toolsets.
         let contexte = catalog_context::Entity::find()
             .filter(catalog_context::Column::Name.eq(G_CONFIG))
             .one(&db)
@@ -892,8 +916,9 @@ mod tests {
                 G_VANYLINE_RESOURCES.to_string(),
                 G_VANYLINE_UI.to_string(),
                 "G_authoring".to_string(),
+                G_VANYLINE_AGENT_CHOICES.to_string(),
             ],
-            "G_config nomme exactement G_resources, G_ui et G_authoring"
+            "G_config nomme exactement G_resources, G_ui, G_authoring et G_agent_choices"
         );
 
         // Le prompt nomme les deux skills et l'outil d'inspection.

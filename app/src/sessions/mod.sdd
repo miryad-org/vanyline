@@ -108,6 +108,7 @@ Scenario: chaque écran agit par ses toolsets (`AC-9`)
     sandbox, et n'existe pas sur les deux autres ; aucune des trois n'a d'avis « toolset omitted »
 
 Tasks:
+  [ ] 0.2.0 monter `agent_choices` (./choices_module.sdd) partout où `ui` l'est ; test d'abord.
   [x] 0.2.0 monter `project_sandboxes` (./project_module.sdd) partout où `domain` l'est ; test d'abord.
       Validé 2026-12-31 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] 0.2.0 ouvrir les types de contexte privés (`lymaille_context_types`) aux agents ; test d'abord.

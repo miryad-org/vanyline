@@ -1,0 +1,55 @@
+Spec: Agent Choices Module — le module d'hôte `agent_choices`
+
+Platform: Rust/vanyline-app — miryad-core (feature `lymaille`), rhai
+
+Purpose:
+  Sur demande de l'utilisateur, un agent règle quel agent ouvre ses conversations d'accueil, de projet et de sandbox, par défaut ou pour
+  un projet (retour d'alpha.7, 2026-12-31). Module accessible par le seul toolset `G_agent_choices` (./toolsets.sdd). Il écrit par les
+  MÊMES fonctions que ../api/agent_choices.sdd : aucun second contrôle, aucun accès direct à la table.
+
+Owns:
+  ./choices_module.rs
+
+Can read:
+  ../api/agent_choices.sdd
+  ./project_module.sdd — patron d'un module d'hôte
+
+Exposes:
+  @AGENT_CHOICES_MODULE: `&str` = `"agent_choices"`.
+  @AgentChoicesModule — `HostModule`, accès `Authenticated`, fonctions à un argument map :
+    `list_agent_choices(#{})` -> `#{ defaults: #{ config, home, project, sandbox }, projects: #{ <p>: #{ project, sandbox } } }` (nom ou `()`) ;
+    `set_agent_choice(#{ slot, agent, project? })` -> `#{ slot, project, agent }` ; `agent: ()` retire le choix.
+
+Raises:
+  Les refus de ../api/agent_choices.sdd (`VNL-APP-AGC-010`, `011`, `012`), et `VNL-APP-AGM-001` : l'emplacement `config` se règle
+  seulement à l'écran ; argument absent, mal typé ou inconnu.
+
+Must:
+  Agir pour le seul sujet de l'appel : aucun argument ne nomme un utilisateur.
+  Refuser d'écrire l'emplacement `config` (décision du développeur principal : un mauvais choix priverait de l'assistant qui sert à le
+  réparer) ; le lire reste permis.
+  Exiger la clé `agent` : son absence n'est jamais un retrait.
+
+Must not:
+  Contourner un contrôle de l'API ; renvoyer une erreur de base brute.
+
+Scenario: régler puis retirer
+  Given un utilisateur et un agent privé utilisable à l'accueil
+  When `set_agent_choice(#{ slot: "home", agent: … })`, puis avec `agent: ()`
+  Then le choix est celui que `GET /agent-choices` rend, puis il n'y en a plus
+
+Scenario: configuration refusée
+  Given n'importe quel agent
+  When `set_agent_choice(#{ slot: "config", agent: … })`
+  Then `VNL-APP-AGM-001`, rien n'est écrit
+
+Scenario: les refus de l'API valent ici
+  Given un agent inutilisable, puis un projet d'autrui
+  Then `VNL-APP-AGC-012` puis `VNL-APP-AGC-011`, rien n'est écrit
+
+Scenario: argument manquant
+  Given `set_agent_choice(#{ slot: "home" })`
+  Then `VNL-APP-AGM-001`, le choix existant reste
+
+Tasks:
+  [ ] 0.2.0 module, toolset `G_agent_choices` et son skill, nommé par les contextes `G_config` et `G_home` ; test d'abord.
