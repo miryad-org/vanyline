@@ -10,6 +10,9 @@ readme = "../README.md"
 keywords = ["specdd", "parser", "lsp"]
 categories = ["text-processing", "development-tools"]
 
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
 [dev-dependencies]
 serde_json = "1"
 
