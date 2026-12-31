@@ -334,6 +334,72 @@ describe('ProjectsWidget', () => {
     expect(sans!.find('[data-test="project-fetch-age"]').exists()).toBe(false);
   });
 
+  it("Scenario: changer l'URL d'un dépôt depuis la carte — un PATCH {repoUrl} part, la carte montre la nouvelle URL ; sur refus, un message s'affiche dans la carte et la saisie est gardée", async () => {
+    // Le projet `p1` d'URL `a` ; le responder tient l'état serveur à jour : un PATCH
+    // réussi change l'URL lue par le rechargement des projets, le second est refusé.
+    let repoUrl = 'a';
+    let patchCount = 0;
+    let patchUrl: string | null = null;
+    let patchBody: Record<string, unknown> | null = null;
+    setupFetch((method, url, init) => {
+      if (method === 'GET' && url === '/api/projects') {
+        return json([project('p1', true, repoUrl)]);
+      }
+      if (method === 'GET' && url === '/api/sandboxes') return json([]);
+      if (method === 'PATCH' && url === '/api/projects/p1') {
+        patchCount += 1;
+        patchUrl = url;
+        patchBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        if (patchCount === 2) {
+          return json({ error: 'VNL-APP-PRJ-001: URL du dépôt refusée par le serveur' }, 422);
+        }
+        repoUrl = String(patchBody.repoUrl ?? repoUrl);
+        return json(project('p1', true, repoUrl));
+      }
+      return undefined;
+    });
+
+    const { wrapper } = mountWidget();
+    await settle();
+
+    const carte = () => wrapper.get('[data-test="project-card"]');
+    expect(carte().get('.pw-card__repo').text()).toBe('a');
+
+    // Le menu de la carte offre « Changer l'URL du dépôt… » ; le champ est prérempli
+    // de l'URL actuelle.
+    await carte().get('[data-test="project-repo-edit"]').trigger('click');
+    await settle();
+    const champ = carte().get('[data-test="repo-edit-input"]');
+    expect((champ.element as HTMLInputElement).value).toBe('a');
+
+    // « Enregistrer » : un PATCH `{repoUrl: "b"}` part vers le projet.
+    (champ.element as HTMLInputElement).value = 'b';
+    await champ.trigger('input');
+    await carte().get('[data-test="repo-edit-submit"]').trigger('click');
+    await settle();
+
+    expect(patchUrl).toBe('/api/projects/p1');
+    expect(patchBody).toEqual({ repoUrl: 'b' });
+    // Les projets sont rechargés : la carte montre la nouvelle URL.
+    expect(carte().get('.pw-card__repo').text()).toBe('b');
+
+    // Sur un refus : un message s'affiche dans la carte et la saisie est gardée.
+    await carte().get('[data-test="project-repo-edit"]').trigger('click');
+    await settle();
+    const champ2 = carte().get('[data-test="repo-edit-input"]');
+    (champ2.element as HTMLInputElement).value = 'c';
+    await champ2.trigger('input');
+    await carte().get('[data-test="repo-edit-submit"]').trigger('click');
+    await settle();
+
+    const erreur = carte().get('[data-test="repo-edit-error"]');
+    expect(erreur.text()).toContain('refusée par le serveur');
+    // Le champ reste, avec la saisie ; la carte garde l'URL déjà en place.
+    const reste = carte().get('[data-test="repo-edit-input"]');
+    expect((reste.element as HTMLInputElement).value).toBe('c');
+    expect(carte().get('.pw-card__repo').text()).toBe('b');
+  });
+
   it('Scenario: ranger un projet — « maison » montre b, « travail » montre c, a sous « Sans groupe » ; un déplacé quitte son ancien groupe avant d’entrer dans le nouveau', async () => {
     // Groupe existant « maison » contenant `a`. Le responder tient l’état serveur à jour :
     // après chaque écriture, le widget relit la ressource (`project-groups`,

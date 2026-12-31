@@ -129,6 +129,53 @@ async function deleteProject(name: string): Promise<void> {
   }
 }
 
+// --- Changer l'URL du dépôt (tâche 0.2.0, ProjectsWidget.sdd) -------------------------
+
+/** Projet dont l'URL du dépôt est en cours de changement ; `null` : aucun formulaire ouvert. */
+const repoEditPour = ref<string | null>(null);
+/** URL saisie — préremplie de l'URL actuelle à l'ouverture du formulaire. */
+const repoEditUrl = ref('');
+/** Refus du serveur : affiché dans la carte, la saisie est gardée. */
+const repoEditError = ref<string | null>(null);
+
+function ouvrirEditionRepo(p: ProjectInfo): void {
+  repoEditPour.value = p.metadata.name;
+  repoEditUrl.value = p.spec?.repoUrl ?? '';
+  repoEditError.value = null;
+}
+
+/** Message d'un refus : le corps JSON `{"error": "…"}` de l'app, sinon le statut seul. */
+async function messageRefus(response: Response): Promise<string> {
+  try {
+    const corps = (await response.json()) as { error?: unknown };
+    if (typeof corps.error === 'string') return corps.error;
+  } catch {
+    // Corps non JSON : le statut porte l'information.
+  }
+  return `HTTP ${response.status}`;
+}
+
+async function validerEditionRepo(name: string): Promise<void> {
+  repoEditError.value = null;
+  try {
+    // `PATCH /api/projects/{name}` `{repoUrl}` (nest `/api` de l'app, cf. `app/src/api/mod.rs`) ;
+    // un refus laisse le formulaire ouvert avec la saisie (ProjectsWidget.sdd).
+    const response = await client.open(`/api/projects/${encodeURIComponent(name)}`, {
+      method: 'PATCH',
+      body: { repoUrl: repoEditUrl.value.trim() },
+    });
+    if (!response.ok) {
+      repoEditError.value = await messageRefus(response);
+      return;
+    }
+    repoEditPour.value = null;
+    // Les projets sont rechargés : la carte montre la nouvelle URL.
+    await data.refresh('projects');
+  } catch (e) {
+    repoEditError.value = e instanceof Error ? e.message : String(e);
+  }
+}
+
 const cards = computed<ProjectInfo[]>(() =>
   projects.value.status === 'ready' ? projects.value.value : [],
 );
@@ -470,6 +517,33 @@ function openProject(name: string): void {
                         Aucun
                       </button>
                     </template>
+                    <!-- « Changer l'URL du dépôt… » (tâche 0.2.0) : champ prérempli de
+                         l'URL actuelle, « Enregistrer » envoie le PATCH puis recharge les
+                         projets ; un refus est affiché dans la carte, la saisie est gardée. -->
+                    <button
+                      type="button"
+                      data-test="project-repo-edit"
+                      class="pw-btn pw-menu__item"
+                      @click="ouvrirEditionRepo(p)"
+                    >
+                      Changer l'URL du dépôt…
+                    </button>
+                    <div v-if="repoEditPour === p.metadata.name" class="pw-menu__newgroup">
+                      <input
+                        data-test="repo-edit-input"
+                        v-model="repoEditUrl"
+                        type="text"
+                        aria-label="URL du dépôt"
+                      />
+                      <button
+                        type="button"
+                        data-test="repo-edit-submit"
+                        class="pw-btn"
+                        @click="validerEditionRepo(p.metadata.name)"
+                      >
+                        Enregistrer
+                      </button>
+                    </div>
                     <button
                       type="button"
                       data-test="project-delete"
@@ -482,6 +556,15 @@ function openProject(name: string): void {
                 </details>
               </div>
               <p v-if="p.spec?.repoUrl" class="pw-card__repo">{{ p.spec.repoUrl }}</p>
+              <!-- Refus du changement d'URL : dans la carte, jamais la couleur seule. -->
+              <p
+                v-if="repoEditError !== null && repoEditPour === p.metadata.name"
+                data-test="repo-edit-error"
+                class="pw-error"
+                role="alert"
+              >
+                {{ repoEditError }}
+              </p>
               <p class="pw-card__state">
                 <span class="pw-dot" :class="`pw-dot--${stateTone(p)}`" aria-hidden="true"></span>
                 {{ cloneLabel(p) }}
