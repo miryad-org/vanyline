@@ -13,6 +13,10 @@ export interface IdeActions {
    *  (`ide.sdd` 0.1.1, Scenario `santé du code en onglet` ; menu « Affichage »
    *  → « Santé du code » ; enregistrée par `IdeShell.vue`). */
   showCodeHealth?: () => void;
+  /** Ouvre les spécifications (éléments ouverts SpecDD/DSD) de la sandbox dans
+   *  un onglet du centre (`SpecddWidget.sdd`, FR-4 ; menu « Affichage » →
+   *  « Spécifications » ; enregistrée par `IdeShell.vue`). */
+  showSpecdd?: () => void;
   /** Mène à la vue d'ensemble de la sandbox courante (`ide.sdd`
    *  0.1.1-alpha.2, Scenario `vue d'ensemble au menu` ; menu « Affichage » →
    *  « Vue d'ensemble » ; enregistrée par `IdeShell.vue` SEULEMENT quand la

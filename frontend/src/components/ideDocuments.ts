@@ -32,6 +32,7 @@ export type IdeDocumentKind =
   | 'workflow'
   | 'run'
   | 'health'
+  | 'specdd'
   | 'preview';
 
 /** Emplacement d'un document : groupe `left` ou `right` du centre, ou panneau
@@ -138,6 +139,9 @@ export interface IdeDocuments {
   /** Ouvre (ou active) la santé du code dans un onglet `health` — jamais de
    *  doublon. */
   openHealth(key: string, title?: string): void;
+  /** Ouvre (ou active) les spécifications (éléments ouverts SpecDD/DSD) dans un
+   *  onglet `specdd` — jamais de doublon (SpecddWidget.sdd, FR-4). */
+  openSpecdd(key: string, title?: string): void;
   /** Rend un document ouvert actif dans son groupe (sans effet si inconnu ou
    *  dans le panneau inférieur) et fait de ce groupe le dernier utilisé. */
   activate(id: string): void;
@@ -493,6 +497,10 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
     openResource('health', key, title);
   }
 
+  function openSpecdd(key: string, title?: string): void {
+    openResource('specdd', key, title);
+  }
+
   function openTerminal(key: string, title?: string): void {
     const id = `terminal:${key}`;
     if (documents.value.some((d) => d.id === id)) return;
@@ -580,6 +588,7 @@ export function useIdeDocuments(options: IdeDocumentsOptions = {}): IdeDocuments
     openWorkflow,
     openRun,
     openHealth,
+    openSpecdd,
     activate,
     close,
     closeOthers,

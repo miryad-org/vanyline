@@ -64,6 +64,7 @@ import ArtifactsWidget from './dashboards/widgets/ArtifactsWidget.vue';
 import FeedWidget from './dashboards/widgets/FeedWidget.vue';
 import MemoryWidget from './dashboards/widgets/MemoryWidget.vue';
 import CodeHealthWidget from './dashboards/widgets/CodeHealthWidget.vue';
+import SpecddWidget from './dashboards/widgets/SpecddWidget.vue';
 import ArtifactView from './artifacts/ArtifactView.vue';
 import RunDetail from './workflows/RunDetail.vue';
 import WorkflowEditor from './workflows/WorkflowEditor.vue';
@@ -163,6 +164,7 @@ const {
   openWorkflow,
   openRun,
   openHealth,
+  openSpecdd,
   activate,
   close,
   closeOthers,
@@ -173,6 +175,13 @@ const {
   setDirty,
   setTitle,
 } = useIdeDocuments();
+
+/** Chemin du fichier édité actif (éditeur du document actif du centre), `undefined`
+ *  sinon — alimente le filtre « fichier ouvert » du widget de spécifications
+ *  (SpecddWidget.sdd, Must). */
+const activeEditorPath = computed(() =>
+  active.value !== undefined && active.value.kind === 'editor' ? active.value.path : undefined,
+);
 
 // Jetons de demande de focus DOM par éditeur (ide.sdd, Scenario « aperçu —
 // le focus reste à l'éditeur ») : le bouton « Aperçu », l'entrée « Ouvrir
@@ -979,6 +988,10 @@ onMounted(() => {
     // « Affichage » → « Santé du code » ouvre le widget de santé de la sandbox
     // dans un onglet du centre (jamais de doublon).
     showCodeHealth: () => openHealth(props.sandboxName, 'Santé du code'),
+    // SpecddWidget.sdd (FR-4) : « Affichage » → « Spécifications » ouvre les
+    // éléments ouverts SpecDD/DSD de la sandbox dans un onglet du centre
+    // (jamais de doublon) — sur le modèle de la santé du code.
+    showSpecdd: () => openSpecdd(props.sandboxName, 'Spécifications'),
     // Tâche 0.1.1-alpha.2 (ide.sdd, Scenario `vue d'ensemble au menu`) :
     // l'entrée « Vue d'ensemble » du menu « Affichage » mène à la vue
     // d'ensemble de la sandbox. Enregistrée SEULEMENT quand la sandbox est
@@ -1266,6 +1279,14 @@ defineExpose({ closeFile: closeByPath, openDiff });
                      « Santé du code », Scenario `santé du code en onglet`). -->
                 <div v-else-if="doc.kind === 'health'" class="ide-health-doc">
                   <CodeHealthWidget :sandbox="resourceKey(doc)" />
+                </div>
+
+                <!-- Les spécifications de la sandbox (menu « Affichage » →
+                     « Spécifications », SpecddWidget.sdd, FR-4) : les éléments
+                     ouverts dans les specs et le DSD. Le « fichier ouvert » du
+                     filtre porte le chemin de l'éditeur actif, s'il y en a un. -->
+                <div v-else-if="doc.kind === 'specdd'" class="ide-specdd-doc">
+                  <SpecddWidget :sandbox="resourceKey(doc)" :project="projectName" :file="activeEditorPath" />
                 </div>
 
                 <!-- L'aperçu d'une image du workspace (ide.sdd, Scenario «

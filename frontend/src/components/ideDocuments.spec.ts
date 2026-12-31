@@ -362,6 +362,27 @@ describe('Scenario santé du code en onglet (modèle)', () => {
   });
 });
 
+describe('Scenario spécifications en onglet (modèle)', () => {
+  it('« Spécifications » ouvre un onglet specdd ; le rouvrir active l\'onglet existant', () => {
+    const docs = useIdeDocuments();
+    docs.openSpecdd('sb1');
+
+    expect(docs.documents.value).toHaveLength(1);
+    expect(docs.documents.value[0]).toMatchObject({
+      id: 'specdd:sb1',
+      kind: 'specdd',
+      group: 'left',
+    });
+    expect(docs.activeId.value).toBe('specdd:sb1');
+
+    docs.openEditor('a.rs');
+    docs.openSpecdd('sb1');
+
+    expect(docs.documents.value.filter((d) => d.kind === 'specdd')).toHaveLength(1);
+    expect(docs.activeId.value).toBe('specdd:sb1');
+  });
+});
+
 describe('Scenario scinder et fermer le groupe (modèle)', () => {
   it('déplacer un onglet à droite crée le groupe droit, chacun avec son document actif', () => {
     const docs = useIdeDocuments();

@@ -140,6 +140,26 @@ describe('MenuBar', () => {
     expect(showCodeHealth).toHaveBeenCalledTimes(1);
   });
 
+  // SpecddWidget.sdd (FR-4) : le menu « Affichage » porte « Spécifications », qui
+  // ouvre le widget des éléments ouverts dans un onglet du centre (l'ouverture
+  // elle-même est testée dans IdeShell, comme « Santé du code »).
+  it('Spécifications (Affichage) appelle ideActions.showSpecdd', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/start', component: { template: '<div>Start</div>' } }],
+    });
+    const wrapper = mount(MenuBar, { global: { plugins: [router] } });
+    await router.push('/start');
+    await router.isReady();
+
+    const showSpecdd = vi.fn();
+    registerIdeActions({ showSpecdd });
+
+    await openMenuAndClick(wrapper, 'Affichage', 'Spécifications');
+
+    expect(showSpecdd).toHaveBeenCalledTimes(1);
+  });
+
   // Scenario « ouvrir l'aperçu à côté » (ide.sdd) : le menu « Affichage »
   // n'a PAS d'entrée d'aperçu — les fichiers markdown ouvrent leur aperçu
   // depuis l'arborescence (menu contextuel « Ouvrir l'aperçu »,

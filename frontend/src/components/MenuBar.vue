@@ -24,6 +24,7 @@ interface Item {
     | 'toggle-assistant'
     | 'new-terminal'
     | 'show-code-health'
+    | 'show-specdd'
     | 'show-overview'
     | 'find-in-active-file'
     | 'replace-in-active-file';
@@ -68,6 +69,9 @@ const menus = computed<{ label: string; items: (Item | Sep)[] }[]>(() => [
       // Lot IDE-C (ide.sdd 0.1.1, Scenario `santé du code en onglet`) : ouvre
       // le widget de santé de la sandbox dans un onglet du centre.
       { label: 'Santé du code', action: 'show-code-health' },
+      // SpecddWidget.sdd (FR-4) : ouvre les éléments ouverts SpecDD/DSD de la
+      // sandbox dans un onglet du centre, sur le modèle de la santé du code.
+      { label: 'Spécifications', action: 'show-specdd' },
       { label: 'Assistant', shortcut: '⌃⌥B', action: 'toggle-assistant' },
       // Tâche 0.1.1-alpha.2 (ide.sdd, Scenario `vue d'ensemble au menu`) :
       // accès à la vue d'ensemble de la sandbox, retiré de la barre du panneau
@@ -109,6 +113,9 @@ function onSelect(item: Item) {
       break;
     case 'show-code-health':
       ideActions.value.showCodeHealth?.();
+      break;
+    case 'show-specdd':
+      ideActions.value.showSpecdd?.();
       break;
     case 'show-overview':
       ideActions.value.showOverview?.();
