@@ -8,6 +8,12 @@
 # (préfixe npm par défaut) — pas de symlink nécessaire, contrairement à
 # rust-analyzer/rustup.
 #
+# Ordre des stages (tâche 0.2.0 « image node », toolchains/toolchains.sdd) :
+# le stage qui compile le wrapper (cargo) vient AVANT le stage node, qui
+# reste le DERNIER FROM (l'image produite) — modèle toolchains/docker/
+# Dockerfile ; chaque COPY --from désigne un stage antérieur. Ordre vérifié
+# par la garde textuelle (étape 0) de ./test-toolchain-node.sh.
+#
 # Note : mcr.microsoft.com/devcontainers/typescript-node a été envisagée puis
 # écartée — vérifié en lisant son Dockerfile réel, elle ne contient PAS le
 # LSP (seulement typescript/eslint/tslint-to-eslint-config).
@@ -17,6 +23,26 @@
 #
 # Publiée avec le même tag que app/sandbox/controller (cf.
 # .github/workflows/release.yml).
+
+# ── Stage 1 : wrapper (build cargo) ─────────────────────────────────────────────
+# vnl-specdd-lsp : binaire du crate sandbox (src/bin/specdd_lsp.rs), baké dans
+# l'image toolchain node par copie multi-stage — même procédé que
+# vnl-hadolint-lsp dans toolchains/docker/Dockerfile. Le controller le pointe
+# dans VNL_LSP_TOOLCHAINS après `node` (controller/src/sandbox.sdd, tâche
+# 0.2.0 LSP SpecDD) : /toolchains/node-lsp/usr/local/bin/vnl-specdd-lsp.
+# Pas de cargo-chef, contrairement à sandbox/Dockerfile : build unique par
+# release, la simplicité prime (même motif que le docker).
+# Contrainte de cohérence glibc : compilé sur rust:1-slim-trixie, exécuté dans
+# le pod sandbox (debian:trixie-slim) via le volume — même famille trixie,
+# même loader (règle AGENTS.md).
+# Build depuis la racine du repo (contexte `.` — cf. release.yml, composant
+# toolchains-node) : `COPY . .` emporte le workspace complet.
+FROM docker.io/library/rust:1-slim-trixie AS wrapper
+WORKDIR /app
+COPY . .
+RUN cargo build --release --locked -p vanyline-sandbox --bin vnl-specdd-lsp
+
+# ── Stage 2 : final (image produite — dernier FROM) ───────────────────────────
 FROM docker.io/library/node:trixie-slim
 
 # Version épinglée au patch (DL3016 hadolint, tooling.sdd « Dockerfiles :
@@ -48,24 +74,6 @@ RUN npm install -g --install-links @vue/language-server@3.3.11
 # health/src/checks.sdd). Version épinglée — la faire avancer = modifier cette
 # ligne. `npm install -g` la pose dans /usr/local/bin (préfixe npm de l'image).
 RUN npm install -g specdd@1.2.0
-
-# ── Stage : wrapper (build cargo) ─────────────────────────────────────────────
-# vnl-specdd-lsp : binaire du crate sandbox (src/bin/specdd_lsp.rs), baké dans
-# l'image toolchain node par copie multi-stage — même procédé que
-# vnl-hadolint-lsp dans toolchains/docker/Dockerfile. Le controller le pointe
-# dans VNL_LSP_TOOLCHAINS après `node` (controller/src/sandbox.sdd, tâche
-# 0.2.0 LSP SpecDD) : /toolchains/node-lsp/usr/local/bin/vnl-specdd-lsp.
-# Pas de cargo-chef, contrairement à sandbox/Dockerfile : build unique par
-# release, la simplicité prime (même motif que le docker).
-# Contrainte de cohérence glibc : compilé sur rust:1-slim-trixie, exécuté dans
-# le pod sandbox (debian:trixie-slim) via le volume — même famille trixie,
-# même loader (règle AGENTS.md).
-# Build depuis la racine du repo (contexte `.` — cf. release.yml, composant
-# toolchains-node) : `COPY . .` emporte le workspace complet.
-FROM docker.io/library/rust:1-slim-trixie AS wrapper
-WORKDIR /app
-COPY . .
-RUN cargo build --release --locked -p vanyline-sandbox --bin vnl-specdd-lsp
 
 # ── Finalisation : copie du wrapper ───────────────────────────────────────────
 # Posé dans /usr/local/bin comme vnl-hadolint-lsp dans l'image docker — le

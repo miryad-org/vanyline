@@ -2,6 +2,12 @@
 # toolchains/node/test-toolchain-node.sh
 # Vérification post-build de l'image toolchain node :
 #
+# Étape 0 — garde TEXTUELLE du Dockerfile (tâche 0.2.0 « image node » de
+# toolchains/toolchains.sdd) : le stage qui compile le wrapper (cargo) vient
+# AVANT le stage node, qui reste le DERNIER FROM (l'image produite), et chaque
+# `COPY --from=<stage>` désigne un stage défini plus tôt dans le fichier.
+# Pur awk sur le Dockerfile — aucun conteneur requis (DOCKERFILE_ORDER_OK).
+#
 # Étape 1 — installation de `specdd` (Scenario `specdd_installe_dans_l_image_node`
 # de toolchains/toolchains.sdd) :
 #
@@ -31,14 +37,71 @@
 #   -u 65534       nobody, comme le process sandbox.
 #   --tmpfs /tmp   seul point d'écriture : HOME de npm, sorties des étapes.
 #
-# Succès = SPECDD_HELP_OK, SPECDD_VERSION_OK puis SPECDD_LSP_OK imprimés,
-# exit 0.
+# Succès = DOCKERFILE_ORDER_OK, SPECDD_HELP_OK, SPECDD_VERSION_OK puis
+# SPECDD_LSP_OK imprimés, exit 0.
 #
 # Usage : ./test-toolchain-node.sh [image]   (défaut : vanyline-toolchains-node:dev)
 set -euo pipefail
 
 image="${1:-vanyline-toolchains-node:dev}"
 dockerfile="$(dirname "$0")/Dockerfile"
+
+# ── Étape 0 : ordre des stages du Dockerfile (garde textuelle) ───────────────
+# Tâche 0.2.0 « image node » (toolchains/toolchains.sdd) : le stage qui compile
+# le wrapper (cargo) vient AVANT le stage node, qui reste le DERNIER FROM (l'
+# image produite) — modèle toolchains/docker/Dockerfile ; et chaque
+# `COPY --from=<stage>` désigne un stage défini strictement plus tôt dans le
+# fichier. Sinon l'image ne se construit pas. Test purement textuel, aucune
+# image requise : il court avant tout podman.
+order_error=""
+order_rc=0
+order_error="$(awk '
+    /^[[:space:]]*(#|$)/ { next }
+    /^FROM[[:space:]]/ {
+        nfrom++
+        stage = ""
+        for (i = 3; i < NF; i++) {
+            if ($i == "AS" || $i == "as") stage = $(i + 1)
+        }
+        if (stage != "") stages[stage] = NR
+        last_image = $2
+        last_from = NR
+        next
+    }
+    /^COPY[[:space:]]/ {
+        for (i = 1; i <= NF; i++) {
+            if ($i ~ /^--from=/) {
+                src = substr($i, 8)
+                if (!(src in stages) || stages[src] >= NR) {
+                    print "COPY --from=" src " (ligne " NR ") ne désigne aucun stage défini avant"
+                    exit 1
+                }
+            }
+        }
+        next
+    }
+    END {
+        if (nfrom < 1) {
+            print "aucun FROM dans le Dockerfile"
+            exit 1
+        }
+        if (last_image !~ /(^|\/)node(:|$)/) {
+            print "le dernier FROM est " last_image " (ligne " last_from ") — le stage node doit rester le dernier FROM (image produite)"
+            exit 1
+        }
+        for (s in stages) {
+            if (stages[s] >= last_from) {
+                print "stage nommé " s " (FROM ligne " stages[s] ") défini après le dernier FROM (ligne " last_from ")"
+                exit 1
+            }
+        }
+    }
+' "$dockerfile")" || order_rc=$?
+if [ "$order_rc" -ne 0 ] || [ -n "$order_error" ]; then
+    echo "DOCKERFILE_ORDER_FAIL: ${order_error:-lecture du Dockerfile impossible (awk exit $order_rc)}" >&2
+    exit 1
+fi
+echo DOCKERFILE_ORDER_OK
 
 # Version épinglée : ligne `RUN npm install -g specdd@X.Y.Z`. `|| pin=""` :
 # l'absence du Dockerfile doit tomber sur le contrôle PIN_MISSING ci-dessous,
