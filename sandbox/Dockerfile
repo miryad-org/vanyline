@@ -39,6 +39,8 @@ RUN ln -s /usr/bin/fdfind /usr/local/bin/fd
 COPY --chmod=0644 sandbox/profile.d/vanyline.sh /etc/profile.d/vanyline.sh
 # Prompt du terminal (sandbox/profile.d/prompt.sdd) : /etc/bash.bashrc est lu par
 # les shells non-login du terminal comme par les shells de connexion.
+# Le dossier d'abord : créé par le COPY, il prendrait le mode 0644 et ne serait pas traversable.
+RUN mkdir -p -m 0755 /etc/vanyline
 COPY --chmod=0644 sandbox/profile.d/prompt.sh /etc/vanyline/prompt.sh
 RUN printf '\n. /etc/vanyline/prompt.sh\n' >> /etc/bash.bashrc
 # Sans locale UTF-8, bash compte chaque octet d'un séparateur comme une colonne.

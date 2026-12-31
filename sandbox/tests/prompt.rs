@@ -95,3 +95,17 @@ fn nom_de_branche_hostile() {
     assert!(shown.contains("x$(touch${IFS}pwned)"), "{shown:?}");
     assert!(!dir.path().join("pwned").exists());
 }
+
+/// Scenario « script lisible dans l'image » : sans ce `mkdir`, `COPY --chmod=0644` crée le
+/// dossier en `0644`, que l'utilisateur de la sandbox ne peut pas traverser.
+#[test]
+fn le_dossier_du_script_est_cree_avant_la_copie() {
+    let dockerfile = include_str!("../Dockerfile");
+    let dossier = dockerfile
+        .find("mkdir -p -m 0755 /etc/vanyline\n")
+        .expect("mkdir de /etc/vanyline");
+    let copie = dockerfile
+        .find("sandbox/profile.d/prompt.sh /etc/vanyline/")
+        .expect("copie du script");
+    assert!(dossier < copie);
+}
