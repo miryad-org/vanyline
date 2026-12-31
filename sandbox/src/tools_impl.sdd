@@ -387,6 +387,8 @@ Must:
   Rester compatible harnais (`../../tooling.sdd`) : aucune sortie directe (`tracing`
     seulement) ; exemptions `expect_used`/`unreachable` bornées et tracées (cf.
     `Raises`, `Tasks`).
+  @toolchain_for_path rend `("specdd", "specdd")` pour un fichier d'extension `.sdd`, insensible à la casse (`dsd/sandbox/specdd.md`
+    `FR-9`) ; l'entrée `specdd` de `VNL_LSP_TOOLCHAINS` est posée par le controller.
 
 Must not:
   Laisser passer un chemin non confiné vers `vanyline-tools`, vers @filesystem::read_file
@@ -424,7 +426,13 @@ Scenario: tout_dispatch_de_fichier_confine_son_chemin
   When chacun est invoqué avec ce chemin par le dispatch MCP
   Then chacun est refusé par la garde de confinement (aucun accès au fichier hors racine), et le test échoue si un nouvel outil de fichiers est ajouté sans être couvert
 
+Scenario: toolchain_for_path_specdd
+  Given `vanyline.sdd`, `src/A.SDD`, `a.sdd.bak`
+  When @toolchain_for_path
+  Then `("specdd", "specdd")` pour les deux premiers, @None pour le troisième
+
 Tasks:
+  [ ] 0.2.0 router `.sdd` vers le serveur SpecDD ; test d'abord.
   [x] 0.2.0 `view_image` : fichier ordinaire seulement, lecture bornée, et les « 17 » restants de ce fichier et de `lib.rs` /
     `tools_impl.rs` passent à 18 ; test FIFO d'abord.
   [x] 0.2.0 outil `view_image` (Scenario « voir une image de la sandbox ») : 18e outil, famille filesystem, déclaré après

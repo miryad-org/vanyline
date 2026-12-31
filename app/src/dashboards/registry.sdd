@@ -25,6 +25,7 @@ Structure:
   | artifacts   | `project/…`                         | `{"type":"object"}`                     |
   | chat        | tous                                | `{"type":"object"}`                     |
   | code-health | `sandbox/…`                         | `{"type":"object"}`                     |
+  | specdd      | `sandbox/…`                         | `{"type":"object"}`                     |
   | feed        | `project/…`                         | `{"type":"object"}`                     |
   | memory      | `project/…`                         | `{"type":"object"}`                     |
   | dashboards  | `project/…`, `sandbox/…`            | `{"type":"object"}`                     |
@@ -74,6 +75,7 @@ Depends on:
   miryad-core (`WidgetRegistry`, `WidgetTypeDef`, `TimeseriesLimits`) ; ./screen.rs ; @serde_json.
 
 Tasks:
+  [ ] 0.2.0 type `specdd`, admis comme `code-health` sur une sandbox seulement ; les comptes de types suivent ; test d'abord.
   [x] alpha.21 : enregistrer le type `memory` (admis sur `project/…`, schéma `{"type":"object"}`) ; compter dix types et mettre à jour le skill `config` ; tests d'abord.
   [x] alpha.21 : enregistrer le type `feed` (admis sur `project/…`, schéma `{"type":"object"}`) ; adapter les tests de comptage (neuf types) et le test de cohérence du skill `config`
     (`../sessions/toolsets.sdd`, liste « Types de widget ») ; tests d'abord.

@@ -45,7 +45,7 @@ Exposes:
     d'être était les trois actions custom des ressources de config maison ; la
     préfixation `/api/v1` n'existe plus que dans les chemins COMPLETS mergés par
     `../main.rs`.
-  - Imports utilisés : @Router et @routing::{@any, @delete, @get, @post, @put} d'axum et
+  - Imports utilisés : @Router et @routing::{@any, @delete, @get, @patch, @post, @put} d'axum et
     @crate::AppState — les cinq fabriques de @MethodRouter sont employées : `put` porté par
     `/projects/{project}/feeds/entries/{entry}/state`, `/projects/{project}/workflows/{id}` et
     `/agent-choices` ; `delete` par `/projects/{name}`, `/projects/{project}/feeds/{id}`,
@@ -59,7 +59,7 @@ Structure:
   - `GET` `/me` → `/api/me` → ./me.rs @handler_me
   - `GET`/`POST` `/me/ssh-key` → `/api/me/ssh-key` → ./me.rs (clé publique SSH)
   - `GET` + `POST` `/projects` → ./projects.rs @list_projects / @create_project
-  - `GET` + `DELETE` `/projects/{name}` → @get_project / @delete_project
+  - `GET` + `PATCH` + `DELETE` `/projects/{name}` → @get_project / @update_project / @delete_project
   - `GET` `/projects/{project}/usage` → ./usage.rs @project_usage — espace projet depuis
       Prometheus (./usage.sdd)
   - `GET` `/projects/{project}/artifacts` → ./artifacts.rs @list_artifacts (liste d'un projet
@@ -294,7 +294,7 @@ Scenario: Chemin inconnu sous le préfixe monté répond 404
     `../main.rs`
 
 Depends on:
-  @axum (@Router, @routing::{@any, @delete, @get, @post, @put}, @MethodRouter — version 0.8 et sa
+  @axum (@Router, @routing::{@any, @delete, @get, @patch, @post, @put}, @MethodRouter — version 0.8 et sa
     syntaxe de patterns `{id}` / `{*path}`), @crate::AppState (struct en `../main.rs`,
     état threadé par les @nest).
   ./me.rs, ./owners.rs, ./projects.rs, ./sandboxes.rs,

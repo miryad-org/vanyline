@@ -33,6 +33,8 @@ Must:
   Ne jamais afficher un état par la couleur seule.
   Rester utilisable à 360 px, sans défilement horizontal ; le défilement est interne au widget (`layout.sdd`).
   Passer par `useDashboardData()` pour toute donnée partagée (`FR-10`) ; ne jamais appeler la sandbox directement.
+  0.2.0 : le menu d'une carte offre « Changer l'URL du dépôt… » : un champ prérempli de l'URL actuelle, « Enregistrer » envoie
+    `PATCH /api/v1/projects/{name}` `{repoUrl}` puis recharge les projets ; un refus est affiché dans la carte et le champ reste.
 
 Must not:
   Contenir un secret, un jeton ou le contenu d'un script de workflow ; interpréter une valeur de `config` comme du HTML ou du code.
@@ -81,7 +83,13 @@ Scenario: ouvrir un projet
   **Dernier fetch (0.2.0)** : à côté de « Cloné », l'âge du dernier fetch (`status.lastFetch`) en relatif (« à jour il y a 12 min »), la date complète en
     info-bulle ; absent, rien de plus.
 
+Scenario: changer l'URL d'un dépôt depuis la carte
+  Given le projet `p1` d'URL `a`
+  When le menu « Changer l'URL du dépôt… » est validé avec `b`
+  Then un `PATCH` `{repoUrl: "b"}` part, la carte montre `b` ; sur un refus, un message s'affiche et la saisie est gardée
+
 Tasks:
+  [ ] 0.2.0 changer l'URL du dépôt depuis la carte ; test d'abord.
   [ ] 0.2.0 groupes de projets (Scenario « ranger un projet », « groupes indisponibles ») ; tests d'abord.
   [x] 0.2.0 date du dernier fetch ; test d'abord.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).

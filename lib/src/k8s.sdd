@@ -118,6 +118,8 @@ Must:
     appelant (`app`, service central de revue, cli) en est responsable : il ne le journalise
     pas, ne le renvoie à aucun navigateur, et vérifie AVANT de le demander que son propre
     utilisateur a le droit d'agir en tant que cet Owner.
+  0.2.0 : `VnlK8sClient::set_project_repo_url(owner, name, repo_url)` — patch `Merge` du seul `spec.repoUrl` du Project de
+    `owner` ; rend le Project à jour ; un projet absent est la même erreur que `get_project`.
 
 Must not:
   Journaliser un @OwnerToken ou son contenu à quelque niveau que ce soit, l'inclure dans une
@@ -295,7 +297,13 @@ Handles:
     appel (idem `Raises`).
   Namespace sans aucune ressource : list_X retourne le vecteur vide — pas d'erreur.
 
+Scenario: changer l'URL d'un projet
+  Given un apiserver de test
+  When `set_project_repo_url("alice", "p1", "git@example.invalid:b.git")`
+  Then un PATCH merge part sur le Project `p1` du namespace d'alice avec le seul `spec.repoUrl`
+
 Tasks:
+  [ ] 0.2.0 `set_project_repo_url` ; test d'abord.
   [x] alpha.21 : @VnlK8sClient::set_sandbox_vscode (Must, Scenario `set_sandbox_vscode_patche_et_preserve_le_reste`) ; tests d'abord (corps du patch pur).
   [ ] Cache `owner_tokens` (revue 2026-10-14) : aucune invalidation à la suppression ou à la
     recréation d'un Owner — un jeton orphelin est réutilisé jusqu'à 15 min. Invalider sur

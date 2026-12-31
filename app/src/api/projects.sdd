@@ -187,7 +187,7 @@ Handles:
   - Montage (consommateur unique `./mod.rs`) : `GET` + `POST` `/projects`, `GET` +
       `DELETE` `/projects/{name}` sous @nest("/api", …) de `../main.rs` — chemins externes
       `/api/projects`, `/api/projects/{name}` ; méthodes non enregistrées sur ces chemins
-      (PUT, PATCH…) → @405 par le @MethodRouter avant @AuthUser (`./mod.sdd`).
+      (PUT…) → @405 par le @MethodRouter avant @AuthUser (`./mod.sdd`).
   - Lazy provisioning restreint : @ensure_owner n'est appelé QUE par @create_project ;
       list/get/delete sont des lectures pures vis-à-vis de `vanyline_owner_links` et du
       cluster (ne créent jamais d'Owner, ne « réparent » jamais un lien) — décision
@@ -265,6 +265,10 @@ Must:
   Fonctions de service (2026-12-18, partagées avec le module d'hôte `domain`, `../sessions/domain_module.sdd`) : @list_projects_for et
     @create_project_for (sujet, email et `preferred_username` en paramètres, sans extracteur axum), que les routes appellent et dont
     elles gardent les statuts ; l'Owner est créé par @ensure_owner_for (`./owners.sdd`).
+  0.2.0 : `PATCH /projects/{name}`, corps `{repoUrl}` seul (champ inconnu : `422`), change l'URL du dépôt d'un projet de l'appelant
+    (mêmes refus que la suppression : `403` pour le projet d'un autre, `404` inexistant) et rend `200` avec le Project. Une URL vide,
+    faite de blancs ou commençant par `-` est refusée `422` (code `VNL-APP-PRJ-001`) sans appel d'écriture. La fonction partagée
+    `update_project_for` sert aussi les outils d'agent (./../sessions/domain_module.sdd, ./../mcp_domain.sdd).
 
 Must not:
   - Valider, normaliser ou sanitizer `name`, `repoUrl` ou un autre champ du corps avant
@@ -334,7 +338,13 @@ Scenario: suppression_retire_les_sources_de_flux
   When `DELETE /api/projects/p4`
   Then les lignes `project_feeds` de `p4` sont supprimées, l'abonnement de la source non partagée est retiré (`../feeds/sources.sdd` @retirer_sources_du_projet), celui de la source partagée est conservé ; un échec de désabonnement est journalisé et ne bloque pas la suppression
 
+Scenario: changer l'URL de son projet
+  Given le projet `p1` d'Ana
+  When Ana envoie `PATCH /projects/p1` `{"repoUrl":"git@example.invalid:b.git"}`
+  Then `200`, le Project porte la nouvelle URL ; pour le projet de Bob `403` sans écriture ; pour `"-x"` ou `" "` `422` sans écriture
+
 Tasks:
+  [ ] 0.2.0 `PATCH /projects/{name}` (route dans ./mod.sdd) ; test d'abord.
   [x] @delete_project appelle `../feeds/sources.sdd` @retirer_sources_du_projet après la suppression de la CR et de la ligne d'identité ; tests d'abord (Scenario `suppression_retire_les_sources_de_flux`, décision 2026-12-20).
   [x] Écriture immédiate de l'identité (création avant la CR, retrait si la CR échoue, suppression CR puis ligne) : helpers
     testables sans cluster (insertion idempotente, retrait conditionnel) ; le câblage cluster des routes est couvert par la

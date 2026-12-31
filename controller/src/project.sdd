@@ -186,6 +186,10 @@ Must:
     jobs de `git_pod_template` — init, fetch du CronJob, purge, checkout, retrait de worktree — et le Pod de sandbox, `./sandbox.sdd`) porte le label
     `vanyline.solidite.fr/workspace: <project>` et une `podAffinity` REQUISE sur ce label, `topologyKey: kubernetes.io/hostname`, même namespace. Le premier
     pod se satisfait de lui-même (règle du scheduler). Pour tout autre mode d'accès : ni affinité, mais le label reste posé. Les Jobs déjà créés ne sont pas modifiés.
+  0.2.0, changement d'URL du dépôt : l'argv de fetch du CronJob porte `--repo <spec.repoUrl>` après `--workspace <dir>`. Quand le
+    CronJob existant ne porte pas la même URL (ou aucune), @apply crée en plus, une fois, un Job de fetch immédiat tiré du gabarit
+    du nouveau CronJob (`project-<name>-seturl-<generation>`, déjà existant toléré), pour que le changement prenne effet sans
+    attendre la période. `repoUrl` devient ainsi modifiable après le clone.
 
 Must not:
   Interpoler `spec.repoUrl`, un nom de cache, un nom de Project/Sandbox ou une quelconque
@@ -352,7 +356,14 @@ Handles:
   Échec du bump (list/patch d'une Sandbox) APRES le patch de status : status déjà écrit,
     erreur ⇒ requeue 30 s, le bump est repris au tour suivant (idempotent, juste re-horodaté).
 
+Scenario: changer l'URL prend effet tout de suite
+  Given un projet cloné dont le CronJob de fetch porte l'ancienne URL, ou aucune
+  When le projet est réconcilié avec une nouvelle `spec.repoUrl`
+  Then le CronJob porte `--repo` avec la nouvelle URL et un Job `project-<name>-seturl-<generation>` de même gabarit est créé ;
+    à URL égale, aucun Job n'est créé
+
 Tasks:
+  [ ] 0.2.0 URL modifiable (le Scenario `build_fetch_cronjob_shape` gagne `--repo`) ; tests d'abord.
   [x] 0.2.0 co-localisation des pods sur le volume du workspace ; test d'abord.
       Validé 2026-12-27 : validator Sonnet.
   [x] 0.2.0 `lastFetch` ; test d'abord.
@@ -379,11 +390,8 @@ Tasks:
     « en cours ». Faut-il un troisième état (reason `InitJobFailed`, message porteur de
     l'échec du Job) ou l'auto-récupération par TTL/recréation est-elle le mécanisme voulu
     (elle rejoue l'init toutes les heures au lieu de signaler l'échec) ?
-  [?] `repoUrl` effectivement immuable après le premier clone : le Job existant n'est jamais
-    re-créé et `init` idempotent ne reclone pas — un changement de `spec.repoUrl` ne
-    redirige JAMAIS le bare (`origin` garde l'URL d'origine). Contrat assumé (« modifier
-    repoUrl d'un Project cloné n'a pas de sens ») ou action de reconcile à ajouter
-    (`set-url`, ou Job init régénéré) ?
+  [x] `repoUrl` modifiable : tranché le 2026-12-31 (le fetch réaligne le remote, voir `Must` 0.2.0).
+    Validé 2026-12-31 (décision du développeur principal).
   [?] @compute_status re-stampe `lastTransitionTime = now()` et re-patch la condition à
     CHAQUE reconcile : contraire de la convention K8s (transition = moment du CHANGEMENT de
     statut) ; en merge patch, `conditions` est remplacé globalement à chaque fois. Corriger
@@ -700,7 +708,7 @@ Scenario: build_fetch_cronjob_shape
   Given un @Project `demo` et un ctx
   When @build_fetch_cronjob construit le CronJob
   Then nom `"project-demo-fetch"`, `schedule: "@every 1h"`, jobTemplate avec
-    `backoffLimit: 3`/`ttl: 3600`, initContainer `"git"` argv `fetch --workspace /workspace`,
+    `backoffLimit: 3`/`ttl: 3600`, initContainer `"git"` argv `fetch --workspace /workspace --repo <spec.repoUrl>`,
     container `"detect"` argv avec `--project demo`, SA `"project-demo-maint"` (test existant
     `build_fetch_cronjob_shape`)
 

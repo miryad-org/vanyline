@@ -15,7 +15,7 @@ Can read:
   /app/src/dashboards/registry.sdd
 
 Exposes:
-  `WIDGET_TYPES` : `artifacts`, `bar`, `chat`, `code-health`, `dashboards`, `feed`, `markdown`, `memory`, `mermaid`, `pie`, `projects`, `runs`, `sandboxes`, `scripted`, `timeseries`,
+  `WIDGET_TYPES` : `artifacts`, `bar`, `chat`, `code-health`, `dashboards`, `feed`, `markdown`, `memory`, `mermaid`, `pie`, `projects`, `runs`, `sandboxes`, `scripted`, `specdd`, `timeseries`,
     `usage`, `workflows` avec `{ component, needs: { project, sandbox }, source, fill }`. `fill` vrai pour `chat`, `timeseries`, `bar`, `pie` (widgets sans hauteur propre, `./DashboardRenderer.sdd`), faux pour les autres. Besoins : `code-health` une sandbox ;
     `artifacts`, `dashboards`, `feed`, `memory`, `usage` et `workflows` un projet (la route d'une
     sandbox porte aussi son projet) ; les autres aucun (`runs` et `sandboxes` s'affichent sur l'accueil).
@@ -44,5 +44,6 @@ Scenario: contexte manquant
   Then faux
 
 Tasks:
+  [ ] 0.2.0 type `specdd` (besoin d'une sandbox, composant `SpecddWidget`) ; test d'abord.
   [x] `widgetRegistry.ts` et ses tests (G6).
   [x] Champ `fill` (2026-12-23) : test d'abord, puis `widgetRegistry.ts`.

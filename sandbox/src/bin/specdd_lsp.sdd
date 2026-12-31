@@ -26,8 +26,16 @@ Must:
   Diagnostics : `specdd lint --format json` à l'ouverture et à l'enregistrement, argv sans shell ; CLI absente : aucun
     diagnostic, aucune erreur.
   Aucun chemin hors de la racine n'est lu ni rendu.
+  Le parcours du workspace ne suit pas les liens symboliques vers des répertoires : un fichier n'est lu qu'une fois.
+  `specdd lint` est borné à 30 s : au-delà il est tué, aucun diagnostic, et le serveur continue de répondre.
+
+Scenario: une boucle de liens ne multiplie pas les symboles
+  Given un workspace d'une seule spec à une tâche ouverte et les liens `loop -> .` et `loop2 -> .`
+  When `workspace/symbol` est demandé
+  Then la tâche apparaît une seule fois
 
 Tasks:
+  [ ] 0.2.0 correction : liens symboliques et délai de `specdd lint` ; tests d'abord.
   [ ] navigation, tests de bout en bouche d'abord
   [ ] diagnostics depuis la CLI (faux `specdd` en tête de `PATH` dans les tests)
 

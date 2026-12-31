@@ -39,7 +39,7 @@ Exposes:
     extracteur double-source ; le comportement promis n'a jamais bougé).
   Outils (noms, arguments → effet) :
     projets — `list_projects()` ; `get_project(name)` ; `create_project(name, repo_url,
-      default_branch?)` ; `delete_project(name)` (destructif).
+      default_branch?)` ; `update_project(name, repo_url)` (0.2.0, change l'URL du dépôt) ; `delete_project(name)` (destructif).
     sandboxes — `list_sandboxes(project?)` (le filtre `project` est appliqué APRÈS la
       sortie autorisée de la fonction REST partagée — pas une logique d'accès) ;
       `get_sandbox(name)` ; `create_sandbox(name, project, branch, toolchains?)` (`name`
@@ -91,6 +91,7 @@ Must not:
   Accepter un nom d'Owner ou de namespace du client.
 
 Tasks:
+  [ ] 0.2.0 outil `update_project` ; les inventaires d'outils suivent ; test d'abord.
   [ ] Rattraper à la passe cluster : les outils projets/sandboxes dont le
     dernier maillon est @VnlK8sClient (liste/création/suppression/lecture CR,
     création de projet `meme_logique_que_rest`) ne sont pas verrouillables hors

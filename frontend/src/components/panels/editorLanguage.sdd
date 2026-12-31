@@ -33,7 +33,7 @@ Returns:
     nommé `roles`, `playbooks`, `group_vars` ou `host_vars`, ou nom de base `site.yml`, `site.yaml`,
     `playbook.yml`, `playbook.yaml`) ;
     (3) par extension : `rs` → `rust`/`rust` ; `ts tsx mts cts` → `node`/`typescript` ; `js jsx mjs
-    cjs` → `node`/`javascript` ; `vue` → `node`/`vue` ; `py pyi` → `python`/`python` ;
+    cjs` → `node`/`javascript` ; `vue` → `node`/`vue` ; `py pyi` → `python`/`python` ; `sdd` → `specdd`/`specdd` ;
     sinon, ou chemin nul : `null`.
   @dirRootUri : `file:///<répertoire du fichier>`, `file:///` à la racine.
   @languageExtensionForPath : mode Dockerfile par le nom, sinon mode de l'extension ; `[]` si
@@ -51,6 +51,7 @@ Must not:
   Lire le contenu du fichier pour choisir le serveur.
 
 Tasks:
+  [ ] 0.2.0 router `.sdd` vers `specdd`/`specdd` ; test d'abord.
   [x] Tests des Scenario `chemin_ansible` et `yaml_quelconque`, puis la règle 2.
 
 Scenario: chemin_ansible

@@ -482,6 +482,7 @@ Scenario: un onglet modifié de l'IDE se déclare
   Then le déclarant `vanyline.unsavedInput` répond vrai tant qu'un document l'est, et il est retiré au démontage
 
 Tasks:
+  [ ] 0.2.0 l'onglet Spécifications reçoit le chemin du dernier éditeur actif (./dashboards/widgets/SpecddWidget.sdd) ; test d'abord.
   [x] 0.2.0 aperçu seul depuis l'arborescence et visualisation des images (Scenario « aperçu depuis l'arborescence », « visualiser une image ») ; tests d'abord.
   [x] 0.2.0 sélection de l'éditeur envoyée à l'assistant (Scenario « envoyer la sélection à l'assistant ») ; tests d'abord.
   [x] 0.2.0 terminal : glyphes « powerline » dessinés (addon WebGL de xterm, repli silencieux sur le rendu par défaut).

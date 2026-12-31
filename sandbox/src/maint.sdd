@@ -357,6 +357,8 @@ Must:
   Rester dans le harnais (../../tooling.sdd) : seuls `unwrap` admis = @to_str().unwrap()
     sous `#[allow(clippy::unwrap_used)]` justifié d'une ligne sur les chemins internes
     construits depuis des entrées validées, plus l'exemption globale du module `tests`.
+  0.2.0, changement d'URL du dépôt : `run_fetch` reçoit une URL facultative. Présente, elle est validée comme celle d'`init` puis
+    posée sur le dépôt nu (`git --git-dir <workspace>/repo.git remote set-url origin -- <url>`) avant le fetch ; absente, rien ne change.
 
 Must not:
   Interpoler une entrée (repo, branche, nom de sandbox, cache, projet) dans une commande
@@ -424,7 +426,14 @@ Depends on:
   ../../tests/maint.rs — batterie d'intégration git existante (tempdir + `git` réel),
     exemptée en une ligne au profit du harnais.
 
+Scenario: le fetch réaligne l'URL du dépôt
+  Given un workspace initialisé depuis un dépôt A, et un dépôt B
+  When `run_fetch` avec l'URL de B
+  Then `remote.origin.url` du dépôt nu est B et les branches de B sont présentes dans `refs/remotes/origin/*` ; les branches
+    locales ne sont pas touchées ; sans URL, `remote.origin.url` reste inchangée
+
 Tasks:
+  [ ] 0.2.0 `run_fetch` avec URL facultative ; `vanyline-maint fetch --repo <url>` (./bin/maint.sdd) ; test d'abord.
   [x] 0.2.0 `run_home_init(home: &Path, comment: &str) -> Result<Option<String>, MaintError>` : (1) copie `/etc/skel` (chemin passé en paramètre interne pour les tests) dans `home`, récursivement, SANS jamais écraser un fichier existant ; (2) crée `home/.ssh` (0700) et, si `id_ed25519` est absente, `ssh-keygen -t ed25519 -N "" -C <comment>` ; (3) rend la clé publique — relue du `.pub`, sinon dérivée de la clé privée, `None` si c'est impossible (clé protégée). Jamais la clé privée dans une sortie ou un journal. Tests d'abord.
     Le home est contrôlé par l'utilisateur, donc traité comme hostile : la paire n'est générée (`ssh-keygen -t ed25519 -N \"\" -C <comment> -f`) que si NI `id_ed25519` NI `id_ed25519.pub` n'existent, sous quelque forme que ce soit (`symlink_metadata` : lien pendant compris). `.pub` n'est publié que s'il est un fichier régulier (pas un lien) d'au plus 16 Kio, d'une seule ligne commençant par `ssh-`, `ecdsa-` ou `sk-` ; sinon la clé est dérivée de la privée (`ssh-keygen -y -P \"\"`) seulement si celle-ci désigne un fichier régulier, sinon `None`. Une clé privée en fichier régulier est remise en 0600. Les droits de `.ssh` ne sont posés que si c'est un vrai répertoire.
   [x] Planification (`dsd/app/planning.md#P-3`) : `detect` ajoute le « langage » `specdd` quand le

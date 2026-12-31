@@ -29,8 +29,22 @@ Must:
     et à `dsd/**/*.md`.
   Mettre le résultat en cache par empreinte du worktree (même empreinte que la santé du code).
   Dépôt sans `.sdd` ni `dsd/` : listes vides, pas une erreur.
+  L'empreinte du cache couvre aussi le contenu des fichiers lus qui ne sont pas suivis par git (taille et date de modification au
+    moins) : cocher une tâche dans une spec neuve non commitée change la réponse. La coupe de l'outil MCP porte sur les éléments, pas
+    sur les lignes d'en-tête : `limit` 200 rend 200 éléments, et l'annonce de coupe ne propose aucun paramètre que l'outil n'a pas.
+
+Scenario: une spec non commitée est relue
+  Given une spec neuve non suivie avec une tâche ouverte, déjà listée par `GET /specdd`
+  When la tâche y est cochée
+  Then `GET /specdd` et l'outil MCP ne la rendent plus
+
+Scenario: la limite compte les éléments
+  Given 250 tâches ouvertes
+  When l'outil `specdd` est appelé avec `limit: 200`
+  Then 200 éléments sont rendus et la coupe est annoncée « 200 sur 250 »
 
 Tasks:
+  [ ] 0.2.0 correction : empreinte des fichiers non suivis et coupe par éléments ; tests d'abord.
   [ ] route, cache et outil MCP, tests d'abord
 
 Scenario: liste puis modification

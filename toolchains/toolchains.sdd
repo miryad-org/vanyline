@@ -105,7 +105,9 @@ Scenario: specdd_installe_dans_l_image_node
     (`dsd/app/planning.md#FR-1`, `DEC-3`)
 
 Tasks:
-  [ ] 0.2.0 image node : `vnl-specdd-lsp` construit et copié dans `/usr/local/bin` (comme `vnl-hadolint-lsp` dans l'image docker), avec son smoke.
+  [ ] 0.2.0 image node : `vnl-specdd-lsp` construit et copié dans `/usr/local/bin` (comme `vnl-hadolint-lsp` dans l'image docker), avec son smoke. Le stage
+    qui compile vient **avant** le stage `node`, qui reste le dernier `FROM` (l'image produite) ; un test lit le Dockerfile et
+    vérifie l'ordre des `FROM` et que chaque `COPY --from` désigne un stage antérieur.
   [x] `rustfmt` et `clippy` dans `./rust/Dockerfile` et leurs vérifications dans `./rust/test-toolchain-health.sh` — FAIT 2026-12-18
     (cause de `rust-fmt`/`rust-clippy` en Échec sur toute sandbox, constatée alpha.14) ; à rebuilder au prochain tag.
   [x] Image `vscode` : écrire `./vscode/test-toolchain-vscode.sh` (les deux Scenarios, version

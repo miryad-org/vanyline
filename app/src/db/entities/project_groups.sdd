@@ -43,5 +43,7 @@ Scenario: l'agent range les projets
   Then le groupe est le sien et les mêmes refus s'appliquent ; `describe()` nomme `project-groups`
 
 Tasks:
+  [ ] 0.2.0 le Scenario « l'agent range les projets » est testé par les ressources elles-mêmes (création, propriétaire, refus) et
+    l'exemple de `skills/domain.md` est exécuté par un test.
   [ ] 0.2.0 ouvrir `project-groups` aux agents (registre des sessions, MCP de configuration) ; test d'abord.
   [ ] 0.2.0 ressource, migration (../../migration/m20261229_000002_create_vanyline_project_groups.sdd), montage REST ; tests d'abord.

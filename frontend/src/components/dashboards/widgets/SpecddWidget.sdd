@@ -23,8 +23,17 @@ Must:
   et fichier (défaut). Au plus 200 entrées rendues puis « … N autres ». Les filtres survivent à un rechargement de la liste.
   Clic : ouvre le fichier à la ligne. « Envoyer à l'assistant » joint l'élément (genre `spec`).
   Texte des éléments rendu en texte brut. Erreur et liste vide dites distinctement.
+  Le filtre « fichier ouvert » vise le dernier éditeur actif : il reste disponible quand l'onglet Spécifications a le focus (le
+    shell le fournit, ./../../ide.sdd). Un bouton « Actualiser » relit la liste.
+  Le type `specdd` est déclaré dans le registre du frontend (../widgetRegistry.sdd) et celui de l'app, comme `code-health`.
+
+Scenario: le fichier ouvert reste proposé dans l'onglet
+  Given un éditeur sur `src/a.rs`, puis l'onglet Spécifications ouvert dans le même groupe
+  When l'onglet est affiché
+  Then le filtre « Fichier ouvert » est présent et vise `src/a.rs`
 
 Tasks:
+  [ ] 0.2.0 correction : registre des widgets, dernier éditeur actif, actualisation ; tests d'abord.
   [ ] widget, onglet et registre, tests d'abord
 
 Scenario: filtrer et ouvrir

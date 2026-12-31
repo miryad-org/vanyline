@@ -22,6 +22,8 @@ Exposes:
   @DomainModule — `HostModule`, accès `Authenticated`, fonctions à un argument map (aucun argument : `#{}`) :
     `list_projects(#{})` -> `[#{ name, repo_url, phase, last_fetch }]` ;
     `create_project(#{ name, repo_url, default_branch? })` -> `#{ name, repo_url }` ;
+    `update_project(#{ name, repo_url })` -> `#{ name, repo_url }` (0.2.0, change l'URL du dépôt ; ./../api/projects.sdd
+      `update_project_for`, mêmes refus) ;
     `list_sandboxes(#{ project? })` -> `[#{ name, project, branch, phase, vscode }]` ;
     `create_sandbox(#{ name, project, branch, vscode? })` -> `#{ name, project, branch, vscode }` (`vscode` : booléen, défaut `false`) ;
     `set_suspended(#{ name, suspended })` -> `#{ name, suspended }` ;
@@ -143,6 +145,7 @@ Scenario: sandbox absente de la liste
   Then `VNL-APP-DOM-002` : aucune suppression n'est tentée sans vérification
 
 Tasks:
+  [ ] 0.2.0 `update_project` (module, toolset, skill) ; les comptes d'outils des tests suivent ; test d'abord.
   [x] 0.2.0 phase et dernier fetch des projets ; test d'abord.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] 0.1.1 corrections de validation : ces trois Scenario, tests d'abord ; `../../../sandbox/src/git.sdd` porte le champ.
