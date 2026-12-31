@@ -30,7 +30,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::process::Command as TokioCommand;
 use vanyline_specdd::{Collection, Item, Kind, collect, governing_specs};
-use vanyline_tools::output::{READ_MAX_BYTES, bound_lines};
+use vanyline_tools::output::READ_MAX_BYTES;
 
 use crate::AppState;
 use crate::tools_impl::{err_result, ok_result};
@@ -153,19 +153,61 @@ async fn git(root: &Path, args: &[&str]) -> Result<String, SpecddError> {
 }
 
 /// Empreinte du worktree : `HEAD` + contenu du `git diff HEAD` + liste des
-/// fichiers non suivis — la même qu'au calcul de la santé du code
-/// ([`crate::health`], spec `./health.sdd`), spec : `./specdd.sdd`, `Must`.
+/// fichiers non suivis **et contenu (taille + date de modification) des
+/// fichiers lus non suivis** — la même base qu'au calcul de la santé du code
+/// ([`crate::health`], spec `./health.sdd`) complétée des non suivis lus
+/// (spec : `./specdd.sdd`, `Must` : cocher une tâche dans une spec neuve non
+/// commitée change la réponse).
 ///
 /// # Errors
 ///
 /// [`SpecddError::GitUnavailable`] si `git` n'est pas lançable.
 async fn fingerprint(root: &Path) -> Result<String, SpecddError> {
+    use std::fmt::Write as _;
     let head = git(root, &["rev-parse", "HEAD"]).await?;
     let diff = git(root, &["-c", "core.quotepath=off", "diff", "HEAD"]).await?;
     let untracked = git(root, &["ls-files", "--others", "--exclude-standard"]).await?;
+    // Contenu des fichiers lus NON suivis par git : taille + date de
+    // modification (au moins). Cocher une tâche dans une spec neuve non
+    // commitée ne change ni HEAD, ni `git diff HEAD`, ni la liste des non
+    // suivis — sans cela le cache servirait la collection périmée
+    // (spec : `./specdd.sdd`, `Must`).
+    let mut touched = String::new();
+    for line in untracked.lines().filter(|line| !line.is_empty()) {
+        if !is_read_file(line) {
+            continue;
+        }
+        match std::fs::metadata(root.join(line)) {
+            Ok(meta) => {
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |elapsed| elapsed.as_nanos());
+                let _ = writeln!(touched, "{line}\x1f{}\x1f{mtime}", meta.len());
+            }
+            Err(_) => {
+                let _ = writeln!(touched, "{line}\x1f-\x1f-");
+            }
+        }
+    }
     Ok(format!(
-        "head\x1f{head}\x1fdiff\x1f{diff}\x1funtracked\x1f{untracked}"
+        "head\x1f{head}\x1fdiff\x1f{diff}\x1funtracked\x1f{untracked}\x1ftouched\x1f{touched}"
     ))
+}
+
+/// Le fichier relatif `chemin` (tel que rendu par `git ls-files`) est-il lu
+/// par la collecte : un `.sdd` ou un document DSD sous `dsd/` — même règle
+/// que le `classify` de `vanyline-specdd` (insensible à la casse).
+fn is_read_file(chemin: &str) -> bool {
+    let path = Path::new(chemin);
+    let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
+        return false;
+    };
+    if extension.eq_ignore_ascii_case("sdd") {
+        return true;
+    }
+    extension.eq_ignore_ascii_case("md") && path.starts_with("dsd")
 }
 
 /// Fichiers du worktree : `git ls-files --cached --others --exclude-standard`
@@ -322,12 +364,7 @@ pub async fn dispatch_specdd(state: &AppState, name: &str, arguments: Value) -> 
         for spec in &specs {
             lines.push(format!("  {}", spec.display()));
         }
-        return Some(ok_result(bound_lines(
-            &lines.join("\n"),
-            0,
-            SPECDD_MAX_LIMIT,
-            READ_MAX_BYTES,
-        )));
+        return Some(ok_result(bound_bytes(&lines.join("\n"), READ_MAX_BYTES)));
     }
 
     let kinds: Option<Vec<Kind>> = match args.kinds {
@@ -375,12 +412,31 @@ pub async fn dispatch_specdd(state: &AppState, name: &str, arguments: Value) -> 
         .limit
         .unwrap_or(SPECDD_DEFAULT_LIMIT)
         .min(SPECDD_MAX_LIMIT);
-    Some(ok_result(bound_lines(
+    Some(ok_result(bound_bytes(
         &render_items(&matched, limit),
-        0,
-        SPECDD_MAX_LIMIT,
         READ_MAX_BYTES,
     )))
+}
+
+/// Borne `text` à `max_bytes` en frontière de caractère (dernier `\n`
+/// cherché d'abord, jamais de ligne partielle quand il y en a une) sans
+/// proposer aucun paramètre que l'outil n'a pas (spec : `./specdd.sdd`,
+/// `Must` — la coupe contractée est celle des ÉLÉMENTS, annoncée par
+/// [`render_items`] via `limit` ; cette borne d'octets est la soupape de
+/// sécurité de la réponse, pas une coupe par lignes d'en-tête).
+fn bound_bytes(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let mut end = max_bytes;
+    while !text.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    let cut = text[..end].rfind('\n').unwrap_or(end);
+    format!(
+        "{}\n[tronqué — sortie bornée à {max_bytes} octets]",
+        &text[..cut]
+    )
 }
 
 /// Rendu texte des éléments correspondants (spec : `./specdd.sdd`, `Exposes` :
@@ -660,6 +716,84 @@ mod tests {
             "seuls les fichiers sous le préfixe `path` : {rendu}"
         );
         assert!(rendu.contains("10 sur 10"), "10 éléments : {rendu}");
+    }
+
+    // Scenario: une spec non commitée est relue — une spec neuve NON suivie
+    // (ni HEAD, ni `git diff HEAD`, ni la liste des non suivis) est listée par
+    // `GET /specdd` et par l'outil MCP ; y cocher une tâche (taille inchangée :
+    // `[ ]` ⟹ `[x]`) doit invalider le cache — l'empreinte couvre le contenu
+    // (taille + date de modification) des fichiers lus non suivis.
+    #[tokio::test]
+    async fn scenario_spec_non_commitee_est_relue() {
+        let depot = DepotGit::new();
+        depot.write("racine.sdd", &spec_avec_tache("[ ] tâche ouverte"));
+        depot.commit_all();
+        // Spec neuve non suivie : HEAD et `git diff HEAD` ne la voient pas.
+        depot.write("neu.sdd", &spec_avec_tache("[ ] tâche neuve"));
+
+        let jeton = token();
+        let (status, corps) = get_specdd(depot.root(), Some(&jeton)).await;
+        assert_eq!(status, StatusCode::OK, "corps : {corps}");
+        let items = corps["items"].as_array().expect("liste d'items");
+        assert!(
+            items.iter().any(|item| item["path"] == "neu.sdd"),
+            "la spec non commitée est listée : {corps}"
+        );
+
+        // L'outil MCP la voit aussi (même cache process-wide).
+        let state = make_state(depot.root());
+        let rendu = text_of(&call_specdd(&state, Value::Null).await);
+        assert!(rendu.contains("neu.sdd"), "l'outil la liste : {rendu}");
+
+        // La tâche y est cochée (fichier non suivi, taille inchangée).
+        depot.write("neu.sdd", &spec_avec_tache("[x] tâche neuve"));
+        let (status, corps) = get_specdd(depot.root(), Some(&jeton)).await;
+        assert_eq!(status, StatusCode::OK, "corps : {corps}");
+        let items = corps["items"].as_array().expect("liste d'items");
+        assert!(
+            !items.iter().any(|item| item["path"] == "neu.sdd"),
+            "la tâche cochée d'une spec non commitée n'est plus rendue : {corps}"
+        );
+        let rendu = text_of(&call_specdd(&state, Value::Null).await);
+        assert!(
+            !rendu.contains("neu.sdd"),
+            "l'outil ne la rend plus : {rendu}"
+        );
+    }
+
+    // Scenario: la limite compte les éléments — 250 tâches ouvertes,
+    // `limit: 200` ⟹ 200 éléments rendus et la coupe annoncée « 200 sur 250 » :
+    // la coupe porte sur les éléments, pas sur les lignes d'en-tête, et
+    // l'annonce ne propose aucun paramètre que l'outil n'a pas (pas d'`offset`).
+    #[tokio::test]
+    async fn scenario_la_limite_compte_les_elements() {
+        let depot = DepotGit::new();
+        // 25 fichiers × 10 tâches ouvertes = 250 éléments, tous `task_open`.
+        for fichier in 1..=25 {
+            let mut contenu = format!("Spec: X{fichier:02}\n\nTasks:\n");
+            for tache in 1..=10 {
+                use std::fmt::Write as _;
+                writeln!(contenu, "  [ ] tâche {fichier:02}-{tache}").unwrap();
+            }
+            depot.write(&format!("a/x{fichier:02}.sdd"), &contenu);
+        }
+        depot.commit_all();
+
+        let state = make_state(depot.root());
+        let rendu = text_of(&call_specdd(&state, serde_json::json!({ "limit": 200 })).await);
+        assert!(
+            rendu.contains("200 sur 250"),
+            "la coupe est annoncée « 200 sur 250 » : {rendu}"
+        );
+        let rendus = rendu
+            .lines()
+            .filter(|ligne| ligne.starts_with("  task_open · "))
+            .count();
+        assert_eq!(rendus, 200, "exactement 200 éléments rendus : {rendu}");
+        assert!(
+            !rendu.contains("offset"),
+            "l'annonce de coupe ne propose aucun paramètre absent de l'outil : {rendu}"
+        );
     }
 
     // Must: dépôt sans `.sdd` ni `dsd/` — listes vides, pas une erreur.

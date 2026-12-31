@@ -962,6 +962,10 @@ async fn render_location(sandbox_root: &std::path::Path, loc: &serde_json::Value
 /// évaluée APRÈS Dockerfile et AVANT les extensions ; comparaison insensible
 /// à la casse comme le reste de la table (contrairement à la DÉTECTION
 /// `maint`).
+/// `.sdd` → `("specdd", "specdd")` : le serveur LSP `SpecDD`
+/// (`dsd/sandbox/specdd.md` FR-9) — extension insensible à la casse ;
+/// l'entrée `specdd` de `VNL_LSP_TOOLCHAINS` est posée par le controller,
+/// non configurée le dispatch rend `VNL-SBX-LSP-006`.
 /// `None` if the extension is not covered (fallback: no LSP).
 // tooling.sdd D3b — tools_impl.sdd §Purpose 3 : @toolchain_for_path est le MIROIR de
 // `lspToolchainForPath` du frontend (comparaison de suffixe sur le chemin complet,
@@ -1012,6 +1016,12 @@ pub fn toolchain_for_path(path: &str) -> Option<(&'static str, &'static str)> {
         Some(("node", "vue"))
     } else if lower.ends_with(".py") || lower.ends_with(".pyi") {
         Some(("python", "python"))
+    } else if lower.ends_with(".sdd") {
+        // Serveur SpecDD (./tools_impl.sdd `Must`, FR-9 de
+        // dsd/sandbox/specdd.md) : extension `.sdd`, insensible à la casse ;
+        // l'entrée `specdd` de VNL_LSP_TOOLCHAINS est posée par le controller
+        // — non configurée, le dispatch rend VNL-SBX-LSP-006.
+        Some(("specdd", "specdd"))
     } else {
         None
     }
@@ -4912,6 +4922,23 @@ mod tests {
             toolchain_for_path("Dockerfile.yml"),
             Some(("docker", "dockerfile"))
         );
+    }
+
+    // ── toolchain_for_path_specdd ────────────────────────────────────────────
+
+    // Scenario toolchain_for_path_specdd (./tools_impl.sdd `Must`, FR-9 de
+    // dsd/sandbox/specdd.md) : `.sdd` route vers le serveur SpecDD,
+    // insensible à la casse ; `.sdd.bak` n'est pas une spec. L'entrée
+    // `specdd` de `VNL_LSP_TOOLCHAINS` est posée par le controller — non
+    // configurée, le dispatch rend `VNL-SBX-LSP-006`.
+    #[test]
+    fn toolchain_for_path_specdd() {
+        assert_eq!(
+            toolchain_for_path("vanyline.sdd"),
+            Some(("specdd", "specdd"))
+        );
+        assert_eq!(toolchain_for_path("src/A.SDD"), Some(("specdd", "specdd")));
+        assert_eq!(toolchain_for_path("a.sdd.bak"), None);
     }
 
     #[test]

@@ -504,6 +504,37 @@ async fn workspace_symbol_trouve_par_sous_chaine() {
     );
 }
 
+/// Scenario « une boucle de liens ne multiplie pas les symboles » : un
+/// workspace d'une seule spec à une tâche ouverte et les liens `loop -> .`
+/// et `loop2 -> .` — `workspace/symbol` rend la tâche une seule fois (le
+/// parcours ne suit pas les liens symboliques vers des répertoires : un
+/// fichier n'est lu qu'une fois).
+#[tokio::test]
+async fn boucle_de_liens_ne_multiplie_pas_les_symboles() {
+    let depot = Depot::new();
+    depot.write("racine.sdd", "Spec: Racine\n\nTasks:\n  [ ] tâche unique\n");
+    std::os::unix::fs::symlink(".", depot.root().join("loop")).unwrap();
+    std::os::unix::fs::symlink(".", depot.root().join("loop2")).unwrap();
+    let mut server = Harness::spawn(depot.root());
+    server.initialize().await;
+    let _ = server.response(1, Duration::from_secs(5)).await;
+
+    server
+        .request(2, "workspace/symbol", json!({"query": "tâche unique"}))
+        .await;
+    let reply = server.response(2, Duration::from_secs(10)).await;
+    let symbols = reply["result"]
+        .as_array()
+        .expect("liste de symboles")
+        .clone();
+    assert_eq!(
+        symbols.len(),
+        1,
+        "la tâche apparaît une seule fois malgré les boucles de liens : {reply}"
+    );
+    assert_eq!(symbols[0]["name"], json!("tâche unique"));
+}
+
 // ── Aller à l'exigence (Scenario de la spec) ─────────────────────────────────
 
 /// Scenario « aller à l'exigence » : une spec citant `dsd/x.md#FR-2`, la

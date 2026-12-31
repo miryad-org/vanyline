@@ -22,7 +22,8 @@
 //! l'enregistrement (`didSave`) du document, et sa sortie est convertie en
 //! notifications `textDocument/publishDiagnostics`. CLI absente, spawn en échec
 //! ou sortie non-JSON : contribution vide (`[]`), aucune erreur — le serveur ne
-//! meurt jamais à cause de la CLI.
+//! meurt jamais à cause de la CLI. Le lint est borné à 30 s : au-delà le
+//! process est tué, la contribution est vide et le serveur continue de répondre.
 //!
 //! La lecture des `.sdd` et des documents DSD vient de la crate feuille
 //! `vanyline-specdd` (`sdd::parse`, `dsd::parse`) — source unique partagée avec la
@@ -32,6 +33,7 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -353,20 +355,48 @@ async fn lint_and_publish(state: &State, uri: &str) {
     state.write_frame(&msg).await;
 }
 
+/// Bornes de `specdd lint` (spec : `./specdd_lsp.sdd`, Must : « borné à 30 s :
+/// au-delà il est tué, aucun diagnostic, et le serveur continue de répondre »).
+const LINT_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// `specdd lint --format json <fichier>` — argv littéraux (résolution par
 /// `PATH`, jamais de shell, aucune valeur LSP interpolée), cwd = racine — puis
 /// conversion de sa sortie. `None` = rien à linté (cible hors racine) ou CLI
 /// injoignable / sortie inexploitable : la contribution vide.
 async fn lint_document(state: &State, uri: &str) -> Option<Vec<Value>> {
+    lint_document_with(state, uri, LINT_TIMEOUT, "specdd").await
+}
+
+/// [`lint_document`] avec délai et binaire injectés — le binaire de production
+/// est `specdd` (résolu par `PATH`) et le délai [`LINT_TIMEOUT`] ; l'injection
+/// sert aux tests unitaires (faux CLI à chemin absolu, délai court). Au-delà
+/// du délai le process est TUE (`kill_on_drop`) et la contribution est vide :
+/// aucun diagnostic, le serveur continue de répondre (spec
+/// `./specdd_lsp.sdd`, Must).
+async fn lint_document_with(
+    state: &State,
+    uri: &str,
+    timeout: Duration,
+    bin: &str,
+) -> Option<Vec<Value>> {
     let path = lint_target(state, uri)?;
-    let output = tokio::process::Command::new("specdd")
+    // `stdout`/`stderr` en PIPES explicites : `wait_with_output` lit les pipes
+    // existants — un spawn hérité rendrait une sortie vide (motif du
+    // `Command::output()` d'avant, qui les posait lui-même).
+    let child = tokio::process::Command::new(bin)
         .arg("lint")
         .arg("--format")
         .arg("json")
         .arg(&path)
         .current_dir(&state.root)
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let output = tokio::time::timeout(timeout, child.wait_with_output())
         .await
+        .ok()?
         .ok()?;
     let stdout: Value = serde_json::from_slice(&output.stdout).ok()?;
     let text = state.docs().get(uri).cloned();
@@ -842,24 +872,27 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<ScannedFile>) {
         return;
     };
     for entry in entries.flatten() {
-        let path = entry.path();
-        // `metadata` suit les liens symboliques : on judge de la vraie cible.
-        let Ok(meta) = std::fs::metadata(&path) else {
-            continue;
-        };
         let name = entry.file_name().to_string_lossy().into_owned();
         if SKIP_DIRS.contains(&name.as_str()) {
             continue;
         }
+        // `DirEntry::file_type` ne suit PAS les liens symboliques : le
+        // parcours n'en suit aucun (spec `./specdd_lsp.sdd`, Must) — une
+        // boucle `loop -> .` ne multiplie pas les symboles et un fichier
+        // n'est lu qu'une fois (les fichiers réellement liés sont atteints
+        // par leur chemin réel).
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_file() {
+            continue;
+        }
+        let path = entry.path();
         let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
         if !canonical.starts_with(root) {
             continue;
         }
-        if meta.is_dir() {
-            walk(root, &path, out);
-        } else if meta.is_file()
-            && let Some(text) = read_spec_file(&canonical)
-        {
+        if let Some(text) = read_spec_file(&canonical) {
             out.push(ScannedFile {
                 path: canonical,
                 text,
@@ -969,4 +1002,131 @@ fn tokens_in(line: &str) -> Vec<String> {
         tokens.push(current);
     }
     tokens
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::assert_is_empty
+    )]
+
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// État de test sur une racine temporaire donnée (`State::new` prend le
+    /// cwd ; les tests unitaires injectent leur racine).
+    fn state_on(root: &Path) -> State {
+        State {
+            root: root.to_path_buf(),
+            docs: Mutex::new(HashMap::new()),
+            stdout: AsyncMutex::new(tokio::io::stdout()),
+        }
+    }
+
+    /// Sortie JSON valide d'une CLI simulée : une erreur ligne 1.
+    const FAKE_LINT_JSON: &str = r#"{"directories":[{"specs":[{"diagnostics":[{"lineNumber":1,"message":"Section inconnue","severity":"error"}]}]}]}"#;
+
+    /// Faux `specdd` : journalise son PID dans `<root>/pid`, dort
+    /// `<secs>` secondes puis rend [`FAKE_LINT_JSON`].
+    fn write_slow_fake_cli(root: &Path, secs: u32) -> PathBuf {
+        let script = root.join("faux-specdd");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho $$ > \"{}/pid\"\nsleep {secs}\nprintf '%s' '{FAKE_LINT_JSON}'\n",
+                root.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    /// Faux `specdd` rapide : rend [`FAKE_LINT_JSON`] sans dormir.
+    fn write_fast_fake_cli(root: &Path) -> PathBuf {
+        let script = root.join("faux-specdd-rapide");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\nprintf '%s' '{FAKE_LINT_JSON}'\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    /// Le process `pid` est-il vivant ? `/proc/{pid}/stat` absent (process
+    /// parti) ou état `Z` (zombie — tué, pas encore reacqué) ⟹ mort.
+    fn process_vivant(pid: &str) -> bool {
+        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(stat) => stat
+                .rsplit_once(')')
+                .is_some_and(|(_, rest)| !rest.starts_with('Z')),
+            Err(_) => false,
+        }
+    }
+
+    /// Must : `specdd lint` est borné — au-delà du délai il est TUÉ, aucun
+    /// diagnostic (`None` ⟹ contribution vide publiée). Faux CLI qui dort
+    /// 30 s, délai injecté de 200 ms.
+    #[tokio::test]
+    async fn lint_tue_apres_le_delai_aucun_diagnostic() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let cli = write_slow_fake_cli(&root, 3);
+        std::fs::write(root.join("x.sdd"), "Spec: X\n").unwrap();
+        let state = state_on(&root);
+        let uri = format!("file://{}", root.join("x.sdd").display());
+
+        let rendu = lint_document_with(
+            &state,
+            &uri,
+            Duration::from_millis(200),
+            cli.to_str().unwrap(),
+        )
+        .await;
+        assert!(
+            rendu.is_none(),
+            "au-delà du délai, aucun diagnostic : {rendu:?}"
+        );
+
+        // Le process est tué : PID mort (parti ou zombie) sous 2 s.
+        let pid = std::fs::read_to_string(root.join("pid")).expect("PID journalisé");
+        let pid = pid.trim().to_string();
+        let mut mort = false;
+        for _ in 0..20 {
+            if !process_vivant(&pid) {
+                mort = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(mort, "le process de la CLI est tué (pid {pid})");
+    }
+
+    /// Test de non-régression (passe d'emblée, c'est son rôle) : une CLI qui
+    /// répond AVANT le délai rend ses diagnostics — la borne ne casse pas le
+    /// chemin nominal.
+    #[tokio::test]
+    async fn lint_rend_les_diagnostics_avant_le_delai() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let cli = write_fast_fake_cli(&root);
+        std::fs::write(root.join("x.sdd"), "Spec: X\n").unwrap();
+        let state = state_on(&root);
+        let uri = format!("file://{}", root.join("x.sdd").display());
+
+        let rendu =
+            lint_document_with(&state, &uri, Duration::from_secs(5), cli.to_str().unwrap()).await;
+        let diagnostics = rendu.expect("la CLI répond avant le délai : diagnostics rendus");
+        assert_eq!(
+            diagnostics.len(),
+            1,
+            "un diagnostic converti : {diagnostics:?}"
+        );
+        assert_eq!(diagnostics[0]["message"], json!("Section inconnue"));
+        assert_eq!(diagnostics[0]["source"], json!("specdd"));
+    }
 }
