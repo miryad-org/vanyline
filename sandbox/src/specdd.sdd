@@ -49,9 +49,12 @@ Scenario: une spec non commitée au nom accentué est relue
   Then elle n'est plus rendue
 
 Tasks:
-  [ ] 0.2.0 correction : noms non ASCII dans l'empreinte (`core.quotepath=off`) ; test d'abord.
-  [ ] 0.2.0 correction : empreinte des fichiers non suivis et coupe par éléments ; tests d'abord.
-  [ ] route, cache et outil MCP, tests d'abord
+  [x] 0.2.0 correction : noms non ASCII dans l'empreinte (`core.quotepath=off`) ; test d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).
+  [x] 0.2.0 correction : empreinte des fichiers non suivis et coupe par éléments ; tests d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).
+  [x] route, cache et outil MCP, tests d'abord
+    Validé 2026-12-31 (validator Sonnet PASS).
 
 Scenario: liste puis modification
   Given un worktree avec une tâche ouverte

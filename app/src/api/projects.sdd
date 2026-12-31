@@ -344,7 +344,8 @@ Scenario: changer l'URL de son projet
   Then `200`, le Project porte la nouvelle URL ; pour le projet de Bob `403` sans écriture ; pour `"-x"` ou `" "` `422` sans écriture
 
 Tasks:
-  [ ] 0.2.0 `PATCH /projects/{name}` (route dans ./mod.sdd) ; test d'abord.
+  [x] 0.2.0 `PATCH /projects/{name}` (route dans ./mod.sdd) ; test d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).
   [x] @delete_project appelle `../feeds/sources.sdd` @retirer_sources_du_projet après la suppression de la CR et de la ligne d'identité ; tests d'abord (Scenario `suppression_retire_les_sources_de_flux`, décision 2026-12-20).
   [x] Écriture immédiate de l'identité (création avant la CR, retrait si la CR échoue, suppression CR puis ligne) : helpers
     testables sans cluster (insertion idempotente, retrait conditionnel) ; le câblage cluster des routes est couvert par la

@@ -653,7 +653,8 @@ Scenario: services réutilisés par le module d'agent (0.1.1)
   Then ils appliquent le même contrôle d'Owner et le même relais que les routes, inchangées
 
 Tasks:
-  [ ] 0.2.0 `GET /sandboxes/{name}/specdd` : relais de `GET /specdd` de la sandbox, même patron que `/code-health`.
+  [x] 0.2.0 `GET /sandboxes/{name}/specdd` : relais de `GET /specdd` de la sandbox, même patron que `/code-health`.
+    Validé 2026-12-31 (validator Sonnet PASS).
   [x] Écriture immédiate de l'identité des sandboxes (même patron que `./projects.sdd`).
   [x] VS Code : test du Scenario `creation_avec_vscode` (aucun changement de code attendu : le
     champ passe par le `flatten` de @SandboxSpec).

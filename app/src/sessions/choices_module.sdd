@@ -52,4 +52,5 @@ Scenario: argument manquant
   Then `VNL-APP-AGM-001`, le choix existant reste
 
 Tasks:
-  [ ] 0.2.0 module, toolset `G_agent_choices` et son skill, nommé par les contextes `G_config` et `G_home` ; test d'abord.
+  [x] 0.2.0 module, toolset `G_agent_choices` et son skill, nommé par les contextes `G_config` et `G_home` ; test d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).

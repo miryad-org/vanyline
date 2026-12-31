@@ -33,8 +33,10 @@ Scenario: le fichier ouvert reste proposé dans l'onglet
   Then le filtre « Fichier ouvert » est présent et vise `src/a.rs`
 
 Tasks:
-  [ ] 0.2.0 correction : registre des widgets, dernier éditeur actif, actualisation ; tests d'abord.
-  [ ] widget, onglet et registre, tests d'abord
+  [x] 0.2.0 correction : registre des widgets, dernier éditeur actif, actualisation ; tests d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).
+  [x] widget, onglet et registre, tests d'abord
+    Validé 2026-12-31 (validator Sonnet PASS).
 
 Scenario: filtrer et ouvrir
   Given des éléments de chaque genre sur deux composants

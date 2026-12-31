@@ -363,7 +363,8 @@ Scenario: changer l'URL prend effet tout de suite
     à URL égale, aucun Job n'est créé
 
 Tasks:
-  [ ] 0.2.0 URL modifiable (le Scenario `build_fetch_cronjob_shape` gagne `--repo`) ; tests d'abord.
+  [x] 0.2.0 URL modifiable (le Scenario `build_fetch_cronjob_shape` gagne `--repo`) ; tests d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).
   [x] 0.2.0 co-localisation des pods sur le volume du workspace ; test d'abord.
       Validé 2026-12-27 : validator Sonnet.
   [x] 0.2.0 `lastFetch` ; test d'abord.

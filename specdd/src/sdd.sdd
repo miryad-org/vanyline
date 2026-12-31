@@ -23,7 +23,8 @@ Must:
   Marqueurs `[ ]`, `[x]`, `[X]`, `[-]`, `[!]`, `[?]` ; tout autre contenu est ignoré sans erreur.
 
 Tasks:
-  [ ] tests d'abord depuis les Scenarios
+  [x] tests d'abord depuis les Scenarios
+    Validé 2026-12-31 (validator Sonnet PASS).
 
 Scenario: tâches et continuations
   Given une section `Tasks` avec chaque marqueur, un `#3`, une tâche sur trois lignes, puis un `Scenario` citant `[ ]`

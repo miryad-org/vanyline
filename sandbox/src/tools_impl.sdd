@@ -432,7 +432,8 @@ Scenario: toolchain_for_path_specdd
   Then `("specdd", "specdd")` pour les deux premiers, @None pour le troisième
 
 Tasks:
-  [ ] 0.2.0 router `.sdd` vers le serveur SpecDD ; test d'abord.
+  [x] 0.2.0 router `.sdd` vers le serveur SpecDD ; test d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).
   [x] 0.2.0 `view_image` : fichier ordinaire seulement, lecture bornée, et les « 17 » restants de ce fichier et de `lib.rs` /
     `tools_impl.rs` passent à 18 ; test FIFO d'abord.
   [x] 0.2.0 outil `view_image` (Scenario « voir une image de la sandbox ») : 18e outil, famille filesystem, déclaré après

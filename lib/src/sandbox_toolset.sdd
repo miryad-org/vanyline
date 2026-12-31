@@ -76,8 +76,9 @@ Scenario: le source s'assemble sur la dépendance
   And il en va de même pour chacune des autres fonctions : chacune atteint la fonction de son propre nom
 
 Tasks:
-  [ ] 0.2.0 enrober `specdd` (./../../sandbox/src/specdd.sdd) : fonction `specdd(args)` sur le patron de `code_health`, nommée par le
+  [x] 0.2.0 enrober `specdd` (./../../sandbox/src/specdd.sdd) : fonction `specdd(args)` sur le patron de `code_health`, nommée par le
     skill ; version du toolset montée ; les inventaires de `app` et de la sandbox passent à 19 ; tests d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).
   [x] 0.2.0 enrober `view_image` (version 1.1.0, skill) ; les inventaires de `app` (`toolsets.rs`, 17 → 18) suivent ; tests d'abord.
   [x] Tests d'abord, puis `sandbox_toolset.{rs,rhai}` et le test de correspondance.
   [x] alpha.21 : le skill `./sandbox_skill.md` et @SANDBOX_SKILL_SOURCE (Scenario `le skill nomme chaque outil de la sandbox`) ; tests d'abord. L'hôte `app` le rattache à

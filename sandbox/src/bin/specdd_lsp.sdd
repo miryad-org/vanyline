@@ -40,10 +40,14 @@ Scenario: les specs des sous-dossiers sont vues
   Then les trois tâches apparaissent, chacune une fois
 
 Tasks:
-  [ ] 0.2.0 correction : le parcours descend dans les répertoires réels (régression) ; test d'abord.
-  [ ] 0.2.0 correction : liens symboliques et délai de `specdd lint` ; tests d'abord.
-  [ ] navigation, tests de bout en bouche d'abord
-  [ ] diagnostics depuis la CLI (faux `specdd` en tête de `PATH` dans les tests)
+  [x] 0.2.0 correction : le parcours descend dans les répertoires réels (régression) ; test d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).
+  [x] 0.2.0 correction : liens symboliques et délai de `specdd lint` ; tests d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).
+  [x] navigation, tests de bout en bouche d'abord
+    Validé 2026-12-31 (validator Sonnet PASS).
+  [x] diagnostics depuis la CLI (faux `specdd` en tête de `PATH` dans les tests)
+    Validé 2026-12-31 (validator Sonnet PASS).
 
 Scenario: aller à l'exigence
   Given une spec citant `dsd/x.md#FR-2`

@@ -36,7 +36,8 @@ Must:
   Ne jamais paniquer sur une entrée quelconque.
 
 Tasks:
-  [ ] crate, membre du workspace, harnais clippy hérité ; `collect` et `governing_specs`, tests d'abord
+  [x] crate, membre du workspace, harnais clippy hérité ; `collect` et `governing_specs`, tests d'abord
+    Validé 2026-12-31 (validator Sonnet PASS).
 
 Scenario: un dépôt d'exemple
   Given des `.sdd` portant chaque marqueur, un document `dsd/` avec « Open Issues », un fichier illisible

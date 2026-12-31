@@ -22,7 +22,8 @@ Must:
   Un bloc de code clôturé n'ouvre ni section ni entrée.
 
 Tasks:
-  [ ] tests d'abord depuis le Scenario
+  [x] tests d'abord depuis le Scenario
+    Validé 2026-12-31 (validator Sonnet PASS).
 
 Scenario: deux titres et un faux ami
   Given un document avec « ## Questions ouvertes », des puces `**OI-1:**` sur plusieurs lignes, et un bloc de code contenant « ## Open Issues »

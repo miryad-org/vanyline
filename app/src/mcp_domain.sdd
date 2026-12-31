@@ -91,7 +91,8 @@ Must not:
   Accepter un nom d'Owner ou de namespace du client.
 
 Tasks:
-  [ ] 0.2.0 outil `update_project` ; les inventaires d'outils suivent ; test d'abord.
+  [x] 0.2.0 outil `update_project` ; les inventaires d'outils suivent ; test d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).
   [ ] Rattraper à la passe cluster : les outils projets/sandboxes dont le
     dernier maillon est @VnlK8sClient (liste/création/suppression/lecture CR,
     création de projet `meme_logique_que_rest`) ne sont pas verrouillables hors

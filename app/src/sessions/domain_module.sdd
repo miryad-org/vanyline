@@ -145,7 +145,8 @@ Scenario: sandbox absente de la liste
   Then `VNL-APP-DOM-002` : aucune suppression n'est tentée sans vérification
 
 Tasks:
-  [ ] 0.2.0 `update_project` (module, toolset, skill) ; les comptes d'outils des tests suivent ; test d'abord.
+  [x] 0.2.0 `update_project` (module, toolset, skill) ; les comptes d'outils des tests suivent ; test d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).
   [x] 0.2.0 phase et dernier fetch des projets ; test d'abord.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] 0.1.1 corrections de validation : ces trois Scenario, tests d'abord ; `../../../sandbox/src/git.sdd` porte le champ.

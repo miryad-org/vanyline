@@ -44,6 +44,7 @@ Scenario: contexte manquant
   Then faux
 
 Tasks:
-  [ ] 0.2.0 type `specdd` (besoin d'une sandbox, composant `SpecddWidget`) ; test d'abord.
+  [x] 0.2.0 type `specdd` (besoin d'une sandbox, composant `SpecddWidget`) ; test d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).
   [x] `widgetRegistry.ts` et ses tests (G6).
   [x] Champ `fill` (2026-12-23) : test d'abord, puis `widgetRegistry.ts`.

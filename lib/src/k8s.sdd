@@ -303,7 +303,8 @@ Scenario: changer l'URL d'un projet
   Then un PATCH merge part sur le Project `p1` du namespace d'alice avec le seul `spec.repoUrl`
 
 Tasks:
-  [ ] 0.2.0 `set_project_repo_url` ; test d'abord.
+  [x] 0.2.0 `set_project_repo_url` ; test d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).
   [x] alpha.21 : @VnlK8sClient::set_sandbox_vscode (Must, Scenario `set_sandbox_vscode_patche_et_preserve_le_reste`) ; tests d'abord (corps du patch pur).
   [ ] Cache `owner_tokens` (revue 2026-10-14) : aucune invalidation à la suppression ou à la
     recréation d'un Owner — un jeton orphelin est réutilisé jusqu'à 15 min. Invalider sur

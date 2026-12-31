@@ -89,8 +89,10 @@ Scenario: changer l'URL d'un dépôt depuis la carte
   Then un `PATCH` `{repoUrl: "b"}` part, la carte montre `b` ; sur un refus, un message s'affiche et la saisie est gardée
 
 Tasks:
-  [ ] 0.2.0 changer l'URL du dépôt depuis la carte ; test d'abord.
-  [ ] 0.2.0 groupes de projets (Scenario « ranger un projet », « groupes indisponibles ») ; tests d'abord.
+  [x] 0.2.0 changer l'URL du dépôt depuis la carte ; test d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).
+  [x] 0.2.0 groupes de projets (Scenario « ranger un projet », « groupes indisponibles ») ; tests d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS).
   [x] 0.2.0 date du dernier fetch ; test d'abord.
       Validé 2026-12-27 : validator Sonnet (lot 0.2.0-alpha.4).
   [x] `ProjectsWidget.vue` et ses tests (un test par Scenario) — G6.
