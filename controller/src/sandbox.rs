@@ -647,6 +647,17 @@ pub fn build_sandbox_pod(
             .as_ref()
             .is_some_and(|s| s.languages.iter().any(|l| l == "python"));
 
+    // Entrée LSP `specdd` (tâche 0.2.0 LSP SpecDD, procédé d'`ansible`) :
+    // preset DÉRIVÉ seulement — `spec.toolchains` vide ET `languages`
+    // contient "specdd". Le marqueur `specdd` entraîne toujours la toolchain
+    // `node` (@effective_toolchains), donc son montage LSP
+    // `/toolchains/node-lsp` est toujours présent quand l'entrée est due.
+    let specdd = sandbox.spec.toolchains.is_empty()
+        && project
+            .status
+            .as_ref()
+            .is_some_and(|s| s.languages.iter().any(|l| l == "specdd"));
+
     // Pour chaque toolchain effective, résoudre le LSP et monter le volume dédié
     let mut lsp_entries: Vec<serde_json::Value> = Vec::new();
     for toolchain in &toolchains {
@@ -698,6 +709,18 @@ pub fn build_sandbox_pod(
                 entry["aux"] = serde_json::Value::Array(aux);
             }
             lsp_entries.push(entry);
+            // Entrée `specdd` JUSTE APRÈS son `node` (tâche 0.2.0 LSP SpecDD,
+            // procédé d'`ansible` : ni volume, ni toolchain de plus — le
+            // binaire `vnl-specdd-lsp`, baké dans l'image node
+            // (toolchains/node/Dockerfile), vit dans le montage LSP de
+            // `node`). Pas d'`aux` (jamais de composite specdd).
+            if specdd && toolchain.name == "node" {
+                lsp_entries.push(serde_json::json!({
+                    "name": "specdd",
+                    "bin": "/toolchains/node-lsp/usr/local/bin/vnl-specdd-lsp",
+                    "args": [],
+                }));
+            }
         }
     }
 
@@ -6283,6 +6306,99 @@ mod tests {
         assert!(
             !entries.iter().any(|e| e["name"] == "ansible"),
             "un `spec.toolchains` explicite ne reçoit jamais l'entrée ansible : {entries:?}"
+        );
+    }
+
+    /// Scenario `entrée LSP specdd` (controller/src/sandbox.sdd, tâche 0.2.0
+    /// LSP `SpecDD`) : sur projet DÉRIVÉ portant `specdd`, `VNL_LSP_TOOLCHAINS`
+    /// porte, juste après l'entrée `node`, `{name: "specdd", bin:
+    /// "/toolchains/node-lsp/usr/local/bin/vnl-specdd-lsp", args: []}` —
+    /// procédé d'`ansible` : ni volume ni toolchain de plus ; sans le marqueur
+    /// `specdd` (ou avec un `spec.toolchains` explicite) l'entrée est absente.
+    #[test]
+    fn entree_lsp_specdd() {
+        let ctx = make_ctx();
+
+        // Cas 1 : toolchains dérivées, languages ["specdd"] → entrée présente,
+        // juste après `node`, EXACTEMENT le JSON contrat (sans `aux`).
+        let sandbox = make_sandbox("sb", vec![], None);
+        let project = make_project_with_languages(&["specdd"]);
+        let pod = build_sandbox_pod(&sandbox, &project, &ctx, None);
+        let entries = lsp_env_entries(&pod);
+        assert_eq!(
+            entries.len(),
+            2,
+            "deux entrées attendues (node puis specdd) : {entries:?}"
+        );
+        assert_eq!(entries[0]["name"], "node");
+        assert_eq!(
+            entries[1],
+            serde_json::json!({
+                "name": "specdd",
+                "bin": "/toolchains/node-lsp/usr/local/bin/vnl-specdd-lsp",
+                "args": []
+            }),
+            "l'entrée specdd est exactement le JSON contrat, juste après node : {entries:?}"
+        );
+
+        // Ce n'est pas une toolchain : aucun volume/montage `specdd` — les
+        // seuls volumes toolchain sont ceux de `node`.
+        let volumes = pod
+            .spec
+            .as_ref()
+            .expect("should have spec")
+            .volumes
+            .as_ref()
+            .expect("should have volumes");
+        let vol_names: Vec<&str> = volumes.iter().map(|v| v.name.as_str()).collect();
+        assert!(
+            !vol_names.iter().any(|n| n.contains("specdd")),
+            "aucun volume specdd (l'entrée n'est pas une toolchain) : {vol_names:?}"
+        );
+        assert!(vol_names.contains(&"toolchain-node"));
+        assert!(vol_names.contains(&"toolchain-node-lsp"));
+
+        // Cas 2 : languages sans `specdd` → entrée absente.
+        let project = make_project_with_languages(&["js-ts"]);
+        let pod = build_sandbox_pod(&sandbox, &project, &ctx, None);
+        let entries = lsp_env_entries(&pod);
+        assert!(
+            !entries.iter().any(|e| e["name"] == "specdd"),
+            "sans le marqueur specdd, aucune entrée specdd : {entries:?}"
+        );
+
+        // Cas 3 : `spec.toolchains` explicite [node] → JAMAIS d'entrée
+        // `specdd` (preset dérivé seulement, comme l'entrée `ansible`).
+        let node_tc = Toolchain {
+            name: "node".to_string(),
+            image: "IMG-NODE-EXPLICIT".to_string(),
+            env: BTreeMap::default(),
+            lsp: None,
+        };
+        let sandbox = make_sandbox("sb", vec![node_tc], None);
+        let project = make_project_with_languages(&["specdd"]);
+        let pod = build_sandbox_pod(&sandbox, &project, &ctx, None);
+        let entries = lsp_env_entries(&pod);
+        assert!(
+            !entries.iter().any(|e| e["name"] == "specdd"),
+            "un `spec.toolchains` explicite ne reçoit jamais l'entrée specdd : {entries:?}"
+        );
+
+        // Cas 4 : « après `node` » même avec d'autres toolchains —
+        // languages ["dockerfile", "specdd"] → [node, specdd, docker] :
+        // l'entrée specdd suit IMMÉDIATEMENT node, avant docker.
+        let sandbox = make_sandbox("sb", vec![], None);
+        let project = make_project_with_languages(&["dockerfile", "specdd"]);
+        let pod = build_sandbox_pod(&sandbox, &project, &ctx, None);
+        let entries = lsp_env_entries(&pod);
+        let names: Vec<&str> = entries
+            .iter()
+            .map(|e| e["name"].as_str().expect("name"))
+            .collect();
+        assert_eq!(
+            names,
+            vec!["node", "specdd", "docker"],
+            "specdd suit immédiatement node, avant docker : {names:?}"
         );
     }
 
