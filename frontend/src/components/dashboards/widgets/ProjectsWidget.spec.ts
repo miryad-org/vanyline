@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { defineComponent, h } from 'vue';
 import { mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
@@ -471,5 +473,17 @@ describe('ProjectsWidget', () => {
     // Le message de la ressource est affiché dans le widget.
     const message = wrapper.get('[data-test="project-groups-error"]');
     expect(message.text()).toContain('VNL-APP-PGR-003');
+  });
+});
+// Garde CSS (jsdom ne calcule aucune mise en page).
+describe('menu d’une carte dans la carte', () => {
+  const css = readFileSync(resolve(__dirname, 'ProjectsWidget.vue'), 'utf8');
+  const regle = (selecteur: string): string =>
+    css.split(`\n${selecteur} {`)[1]?.split('}')[0] ?? '';
+
+  it('ancre le panneau sur la carte et le borne à sa largeur', () => {
+    expect(regle('.pw-card .pw-menu')).toContain('position: static');
+    expect(regle('.pw-card .pw-menu__panel')).toContain('max-width: calc(100% - 32px)');
+    expect(regle('.pw-card .pw-menu[open]')).toContain('z-index: 3');
   });
 });

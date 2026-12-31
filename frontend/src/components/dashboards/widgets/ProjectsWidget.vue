@@ -760,6 +760,23 @@ function openProject(name: string): void {
   border-radius: 8px;
 }
 
+/* Menu d'une carte : ancré sur la CARTE (pas sur le bouton « … ») et borné à sa largeur —
+   plus large que la carte, il sortait du widget par la gauche et se faisait couper. */
+.pw-card .pw-menu {
+  position: static;
+}
+
+/* Menu ouvert au-dessus des « … » des cartes suivantes (même z-index sinon : le dernier gagne). */
+.pw-card .pw-menu[open] {
+  z-index: 3;
+}
+
+.pw-card .pw-menu__panel {
+  top: calc(14px + var(--ctl-h, 32px) + 4px);
+  right: 16px;
+  max-width: calc(100% - 32px);
+}
+
 /* Entrées du menu « Ranger dans… » : jamais plus larges que le widget (360 px). */
 .pw-menu__label {
   margin: 4px 8px 2px;
@@ -769,7 +786,7 @@ function openProject(name: string): void {
 
 .pw-menu__item {
   display: block;
-  max-width: min(220px, 70vw);
+  max-width: min(220px, 100%);
   min-height: var(--ctl-h, 32px);
   padding: 0 12px;
   border: none;

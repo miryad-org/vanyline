@@ -56,6 +56,12 @@ Scenario: suppression refusée
   When l'utilisateur confirme
   Then le message du serveur est visible dans le widget
 
+Scenario: menu d'une carte dans la carte
+  Given une carte de la colonne de gauche, plus étroite que le contenu du menu « Ranger dans… »
+  When le menu et son formulaire « Nouveau groupe… » sont ouverts
+  Then le menu est ancré sur la carte et jamais plus large qu'elle : aucune entrée n'est coupée par le bord du widget
+  And le « … » d'une autre carte ne passe pas par-dessus
+
 Scenario: état vide
   Given aucun projet
   When le widget s'affiche
