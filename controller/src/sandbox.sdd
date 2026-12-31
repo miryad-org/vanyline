@@ -303,8 +303,9 @@ Must:
     Job checkout n'est JAMAIS conditionné par `suspended` — une Sandbox créée suspendue
     obtient son worktree (reprise rapide par worktree conservé).
   Calculer la phase sinon : `checked_out == false` ⇒ `"Provisioning"` sans créer le Pod ;
-    sinon Pod existant ⇒ `"Running"` si phase K8s `Running`, `"Failed"` si `Failed`,
-    TOUT autre état (`Pending`, `Unknown`, `Succeeded`…) ⇒ `"Provisioning"` ; Pod absent
+    sinon Pod existant ⇒ `"Running"` si phase K8s `Running` ET conteneur `sandbox` prêt
+    (`containerStatuses[].ready`) ET Pod sans `deletionTimestamp`, `"Failed"` si `Failed` (et pas en suppression),
+    TOUT autre état (`Pending`, `Unknown`, `Succeeded`, pas prêt, en cours d'arrêt…) ⇒ `"Provisioning"` ; Pod absent
     ⇒ `create` du manifeste @build_sandbox_pod puis `"Provisioning"`. Un Pod existant
     n'est JAMAIS patché ni recréé (v1 immutable).
   Maintenir les enfants après la phase, dans l'ordre : @fetch_application (Application
@@ -331,8 +332,9 @@ Must:
     @ControllerError::WorktreeRemovalPending (le finalizer reste) ; présent non succeeded
     ⇒ le code rappelle `create` — cf. `[!]` des `Tasks` pour le 409 qui en résulte.
   Construire @build_controller : `Controller::new(Api::all(client),
-    watcher::Config::default())` — watch cluster-wide de toutes les Sandboxes ; AUCUN
-    watch des ressources dépendantes : la propagation des changements Owner/Project
+    watcher::Config::default())` — watch cluster-wide de toutes les Sandboxes — puis
+    `.owns(Api::<Pod>::all(client), …)` : un changement d'un Pod possédé réconcilie sa Sandbox (les droits
+    `watch` sur les pods existent déjà). Aucun autre watch de dépendance : la propagation des changements Owner/Project
     repose sur l'annotation de bump `vanyline.solidite.fr/egress-bump` patchée par
     ./owner.rs et ./project.rs sur les Sandboxes concernées, plus les requeues.
   Garder le harnais de /tooling.sdd : `expect` uniquement sous
@@ -507,7 +509,19 @@ Handles:
   Cleanup avec Project ou Owner disparus ⇒ worktree abandonné, finalizer levé
     (suppression de la CR jamais bloquée éternellement par un prérequis manquant).
 
+Scenario: un Pod pas prêt ou en cours d'arrêt n'est pas `Running`
+  Given un Pod de phase K8s `Running` dont le conteneur `sandbox` n'est pas prêt, puis un Pod prêt portant un `deletionTimestamp`
+  When la Sandbox est réconciliée
+  Then la phase est `"Provisioning"` dans les deux cas ; prêt et sans suppression, elle est `"Running"`
+
+Scenario: l'état suit le Pod
+  Given une Sandbox `Running`
+  When son Pod redémarre, est supprimé ou redevient prêt
+  Then le changement du Pod déclenche une réconciliation de la Sandbox, sans attendre la remise en file de 300 s
+
 Tasks:
+  [ ] 0.2.0 (retour d'alpha.7 : sandboxes annoncées actives pendant leur redémarrage) : @build_controller surveille les Pods que la Sandbox possède
+    (`owns`), et la phase `Running` exige un conteneur prêt et un Pod sans suppression en cours ; test d'abord.
   [x] 0.2.0 co-localisation sur le volume du workspace, label posé sur les Pods existants ; test d'abord.
       Validé 2026-12-27 : validator Sonnet.
   [ ] 0.2.0 LSP SpecDD : `specdd` détecté et toolchain node montée ⇒ `VNL_LSP_TOOLCHAINS` porte, après `node`, `{name: "specdd", bin: "/toolchains/node-lsp/usr/local/bin/vnl-specdd-lsp", args: []}` (procédé d'`ansible` : ni volume ni toolchain de plus).

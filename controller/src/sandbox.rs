@@ -1716,6 +1716,36 @@ fn pod_has_workspace_label(pod: &Pod) -> bool {
         .is_some_and(|labels| labels.contains_key(WORKSPACE_LABEL))
 }
 
+/// Nom du conteneur principal du Pod sandbox — même littéral que le container
+/// posé par `build_sandbox_pod` ; `pod_phase` n'exige son `ready` que de lui.
+const SANDBOX_CONTAINER_NAME: &str = "sandbox";
+
+/// Phase de la Sandbox d'après son Pod existant (pur, aucun appel réseau) :
+/// `"Running"` si phase K8s `Running` ET conteneur `sandbox` prêt
+/// (`containerStatuses[].ready`) ET Pod sans `metadata.deletionTimestamp` ;
+/// `"Failed"` si phase K8s `Failed` et pas en suppression ; TOUT autre état
+/// (`Pending`, `Unknown`, `Succeeded`, pas prêt, en cours d'arrêt, conteneurs
+/// absents…) ⇒ `"Provisioning"` (sandbox.sdd, Must « Calculer la phase sinon »,
+/// Scenario « un Pod pas prêt ou en cours d'arrêt n'est pas `Running` »).
+fn pod_phase(pod: &Pod) -> String {
+    let deleting = pod.metadata.deletion_timestamp.is_some();
+    let k8s_phase = pod.status.as_ref().and_then(|s| s.phase.as_deref());
+    let sandbox_container_ready = pod
+        .status
+        .as_ref()
+        .and_then(|s| s.container_statuses.as_ref())
+        .is_some_and(|statuses| {
+            statuses
+                .iter()
+                .any(|cs| cs.name == SANDBOX_CONTAINER_NAME && cs.ready)
+        });
+    match k8s_phase {
+        Some("Running") if sandbox_container_ready && !deleting => "Running".to_string(),
+        Some("Failed") if !deleting => "Failed".to_string(),
+        _ => "Provisioning".to_string(),
+    }
+}
+
 // tooling.sdd D4 — sandbox.sdd §"Gate d'@apply" et règles de réconciliation :
 // @apply déroule séquentiellement le gate cloned, le Job checkout, la suspension,
 // le Pod, le Service, la netpol egress et l'Ingress (miroir application_ref) —
@@ -1850,11 +1880,7 @@ async fn apply(sandbox: &Sandbox, ctx: &Context, ns: &str) -> Result<Action, Con
     } else if !checked_out {
         "Provisioning".to_string()
     } else if let Some(pod) = &existing_pod {
-        match pod.status.as_ref().and_then(|s| s.phase.as_deref()) {
-            Some("Running") => "Running".to_string(),
-            Some("Failed") => "Failed".to_string(),
-            _ => "Provisioning".to_string(),
-        }
+        pod_phase(pod)
     } else {
         let pod = build_sandbox_pod(sandbox, &project, &pod_ctx, restate_url.as_deref());
         pods.create(&PostParams::default(), &pod).await?;
@@ -2068,15 +2094,23 @@ pub fn error_policy(_sandbox: Arc<Sandbox>, error: &ControllerError, _ctx: Arc<C
     }
 }
 
+/// Construit le controller des Sandboxes : watch cluster-wide de toutes les
+/// Sandboxes PLUS `.owns(Api::<Pod>::all(client), …)` — un changement d'un Pod
+/// possédé réconcilie sa Sandbox sans attendre la remise en file de 300 s
+/// (sandbox.sdd, Must « Construire `build_controller` », Scenario « l'état suit
+/// le Pod »). Aucun autre watch de dépendance.
 pub fn build_controller(client: Client) -> Controller<Sandbox> {
-    let sandboxes: Api<Sandbox> = Api::all(client);
+    let sandboxes: Api<Sandbox> = Api::all(client.clone());
+    let pods: Api<Pod> = Api::all(client);
     Controller::new(sandboxes, kube::runtime::watcher::Config::default())
+        .owns(pods, kube::runtime::watcher::Config::default())
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+    use k8s_openapi::api::core::v1::{ContainerStatus, PodStatus};
     use std::sync::{Mutex, PoisonError};
     use vanyline_crds::{
         ApplicationSpec, IngressControllerRef, ProjectSpec, ProjectStatus, SandboxSpec,
@@ -3895,6 +3929,152 @@ mod tests {
         let rp = condition(&status, "RestartPending");
         assert_eq!(rp.status, "True");
         assert_eq!(rp.reason, "SpecDrift");
+    }
+
+    // ===== pod_phase (sandbox.sdd, tâche 0.2.0 « retour d'alpha.7 ») =====
+    // Scenario « un Pod pas prêt ou en cours d'arrêt n'est pas `Running` » :
+    // Running exige la phase K8s Running, le conteneur `sandbox` prêt et
+    // l'absence de `deletionTimestamp`. Scenario « l'état suit le Pod » :
+    // couvert par `.owns(Api::<Pod>, …)` de build_controller (voir
+    // `build_controller_construit` — pas de harnais cluster dans ce crate).
+
+    fn make_pod_with_status(
+        phase: Option<&str>,
+        container_statuses: Option<Vec<ContainerStatus>>,
+        deleting: bool,
+    ) -> Pod {
+        Pod {
+            metadata: ObjectMeta {
+                deletion_timestamp: deleting.then(|| {
+                    k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
+                        k8s_openapi::jiff::Timestamp::now(),
+                    )
+                }),
+                ..Default::default()
+            },
+            status: phase.map(|p| PodStatus {
+                phase: Some(p.to_string()),
+                container_statuses,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn sandbox_container_status(name: &str, ready: bool) -> ContainerStatus {
+        ContainerStatus {
+            name: name.to_string(),
+            ready,
+            ..Default::default()
+        }
+    }
+
+    // Phase K8s Running + conteneur `sandbox` pas prêt ⇒ pas Running.
+    #[test]
+    fn phase_running_exige_le_conteneur_sandbox_pret() {
+        let pas_pret = make_pod_with_status(
+            Some("Running"),
+            Some(vec![sandbox_container_status("sandbox", false)]),
+            false,
+        );
+        assert_eq!(
+            pod_phase(&pas_pret),
+            "Provisioning",
+            "un Pod Running dont le conteneur sandbox n'est pas prêt n'est pas Running"
+        );
+
+        let pret = make_pod_with_status(
+            Some("Running"),
+            Some(vec![sandbox_container_status("sandbox", true)]),
+            false,
+        );
+        assert_eq!(
+            pod_phase(&pret),
+            "Running",
+            "prêt et sans suppression, la phase est Running"
+        );
+    }
+
+    // Pod prêt mais en cours d'arrêt (deletionTimestamp) ⇒ pas Running,
+    // et Failed en suppression ⇒ Provisioning.
+    #[test]
+    fn phase_en_cours_d_arret_pas_running_ni_failed() {
+        let pret_supprime = make_pod_with_status(
+            Some("Running"),
+            Some(vec![sandbox_container_status("sandbox", true)]),
+            true,
+        );
+        assert_eq!(
+            pod_phase(&pret_supprime),
+            "Provisioning",
+            "un Pod prêt portant un deletionTimestamp n'est pas Running"
+        );
+
+        let failed_supprime = make_pod_with_status(
+            Some("Failed"),
+            Some(vec![sandbox_container_status("sandbox", false)]),
+            true,
+        );
+        assert_eq!(
+            pod_phase(&failed_supprime),
+            "Provisioning",
+            "Failed en cours de suppression ⇒ Provisioning"
+        );
+    }
+
+    // Phase K8s Failed (sans suppression) ⇒ Failed, quels que soient les conteneurs.
+    #[test]
+    fn phase_failed_sans_suppression() {
+        let failed = make_pod_with_status(Some("Failed"), None, false);
+        assert_eq!(pod_phase(&failed), "Failed");
+    }
+
+    // Conteneurs absents (status sans containerStatuses, ou liste vide) ⇒
+    // jamais Running ; autres phases K8s ⇒ Provisioning.
+    #[test]
+    fn phase_conteneurs_absents_ou_autres_phases_provisioning() {
+        let sans_statuses = make_pod_with_status(Some("Running"), None, false);
+        assert_eq!(
+            pod_phase(&sans_statuses),
+            "Provisioning",
+            "Running sans containerStatuses ⇒ pas Running"
+        );
+
+        let statuses_vide = make_pod_with_status(Some("Running"), Some(vec![]), false);
+        assert_eq!(pod_phase(&statuses_vide), "Provisioning");
+
+        // Un autre conteneur prêt ne suffit pas : seul `sandbox` compte.
+        let autre_conteneur = make_pod_with_status(
+            Some("Running"),
+            Some(vec![sandbox_container_status("sidecar", true)]),
+            false,
+        );
+        assert_eq!(
+            pod_phase(&autre_conteneur),
+            "Provisioning",
+            "le conteneur prêt doit être nommé comme le conteneur principal"
+        );
+
+        for phase in ["Pending", "Unknown", "Succeeded"] {
+            let pod = make_pod_with_status(
+                Some(phase),
+                Some(vec![sandbox_container_status("sandbox", true)]),
+                false,
+            );
+            assert_eq!(pod_phase(&pod), "Provisioning", "phase K8s {phase}");
+        }
+
+        let sans_status = Pod::default();
+        assert_eq!(pod_phase(&sans_status), "Provisioning", "status absent");
+    }
+
+    // Scenario « l'état suit le Pod » : le watch des Pods possédés est posé
+    // dans build_controller — sans harnais cluster dans ce crate, seule la
+    // construction est vérifiable hors ligne (garde de non-régression ;
+    // `Controller::new` a besoin d'un runtime tokio).
+    #[tokio::test]
+    async fn build_controller_construit() {
+        let _controller = build_controller(offline_client());
     }
 
     // ===== VS Code par sandbox (sandbox.sdd, tâche « VS Code par sandbox », /dsd/sandbox/vscode.md) =====
