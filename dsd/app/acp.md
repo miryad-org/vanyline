@@ -134,6 +134,14 @@ projet, depuis un pod propre à l'utilisateur. « ACP ailleurs que sur les écra
       abonnement : l'utilisateur authentifie lui-même son client (`DEC-3`).
     - **Source:** user instruction, 2026-12-27
 
+- **DEC-6 - `rhai_pad` hors session et transcription viennent de miryad-core** (2026-12-31)
+    - **Decision:** miryad-core (avec lymaille) rend le `rhai_pad` d'un contexte hors session, assemblé comme pour un tour (mêmes toolsets, droits et
+      masquage) et exécuté sans modèle ; la transcription d'un agent externe est une session « externe » du même magasin, alimentée par l'hôte, donc
+      listée, cherchée, supprimée et purgée comme les autres.
+    - **Alternatives:** assemblage reconstruit dans `app` (écarté : droits et masquage dupliqués) ; table de transcriptions propre à `app` (écartée :
+      liste, recherche, suppression et purge à refaire).
+    - **Source:** user instruction, 2026-12-31
+
 ## Essai réalisé
 
 2026-12-27, sandbox de l'instance de test, `@agentclientprotocol/claude-agent-acp` 0.120.1, ACP version 1 :
@@ -182,9 +190,8 @@ Source: user instruction, 2026-12-25 (dernier lot) ; ASSUMPTION : spike anticip�
 
 - **OI-1:** Commandes exactes des modèles préremplis (adaptateur de claude et de codex, `vibe-acp`, `opencode acp`) :
   à vérifier au spike.
-- **OI-2:** Stocker la transcription d'une session que lymaille ne conduit pas : table propre à `app`, ou extension du
-  magasin de miryad-core ? (`docs/chantier-0.2.0-miryad-core.md`). **TBD.**
-- **OI-3:** Exposer un `rhai_pad` hors d'une session lymaille : même amendement. **TBD.**
+- **OI-2:** tranché par `DEC-6`.
+- **OI-3:** tranché par `DEC-6`.
 - **OI-5:** Exposer les skills par le pont et remplacer le prompt système par celui de l'agent de vanyline : à essayer avant `FR-12`. **TBD.**
 - **OI-4:** Une sandbox sans toolchain node ou python ne peut pas exécuter la plupart des clients : avertir, ou tirer la
   toolchain ? **TBD.**
