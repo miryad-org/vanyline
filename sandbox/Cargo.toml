@@ -72,6 +72,9 @@ tracing-opentelemetry = { version = "0.33", default-features = false }
 
 vanyline-tools = { path = "../tools" }
 vanyline-health = { path = "../health" }
+# Lecture des éléments ouverts SpecDD/DSD du worktree (`./specdd.sdd`) :
+# route `GET /specdd` et outil MCP `specdd`, même empreinte que la santé du code.
+vanyline-specdd = { path = "../specdd" }
 vanyline-crds = { path = "../crds" }
 kube = { version = "4", default-features = false, features = ["client", "rustls-tls", "ring"] }
 k8s-openapi = { version = "0.28", features = ["latest", "schemars"] }

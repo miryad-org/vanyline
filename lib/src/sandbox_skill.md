@@ -1,12 +1,12 @@
 ---
 name: sandbox
-description: Agir sur la sandbox de l'utilisateur — lire, créer, modifier et retrouver les fichiers, exécuter des commandes, naviguer les symboles via le LSP, lire la santé du code — avec les fonctions du toolset sandbox, les erreurs VNL-TLS/VNL-SBX et leurs remèdes.
+description: Agir sur la sandbox de l'utilisateur — lire, créer, modifier et retrouver les fichiers, exécuter des commandes, naviguer les symboles via le LSP, lire la santé du code et les éléments ouverts SpecDD — avec les fonctions du toolset sandbox, les erreurs VNL-TLS/VNL-SBX et leurs remèdes.
 ---
 
 # La sandbox : fichiers, commandes, symboles, santé
 
 La sandbox est l'environnement de travail de l'utilisateur : son workspace de
-projet, ses toolchains, ses serveurs LSP. Le toolset expose dix-huit
+projet, ses toolchains, ses serveurs LSP. Le toolset expose dix-neuf
 fonctions — **chacune prend UNE map d'arguments** — et **la sandbox valide** :
 un champ inconnu ou mal typé est refusé, ne devine jamais un champ, emploie
 exactement ceux nommés ci-dessous.
@@ -121,6 +121,20 @@ Lit l'état calculé en arrière-plan — il ne déclenche JAMAIS de calcul.
 sandbox::code_health(#{})                                      // résumé
 sandbox::code_health(#{ detail: "issues", path: "src/", limit: 50 })
 sandbox::code_health(#{ detail: "coverage" })
+```
+
+## Éléments ouverts SpecDD/DSD : `specdd`
+
+Lit les éléments ouverts du worktree — tâches `[ ]`/`[!]`/`[?]` des `.sdd`,
+Open Issues de `dsd/**/*.md` — lecture seule, cache par empreinte du worktree.
+Champs optionnels : `kinds`, `path` (préfixe), `query`, `limit` (défaut 50,
+plafond 200, coupe annoncée) ; `governing: true` rend les specs gouvernant
+`path` (alors requis) au lieu des éléments.
+
+```rhai
+sandbox::specdd(#{})
+sandbox::specdd(#{ kinds: ["task_open"], path: "app/", limit: 20 })
+sandbox::specdd(#{ governing: true, path: "app/src/main.rs" })
 ```
 
 ## Erreurs courantes et remèdes

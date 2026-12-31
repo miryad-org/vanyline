@@ -1026,9 +1026,10 @@ pub fn toolchain_for_path(path: &str) -> Option<(&'static str, &'static str)> {
 /// symboles) ; since task 06, `inspect_symbol` (composition def + refs en un
 /// appel, nom sans préfixe `lsp_` — design §tableau tools) ; since task 08d,
 /// `edit_and_check` (édition + diff de diagnostics — 16 tools MCP au
-/// total, 17 avec `code_health` et 18 avec `view_image`, déclarés séparément
+/// total, 17 avec `code_health`, 18 avec `view_image`, déclarés séparément
 /// par `code_health_tool` et `view_image_tool`, specs `./health.sdd`,
-/// `./tools_impl.sdd`).
+/// `./tools_impl.sdd` ; 19 avec `specdd`, déclaré par `./specdd.rs`,
+/// spec `./specdd.sdd`).
 // tooling.sdd D3b — tools_impl.sdd §Purpose 3 : @lsp_tools porte les 8 déclarations
 // `tools/list` contractées (une entrée = un bloc json littéral) ; scinder viderait
 // le contrat hors du seul fichier qui le porte.
@@ -7496,9 +7497,10 @@ mod tests {
         ];
         // Outils hors périmètre fichier, classés explicitement (un nouvel outil
         // non classé fait échouer le test).
-        const HORS_FICHIERS: [&str; 10] = [
+        const HORS_FICHIERS: [&str; 11] = [
             "execute_command",
             "code_health",
+            "specdd",
             "lsp_diagnostics",
             "lsp_definition",
             "lsp_references",

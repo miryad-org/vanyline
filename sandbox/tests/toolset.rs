@@ -119,7 +119,7 @@ fn fonctions_declarees(source: &str) -> BTreeSet<(String, usize)> {
 #[tokio::test]
 async fn chaque_outil_de_la_sandbox_est_enrobe() {
     let outils = inventaire_tools_list().await;
-    assert_eq!(outils.len(), 18, "l'inventaire MCP compte 18 outils");
+    assert_eq!(outils.len(), 19, "l'inventaire MCP compte 19 outils");
 
     let declarees = fonctions_declarees(SANDBOX_TOOLSET_SOURCE);
     let noms_declares: BTreeSet<String> = declarees.iter().map(|(nom, _)| nom.clone()).collect();
@@ -198,15 +198,15 @@ fn citations_d_outils(skill: &str) -> BTreeSet<String> {
 /// (`lib/src/sandbox_toolset.sdd`) : chaque nom du `tools/list` figure entre
 /// accents graves dans `SANDBOX_SKILL_SOURCE`, aucune fonction citée entre
 /// `sandbox::` ou en `Usage:` n'est absente de l'inventaire, et l'en-tête porte
-/// `name: vanyline-sandbox`.
+/// `name: sandbox`.
 #[tokio::test]
 async fn le_skill_nomme_chaque_outil_de_la_sandbox() {
     let outils = inventaire_tools_list().await;
     let skill = SANDBOX_SKILL_SOURCE;
 
     assert!(
-        skill.contains("name: vanyline-sandbox"),
-        "l'en-tête du skill porte `name: vanyline-sandbox`"
+        skill.contains("name: sandbox"),
+        "l'en-tête du skill porte `name: sandbox`"
     );
     for outil in &outils {
         assert!(

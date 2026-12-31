@@ -9537,6 +9537,7 @@ dependencies = [
  "vanyline-health",
  "vanyline-lib",
  "vanyline-sandbox",
+ "vanyline-specdd",
  "vanyline-tools",
 ]
 

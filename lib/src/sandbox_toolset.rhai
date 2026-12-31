@@ -166,3 +166,16 @@ fn code_health(args) {
 fn view_image(args) {
     sandbox::view_image(args)
 }
+
+/// Usage: specdd(#{kinds: ["task_open"], limit: 20})
+/// Lit les éléments ouverts SpecDD/DSD du worktree (tâches `[ ]`/`[!]`/`[?]`
+/// des fichiers `.sdd`, Open Issues des documents `dsd/**/*.md`) — lecture
+/// seule, cache par empreinte du worktree. Tous les champs sont optionnels :
+/// `kinds` (`task_open`, `task_blocked`, `task_question`, `open_issue`),
+/// `path` (filtre de préfixe), `query` (sous-chaîne insensible à la casse),
+/// `limit` (max d'éléments rendus, défaut 50, plafond 200, coupe annoncée) ;
+/// `governing: true` rend au lieu des éléments les specs gouvernant `path`
+/// (de la racine au plus proche — `path` alors requis).
+fn specdd(args) {
+    sandbox::specdd(args)
+}

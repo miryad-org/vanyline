@@ -3900,9 +3900,9 @@ mod tests {
     //    `Can modify` : les tests d'assemblage du source vivent dans `app`, qui dépend
     //    déjà de `lymaille`).
 
-    /// Les 18 outils de la sandbox (`lib/src/sandbox_toolset.sdd` `Must`) : le module
+    /// Les 19 outils de la sandbox (`lib/src/sandbox_toolset.sdd` `Must`) : le module
     /// factice enrobe chacun sous son propre nom.
-    const OUTILS_SANDBOX: [&str; 18] = [
+    const OUTILS_SANDBOX: [&str; 19] = [
         "read_file",
         "write_file",
         "edit_file",
@@ -3921,6 +3921,7 @@ mod tests {
         "edit_and_check",
         "code_health",
         "view_image",
+        "specdd",
     ];
 
     /// Le journal d'un module factice : le nom et l'argument (représentation Rhai) de
@@ -3980,7 +3981,7 @@ mod tests {
 
     /// Scenario « le source s'assemble sur la dépendance »
     /// (`lib/src/sandbox_toolset.sdd`) : le source réel est évalué avec un module
-    /// factice enregistré sous `sandbox` ; chacune des 18 fonctions atteint la fonction
+    /// factice enregistré sous `sandbox` ; chacune des 19 fonctions atteint la fonction
     /// de son propre nom avec la map inchangée, et sa valeur revient telle quelle.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn le_source_s_assemble_sur_la_dependance() {

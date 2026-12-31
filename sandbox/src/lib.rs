@@ -35,6 +35,9 @@ pub mod maint;
 /// Serveur MCP HTTP de la sandbox : `POST /mcp`, JSON-RPC 2.0 sans état, dispatch
 /// des tools vers `tools_impl` (spec : `./mcp.sdd`).
 pub mod mcp;
+/// Éléments ouverts SpecDD/DSD du worktree : route `GET /specdd` et outil MCP
+/// `specdd`, cache par empreinte du worktree (spec : `./specdd.sdd`).
+pub mod specdd;
 pub mod telemetry;
 /// Backend des 18 tools MCP de la sandbox : garde de confinement du workspace,
 /// dispatchs `filesystem`/`search`/`command`/`lsp`/`edit_and_check`/`code_health`
@@ -273,6 +276,9 @@ pub fn build_app(state: AppState) -> Router {
         .route("/mcp", post(mcp::handle))
         .route("/code-health", get(health::handle_get))
         .route("/code-health/refresh", post(health::handle_refresh))
+        // Éléments ouverts SpecDD/DSD du worktree (spec `./specdd.sdd`) :
+        // même protection que `/code-health` (jeton de l'Owner).
+        .route("/specdd", get(specdd::handle_get))
         .route("/git/status", get(git::handle_status))
         .route("/git/unpushed", get(git::handle_unpushed))
         .route("/git/diff", get(git::handle_diff))

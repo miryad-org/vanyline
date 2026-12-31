@@ -134,6 +134,9 @@ pub(crate) fn handle_tools_list(id: Option<Value>) -> JsonRpcResponse {
     // `code_health` (health.sdd `Exposes`) : déclaré avec les outils LSP, dans
     // la même famille de déclarations de ./tools_impl.rs.
     tools.push(tools_impl::code_health_tool());
+    // `specdd` (specdd.sdd `Exposes`) : lecture seule des éléments ouverts
+    // SpecDD/DSD du worktree, déclaré après `code_health`.
+    tools.push(crate::specdd::specdd_tool());
     JsonRpcResponse::ok(id, serde_json::json!({ "tools": tools }))
 }
 
@@ -173,9 +176,14 @@ pub(crate) async fn handle_tools_call(
         // `edit_and_check` (tâche 08d) : frère de `dispatch_lsp`, même forme
         // `Option<Value>` — `None` si le nom est étranger à cette famille.
         JsonRpcResponse::ok(id, result)
-    } else if let Some(result) = tools_impl::dispatch_code_health(state, name, arguments) {
+    } else if let Some(result) = tools_impl::dispatch_code_health(state, name, arguments.clone()) {
         // `code_health` (health.sdd) : lecture pure du snapshot de santé, forme
         // synchrone `Option<Value>` — `None` si le nom est étranger.
+        JsonRpcResponse::ok(id, result)
+    } else if let Some(result) = crate::specdd::dispatch_specdd(state, name, arguments).await {
+        // `specdd` (specdd.sdd) : lecture des éléments ouverts du worktree,
+        // cache par empreinte — forme `Option<Value>`, `None` si le nom est
+        // étranger.
         JsonRpcResponse::ok(id, result)
     } else {
         JsonRpcResponse::err(id, -32602, format!("Unknown tool: {name}"))
@@ -231,7 +239,7 @@ mod tests {
         let resp = handle_tools_list(Some(serde_json::json!(1)));
         let result = resp.result.unwrap();
         let tools = result["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 18);
+        assert_eq!(tools.len(), 19);
         let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"read_file"));
         assert!(names.contains(&"write_file"));
@@ -440,6 +448,9 @@ mod tests {
     // (tâche 0.2.0 : l'inventaire passe de 17 à 18 — `view_image`, famille
     // filesystem, déclaré après `list_directory` ; titre aligné sur le
     // Scenario de mcp.sdd.)
+    // puis 18 → 19 avec `specdd` (specdd.sdd `Exposes`, déclaré après
+    // `code_health`) : le Scenario « 18 entrées » de mcp.sdd est périmé —
+    // écart de spec signalé, la spec mcp.sdd doit être realignée.
     #[tokio::test]
     async fn outils_listes_en_noms_origine_et_18_entrees() {
         let dir = tempfile::tempdir().unwrap();
@@ -448,13 +459,14 @@ mod tests {
         let v = json_body(post_mcp_authed(dir.path(), body).await).await;
         let tools = v["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 18);
+        assert_eq!(names.len(), 19);
         assert!(names.iter().all(|n| !n.starts_with('/')));
         assert_eq!(names[0], "read_file");
         assert_eq!(names[5], "view_image");
         assert_eq!(names[8], "execute_command");
         assert_eq!(names[16], "edit_and_check");
         assert_eq!(names[17], "code_health");
+        assert_eq!(names[18], "specdd");
         assert!(v["result"].get("nextCursor").is_none());
     }
 
