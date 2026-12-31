@@ -7,7 +7,8 @@
 // les filtres ; filtre par composant ; recherche ; « fichier ouvert » (éléments du
 // fichier édité ou des specs qui le gouvernent) ; tri par composant puis fichier
 // (défaut). Au plus 200 entrées rendues puis « … N autres ». Les filtres vivent
-// dans le widget : ils survivent à un rechargement de la liste.
+// dans le widget : ils survivent à un rechargement de la liste. Le bouton
+// « Actualiser » relit la liste (Must).
 // Clic : ouvre le fichier à la ligne (route nommée `ide`, requête `file` et
 // `line`, comme CodeHealthWidget). « Envoyer à l'assistant » joint l'élément
 // (genre `spec`, sendToAssistant.sdd / attachments.sdd). Le texte des éléments
@@ -250,6 +251,11 @@ function attach(item: SpecddItem): void {
         >
           Fichier ouvert
         </button>
+        <!-- « Actualiser » relit la liste (Must) ; les filtres, qui vivent dans
+             le widget, survivent à la relecture. -->
+        <button type="button" data-test="specdd-refresh" class="sw-refresh" @click="load()">
+          Actualiser
+        </button>
       </div>
 
       <!-- Fichiers illisible(s) : signalés, sans interrompre les autres (FR-2). -->
@@ -341,7 +347,8 @@ function attach(item: SpecddItem): void {
 }
 
 .sw-counter:focus-visible,
-.sw-open-file:focus-visible {
+.sw-open-file:focus-visible,
+.sw-refresh:focus-visible {
   outline: 2px solid var(--accent, #4c6ef5);
   outline-offset: 2px;
 }
@@ -389,6 +396,19 @@ function attach(item: SpecddItem): void {
 .sw-open-file--active {
   color: var(--accent, #4c6ef5);
   border-color: var(--accent, #4c6ef5);
+}
+
+/* « Actualiser » : relit la liste (même relief que les autres filtres). */
+.sw-refresh {
+  min-height: var(--ctl-h, 32px);
+  padding: 0 10px;
+  border: 1px solid var(--border, #d1d9e0);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted, #59636e);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
 }
 
 /* Fichiers illisible(s) : avertissement, jamais bloquant. */

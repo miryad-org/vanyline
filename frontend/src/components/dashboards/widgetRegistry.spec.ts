@@ -6,11 +6,12 @@ import { WIDGET_TYPES, canMount, lookup } from './widgetRegistry';
 import type { WidgetType } from './widgetRegistry';
 
 // Scenarios de widgetRegistry.sdd. Le test d'alignement lit les noms dans
-// app/src/dashboards/registry.rs (les onze types de domaine, `feed` et `memory` ajoutés
-// en alpha.21, `usage` pour l'observabilité) et dans le registre de la crate miryad-core
-// (les six types génériques de `GENERIC_TYPES`) et les compare à la table frontend.
+// app/src/dashboards/registry.rs (les douze types de domaine, `specdd` ajouté en
+// 0.2.0, `feed` et `memory` ajoutés en alpha.21, `usage` pour l'observabilité)
+// et dans le registre de la crate miryad-core (les six types génériques de
+// `GENERIC_TYPES`) et les compare à la table frontend.
 
-const DIX_SEPT: WidgetType[] = [
+const TYPES_ATTENDUS: WidgetType[] = [
   'artifacts',
   'bar',
   'chat',
@@ -25,6 +26,7 @@ const DIX_SEPT: WidgetType[] = [
   'runs',
   'sandboxes',
   'scripted',
+  'specdd',
   'timeseries',
   'usage',
   'workflows',
@@ -48,7 +50,7 @@ function nomsDuRegistreApp(): string[] {
   }
   const source = readFileSync(chemin, 'utf8');
   const noms = [...source.matchAll(/WidgetTypeDef::new\(\s*"([^"]+)"/g)].map((m) => m[1] as string);
-  expect(noms.length, "le registre de l'app déclare onze types").toBe(11);
+  expect(noms.length, "le registre de l'app déclare douze types").toBe(12);
   return noms;
 }
 
@@ -77,12 +79,13 @@ function nomsDeLaCrate(): string[] {
 
 describe('widgetRegistry', () => {
   // Comptage adapté (même décision que le registre de l'app, app/src/dashboards/registry.rs) :
-  // dix-sept types après l'ajout de `usage` (`dsd/workspaces/observability.md#FR-15`,
-  // UsageWidget.sdd) — onze types de domaine et les six génériques.
-  it('Scenario: les types connus — les dix-sept noms, avec leurs needs', () => {
-    expect(Object.keys(WIDGET_TYPES).sort()).toEqual([...DIX_SEPT].sort());
+  // dix-huit types après l'ajout de `specdd` (0.2.0, besoin d'une sandbox comme
+  // `code-health`) — douze types de domaine et les six génériques.
+  it('Scenario: les types connus — les dix-huit noms, avec leurs needs', () => {
+    expect(Object.keys(WIDGET_TYPES).sort()).toEqual([...TYPES_ATTENDUS].sort());
     expect(WIDGET_TYPES.artifacts.needs).toStrictEqual({ project: true, sandbox: false });
     expect(WIDGET_TYPES['code-health'].needs).toStrictEqual({ project: false, sandbox: true });
+    expect(WIDGET_TYPES.specdd.needs).toStrictEqual({ project: false, sandbox: true });
     expect(WIDGET_TYPES.dashboards.needs).toStrictEqual({ project: true, sandbox: false });
     expect(WIDGET_TYPES.feed.needs).toStrictEqual({ project: true, sandbox: false });
     expect(WIDGET_TYPES.memory.needs).toStrictEqual({ project: true, sandbox: false });
@@ -98,15 +101,15 @@ describe('widgetRegistry', () => {
   // widgets ont la hauteur de leur contenu.
   it('champ fill : vrai pour chat, timeseries, bar, pie ; faux pour les autres', () => {
     const fill = ['chat', 'timeseries', 'bar', 'pie'] as WidgetType[];
-    for (const type of DIX_SEPT) {
+    for (const type of TYPES_ATTENDUS) {
       expect(WIDGET_TYPES[type].fill, `fill de ${type}`).toBe(fill.includes(type));
     }
   });
 
-  it("alignement sur le registre de l'app : les onze noms de registry.rs et les six de la crate", () => {
+  it("alignement sur le registre de l'app : les douze noms de registry.rs et les six de la crate", () => {
     const attente = [...nomsDuRegistreApp(), ...nomsDeLaCrate()].sort();
     expect(Object.keys(WIDGET_TYPES).sort()).toStrictEqual(attente);
-    expect(attente).toHaveLength(17);
+    expect(attente).toHaveLength(18);
   });
 
   it('Scenario: type inconnu — lookup("hologramme") rend undefined', () => {
@@ -120,6 +123,14 @@ describe('widgetRegistry', () => {
     expect(canMount('workflows', { project: 'demo' })).toBe(true);
     expect(canMount('runs', {})).toBe(true);
     expect(canMount('hologramme', {})).toBe(false);
+  });
+
+  // Tâche 0.2.0 : `specdd` exige une sandbox (comme `code-health`) ; sur un écran
+  // d'accueil (aucun contexte) il ne se monte pas.
+  it('specdd exige une sandbox : sans sandbox le widget ne se monte pas', () => {
+    expect(canMount('specdd', {})).toBe(false);
+    expect(canMount('specdd', { project: 'demo' })).toBe(false);
+    expect(canMount('specdd', { sandbox: 'sb1' })).toBe(true);
   });
 
   it('feed exige un projet : sans projet le widget ne se monte pas (FeedWidget.sdd, Scenario: sans projet)', () => {

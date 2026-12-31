@@ -1,7 +1,7 @@
 //! Registre des types de widgets (`FR-4`, `DEC-1`) — contrat : `./registry.sdd`.
 //! Montée 0.5.0 : le registre est celui de miryad-core (`miryad_core::dashboards::WidgetRegistry`)
 //! — les six types génériques de la crate (`bar`, `markdown`, `mermaid`, `pie`, `scripted`,
-//! `timeseries`) et les onze types de domaine de vanyline. Ce fichier ne fait que le composer :
+//! `timeseries`) et les douze types de domaine de vanyline. Ce fichier ne fait que le composer :
 //! nom, schéma JSON déclaratif de `config` (les clés inconnues sont tolérées), contrôle de
 //! contexte par forme d'écran (`./screen.sdd`). Les besoins et la source de données de l'ancien
 //! registre sont devenus le contrôle de contexte ; la validation de la `config` est celle de la
@@ -64,7 +64,7 @@ pub fn registre() -> Result<miryad_core::dashboards::WidgetRegistry, AppError> {
     });
 
     let objet = || json!({"type": "object"});
-    let definitions: [WidgetTypeDef; 11] = [
+    let definitions: [WidgetTypeDef; 12] = [
         WidgetTypeDef::new("artifacts", objet()).with_context_check(std::sync::Arc::clone(&projet)),
         WidgetTypeDef::new("chat", objet()).with_context_check(std::sync::Arc::clone(&tous)),
         WidgetTypeDef::new("code-health", objet())
@@ -88,6 +88,9 @@ pub fn registre() -> Result<miryad_core::dashboards::WidgetRegistry, AppError> {
         )
         .with_context_check(std::sync::Arc::clone(&tous)),
         WidgetTypeDef::new("sandboxes", objet()).with_context_check(std::sync::Arc::clone(&tous)),
+        // `specdd` (0.2.0) : admis comme `code-health` sur une sandbox seulement —
+        // les éléments ouverts SpecDD/DSD d'une sandbox (`SpecddWidget.sdd`).
+        WidgetTypeDef::new("specdd", objet()).with_context_check(std::sync::Arc::clone(&sandbox)),
         // `usage` (observabilité, `dsd/workspaces/observability.md#FR-15`) : écran projet
         // ou sandbox ; `home` n'a ni projet ni sandbox à consommer.
         WidgetTypeDef::new("usage", objet())
@@ -111,10 +114,11 @@ mod registre_tests {
     use super::*;
     use serde_json::json;
 
-    /// Les six génériques de la crate et les onze types de domaine de vanyline
-    /// (`usage` ajouté pour l'observabilité, `dsd/workspaces/observability.md#FR-15`),
+    /// Les six génériques de la crate et les douze types de domaine de vanyline
+    /// (`specdd` ajouté en 0.2.0, admis comme `code-health` sur `sandbox/…` seul ;
+    /// `usage` ajouté pour l'observabilité, `dsd/workspaces/observability.md#FR-15`),
     /// et eux seuls.
-    const TYPES_ATTENDUS: [&str; 17] = [
+    const TYPES_ATTENDUS: [&str; 18] = [
         "artifacts",
         "bar",
         "chat",
@@ -129,14 +133,15 @@ mod registre_tests {
         "runs",
         "sandboxes",
         "scripted",
+        "specdd",
         "timeseries",
         "usage",
         "workflows",
     ];
 
-    /// Scenario: `quatorze types sont connus` (comptage adapté : dix-sept types après
-    /// l'ajout de `usage`, `dsd/workspaces/observability.md#FR-15`) — les six génériques
-    /// et les onze de la table, et eux seuls.
+    /// Scenario: `quatorze types sont connus` (comptage adapté : dix-huit types après
+    /// l'ajout de `specdd`, 0.2.0 — admis comme `code-health` sur une sandbox
+    /// seulement) — les six génériques et les douze de la table, et eux seuls.
     #[test]
     fn dix_sept_types_sont_connus() {
         let registry = registre().expect("le registre se construit");
@@ -145,7 +150,41 @@ mod registre_tests {
         assert_eq!(
             noms,
             TYPES_ATTENDUS.to_vec(),
-            "les six génériques et les onze types de domaine, et eux seuls"
+            "les six génériques et les douze types de domaine, et eux seuls"
+        );
+    }
+
+    /// Tâche 0.2.0 : `specdd` est admis comme `code-health` sur une sandbox
+    /// seulement (`./registry.sdd`, table Structure) ; schéma `{"type":"object"}`
+    /// (clés inconnues tolérées), non scriptable.
+    #[test]
+    fn type_specdd() {
+        let registry = registre().expect("le registre se construit");
+        let config = json!({});
+        let specdd = registry.get("specdd").expect("specdd");
+        assert!(
+            specdd.validate_in_context("sandbox/1", &config).is_ok(),
+            "specdd sur sandbox/1"
+        );
+        assert!(
+            specdd.validate_in_context("home", &config).is_err(),
+            "specdd sur home"
+        );
+        assert!(
+            specdd.validate_in_context("project/1", &config).is_err(),
+            "specdd sur project/1"
+        );
+        assert!(
+            specdd.validate_in_context("n-importe", &config).is_err(),
+            "un écran que Screen::parse ne reconnaît pas est refusé pour specdd"
+        );
+        assert!(
+            specdd.validate_config(&json!({"futur": 1})).is_ok(),
+            "schéma {{\"type\":\"object\"}} : clés inconnues tolérées"
+        );
+        assert!(
+            !specdd.is_scriptable(),
+            "aucun type de domaine n'est scriptable"
         );
     }
 

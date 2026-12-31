@@ -52,8 +52,8 @@ const byExtension: Record<string, () => Extension[]> = {
 
 /** Mapping chemin → (toolchain, languageId LSP) — miroir de
  *  `toolchain_for_path` de la sandbox : rs (rust), ts/tsx/mts/cts +
- *  js/jsx/mjs/cjs + vue (node) + py/pyi (python), et Dockerfile/Containerfile
- *  (+ variantes) → docker/dockerfile évalués par nom de base (helper
+ *  js/jsx/mjs/cjs + vue (node) + py/pyi (python) + sdd (specdd), et
+ *  Dockerfile/Containerfile (+ variantes) → docker/dockerfile évalués par nom de base (helper
  *  `dockerfileName`) AVANT le switch d'extension. Les chemins Ansible
  *  (.yml/.yaml sous `roles`/`playbooks`/`group_vars`/`host_vars`, ou nom de
  *  base playbook) → ansible/ansible, après Dockerfile et avant les
@@ -104,6 +104,12 @@ export function lspToolchainForPath(
     case 'py':
     case 'pyi':
       return { toolchain: 'python', languageId: 'python' };
+    // `.sdd` → serveur LSP SpecDD (editorLanguage.sdd, Exposes règle 3 ; miroir
+    // `toolchain_for_path` de la sandbox — `tools_impl.sdd`, FR-9 de
+    // dsd/sandbox/specdd.md) : l'éditeur et les outils MCP joignent le même
+    // serveur pour un même chemin.
+    case 'sdd':
+      return { toolchain: 'specdd', languageId: 'specdd' };
     default:
       return null;
   }

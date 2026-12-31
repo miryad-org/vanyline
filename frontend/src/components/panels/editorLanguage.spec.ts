@@ -133,6 +133,20 @@ describe('lspToolchainForPath', () => {
     expect(lspToolchainForPath('data.pyc')).toBeNull();
     expect(lspToolchainForPath('kernel.pyx')).toBeNull();
   });
+
+  // Tâche 0.2.0 (editorLanguage.sdd, Exposes règle 3) : `.sdd` → specdd/specdd —
+  // miroir de `toolchain_for_path_specdd` de la sandbox (tools_impl.sdd) :
+  // l'éditeur et les outils MCP joignent le même serveur pour un même chemin.
+  it.each([
+    ['vanyline.sdd', { toolchain: 'specdd', languageId: 'specdd' }],
+    ['src/A.SDD', { toolchain: 'specdd', languageId: 'specdd' }],
+  ])('%s → %s (spec `.sdd`)', (path, expected) => {
+    expect(lspToolchainForPath(path)).toEqual(expected);
+  });
+
+  it('`a.sdd.bak` n\'est pas une spec (miroir sandbox : `a.sdd.bak` → None)', () => {
+    expect(lspToolchainForPath('a.sdd.bak')).toBeNull();
+  });
 });
 
 describe('dirRootUri', () => {

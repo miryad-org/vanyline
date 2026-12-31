@@ -268,4 +268,36 @@ describe('IdeShell — les spécifications en onglet (SpecddWidget.sdd, FR-4)', 
 
     expect(current.findAllComponents(SpecddWidget)).toHaveLength(1);
   });
+
+  // SpecddWidget.sdd, Scenario « le fichier ouvert reste proposé dans l'onglet »
+  // (tâche 0.2.0 de ide.sdd : l'onglet Spécifications reçoit le chemin du
+  // DERNIER éditeur actif) : l'éditeur est ouvert sur `src/a.rs`, puis l'onglet
+  // Spécifications s'ouvre dans le même groupe et devient le document actif — le
+  // filtre « Fichier ouvert » doit RESTER et viser `src/a.rs`.
+  it('Scenario: le fichier ouvert reste proposé dans l\'onglet — vise le dernier éditeur actif', async () => {
+    // Given un éditeur sur `src/a.rs` (la route le porte — « ouvrir à une
+    // position », ide.sdd Handles).
+    const router = testRouter();
+    await router.push({ path: '/p/foo/s/sb', query: { file: 'src/a.rs' } });
+    current = mount(IdeShell, {
+      props: { sandboxName: 'sb', projectName: 'foo' },
+      global: { plugins: [router] },
+    });
+    await flush();
+    await flush();
+
+    // …puis l'onglet Spécifications ouvert dans le même groupe.
+    const { ideActions } = useIdeSession();
+    ideActions.value.showSpecdd!();
+    await flush();
+    await flush();
+
+    // Then l'onglet est affiché (document actif) et le filtre « Fichier ouvert »
+    // est présent et vise `src/a.rs` : le widget reçoit le chemin du DERNIER
+    // éditeur actif, pas celui du document actif (l'onglet Spécifications).
+    const widget = current.findComponent(SpecddWidget);
+    expect(widget.exists()).toBe(true);
+    expect(widget.props('file')).toBe('src/a.rs');
+    expect(current.find('[data-test="open-file-filter"]').exists()).toBe(true);
+  });
 });

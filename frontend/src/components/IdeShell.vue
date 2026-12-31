@@ -183,6 +183,16 @@ const activeEditorPath = computed(() =>
   active.value !== undefined && active.value.kind === 'editor' ? active.value.path : undefined,
 );
 
+/** Chemin du DERNIER éditeur actif (ide.sdd, tâche 0.2.0) : le filtre « fichier
+ *  ouvert » du widget de spécifications le vise — il reste disponible quand
+ *  l'onglet Spécifications a le focus (SpecddWidget.sdd, Must : le shell le
+ *  fournit). Mis à jour à chaque fois qu'un éditeur devient le document actif ;
+ *  conservé inchangé sinon (un autre onglet actif ne l'efface pas). */
+const lastEditorPath = ref<string | undefined>(undefined);
+watch(activeEditorPath, (path) => {
+  if (path !== undefined) lastEditorPath.value = path;
+});
+
 // Jetons de demande de focus DOM par éditeur (ide.sdd, Scenario « aperçu —
 // le focus reste à l'éditeur ») : le bouton « Aperçu », l'entrée « Ouvrir
 // l'aperçu à côté » du menu d'onglet et l'entrée « Ouvrir l'aperçu » du
@@ -1284,9 +1294,10 @@ defineExpose({ closeFile: closeByPath, openDiff });
                 <!-- Les spécifications de la sandbox (menu « Affichage » →
                      « Spécifications », SpecddWidget.sdd, FR-4) : les éléments
                      ouverts dans les specs et le DSD. Le « fichier ouvert » du
-                     filtre porte le chemin de l'éditeur actif, s'il y en a un. -->
+                     filtre porte le chemin du DERNIER éditeur actif (il reste
+                     disponible quand cet onglet a le focus — ide.sdd 0.2.0). -->
                 <div v-else-if="doc.kind === 'specdd'" class="ide-specdd-doc">
-                  <SpecddWidget :sandbox="resourceKey(doc)" :project="projectName" :file="activeEditorPath" />
+                  <SpecddWidget :sandbox="resourceKey(doc)" :project="projectName" :file="lastEditorPath" />
                 </div>
 
                 <!-- L'aperçu d'une image du workspace (ide.sdd, Scenario «

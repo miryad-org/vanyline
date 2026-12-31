@@ -10,6 +10,7 @@ import ProjectsWidget from './widgets/ProjectsWidget.vue';
 import RunsWidget from './widgets/RunsWidget.vue';
 import SandboxesWidget from './widgets/SandboxesWidget.vue';
 import ScriptedWidget from './widgets/ScriptedWidget.vue';
+import SpecddWidget from './widgets/SpecddWidget.vue';
 import TimeSeriesWidget from './widgets/TimeSeriesWidget.vue';
 import UsageWidget from './widgets/UsageWidget.vue';
 import WorkflowsWidget from './widgets/WorkflowsWidget.vue';
@@ -21,9 +22,10 @@ import WorkflowsWidget from './widgets/WorkflowsWidget.vue';
  *  (`app/src/dashboards/registry.rs`). Le moteur (DashboardRenderer) place les widgets et
  *  ne connaît rien de leur contenu ; un type inconnu est un emplacement d'erreur. */
 
-/** Les dix-sept types livrés par l'app (six génériques de miryad-core + onze de domaine ;
+/** Les dix-huit types livrés par l'app (six génériques de miryad-core + douze de domaine ;
  *  `feed` et `memory` ajoutés en alpha.21, `dsd/app/feeds.md#FR-3`,
- *  `dsd/app/memory.md#FR-1` ; `usage` pour l'observabilité, `UsageWidget.sdd`). */
+ *  `dsd/app/memory.md#FR-1` ; `usage` pour l'observabilité, `UsageWidget.sdd` ;
+ *  `specdd` en 0.2.0, `SpecddWidget.sdd`). */
 export type WidgetType =
   | 'artifacts'
   | 'bar'
@@ -39,6 +41,7 @@ export type WidgetType =
   | 'runs'
   | 'sandboxes'
   | 'scripted'
+  | 'specdd'
   | 'timeseries'
   | 'usage'
   | 'workflows';
@@ -100,6 +103,9 @@ export const WIDGET_TYPES: Record<WidgetType, WidgetEntry> = {
   projects: { component: ProjectsWidget, needs: { project: false, sandbox: false }, source: 'shared', fill: false },
   runs: { component: RunsWidget, needs: { project: false, sandbox: false }, source: 'shared', fill: false },
   sandboxes: { component: SandboxesWidget, needs: { project: false, sandbox: false }, source: 'shared', fill: false },
+  // `specdd` (0.2.0, `SpecddWidget.sdd`) : éléments ouverts SpecDD/DSD d'une sandbox ;
+  // besoin d'une sandbox comme `code-health` (admis sur `sandbox/…` seul côté app).
+  specdd: { component: SpecddWidget, needs: { project: false, sandbox: true }, source: 'shared', fill: false },
   // `usage` (observabilité, `dsd/workspaces/observability.md#FR-15`, UsageWidget.sdd) :
   // écran projet ou sandbox — la route sandbox porte les deux params, donc le besoin projet
   // couvre les deux écrans (comme `workflows`) ; `home` est refusé (registry.rs, type_usage).

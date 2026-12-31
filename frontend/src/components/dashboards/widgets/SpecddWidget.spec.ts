@@ -328,6 +328,54 @@ describe('SpecddWidget', () => {
     wrapper.unmount();
   });
 
+  // Must de SpecddWidget.sdd (tâche 0.2.0 « actualisation ») : « Un bouton
+  // « Actualiser » relit la liste. » — et les filtres, qui vivent dans le widget,
+  // survivent à cette relecture.
+  it('« Actualiser » relit la liste : un second appel HTTP, les filtres survivent', async () => {
+    let appels = 0;
+    setupFetch((method, url) => {
+      if (method === 'GET' && /^\/api\/sandboxes\/[^/]+\/specdd$/.test(url)) {
+        appels += 1;
+        const body =
+          appels === 1
+            ? { items: [item({ component: 'app', text: 'première lecture' })], unreadable: [] }
+            : {
+                items: [
+                  item({ component: 'app', text: 'première lecture' }),
+                  item({ component: 'lib', text: 'seconde lecture' }),
+                ],
+                unreadable: [],
+              };
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return undefined;
+    });
+
+    const wrapper = mountWidget({ sandbox: 'sb1' });
+    await settle();
+    expect(wrapper.findAll('[data-test="specdd-entry"]')).toHaveLength(1);
+
+    // Un filtre est posé avant l'actualisation.
+    await wrapper.get('[data-test="filter-component"]').setValue('app');
+
+    // « Actualiser » : la liste est relue (un second appel HTTP)…
+    const bouton = wrapper.get('[data-test="specdd-refresh"]');
+    expect(bouton.text()).toBe('Actualiser');
+    await bouton.trigger('click');
+    await settle();
+
+    // …la seconde lecture est chargée (deux éléments), le filtre survit : seul
+    // le composant `app` reste affiché.
+    expect(appels).toBe(2);
+    expect(wrapper.findAll('[data-test="specdd-entry"]')).toHaveLength(1);
+    expect(wrapper.get('[data-test="specdd-entry"]').text()).toContain('première lecture');
+    expect((wrapper.get('[data-test="filter-component"]').element as HTMLSelectElement).value).toBe('app');
+    wrapper.unmount();
+  });
+
   it('sans sandbox : le widget le dit (jamais une liste vide muette)', async () => {
     const wrapper = mountWidget({});
     expect(wrapper.find('[role="alert"]').exists()).toBe(true);
