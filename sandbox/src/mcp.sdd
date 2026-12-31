@@ -79,7 +79,8 @@ Returns:
     `execute_command`), @tools_impl::lsp_tools (8 : `lsp_diagnostics`, `lsp_definition`,
     `lsp_references`, `lsp_rename`, `lsp_document_symbols`, `lsp_workspace_symbols`,
     `inspect_symbol`, `edit_and_check`) + @tools_impl::code_health_tool (1 :
-    `code_health`, déclaré après la famille lsp — ./health.sdd `Exposes`) — 18 outils au
+    `code_health`, déclaré après la famille lsp — ./health.sdd `Exposes`) + `specdd` (1, déclaré
+    après `code_health` — ./specdd.sdd `Exposes`, 0.2.0) — 19 outils au
     total, noms d'origine sans préfixe (18 avec `view_image` ; 16→17 aligné 2026-10-10 : la déclaration est
     contractée par ./health.sdd ; l'inventaire de CE fichier suit). `params` (dont `cursor`) ignoré, pas de pagination ni de `nextCursor`.
   `tools/call` réussi ou en échec d'outil : `result` = l'enveloppe rendue par le dispatch
@@ -259,12 +260,12 @@ Scenario: methode_inconnue_avec_id_rend_32601
   Then HTTP 200, `error.code` vaut -32601 et `error.message` vaut `Method not found: foo/bar`
   And `result` est absent de la sérialisation
 
-Scenario: outils_listes_en_noms_origine_et_18_entrees
+Scenario: outils_listes_en_noms_origine_et_19_entrees
   Given un `tools/list` authentifié avec `params: {"cursor": "n'importe"}`
   When le résultat est lu
-  Then `result.tools` compte exactement 18 entrées nommées, sans préfixe `/`
+  Then `result.tools` compte exactement 19 entrées nommées, sans préfixe `/`
   And l'ordre est filesystem, search, command, la famille lsp (`edit_and_check`
-    avant-dernier), puis `code_health` (dernier — ./health.sdd)
+    avant-dernier de la famille), puis `code_health` (./health.sdd), puis `specdd` (dernier — ./specdd.sdd)
   And aucun `nextCursor` n'est rendu malgré le `cursor` envoyé
 
 Scenario: outils_appelles_par_nom_origine_sans_initialisation

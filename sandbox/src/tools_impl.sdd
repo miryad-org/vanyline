@@ -908,7 +908,7 @@ Scenario: lsp_tools_declarent_huit_outils
   And chaque description de tool ciblé mentionne `VNL-SBX-LSP-006` pour les extensions
     non couvertes
   And @lsp_tools combiné aux 8 outils de `vanyline_tools` et à @code_health_tool fait
-    les 18 outils de `tools/list` de ./mcp.rs
+    les 19 outils de `tools/list` de ./mcp.rs (`specdd`, lecture seule, est hors fichiers : il ne prend aucun chemin — ./specdd.sdd)
 
 Scenario: toolchain_for_path_ansible
   Given `roles/web/tasks/main.yml`, `SITE.YML`, `.github/workflows/test.yml`

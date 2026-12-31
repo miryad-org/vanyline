@@ -79,7 +79,7 @@ Items de `dsd/sandbox.md` appliqués sans redéfinition :
 - **FR-4 - MUST:** Un échec d'exécution d'un outil reconnu rend `{content, isError: true}` dont le texte porte un marqueur `VNL-SBX-*` ou `VNL-TLS-*` ; il n'est jamais converti en erreur JSON-RPC ni en `None`.
     - **Source:** SpecDD /sandbox/src/mcp.sdd, Returns, Must ; SpecDD /sandbox/src/tools_impl.sdd, Must ; SpecDD /tools/src/error.sdd, Must
     - **Verified by:** `AC-3`
-- **FR-5 - MUST:** `tools/list` rend exactement 18 outils, sans préfixe, dans l'ordre : `read_file`, `write_file`, `edit_file`, `delete_file`, `list_directory`, `view_image`, `find_files`, `search`, `execute_command`, les huit outils de la famille LSP (`edit_and_check` en avant-dernier), puis `code_health` ; la liste est reconstruite à chaque appel.
+- **FR-5 - MUST:** `tools/list` rend exactement 19 outils, sans préfixe, dans l'ordre : `read_file`, `write_file`, `edit_file`, `delete_file`, `list_directory`, `view_image`, `find_files`, `search`, `execute_command`, les huit outils de la famille LSP puis `code_health`, puis `specdd` ; la liste est reconstruite à chaque appel.
     - **Source:** SpecDD /sandbox/src/mcp.sdd, Returns, Scenario `outils_listes_en_noms_origine_et_17_entrees` ; SpecDD /sandbox/src/health.sdd, Exposes (non relu ici)
     - **Verified by:** `AC-1`
 - **FR-6 - MUST:** Chacun des huit descripteurs partagés a `name`, `description` non vide et `inputSchema` (`type` objet, `properties`, `required` non vide, tableaux fixés par la spec) ; chaque description contient un `Example: {…}` ; les défauts sont annoncés en prose, jamais dans le schéma.
@@ -243,7 +243,7 @@ Erreurs `VNL-TLS-001` (introuvable, avec liste du parent), `002` (répertoire lu
 
 Les Scenarios cités existent dans les specs ; leur couverture par des tests est partielle (OI-12).
 
-- **AC-1:** `initialize` rend la version fixe et l'écho d'`id` ; `tools/list` rend les 18 noms de FR-5 ; une notification rend 202 vide ; `-32601` et `-32602` suivent FR-3 ; un `tools/call` sans `initialize` est servi (scénarios `initialize_rend_version_protocole_et_infos_serveur`, `notification_sans_id_recoit_202_sans_corps`, `methode_inconnue_avec_id_rend_32601`, `outils_inconnu_de_toutes_familles_rend_32602`).
+- **AC-1:** `initialize` rend la version fixe et l'écho d'`id` ; `tools/list` rend les 19 noms de FR-5 ; une notification rend 202 vide ; `-32601` et `-32602` suivent FR-3 ; un `tools/call` sans `initialize` est servi (scénarios `initialize_rend_version_protocole_et_infos_serveur`, `notification_sans_id_recoit_202_sans_corps`, `methode_inconnue_avec_id_rend_32601`, `outils_inconnu_de_toutes_familles_rend_32602`).
 - **AC-2:** Un JSON tronqué ou un batch est rejeté en 4xx, sans membre `jsonrpc` ni `-32700` (scénario `corps_invalide_rejete_sans_enveloppe_rpc`).
 - **AC-3:** Une évasion de chemin rend `isError: true` avec `VNL-SBX-001`, sans membre `error` (scénario `erreur_execution_outil_reste_enveloppe_is_error`).
 - **AC-4:** Les chemins hors racine sont refusés, y compris via `..` sur segment inexistant et via lien symbolique (scénarios `tout_dispatch_de_fichier_confine_son_chemin`, `points_points_via_segment_inexistant_rejete`, `lien_symbolique_evadant_rejete`) ; `sandbox#AC-4` en vérification de domaine.
