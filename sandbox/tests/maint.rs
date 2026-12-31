@@ -494,6 +494,40 @@ fn fetch_realigne_url_du_depot() {
     );
 }
 
+/// Scenario « les identifiants d'une URL ne sortent pas dans les erreurs »
+/// (`maint.sdd` Must : aucune erreur de `vanyline-maint` ne porte les
+/// identifiants d'une URL — la partie `utilisateur:secret@` est remplacée par
+/// `***@` dans tout message : URL refusée, commande git en échec, clone
+/// compris, sortie de git recopiée). `Display` ET `Debug` sont contrôlés, sur
+/// l'URL simple (clone en échec : `host.invalid`) et sur la même URL avec un
+/// caractère de contrôle (`run_init` ne valide pas — c'est git qui échoue ;
+/// `run_fetch` refuse via `validate_repo`).
+#[test]
+fn identifiants_url_masques_dans_les_erreurs() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    for url in [
+        "https://user:FAKEPASS@host.invalid/x.git",
+        "https://user:FAKEPASS@host.invalid/x.git\u{1}",
+    ] {
+        let err = maint::run_init(&ws, url, &[]).expect_err("le clone de host.invalid échoue");
+        for rendu in [err.to_string(), format!("{err:?}")] {
+            assert!(
+                !rendu.contains("FAKEPASS"),
+                "run_init ne doit pas fuiter les identifiants : {rendu}"
+            );
+        }
+        let err = maint::run_fetch(&ws, Some(url)).expect_err("le fetch échoue");
+        for rendu in [err.to_string(), format!("{err:?}")] {
+            assert!(
+                !rendu.contains("FAKEPASS"),
+                "run_fetch ne doit pas fuiter les identifiants : {rendu}"
+            );
+        }
+    }
+}
+
 /// Lit une sortie git dans le bare `ws/repo.git` (`--git-dir` absolu).
 fn bare_git_output(ws: &Path, args: &[&str]) -> String {
     let git_dir = ws.join("repo.git");

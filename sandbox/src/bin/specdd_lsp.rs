@@ -880,10 +880,19 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<ScannedFile>) {
         // parcours n'en suit aucun (spec `./specdd_lsp.sdd`, Must) — une
         // boucle `loop -> .` ne multiplie pas les symboles et un fichier
         // n'est lu qu'une fois (les fichiers réellement liés sont atteints
-        // par leur chemin réel).
+        // par leur chemin réel). Les répertoires RÉELS sont descendus
+        // (Scenario « les specs des sous-dossiers sont vues ») ; les liens
+        // vers des répertoires, eux, ne sont jamais suivis.
         let Ok(file_type) = entry.file_type() else {
             continue;
         };
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
+            walk(root, &entry.path(), out);
+            continue;
+        }
         if !file_type.is_file() {
             continue;
         }

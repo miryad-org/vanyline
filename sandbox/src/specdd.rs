@@ -166,7 +166,23 @@ async fn fingerprint(root: &Path) -> Result<String, SpecddError> {
     use std::fmt::Write as _;
     let head = git(root, &["rev-parse", "HEAD"]).await?;
     let diff = git(root, &["-c", "core.quotepath=off", "diff", "HEAD"]).await?;
-    let untracked = git(root, &["ls-files", "--others", "--exclude-standard"]).await?;
+    // `core.quotepath=off` aussi sur `ls-files --others` : sans cela git cite
+    // les noms non ASCII entre guillemets échappés (`"\303\251.sdd"`), la
+    // ligne ne ressemble plus au chemin lu, le fichier lu non suivi sort de
+    // l'empreinte et le cache servirait la collection périmée (spec :
+    // `./specdd.sdd`, Scenario « une spec non commitée au nom accentué est
+    // relue »).
+    let untracked = git(
+        root,
+        &[
+            "-c",
+            "core.quotepath=off",
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+        ],
+    )
+    .await?;
     // Contenu des fichiers lus NON suivis par git : taille + date de
     // modification (au moins). Cocher une tâche dans une spec neuve non
     // commitée ne change ni HEAD, ni `git diff HEAD`, ni la liste des non
@@ -758,6 +774,40 @@ mod tests {
         assert!(
             !rendu.contains("neu.sdd"),
             "l'outil ne la rend plus : {rendu}"
+        );
+    }
+
+    // Scenario: une spec non commitée au nom accentué est relue — même contrat
+    // que `scenario_spec_non_commitee_est_relue` pour un nom NON ASCII :
+    // `git ls-files --others` cite les noms non ASCII entre guillemets
+    // échappés (`core.quotepath`), l'empreinte doit les voir tels quels
+    // (`core.quotepath=off`) pour invalider le cache à la coche d'une tâche.
+    #[tokio::test]
+    async fn scenario_spec_non_commitee_nom_accentue_est_relue() {
+        let depot = DepotGit::new();
+        depot.write("racine.sdd", &spec_avec_tache("[ ] tâche ouverte"));
+        depot.commit_all();
+        // Spec neuve non suivie au nom accentué : HEAD et `git diff HEAD` ne
+        // la voient pas.
+        depot.write("é.sdd", &spec_avec_tache("[ ] tâche neuve"));
+
+        let jeton = token();
+        let (status, corps) = get_specdd(depot.root(), Some(&jeton)).await;
+        assert_eq!(status, StatusCode::OK, "corps : {corps}");
+        let items = corps["items"].as_array().expect("liste d'items");
+        assert!(
+            items.iter().any(|item| item["path"] == "é.sdd"),
+            "la spec non commitée au nom accentué est listée : {corps}"
+        );
+
+        // La tâche y est cochée (fichier non suivi, taille inchangée).
+        depot.write("é.sdd", &spec_avec_tache("[x] tâche neuve"));
+        let (status, corps) = get_specdd(depot.root(), Some(&jeton)).await;
+        assert_eq!(status, StatusCode::OK, "corps : {corps}");
+        let items = corps["items"].as_array().expect("liste d'items");
+        assert!(
+            !items.iter().any(|item| item["path"] == "é.sdd"),
+            "la tâche cochée d'une spec non commitée au nom accentué n'est plus rendue : {corps}"
         );
     }
 

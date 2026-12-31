@@ -339,12 +339,14 @@ pub async fn delete_project(
 }
 
 /// Vrai quand l'URL du dépôt peut être posée (`./projects.sdd`, tâche 0.2.0) :
-/// non vide, non blanche et ne commençant pas par `-` (injection d'option git)
-/// — sinon `AppError::ProjectRepoUrlInvalid` (`VNL-APP-PRJ-001`, 422). PURE :
-/// aucun I/O, aucun appel d'écriture.
+/// non vide, non blanche, sans caractère de contrôle et ne commençant pas par
+/// `-` (injection d'option git) — sinon `AppError::ProjectRepoUrlInvalid`
+/// (`VNL-APP-PRJ-001`, 422). PURE : aucun I/O, aucun appel d'écriture.
 #[must_use]
 pub(crate) fn depot_valide(repo_url: &str) -> bool {
-    !repo_url.trim().is_empty() && !repo_url.starts_with('-')
+    !repo_url.trim().is_empty()
+        && !repo_url.starts_with('-')
+        && !repo_url.chars().any(char::is_control)
 }
 
 /// Change l'URL du dépôt d'un projet de l'utilisateur (`./projects.sdd`,
@@ -605,6 +607,35 @@ mod tests {
             "git@example.invalid:b.git",
             "https://github.com/org/repo.git",
             "/srv/depots/local.git",
+        ] {
+            assert!(
+                depot_valide(acceptee),
+                "URL acceptée attendue : {acceptee:?}"
+            );
+        }
+    }
+
+    // Must 0.2.0 (`./projects.sdd`, URL du dépôt) : une URL « portant un
+    // caractère de contrôle » est refusée (422 `VNL-APP-PRJ-001`) comme une
+    // URL vide, blanche ou commençant par `-` — les contrôles NON blanchibles
+    // (cloche, SOH, NUL) sont le cas ici : `"   "` et `"\\t\\n"` sont déjà
+    // refusés en tant que blancs.
+    #[test]
+    fn depot_valide_refuse_caracteres_de_controle() {
+        for refusee in [
+            "https://ex.invalid/\u{7}",
+            "https://ex.invalid/a\u{1}b.git",
+            "\u{0}https://ex.invalid/x.git",
+            "https://ex.invalid/\u{b}\u{8}",
+        ] {
+            assert!(!depot_valide(refusee), "URL refusée attendue : {refusee:?}");
+        }
+        // Les caractères non contrôle (accents, espace interne, ponctuation)
+        // ne sont pas concernés.
+        for acceptee in [
+            "https://ex.invalid/café.git",
+            "https://ex.invalid/a b.git",
+            "https://ex.invalid/x-y_z.git",
         ] {
             assert!(
                 depot_valide(acceptee),

@@ -535,6 +535,40 @@ async fn boucle_de_liens_ne_multiplie_pas_les_symboles() {
     assert_eq!(symbols[0]["name"], json!("tâche unique"));
 }
 
+/// Scenario « les specs des sous-dossiers sont vues » : des specs `a.sdd`,
+/// `sub/b.sdd` et `sub/deep/c.sdd`, chacune avec une tâche, et le lien
+/// `sub/loop -> ..` — `workspace/symbol` rend les trois tâches, chacune une
+/// seule fois (le parcours descend dans les répertoires réels sans suivre les
+/// liens symboliques vers des répertoires).
+#[tokio::test]
+async fn specs_des_sous_dossiers_sont_vues() {
+    let depot = Depot::new();
+    depot.write("a.sdd", "Spec: A\n\nTasks:\n  [ ] tâche a\n");
+    depot.write("sub/b.sdd", "Spec: B\n\nTasks:\n  [ ] tâche b\n");
+    depot.write("sub/deep/c.sdd", "Spec: C\n\nTasks:\n  [ ] tâche c\n");
+    std::os::unix::fs::symlink("..", depot.root().join("sub/loop")).unwrap();
+    let mut server = Harness::spawn(depot.root());
+    server.initialize().await;
+    let _ = server.response(1, Duration::from_secs(5)).await;
+
+    server
+        .request(2, "workspace/symbol", json!({"query": "tâche"}))
+        .await;
+    let reply = server.response(2, Duration::from_secs(10)).await;
+    let symbols = reply["result"]
+        .as_array()
+        .expect("liste de symboles")
+        .clone();
+    let names: Vec<&str> = symbols.iter().filter_map(|s| s["name"].as_str()).collect();
+    for attendu in ["tâche a", "tâche b", "tâche c"] {
+        let occurrences = names.iter().filter(|nom| **nom == attendu).count();
+        assert_eq!(
+            occurrences, 1,
+            "la tâche {attendu:?} apparaît une seule fois parmi {names:?} : {reply}"
+        );
+    }
+}
+
 // ── Aller à l'exigence (Scenario de la spec) ─────────────────────────────────
 
 /// Scenario « aller à l'exigence » : une spec citant `dsd/x.md#FR-2`, la

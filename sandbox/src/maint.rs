@@ -154,6 +154,40 @@ pub fn validate_branch(name: &str) -> Result<(), MaintError> {
     }
 }
 
+/// Remplace la partie `utilisateur:secret@` d'une URL par `***@` dans tout
+/// texte destiné à un message d'erreur (spec `./maint.sdd`, Must : aucune
+/// erreur de `vanyline-maint` ne porte les identifiants d'une URL). Seule la
+/// forme `schéma://utilisateur:secret@…` est masquée : une URL sans secret
+/// (`utilisateur@hôte`, `hôte:port/chemin`) ne porte aucun identifiant
+/// sensible, et les credentials d'une URL s'arrêtent au premier `/` — une
+/// partie `@` contenant `/` n'est donc pas des credentials.
+#[must_use]
+pub(crate) fn masquer_identifiants(texte: &str) -> String {
+    const SCHEME: &str = "://";
+    let mut resultat = String::with_capacity(texte.len());
+    let mut reste = texte;
+    while let Some(pos) = reste.find(SCHEME) {
+        let (avant, apres) = reste.split_at(pos);
+        let Some(apres_scheme) = apres.get(SCHEME.len()..) else {
+            break;
+        };
+        let Some((credentials, apres_arobase)) = apres_scheme.split_once('@') else {
+            break;
+        };
+        resultat.push_str(avant);
+        resultat.push_str(SCHEME);
+        if credentials.contains(':') && !credentials.contains('/') {
+            resultat.push_str("***");
+        } else {
+            resultat.push_str(credentials);
+        }
+        resultat.push('@');
+        reste = apres_arobase;
+    }
+    resultat.push_str(reste);
+    resultat
+}
+
 /// Valide une URL/chemin de repo git plausible. Règles : non vide, ne commence
 /// pas par `-`, aucun caractère de contrôle. (Pas de parsing d'URL complet —
 /// git accepte des URLs, des chemins et des formes scp-like ; on ferme juste
@@ -162,23 +196,25 @@ pub fn validate_branch(name: &str) -> Result<(), MaintError> {
 /// # Errors
 ///
 /// Rend [`MaintError::InvalidRepo`] (`VNL-MAINT-002`) : URL vide, `-` initial ou
-/// caractère de contrôle.
+/// caractère de contrôle. L'URL portée par l'erreur est masquée
+/// ([`masquer_identifiants`], spec `./maint.sdd`, Must).
 pub fn validate_repo(url: &str) -> Result<(), MaintError> {
+    let url_masquee = masquer_identifiants(url);
     if url.is_empty() {
         return Err(MaintError::InvalidRepo {
-            url: url.to_string(),
+            url: url_masquee,
             reason: "repo url is empty".into(),
         });
     }
     if url.starts_with('-') {
         return Err(MaintError::InvalidRepo {
-            url: url.to_string(),
+            url: url_masquee,
             reason: "repo url starts with '-'".into(),
         });
     }
     if url.chars().any(char::is_control) {
         return Err(MaintError::InvalidRepo {
-            url: url.to_string(),
+            url: url_masquee,
             reason: "repo url contains control characters".into(),
         });
     }
@@ -267,7 +303,7 @@ pub fn run_init(workspace: &Path, repo: &str, caches: &[String]) -> Result<(), M
                     "clone".into(),
                     "--bare".into(),
                     "--".into(),
-                    repo.to_string(),
+                    masquer_identifiants(repo),
                     bare_path.to_string_lossy().to_string(),
                 ],
                 status: e.to_string(),
@@ -281,11 +317,11 @@ pub fn run_init(workspace: &Path, repo: &str, caches: &[String]) -> Result<(), M
                     "clone".into(),
                     "--bare".into(),
                     "--".into(),
-                    repo.to_string(),
+                    masquer_identifiants(repo),
                     bare_path.to_string_lossy().to_string(),
                 ],
                 status: output.status.to_string(),
-                stderr,
+                stderr: masquer_identifiants(&stderr),
             });
         }
     }
@@ -337,15 +373,21 @@ pub fn run_fetch(workspace: &Path, repo: Option<&str>) -> Result<(), MaintError>
             .args(&set_url_args)
             .output()
             .map_err(|e| MaintError::GitFailed {
-                args: set_url_args.clone(),
+                args: set_url_args
+                    .iter()
+                    .map(|arg| masquer_identifiants(arg))
+                    .collect(),
                 status: e.to_string(),
                 stderr: String::new(),
             })?;
         if !output.status.success() {
             return Err(MaintError::GitFailed {
-                args: set_url_args,
+                args: set_url_args
+                    .iter()
+                    .map(|arg| masquer_identifiants(arg))
+                    .collect(),
                 status: output.status.to_string(),
-                stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+                stderr: masquer_identifiants(&String::from_utf8_lossy(&output.stderr)),
             });
         }
     }
@@ -376,7 +418,7 @@ pub fn run_fetch(workspace: &Path, repo: Option<&str>) -> Result<(), MaintError>
                 "--prune".into(),
             ],
             status: output.status.to_string(),
-            stderr,
+            stderr: masquer_identifiants(&stderr),
         })
     }
 }
@@ -1289,6 +1331,60 @@ mod tests {
 
         let err = validate_repo("a\nb").unwrap_err();
         assert!(matches!(err, MaintError::InvalidRepo { .. }));
+    }
+
+    // ===== masquer_identifiants =====
+
+    // `maint.sdd` Must : la partie `utilisateur:secret@` d'une URL est
+    // remplacée par `***@` dans tout message d'erreur.
+    #[test]
+    fn masquer_identifiants_remplace_user_secret() {
+        assert_eq!(
+            masquer_identifiants("https://user:FAKEPASS@host.invalid/x.git"),
+            "https://***@host.invalid/x.git"
+        );
+        // Sans secret (`utilisateur@hôte`) : rien à masquer.
+        assert_eq!(
+            masquer_identifiants("https://user@host.invalid/x.git"),
+            "https://user@host.invalid/x.git"
+        );
+        // `hôte:port` (pas de `@`) : inchangé.
+        assert_eq!(
+            masquer_identifiants("https://host.invalid:8080/x.git"),
+            "https://host.invalid:8080/x.git"
+        );
+        // Le secret s'arrête au premier `/` : un `@` après un `/` n'est pas
+        // des credentials.
+        assert_eq!(
+            masquer_identifiants("https://host.invalid/a:b@c.git"),
+            "https://host.invalid/a:b@c.git"
+        );
+        // Plusieurs URLs dans un même texte (sortie git recopiée) : toutes
+        // masquées.
+        assert_eq!(
+            masquer_identifiants(
+                "voir https://u:FAKEPASS@a.invalid/x.git puis https://u:S2@b.invalid/y.git"
+            ),
+            "voir https://***@a.invalid/x.git puis https://***@b.invalid/y.git"
+        );
+    }
+
+    // Le `Display` de l'erreur `InvalidRepo` (URL refusée) ne porte pas les
+    // identifiants : ils sont remplacés par `***@`.
+    #[test]
+    fn validate_repo_masque_les_identifiants_dans_erreur() {
+        // URL refusée (préfixe `-`) mais portant un secret : le `Display` ne
+        // doit pas fuiter le secret et doit rendre `***@`.
+        let err = validate_repo("-https://user:FAKEPASS@host.invalid/x.git").unwrap_err();
+        let rendu = err.to_string();
+        assert!(
+            !rendu.contains("FAKEPASS"),
+            "l'erreur ne doit pas fuiter le secret : {rendu}"
+        );
+        assert!(
+            rendu.contains("***@"),
+            "les identifiants sont remplacés par `***@` : {rendu}"
+        );
     }
 
     // ===== validate_sandbox_name =====
