@@ -833,4 +833,247 @@ mod tests {
             .expect("ligne");
         assert_eq!(relue.created_at, attendu);
     }
+
+    /// Moteur Rhai portant le module `resources` de miryad-core sur un registre local à
+    /// `project-groups` — exécution des ressources elles-mêmes (même patron que
+    /// `moteur_ressources` de `../../sessions/mod.rs`), jamais d'appel Rust contournant le
+    /// module. Le registre réel des sessions (`registre_des_sessions`, privé à
+    /// `../../sessions/mod.rs`) est verrouillé par son propre test ; celui-ci construit le
+    /// registre d'une session avec la même mécanique (`ResourceRegistry::register`, écriture).
+    /// Les natives du module posent leurs futures sur un runtime multi-fils
+    /// (`vynil_core::rt::block_on`) : les tests qui les évaluent sont `multi_thread`.
+    fn moteur_ressources_groupes(db: DatabaseConnection, sujet: &str) -> rhai::Engine {
+        let mut registre = miryad_core::lymaille::resource_module::ResourceRegistry::new();
+        registre.register::<Entity>();
+        let module = miryad_core::lymaille::resource_module::resources_module(
+            std::sync::Arc::new(registre),
+            db,
+            sujet.to_string(),
+            None,
+        );
+        let mut moteur = rhai::Engine::new();
+        moteur.register_static_module("resources", std::sync::Arc::new(module));
+        moteur
+    }
+
+    /// Message porté par l'erreur Rhai d'une fonction native du module — forme des messages
+    /// fixes (`ErrorRuntime` portant le texte) : motif
+    /// `un_non_admin_ne_modifie_pas_une_definition_partagee` de `../../sessions/mod.rs`.
+    fn message_rhai(erreur: rhai::EvalAltResult) -> String {
+        match erreur {
+            rhai::EvalAltResult::ErrorRuntime(valeur, _) => valeur
+                .into_string()
+                .unwrap_or_else(|_erreur| "valeur non textuelle".to_string()),
+            autre => autre.to_string(),
+        }
+    }
+
+    /// Extrait les blocs de code rhai d'un markdown — convention d'auteur de
+    /// `../../sessions/toolsets.rs` (`blocs_rhai`) : les exemples vivent dans les fichiers
+    /// .md, les tests les LISENT (plus de copie dans le test).
+    fn blocs_rhai(markdown: &str) -> Vec<String> {
+        let mut blocs = Vec::new();
+        let mut dans = false;
+        let mut lignes: Vec<&str> = Vec::new();
+        for ligne in markdown.lines() {
+            if dans {
+                if ligne.trim_end() == "```" {
+                    blocs.push(lignes.join("\n"));
+                    lignes.clear();
+                    dans = false;
+                } else {
+                    lignes.push(ligne);
+                }
+            } else if ligne.starts_with("```rhai") {
+                dans = true;
+            }
+        }
+        blocs
+    }
+
+    /// Scenario « l'agent range les projets » (`./project_groups.sdd`, tâche 0.2.0) : une
+    /// session d'agent crée un groupe PAR LES RESSOURCES ELLES-MÊMES (module `resources` de
+    /// miryad-core, jamais d'appel Rust contournant le module) — le groupe est le sien
+    /// (`owner_id` posé par le moteur d'accès, `OwnerOnly`), les mêmes refus s'appliquent
+    /// (message fixe rendu après `hook refused: ` ; le code `VNL-APP-PGR-*` ne traverse pas
+    /// le module) et `describe()` nomme `project-groups` en écriture.
+    // Un seul Scenario (describe, création, propriétaire, refus) dans un flux : le découper
+    // masquerait sa couverture (précédent `l_agent_de_configuration_cree_un_type_de_contexte_prive`).
+    #[allow(clippy::too_many_lines)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn l_agent_range_les_projets() {
+        let db = real_db().await;
+        let ana = utilisateur(&db, "ana").await;
+        let moteur = moteur_ressources_groupes(db.clone(), "ana");
+
+        // `describe()` nomme `project-groups`, EN ÉCRITURE (registre construit : la ressource
+        // y est enregistrée par `register`, lecture ET écriture, comme le registre des sessions).
+        let decrit = moteur
+            .eval::<rhai::Array>("resources::describe()")
+            .expect("describe() du registre construit réussit");
+        let entrees: Vec<rhai::Map> = decrit
+            .iter()
+            .map(|entree| {
+                entree
+                    .clone()
+                    .try_cast::<rhai::Map>()
+                    .expect("une entrée de describe est une carte")
+            })
+            .collect();
+        let entree = entrees
+            .iter()
+            .find(|carte| {
+                carte
+                    .get("name")
+                    .and_then(|valeur| valeur.clone().into_string().ok())
+                    .as_deref()
+                    == Some("project-groups")
+            })
+            .expect("describe() nomme project-groups (tâche 0.2.0)");
+        assert_eq!(
+            entree
+                .get("writable")
+                .and_then(|valeur| valeur.clone().try_cast::<bool>()),
+            Some(true),
+            "`project-groups` est ouvert aux agents en lecture ET écriture"
+        );
+
+        // Création du groupe « maison » par les ressources : le groupe est le SIENT.
+        let cree = moteur
+            .eval::<rhai::Dynamic>(
+                r#"resources::create("project-groups", #{ name: "maison", projects: ["a", "b"] })"#,
+            )
+            .unwrap_or_else(|erreur| {
+                panic!("l'agent crée son groupe par les ressources : {erreur}")
+            });
+        let carte = cree
+            .try_cast::<rhai::Map>()
+            .expect("la ressource créée est rendue en carte");
+        let identifiant = carte
+            .get("id")
+            .and_then(|valeur| valeur.clone().try_cast::<i64>())
+            .expect("la ligne créée porte son identifiant");
+        let ligne = Entity::find_by_id(i32::try_from(identifiant).expect("l'id tient en i32"))
+            .one(&db)
+            .await
+            .expect("lecture")
+            .expect("la ligne créée est relue en base");
+        assert_eq!(
+            ligne.owner_id, ana,
+            "le groupe est le sien — owner_id posé par le moteur d'accès, pas par le script"
+        );
+        assert_eq!(ligne.name, "maison");
+        assert_eq!(ligne.projects, serde_json::json!(["a", "b"]));
+
+        // Un second « maison » : refusé, le message fixe du contrôle après `hook refused: `.
+        let erreur = moteur
+            .eval::<rhai::Dynamic>(
+                r#"resources::create("project-groups", #{ name: "maison", projects: ["c"] })"#,
+            )
+            .expect_err("un second « maison » est refusé");
+        assert_eq!(
+            message_rhai(*erreur),
+            format!("hook refused: {MESSAGE_NOM}"),
+            "le nom déjà pris refuse VNL-APP-PGR-001 (message fixe ; le code ne traverse pas le module)"
+        );
+
+        // « travail » avec « b » déjà rangé dans « maison » : refusé.
+        let erreur = moteur
+            .eval::<rhai::Dynamic>(
+                r#"resources::create("project-groups", #{ name: "travail", projects: ["b"] })"#,
+            )
+            .expect_err("« b » déjà rangé dans un autre groupe est refusé");
+        assert_eq!(
+            message_rhai(*erreur),
+            format!("hook refused: {MESSAGE_PROJETS}"),
+            "un projet déjà rangé refuse VNL-APP-PGR-002 (message fixe)"
+        );
+
+        // Les refus n'écrivent rien : seul « maison » existe.
+        let lignes = Entity::find().all(&db).await.expect("lecture");
+        assert_eq!(
+            lignes.len(),
+            1,
+            "seul le groupe accepté est écrit : {:?}",
+            lignes
+                .iter()
+                .map(|ligne| ligne.name.clone())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// Tâche 0.2.0 : l'exemple de `../../sessions/skills/domain.md` (« Ranger les projets en
+    /// groupes ») est EXÉCUTÉ par un test — les blocs rhai nommant `G_resources` sont extraits
+    /// du .md (convention d'auteur : les exemples vivent dans les .md, les tests les lisent) et
+    /// évalués dans un moteur portant le module `resources` de miryad-core sous le nom
+    /// `G_resources` ; le groupe créé est relu en base : il est le sien.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn lexemple_domain_md_est_execute_par_les_ressources() {
+        let markdown = include_str!("../../sessions/skills/domain.md");
+        let blocs: Vec<String> = blocs_rhai(markdown)
+            .into_iter()
+            .filter(|bloc| bloc.contains("G_resources::"))
+            .collect();
+        assert!(
+            !blocs.is_empty(),
+            "domain.md porte un exemple `G_resources` à exécuter"
+        );
+
+        let db = real_db().await;
+        let ana = utilisateur(&db, "ana").await;
+        let mut registre = miryad_core::lymaille::resource_module::ResourceRegistry::new();
+        registre.register::<Entity>();
+        let module = miryad_core::lymaille::resource_module::resources_module(
+            std::sync::Arc::new(registre),
+            db.clone(),
+            "ana".to_string(),
+            None,
+        );
+        let mut moteur = rhai::Engine::new();
+        moteur.register_static_module("G_resources", std::sync::Arc::new(module));
+
+        for bloc in &blocs {
+            // Un bloc d'exemple peut empiler des appels : Rhai exige un `;` entre deux
+            // instructions, on reconstitue donc les instructions candidate ligne à ligne —
+            // le parseur rhai tranche : un candidat qui s'évalue seul est une instruction
+            // complète (motif `exemples_evalues` de `../../sessions/toolsets.rs`).
+            let mut courant = String::new();
+            for ligne in bloc.lines() {
+                let t = ligne.trim();
+                if t.is_empty() || t.starts_with("//") {
+                    continue;
+                }
+                let candidate = if courant.is_empty() {
+                    ligne.to_string()
+                } else {
+                    format!("{courant}\n{ligne}")
+                };
+                match moteur.eval::<rhai::Dynamic>(candidate.as_str()) {
+                    Ok(_) => courant.clear(),
+                    Err(_) => courant = candidate,
+                }
+            }
+            // `courant` vide : l'évaluation de la chaîne vide réussit ; non vide : la
+            // dernière instruction candidate échoue — SON erreur est rendue (l'exemple
+            // doit s'exécuter tel quel, pas seulement se passer de syntaxe).
+            if let Err(erreur) = moteur.eval::<rhai::Dynamic>(courant.as_str()) {
+                panic!(
+                    "l'exemple de domain.md s'exécute tel quel : {}",
+                    message_rhai(*erreur)
+                );
+            }
+        }
+
+        let ligne = Entity::find()
+            .filter(Column::Name.eq("maison"))
+            .one(&db)
+            .await
+            .expect("lecture")
+            .expect("le groupe « maison » de l'exemple est créé");
+        assert_eq!(
+            ligne.owner_id, ana,
+            "le groupe de l'exemple appartient à l'utilisateur de la session"
+        );
+        assert_eq!(ligne.projects, serde_json::json!(["home", "box"]));
+    }
 }
