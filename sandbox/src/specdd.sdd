@@ -43,7 +43,13 @@ Scenario: la limite compte les éléments
   When l'outil `specdd` est appelé avec `limit: 200`
   Then 200 éléments sont rendus et la coupe est annoncée « 200 sur 250 »
 
+Scenario: une spec non commitée au nom accentué est relue
+  Given une spec neuve non suivie `é.sdd` avec une tâche ouverte, déjà listée
+  When la tâche y est cochée
+  Then elle n'est plus rendue
+
 Tasks:
+  [ ] 0.2.0 correction : noms non ASCII dans l'empreinte (`core.quotepath=off`) ; test d'abord.
   [ ] 0.2.0 correction : empreinte des fichiers non suivis et coupe par éléments ; tests d'abord.
   [ ] route, cache et outil MCP, tests d'abord
 

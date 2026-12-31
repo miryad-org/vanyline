@@ -26,7 +26,7 @@ References:
 
 Exposes:
   @SANDBOX_DEPENDENCY: `&str` = `"sandbox"` — nom de la capacité (le rôle MCP) que le toolset déclare en dépendance.
-  @SANDBOX_TOOLSET_VERSION: `&str` — semver du contrat des fonctions exposées, `"1.1.0"`.
+  @SANDBOX_TOOLSET_VERSION: `&str` — semver du contrat des fonctions exposées, `"1.2.0"`.
   @SANDBOX_TOOLSET_DESCRIPTION: `&str`, non blanche.
   @SANDBOX_TOOLSET_SOURCE: `&str` — `include_str!` de ./sandbox_toolset.rhai.
   @SANDBOX_SKILL_SOURCE: `&str` — `include_str!` de ./sandbox_skill.md : le skill `sandbox` (texte brut avec son en-tête

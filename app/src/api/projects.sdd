@@ -267,7 +267,7 @@ Must:
     elles gardent les statuts ; l'Owner est créé par @ensure_owner_for (`./owners.sdd`).
   0.2.0 : `PATCH /projects/{name}`, corps `{repoUrl}` seul (champ inconnu : `422`), change l'URL du dépôt d'un projet de l'appelant
     (mêmes refus que la suppression : `403` pour le projet d'un autre, `404` inexistant) et rend `200` avec le Project. Une URL vide,
-    faite de blancs ou commençant par `-` est refusée `422` (code `VNL-APP-PRJ-001`) sans appel d'écriture. La fonction partagée
+    faite de blancs, portant un caractère de contrôle ou commençant par `-` est refusée `422` (code `VNL-APP-PRJ-001`) sans appel d'écriture. La fonction partagée
     `update_project_for` sert aussi les outils d'agent (./../sessions/domain_module.sdd, ./../mcp_domain.sdd).
 
 Must not:
