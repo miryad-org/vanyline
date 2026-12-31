@@ -151,6 +151,12 @@ projet, depuis un pod propre à l'utilisateur. « ACP ailleurs que sur les écra
 Specs à écrire après le spike : sandbox (lancement du processus, route du relais, pont MCP), `app` (client ACP, stockage de
 la transcription, déclarations d'agents, exposition du `rhai_pad`), `packages/ui` et `frontend` (choix de l'agent, rendu).
 
+- **DEC-5 - La 0.2.0 ne prend en charge que Claude** (2026-12-31)
+    - **Decision:** seul le modèle Claude est proposé et vérifié ; vibe, opencode, codex et la commande libre sont reportés.
+      L'essai du 2026-12-27 tient lieu de spike : les besoins amont (`lymaille`, `miryad-core`) se spécifient sur lui.
+    - **Consequences:** `FR-2` (modèles préremplis) et `OI-1` se réduisent à Claude pour cette version.
+    - **Source:** user instruction, 2026-12-31
+
 ## Ordre de réalisation
 
 Dernier lot de la 0.2.0. Un spike est mené pendant les lots précédents : lancer un agent en stdio dans une sandbox, lui
