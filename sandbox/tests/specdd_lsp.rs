@@ -6,13 +6,17 @@
 //! `vanyline_sandbox::lsp::FrameReader` (pub, motif des tests de `lsp.rs`).
 //!
 //! Couverture : le Scenario « aller à l'exigence » de la spec (définition sur
-//! `dsd/x.md#FR-2`), plus les Must de la tâche « navigation » : méthodes
-//! répondues (`initialize`, `shutdown`, `textDocument/documentSymbol`,
+//! `dsd/x.md#FR-2`), les Must de la tâche « navigation » : méthodes répondues
+//! (`initialize`, `shutdown`, `textDocument/documentSymbol`,
 //! `workspace/symbol`, `textDocument/definition`, `textDocument/references`,
 //! `textDocument/hover`), `-32601` pour toute autre requête, symboles (spec,
 //! sections, Scenarios, tâches, identifiants DSD), références inverses, survol,
-//! et « aucun chemin hors de la racine n'est lu ni rendu ». Les diagnostics
-//! (`specdd lint`) sont la tâche suivante : non couverts ici.
+//! et « aucun chemin hors de la racine n'est lu ni rendu ». Plus la tâche
+//! « diagnostics depuis la CLI » : `specdd lint --format json` à l'ouverture et
+//! à l'enregistrement (Scenario « diagnostics de la CLI »), argv sans shell et
+//! CLI absente sans erreur — un FAUX `specdd` (script shell) est posé EN TÊTE
+//! du `PATH` du fils (motif `tests/hadolint_lsp.rs`) : un specdd réellement
+//! installé sur la machine de test n'est JAMAIS utilisé.
 #![cfg_attr(
     test,
     allow(
@@ -23,6 +27,7 @@
     )
 )]
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -135,13 +140,23 @@ struct Harness {
 
 impl Harness {
     /// Spawn du binaire avec `cwd` comme répertoire courant (= racine du
-    /// serveur, spec : « racine = répertoire courant »).
+    /// serveur, spec : « racine = répertoire courant ») et un `PATH` vide —
+    /// aucun `specdd` système n'est jamais atteint (motif
+    /// `tests/hadolint_lsp.rs`) : la lint dégrade en contribution vide.
     fn spawn(cwd: &Path) -> Harness {
+        Harness::spawn_with(cwd, "")
+    }
+
+    /// Spawn avec `path` comme `PATH` EXACT du process serveur (hérité par le
+    /// faux `specdd` qu'il spawn : faux binaire en tête, ou vide).
+    fn spawn_with(cwd: &Path, path: &str) -> Harness {
         std::fs::create_dir_all(cwd).unwrap();
         let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_vnl-specdd-lsp"));
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
+            .env("PATH", path)
+            .env(FAKE_ARGS_ENV, cwd.join(".specdd-argv.log"))
             .current_dir(cwd);
         let mut child = cmd.spawn().unwrap();
         Harness {
@@ -183,6 +198,41 @@ impl Harness {
             json!({"textDocument": {"uri": uri, "languageId": "specdd", "version": 1, "text": text}}),
         )
         .await;
+    }
+
+    async fn did_save(&mut self, uri: &str) {
+        self.notify(
+            "textDocument/didSave",
+            json!({"textDocument": {"uri": uri}}),
+        )
+        .await;
+    }
+
+    /// Prochaine notification `textDocument/publishDiagnostics` : son `params`
+    /// (les réponses aux requêtes et autres trames sont consommées et
+    /// ignorées) ; `None` = timeout.
+    // tooling.sdd D3c — deadline d'un test (délais de quelques secondes sur
+    // Instant monotone) : tout dépassement de `now + timeout` est hors plage
+    // réaliste.
+    #[allow(clippy::arithmetic_side_effects)]
+    async fn next_publish(&mut self, timeout: Duration) -> Option<Value> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return None;
+            }
+            let frame = self.next_frame(remaining).await?;
+            if frame["method"].as_str() == Some("textDocument/publishDiagnostics") {
+                return Some(frame["params"].clone());
+            }
+        }
+    }
+
+    async fn expect_publish(&mut self, timeout: Duration) -> Value {
+        self.next_publish(timeout)
+            .await
+            .expect("publication de diagnostics attendue")
     }
 
     /// Trame JSON suivante sur stdout, bornée par `timeout` (`None` = timeout ou
@@ -657,5 +707,155 @@ async fn hover_sur_une_reference_survole_la_cible() {
     assert!(
         value.contains("deuxième"),
         "le survol porte la ligne utile de la cible : {reply}"
+    );
+}
+
+// ── Diagnostics depuis la CLI (tâche « diagnostics depuis la CLI ») ──────────
+
+/// Chemin du fichier où le faux `specdd` journalise ses argv (posé dans
+/// l'environnement du process serveur, hérité par le script).
+const FAKE_ARGS_ENV: &str = "VNL_FAKE_SPECDD_ARGS";
+
+/// Corps du faux `specdd` : journalise ses argv puis rend la forme JSON réelle
+/// de `specdd lint --format json` — une unique erreur ligne 3 (1-based), code
+/// de sortie 1 comme la CLI vraie quand `ok: false` (le serveur doit lire la
+/// stdout malgré le code non nul). Le PATH du test ne contient QUE ce
+/// répertoire : seuls les builtins du shell (`printf`) sont disponibles —
+/// aucun appel externe (`cat` inclus) dans le script.
+fn fake_specdd_script() -> String {
+    format!(
+        r#"#!/bin/sh
+printf '%s\n' "$@" > "$VNL_FAKE_SPECDD_ARGS"
+printf '%s\n' '{FAKE_DIAGNOSTIC_OUTPUT}'
+exit 1
+"#
+    )
+}
+
+/// Sortie JSON du faux `specdd` (aucune apostrophe : quoting du `printf`).
+/// Forme réelle de `specdd lint --format json` : une erreur ligne 3 (1-based).
+const FAKE_DIAGNOSTIC_OUTPUT: &str = r#"{"directories":[{"path":"/","specs":[{"diagnostics":[{"code":"syntax","lineNumber":3,"message":"Section Inconnue non reconnue","path":"racine.sdd","severity":"error"}],"name":"racine.sdd","path":"racine.sdd"}]}],"errorCount":1,"filesChecked":1,"ok":false,"warningCount":0}"#;
+
+/// Écrit le faux `specdd` exécutable (755) dans `root/specdd-bin`.
+fn write_fake_specdd(root: &Path) {
+    let dir = root.join("specdd-bin");
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("specdd");
+    std::fs::write(&script, fake_specdd_script()).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// PATH réduit au seul répertoire du faux `specdd` : un specdd système n'est
+/// jamais atteint (motif `path_fake_only` de `tests/hadolint_lsp.rs`).
+fn path_fake_only(root: &Path) -> String {
+    root.join("specdd-bin").to_string_lossy().into_owned()
+}
+
+/// Scenario « diagnostics de la CLI » : une CLI simulée rend une erreur ligne
+/// 3 ; à l'ouverture ET à l'enregistrement du document, un diagnostic ligne 3
+/// (2 en 0-based) avec son message est publié.
+#[tokio::test]
+async fn diagnostics_de_la_cli() {
+    let depot = Depot::new();
+    depot.exemple();
+    write_fake_specdd(depot.hors());
+    let mut server = Harness::spawn_with(depot.root(), &path_fake_only(depot.hors()));
+    server.initialize().await;
+    let _ = server.response(1, Duration::from_secs(5)).await;
+
+    // Ouverture : lint immédiat, publication des diagnostics convertis.
+    let doc = depot.uri("racine.sdd");
+    server.did_open(&doc, SPEC).await;
+    let opened = server.expect_publish(Duration::from_secs(5)).await;
+    assert_eq!(opened["uri"], json!(doc), "URI du document linté");
+    let diagnostics = opened["diagnostics"]
+        .as_array()
+        .expect("liste de diagnostics");
+    assert_eq!(
+        diagnostics.len(),
+        1,
+        "un seul diagnostic de la CLI simulée : {opened}"
+    );
+    assert_eq!(
+        diagnostics[0]["range"]["start"]["line"],
+        json!(2),
+        "ligne 3 (1-based) ⟹ ligne 2 en 0-based : {diagnostics:?}"
+    );
+    assert_eq!(
+        diagnostics[0]["message"],
+        json!("Section Inconnue non reconnue"),
+        "le message de la CLI est repris : {diagnostics:?}"
+    );
+    assert_eq!(diagnostics[0]["source"], json!("specdd"));
+    assert_eq!(diagnostics[0]["severity"], json!(1), "error ⟹ 1");
+    assert_eq!(diagnostics[0]["code"], json!("syntax"), "code verbatim");
+
+    // Enregistrement : nouveau lint, nouvelle publication.
+    server.did_save(&doc).await;
+    let saved = server.expect_publish(Duration::from_secs(5)).await;
+    assert_eq!(saved["uri"], json!(doc), "URI du document linté");
+    assert_eq!(
+        saved["diagnostics"][0]["range"]["start"]["line"],
+        json!(2),
+        "l'enregistrement republie le diagnostic ligne 3 : {saved}"
+    );
+}
+
+/// Must : argv sans shell — le faux `specdd` voit exactement les argv
+/// littéraux `lint --format json <chemin du fichier>` : aucun `sh -c`, aucune
+/// interpolation d'une valeur LSP dans une commande shell.
+#[tokio::test]
+async fn argv_sans_shell() {
+    let depot = Depot::new();
+    depot.exemple();
+    write_fake_specdd(depot.hors());
+    let mut server = Harness::spawn_with(depot.root(), &path_fake_only(depot.hors()));
+    server.initialize().await;
+    let _ = server.response(1, Duration::from_secs(5)).await;
+
+    server.did_open(&depot.uri("racine.sdd"), SPEC).await;
+    let _ = server.expect_publish(Duration::from_secs(5)).await;
+
+    let args_log = depot.root().join(".specdd-argv.log");
+    let logged = std::fs::read_to_string(&args_log).expect("le faux specdd a journalisé ses argv");
+    let attendu = format!(
+        "lint\n--format\njson\n{}\n",
+        depot
+            .root()
+            .join("racine.sdd")
+            .canonicalize()
+            .unwrap()
+            .display()
+    );
+    assert_eq!(
+        logged, attendu,
+        "argv littéraux exacts, jamais de shell ni d'interpolation : {logged:?}"
+    );
+}
+
+/// Must : CLI absente — aucun diagnostic (contribution vide `[]`), aucune
+/// erreur : le serveur survit et répond encore à une requête.
+#[tokio::test]
+async fn cli_absente_sans_erreur() {
+    let depot = Depot::new();
+    depot.exemple();
+    // PATH vide (spawn par défaut) : `specdd` introuvable.
+    let mut server = Harness::spawn(depot.root());
+    server.initialize().await;
+    let _ = server.response(1, Duration::from_secs(5)).await;
+
+    server.did_open(&depot.uri("racine.sdd"), SPEC).await;
+    let published = server.expect_publish(Duration::from_secs(5)).await;
+    assert_eq!(
+        published["diagnostics"],
+        json!([]),
+        "CLI absente ⟹ aucun diagnostic : {published}"
+    );
+
+    server.request(2, "initialize", json!({})).await;
+    let alive = server.response(2, Duration::from_secs(5)).await;
+    assert!(
+        alive.get("error").is_none(),
+        "le serveur a survécu, sans erreur : {alive}"
     );
 }

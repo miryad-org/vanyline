@@ -15,7 +15,14 @@
 //! définition résout un chemin cité ou une référence `dsd/…#FR-n` ; les
 //! références rendent ce qui cite le fichier sous le curseur ; le survol donne la
 //! première ligne utile de la cible. **Aucun chemin hors de la racine n'est lu ni
-//! rendu.** Les diagnostics (`specdd lint`) sont la tâche suivante : absents ici.
+//! rendu.**
+//!
+//! Tâche « diagnostics depuis la CLI » : `specdd lint --format json <fichier>`
+//! est lancé (argv littéraux, jamais de shell) à l'ouverture (`didOpen`) et à
+//! l'enregistrement (`didSave`) du document, et sa sortie est convertie en
+//! notifications `textDocument/publishDiagnostics`. CLI absente, spawn en échec
+//! ou sortie non-JSON : contribution vide (`[]`), aucune erreur — le serveur ne
+//! meurt jamais à cause de la CLI.
 //!
 //! La lecture des `.sdd` et des documents DSD vient de la crate feuille
 //! `vanyline-specdd` (`sdd::parse`, `dsd::parse`) — source unique partagée avec la
@@ -157,7 +164,11 @@ async fn handle_frame(state: &State, frame: &[u8]) -> bool {
     match method {
         "exit" => true,
         "textDocument/didOpen" => {
-            did_open(state, &params);
+            did_open(state, &params).await;
+            false
+        }
+        "textDocument/didSave" => {
+            did_save(state, &params).await;
             false
         }
         "textDocument/didChange" => {
@@ -174,10 +185,16 @@ async fn handle_frame(state: &State, frame: &[u8]) -> bool {
 }
 
 /// Résultat de `initialize` : capacités de navigation + identité du serveur.
+/// `textDocumentSync.save` est annoncé : les diagnostics sont republiés à
+/// chaque enregistrement (tâche « diagnostics depuis la CLI »).
 fn initialize_result() -> Value {
     json!({
         "capabilities": {
-            "textDocumentSync": {"openClose": true, "change": 2},
+            "textDocumentSync": {
+                "openClose": true,
+                "change": 2,
+                "save": {"includeText": false}
+            },
             "documentSymbolProvider": true,
             "workspaceSymbolProvider": true,
             "definitionProvider": true,
@@ -193,7 +210,7 @@ fn initialize_result() -> Value {
 
 // ── Doc-sync (cycle de vie de `vnl-hadolint-lsp`) ────────────────────────────
 
-fn did_open(state: &State, params: &Value) {
+async fn did_open(state: &State, params: &Value) {
     let Some(uri) = text_document_uri(params) else {
         return;
     };
@@ -202,8 +219,18 @@ fn did_open(state: &State, params: &Value) {
         .and_then(|td| td.get("text"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let mut docs = state.docs();
-    docs.insert(uri.to_string(), text.to_string());
+    state.docs().insert(uri.to_string(), text.to_string());
+    lint_and_publish(state, uri).await;
+}
+
+/// `textDocument/didSave` : le fichier sur disque vient d'être écrit par
+/// l'éditeur — relint de la CLI et republication. Le buffer n'est pas modifié
+/// (`save.includeText` est faux : aucun texte à appliquer).
+async fn did_save(state: &State, params: &Value) {
+    let Some(uri) = text_document_uri(params) else {
+        return;
+    };
+    lint_and_publish(state, uri).await;
 }
 
 fn did_close(state: &State, params: &Value) {
@@ -306,6 +333,134 @@ fn utf16_offset(text: &str, line: i64, character: i64) -> usize {
         bytes = bytes.saturating_add(ch.len_utf8());
     }
     starts[line_idx].saturating_add(bytes)
+}
+
+// ── Diagnostics : `specdd lint --format json` ────────────────────────────────
+
+/// Lance la CLI sur le fichier du document et publie les diagnostics convertis
+/// (`textDocument/publishDiagnostics`). Dégradation silencieuse — le serveur ne
+/// meurt JAMAIS à cause de la CLI : chemin hors racine, CLI absente, spawn en
+/// échec, code de sortie non nul (normal : `ok: false` ⟹ exit 1) ou sortie
+/// non-JSON ⟹ contribution vide `[]`, publiée quand même — jamais de silence
+/// après un déclencheur, jamais d'erreur remontée au client.
+async fn lint_and_publish(state: &State, uri: &str) {
+    let diagnostics = lint_document(state, uri).await.unwrap_or_default();
+    let msg = json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {"uri": uri, "diagnostics": diagnostics},
+    });
+    state.write_frame(&msg).await;
+}
+
+/// `specdd lint --format json <fichier>` — argv littéraux (résolution par
+/// `PATH`, jamais de shell, aucune valeur LSP interpolée), cwd = racine — puis
+/// conversion de sa sortie. `None` = rien à linté (cible hors racine) ou CLI
+/// injoignable / sortie inexploitable : la contribution vide.
+async fn lint_document(state: &State, uri: &str) -> Option<Vec<Value>> {
+    let path = lint_target(state, uri)?;
+    let output = tokio::process::Command::new("specdd")
+        .arg("lint")
+        .arg("--format")
+        .arg("json")
+        .arg(&path)
+        .current_dir(&state.root)
+        .output()
+        .await
+        .ok()?;
+    let stdout: Value = serde_json::from_slice(&output.stdout).ok()?;
+    let text = state.docs().get(uri).cloned();
+    Some(convert_diagnostics(&stdout, text.as_deref()))
+}
+
+/// Fichier à linté : la cible de l'URI **dans la racine** (canonicalisée) —
+/// aucun chemin hors de la racine n'est lu par la CLI. `None` si l'URI ne
+/// résout pas dans la racine.
+fn lint_target(state: &State, uri: &str) -> Option<PathBuf> {
+    let path = uri_to_path(uri)?;
+    let normalized = normalize(&path);
+    if !normalized.starts_with(&state.root) {
+        return None;
+    }
+    let canonical = normalized.canonicalize().unwrap_or(normalized);
+    if !canonical.starts_with(&state.root) {
+        return None;
+    }
+    Some(canonical)
+}
+
+/// Diagnostics LSP de la sortie `specdd lint --format json` : chaque entrée de
+/// `directories[*].specs[*].diagnostics` est convertie. La CLI ciblée sur un
+/// fichier ne rend que ses diagnostics — pas de filtrage par chemin.
+fn convert_diagnostics(output: &Value, text: Option<&str>) -> Vec<Value> {
+    let mut out = Vec::new();
+    let Some(directories) = output.get("directories").and_then(Value::as_array) else {
+        return out;
+    };
+    for directory in directories {
+        let Some(specs) = directory.get("specs").and_then(Value::as_array) else {
+            continue;
+        };
+        for spec in specs {
+            let Some(diagnostics) = spec.get("diagnostics").and_then(Value::as_array) else {
+                continue;
+            };
+            for diagnostic in diagnostics {
+                out.push(diagnostic_value(diagnostic, text));
+            }
+        }
+    }
+    out
+}
+
+/// Diagnostic LSP d'une entrée de la CLI : `lineNumber` 1-based ⟹ range
+/// 0-based (ligne clampée au document du buffer, fin de range = fin de ligne en
+/// unités UTF-16 ; `lineNumber` absent ⟹ ligne 1), sévérités `error`⟹1,
+/// `warning`⟹2, tout le reste⟹3 ; `code` verbatim s'il est une chaîne ;
+/// `source` = `"specdd"` ; `message` absent ⟹ chaîne vide.
+fn diagnostic_value(diagnostic: &Value, text: Option<&str>) -> Value {
+    let message = diagnostic
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let line = diagnostic
+        .get("lineNumber")
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
+    let line0 = usize::try_from(line.saturating_sub(1)).unwrap_or(0);
+    let (line0, end_character) = match text {
+        Some(text) => {
+            let line0 = line0.min(text.lines().count().saturating_sub(1));
+            (line0, line_utf16_len(text, line0))
+        }
+        None => (line0, 0),
+    };
+    let severity = match diagnostic.get("severity").and_then(Value::as_str) {
+        Some("error") => 1,
+        Some("warning") => 2,
+        _ => 3,
+    };
+    let mut value = json!({
+        "range": {
+            "start": {"line": line0, "character": 0},
+            "end": {"line": line0, "character": end_character},
+        },
+        "severity": severity,
+        "source": "specdd",
+        "message": message,
+    });
+    if let Some(code) = diagnostic.get("code").and_then(Value::as_str) {
+        value["code"] = json!(code);
+    }
+    value
+}
+
+/// Longueur en unités UTF-16 de la ligne `line0` (0-based) ; 0 si hors
+/// document.
+fn line_utf16_len(text: &str, line0: usize) -> usize {
+    text.lines()
+        .nth(line0)
+        .map_or(0, |line| line.encode_utf16().count())
 }
 
 // ── Symboles ─────────────────────────────────────────────────────────────────
