@@ -549,11 +549,16 @@ pub fn build_init_job(project: &Project, ctx: &ProjectJobContext) -> Job {
 #[allow(dead_code)]
 #[allow(clippy::expect_used)] // garanti par #[derive(CustomResource)] : apiVersion/kind toujours renseignes
 pub fn build_fetch_cronjob(project: &Project, ctx: &ProjectJobContext) -> CronJob {
+    // 0.2.0 (changement d'URL du dépôt, project.sdd Must) : `--repo` après
+    // `--workspace` — le fetch réaligne `remote.origin.url` du bare
+    // (vanyline-maint fetch --repo), donc repoUrl est modifiable après clone.
     let init_command = vec![
         "vanyline-maint".to_string(),
         "fetch".to_string(),
         "--workspace".to_string(),
         WORKSPACE_MOUNT_PATH.to_string(),
+        "--repo".to_string(),
+        project.spec.repo_url.clone(),
     ];
     let detect_command = vec![
         "vanyline-maint".to_string(),
@@ -595,6 +600,53 @@ pub fn build_fetch_cronjob(project: &Project, ctx: &ProjectJobContext) -> CronJo
             ..Default::default()
         },
         status: None,
+    }
+}
+
+/// URL portée par l'argv `fetch` d'un `CronJob` de fetch (paire `--repo`), si
+/// présente — `None` pour un `CronJob` créé avant 0.2.0 (sans `--repo`) ou
+/// sans initContainer. Utilisée par [`apply`] pour détecter un changement de
+/// `spec.repoUrl` (Scenario « changer l'URL prend effet tout de suite »).
+fn fetch_cronjob_repo_url(cronjob: &CronJob) -> Option<&str> {
+    let pod_spec = cronjob
+        .spec
+        .job_template
+        .spec
+        .as_ref()?
+        .template
+        .spec
+        .as_ref()?;
+    let command = pod_spec
+        .init_containers
+        .as_ref()?
+        .first()
+        .and_then(|init| init.command.as_ref())?;
+    let position = command.iter().position(|arg| arg == "--repo")?;
+    command.get(position.saturating_add(1)).map(String::as_str)
+}
+
+/// Job de fetch immédiat `project-<name>-seturl-<generation>` (0.2.0,
+/// project.sdd Must « changement d'URL du dépôt ») : reprend le gabarit du
+/// nouveau `CronJob` de fetch (fetch avec `--repo` + detect, `backoffLimit` 3,
+/// TTL 3600) pour que le changement d'URL prenne effet sans attendre la
+/// période. Créé une fois par génération par [`apply`] (déjà existant toléré).
+fn build_seturl_job(project: &Project, ctx: &ProjectJobContext) -> Job {
+    let cronjob = build_fetch_cronjob(project, ctx);
+    let owner_references = cronjob.metadata.owner_references;
+    let job_spec = cronjob.spec.job_template.spec.unwrap_or_default();
+    Job {
+        metadata: ObjectMeta {
+            name: Some(format!(
+                "project-{}-seturl-{}",
+                project.name_any(),
+                project.meta().generation.unwrap_or_default()
+            )),
+            namespace: project.namespace(),
+            owner_references,
+            ..Default::default()
+        },
+        spec: Some(job_spec),
+        ..Default::default()
     }
 }
 
@@ -790,6 +842,19 @@ async fn apply(project: &Project, ctx: &Context, ns: &str) -> Result<Action, Con
 
     if cloned {
         let cronjobs: Api<CronJob> = Api::namespaced(ctx.client.clone(), ns);
+        // 0.2.0 (changement d'URL du dépôt, project.sdd Must) : un CronJob
+        // existant qui ne porte pas la même `spec.repoUrl` (ou aucune URL —
+        // CronJob d'avant 0.2.0) déclenche un Job de fetch immédiat tiré du
+        // gabarit du nouveau CronJob ; à URL égale, aucun Job n'est créé.
+        let url_mismatch = match cronjobs
+            .get_opt(&fetch_cronjob_name(&project.name_any()))
+            .await?
+        {
+            Some(existing) => {
+                fetch_cronjob_repo_url(&existing) != Some(project.spec.repo_url.as_str())
+            }
+            None => false,
+        };
         let mut cronjob = build_fetch_cronjob(project, &job_ctx);
         cronjob.spec.concurrency_policy = Some("Forbid".to_string());
         cronjobs
@@ -799,6 +864,16 @@ async fn apply(project: &Project, ctx: &Context, ns: &str) -> Result<Action, Con
                 &Patch::Apply(&cronjob),
             )
             .await?;
+        if url_mismatch {
+            let seturl = build_seturl_job(project, &job_ctx);
+            match jobs.create(&PostParams::default(), &seturl).await {
+                Ok(_) => {}
+                // Déjà existant toléré : le Job n'est créé qu'une fois par
+                // génération (redémarrage du controller, recréation après TTL).
+                Err(e) if matches!(&e, kube::Error::Api(status) if status.code == 409) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
     }
 
     // Scenario project.sdd « la date du dernier fetch » (0.2.0) : `lastFetch`
@@ -1312,7 +1387,8 @@ mod tests {
         let job_spec = cronjob.spec.job_template.spec.as_ref().unwrap();
         let pod_spec = job_spec.template.spec.as_ref().unwrap();
 
-        // init_containers[0] = "git" runs fetch argv
+        // init_containers[0] = "git" runs fetch argv — 0.2.0 : `--repo` après
+        // `--workspace` (Scenario build_fetch_cronjob_shape).
         let init_cmd = pod_spec.init_containers.as_ref().unwrap().first().unwrap();
         assert_eq!(init_cmd.name, "git");
         assert_eq!(
@@ -1322,6 +1398,8 @@ mod tests {
                 "fetch".to_string(),
                 "--workspace".to_string(),
                 "/workspace".to_string(),
+                "--repo".to_string(),
+                "https://github.com/owner/repo".to_string(),
             ]
         );
 
@@ -1358,6 +1436,107 @@ mod tests {
         assert_eq!(refs[0].name, "demo");
         assert_eq!(refs[0].controller, Some(true));
         assert_eq!(cronjob.spec.concurrency_policy, None);
+    }
+
+    // Scenario project.sdd « changer l'URL prend effet tout de suite » (0.2.0,
+    // partie pure) : l'URL du remote portée par le CronJob de fetch existant se
+    // lit depuis son argv `--repo` — absente (`--repo` manquant, initContainer
+    // absent), aucune URL.
+    #[test]
+    fn le_cronjob_de_fetch_porte_son_url_en_repo() {
+        let project = make_project(None);
+        let ctx = make_ctx();
+
+        let cronjob = build_fetch_cronjob(&project, &ctx);
+        assert_eq!(
+            fetch_cronjob_repo_url(&cronjob),
+            Some("https://github.com/owner/repo")
+        );
+
+        // Un CronJob sans `--repo` dans l'argv de fetch (d'avant 0.2.0) : aucune URL.
+        let mut sans_repo = build_fetch_cronjob(&project, &ctx);
+        sans_repo
+            .spec
+            .job_template
+            .spec
+            .as_mut()
+            .unwrap()
+            .template
+            .spec
+            .as_mut()
+            .unwrap()
+            .init_containers
+            .as_mut()
+            .unwrap()[0]
+            .command = Some(vec![
+            "vanyline-maint".to_string(),
+            "fetch".to_string(),
+            "--workspace".to_string(),
+            "/workspace".to_string(),
+        ]);
+        assert_eq!(fetch_cronjob_repo_url(&sans_repo), None);
+
+        // Sans initContainer du tout : aucune URL.
+        let mut sans_init = build_fetch_cronjob(&project, &ctx);
+        sans_init
+            .spec
+            .job_template
+            .spec
+            .as_mut()
+            .unwrap()
+            .template
+            .spec
+            .as_mut()
+            .unwrap()
+            .init_containers = None;
+        assert_eq!(fetch_cronjob_repo_url(&sans_init), None);
+    }
+
+    // Scenario project.sdd « changer l'URL prend effet tout de suite » (0.2.0,
+    // partie pure) : le Job immédiat `project-<name>-seturl-<generation>`
+    // reprend le gabarit du nouveau CronJob (fetch avec `--repo` + detect), la
+    // même discipline de Jobs (backoffLimit 3 / TTL 3600) et le même
+    // ownerReference vers le Project.
+    #[test]
+    fn le_job_seturl_reprend_le_gabarit_du_nouveau_cronjob() {
+        let mut project = make_project(None);
+        project.meta_mut().generation = Some(7);
+        let ctx = make_ctx();
+
+        let job = build_seturl_job(&project, &ctx);
+
+        assert_eq!(job.metadata.name.as_deref(), Some("project-demo-seturl-7"));
+        assert_eq!(job.metadata.namespace.as_deref(), Some("ns"));
+        let spec = job.spec.unwrap();
+        assert_eq!(spec.backoff_limit, Some(3));
+        assert_eq!(spec.ttl_seconds_after_finished, Some(3600));
+        let pod_spec = spec.template.spec.as_ref().unwrap();
+        let init_cmd = pod_spec.init_containers.as_ref().unwrap().first().unwrap();
+        assert_eq!(init_cmd.name, "git");
+        assert_eq!(
+            init_cmd.command.as_ref().unwrap(),
+            &vec![
+                "vanyline-maint".to_string(),
+                "fetch".to_string(),
+                "--workspace".to_string(),
+                "/workspace".to_string(),
+                "--repo".to_string(),
+                "https://github.com/owner/repo".to_string(),
+            ]
+        );
+        assert_eq!(pod_spec.containers[0].name, "detect");
+        assert_eq!(
+            pod_spec.service_account_name.as_deref(),
+            Some("project-demo-maint")
+        );
+        let refs = job
+            .metadata
+            .owner_references
+            .as_ref()
+            .expect("ownerReferences");
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].kind, "Project");
+        assert_eq!(refs[0].name, "demo");
     }
 
     // 22. build_purge_job_shape
@@ -2215,6 +2394,132 @@ mod tests {
         );
     }
 
+    // Scenario project.sdd « changer l'URL prend effet tout de suite » (0.2.0,
+    // changement d'URL du dépôt) : le CronJob existant porte l'ancienne URL —
+    // ou aucune (`--repo` absent, CronJob d'avant 0.2.0) — ; le reconcile
+    // patche le CronJob avec la nouvelle `--repo` ET crée le Job immédiat
+    // `project-demo-seturl-<generation>` ; à URL égale, aucun Job n'est créé.
+    // Apiserver simulé, même motif que `fake_project_apiserver`.
+    #[tokio::test]
+    async fn changer_l_url_prend_effet_tout_de_suite() {
+        // Cas 1 : le CronJob existant porte l'ancienne URL.
+        let recorded = reconcile_avec_cronjob_existex(Some(vec![
+            "vanyline-maint".to_string(),
+            "fetch".to_string(),
+            "--workspace".to_string(),
+            "/workspace".to_string(),
+            "--repo".to_string(),
+            "https://github.com/old/repo".to_string(),
+        ]))
+        .await;
+        assert_changement_url_effectue(&recorded);
+
+        // Cas 2 : le CronJob existant ne porte aucune URL (d'avant 0.2.0).
+        let recorded = reconcile_avec_cronjob_existex(None).await;
+        assert_changement_url_effectue(&recorded);
+
+        // Cas 3 : à URL égale, aucun Job n'est créé.
+        let recorded = reconcile_avec_cronjob_existex(Some(vec![
+            "vanyline-maint".to_string(),
+            "fetch".to_string(),
+            "--workspace".to_string(),
+            "/workspace".to_string(),
+            "--repo".to_string(),
+            "https://github.com/new/repo".to_string(),
+        ]))
+        .await;
+        assert!(
+            !recorded
+                .iter()
+                .any(|r| r.starts_with("POST /apis/batch/v1/namespaces/ns/jobs ")),
+            "à URL égale, aucun Job seturl ne doit être créé : {recorded:?}"
+        );
+        assert!(
+            recorded.iter().any(|r| {
+                r.starts_with("PATCH /apis/batch/v1/namespaces/ns/cronjobs/project-demo-fetch ")
+                    && r.contains("--repo")
+                    && r.contains("https://github.com/new/repo")
+            }),
+            "le CronJob doit porter la nouvelle --repo : {recorded:?}"
+        );
+    }
+
+    /// Réconcilie un projet cloné (generation 3) dont `spec.repoUrl` vaut
+    /// `https://github.com/new/repo`, avec un `CronJob` de fetch existant dont
+    /// l'argv init est passé en paramètre (`None` ⇒ pas d'initContainer —
+    /// `CronJob` d'avant 0.2.0, sans `--repo`). Rend les requêtes enregistrées.
+    async fn reconcile_avec_cronjob_existex(existing_argv: Option<Vec<String>>) -> Vec<String> {
+        let requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let client = fake_url_change_apiserver(requests.clone(), existing_argv);
+        let ctx = Context {
+            client,
+            sandbox_image: "registry.example/vanyline-sandbox:latest".to_string(),
+        };
+        let mut project = make_project(None);
+        project.spec.repo_url = "https://github.com/new/repo".to_string();
+        project.meta_mut().generation = Some(3);
+        apply(&project, &ctx, "ns")
+            .await
+            .expect("reconcile du changement d'URL");
+        requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Le `CronJob` est patché avec `--repo` sur la nouvelle URL, et le Job
+    /// immédiat `project-demo-seturl-3` est créé.
+    fn assert_changement_url_effectue(recorded: &[String]) {
+        assert!(
+            recorded.iter().any(|r| {
+                r.starts_with("PATCH /apis/batch/v1/namespaces/ns/cronjobs/project-demo-fetch ")
+                    && r.contains("--repo")
+                    && r.contains("https://github.com/new/repo")
+            }),
+            "le CronJob doit porter --repo avec la nouvelle URL : {recorded:?}"
+        );
+        assert!(
+            recorded.iter().any(|r| {
+                r.starts_with("POST /apis/batch/v1/namespaces/ns/jobs ")
+                    && r.contains("project-demo-seturl-3")
+            }),
+            "un Job project-demo-seturl-<generation> doit être créé : {recorded:?}"
+        );
+    }
+
+    /// Apiserver simulé pour le Scenario « changer l'URL prend effet tout de
+    /// suite » : enregistre chaque requête (`METHODE chemin corps`) ; le
+    /// `CronJob` de fetch existant porte l'argv init passé en paramètre
+    /// (`None` ⇒ pas d'initContainer) ; le POST de création de Job répond un
+    /// Job `batch/v1` désérialisable.
+    fn fake_url_change_apiserver(
+        requests: Arc<Mutex<Vec<String>>>,
+        existing_argv: Option<Vec<String>>,
+    ) -> Client {
+        let service = tower::service_fn(move |req: http::Request<kube::client::Body>| {
+            let requests = requests.clone();
+            let existing_argv = existing_argv.clone();
+            async move {
+                let (parts, body) = req.into_parts();
+                let bytes = body.collect_bytes().await.unwrap_or_default();
+                let path = parts.uri.path().to_string();
+                requests
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(format!(
+                        "{} {path} {}",
+                        parts.method,
+                        String::from_utf8_lossy(&bytes)
+                    ));
+                Ok::<_, std::convert::Infallible>(fake_url_change_response(
+                    &path,
+                    existing_argv.as_deref(),
+                ))
+            }
+        });
+        Client::new(service, "ns")
+    }
+
     /// Corps du patch de status du Project (`demo`) dans les requêtes
     /// enregistrées par l'apiserver simulé.
     fn status_patch_body(requests: &Arc<Mutex<Vec<String>>>) -> String {
@@ -2257,6 +2562,51 @@ mod tests {
         Client::new(service, "ns")
     }
 
+    /// argv fetch complet porté par le `CronJob` de l'apiserver simulé —
+    /// aligné sur `build_fetch_cronjob`.
+    fn fake_fetch_argv() -> Vec<String> {
+        [
+            "vanyline-maint",
+            "fetch",
+            "--workspace",
+            "/workspace",
+            "--repo",
+            "https://github.com/owner/repo",
+        ]
+        .iter()
+        .map(|arg| (*arg).to_string())
+        .collect()
+    }
+
+    /// Corps du `CronJob` de fetch de l'apiserver simulé ; `init_argv` `None`
+    /// ⇒ pas d'initContainer (`CronJob` d'avant 0.2.0, sans `--repo`). La clé
+    /// `status` est ajoutée par l'appelant.
+    fn fake_fetch_cronjob_body(init_argv: Option<Vec<String>>) -> serde_json::Value {
+        let init_containers = init_argv.map(|argv| {
+            serde_json::json!([
+                { "name": "git", "image": "i", "command": argv }
+            ])
+        });
+        serde_json::json!({
+            "apiVersion": "batch/v1",
+            "kind": "CronJob",
+            "metadata": { "name": "project-demo-fetch", "namespace": "ns" },
+            "spec": {
+                "schedule": "@every 1h",
+                "jobTemplate": {
+                    "spec": {
+                        "template": {
+                            "spec": {
+                                "initContainers": init_containers,
+                                "containers": [ { "name": "git", "image": "i" } ]
+                            }
+                        }
+                    }
+                }
+            }
+        })
+    }
+
     /// Réponse 200 au corps JSON adapté au chemin demandé — `kind`/`apiVersion`
     /// exacts et champs requis selon le type désérialisé par kube.
     fn fake_project_response(
@@ -2288,22 +2638,9 @@ mod tests {
                 "status": { "succeeded": 1 }
             })
         } else if path.contains("/cronjobs/project-demo-fetch") {
-            serde_json::json!({
-                "apiVersion": "batch/v1",
-                "kind": "CronJob",
-                "metadata": { "name": "project-demo-fetch", "namespace": "ns" },
-                "spec": {
-                    "schedule": "@every 1h",
-                    "jobTemplate": {
-                        "spec": {
-                            "template": {
-                                "spec": { "containers": [ { "name": "git", "image": "i" } ] }
-                            }
-                        }
-                    }
-                },
-                "status": cronjob_status
-            })
+            let mut cronjob = fake_fetch_cronjob_body(Some(fake_fetch_argv()));
+            cronjob["status"] = cronjob_status.clone();
+            cronjob
         } else if path.contains("/projects/demo/status") {
             serde_json::json!({
                 "apiVersion": "vanyline.solidite.fr/v1alpha1",
@@ -2356,6 +2693,38 @@ mod tests {
                 "kind": "Object",
                 "metadata": { "name": "x", "namespace": "ns" }
             })
+        };
+        let bytes = serde_json::to_vec(&body).expect("JSON sérialisable");
+        http::Response::new(kube::client::Body::from(bytes))
+    }
+
+    /// Réponse 200 au corps JSON adapté au chemin — les chemins communs sont
+    /// délégués à `fake_project_response` ; seuls le `CronJob` de fetch
+    /// (paramétré par l'argv existant) et le POST de création du Job seturl
+    /// diffèrent.
+    fn fake_url_change_response(
+        path: &str,
+        existing_argv: Option<&[String]>,
+    ) -> http::Response<kube::client::Body> {
+        let body = if path.contains("/cronjobs/project-demo-fetch") {
+            fake_fetch_cronjob_body(existing_argv.map(<[String]>::to_vec))
+        } else if path.ends_with("/jobs") {
+            // POST de création du Job seturl — réponse Job désérialisable.
+            serde_json::json!({
+                "apiVersion": "batch/v1",
+                "kind": "Job",
+                "metadata": { "name": "project-demo-seturl-3", "namespace": "ns" },
+                "spec": {
+                    "template": {
+                        "spec": {
+                            "containers": [ { "name": "git", "image": "i" } ],
+                            "restartPolicy": "Never"
+                        }
+                    }
+                }
+            })
+        } else {
+            return fake_project_response(path, &serde_json::json!({}));
         };
         let bytes = serde_json::to_vec(&body).expect("JSON sérialisable");
         http::Response::new(kube::client::Body::from(bytes))

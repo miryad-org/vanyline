@@ -152,7 +152,7 @@ fn fetch_ok() {
     std::fs::create_dir_all(&ws).unwrap();
 
     maint::run_init(&ws, src.to_str().unwrap(), &[]).unwrap();
-    maint::run_fetch(&ws).unwrap();
+    maint::run_fetch(&ws, None).unwrap();
 }
 
 // ===== fetch_without_bare_fails =====
@@ -162,7 +162,7 @@ fn fetch_without_bare_fails() {
     let ws = tmp.path().join("ws");
     std::fs::create_dir_all(&ws).unwrap();
 
-    let err = maint::run_fetch(&ws).unwrap_err();
+    let err = maint::run_fetch(&ws, None).unwrap_err();
     assert!(
         matches!(err, maint::MaintError::GitFailed { .. }),
         "expected GitFailed, got {err:?}"
@@ -421,13 +421,93 @@ fn fetch_populates_remote_tracking_refs() {
     );
 
     // Fetch into the workspace.
-    maint::run_fetch(&ws).unwrap();
+    maint::run_fetch(&ws, None).unwrap();
 
     // Verify refs/remotes/origin/feature exists in the bare repo.
     assert!(
         ws.join("repo.git/refs/remotes/origin/feature").exists(),
         "refs/remotes/origin/feature should exist after fetch (proves the refspec is working)"
     );
+}
+
+// ===== fetch_realigne_url_du_depot =====
+// Scenario maint.sdd 0.2.0 « le fetch réaligne l'URL du dépôt » : `run_fetch`
+// avec l'URL de B ⇒ `remote.origin.url` du bare vaut B, les branches de B
+// peuplent `refs/remotes/origin/*`, les branches locales (`refs/heads/*`) ne
+// sont pas touchées ; sans URL, `remote.origin.url` reste inchangée.
+#[test]
+fn fetch_realigne_url_du_depot() {
+    let tmp = TempDir::new().unwrap();
+    let src_a = make_source_repo(&tmp.path().join("src-a"));
+    let src_b = make_source_repo(&tmp.path().join("src-b"));
+    // B porte une branche `feature-b` en plus de `main`.
+    assert!(
+        Command::new("git")
+            .args(["checkout", "-b", "feature-b"])
+            .current_dir(&src_b)
+            .status()
+            .unwrap()
+            .success(),
+        "git checkout -b feature-b failed"
+    );
+
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+
+    // Workspace initialisé depuis A.
+    maint::run_init(&ws, src_a.to_str().unwrap(), &[]).unwrap();
+    let heads_before = bare_git_output(&ws, &["rev-parse", "refs/heads/main"]);
+
+    // Fetch avec l'URL de B.
+    maint::run_fetch(&ws, Some(src_b.to_str().unwrap())).unwrap();
+
+    // `remote.origin.url` du dépôt nu est B.
+    let url = bare_git_output(&ws, &["config", "--get", "remote.origin.url"]);
+    assert_eq!(
+        url.trim(),
+        src_b.to_str().unwrap(),
+        "remote.origin.url should be re-aligned to B"
+    );
+    // Les branches de B sont présentes dans `refs/remotes/origin/*`.
+    assert!(
+        ws.join("repo.git/refs/remotes/origin/feature-b").exists(),
+        "refs/remotes/origin/feature-b should exist after fetching B"
+    );
+    assert!(
+        ws.join("repo.git/refs/remotes/origin/main").exists(),
+        "refs/remotes/origin/main should exist after fetching B"
+    );
+    // Les branches locales ne sont pas touchées.
+    let heads_after = bare_git_output(&ws, &["rev-parse", "refs/heads/main"]);
+    assert_eq!(
+        heads_before, heads_after,
+        "refs/heads/main of the bare repo must not be touched"
+    );
+
+    // Sans URL, `remote.origin.url` reste inchangée.
+    maint::run_fetch(&ws, None).unwrap();
+    let url = bare_git_output(&ws, &["config", "--get", "remote.origin.url"]);
+    assert_eq!(
+        url.trim(),
+        src_b.to_str().unwrap(),
+        "remote.origin.url must stay unchanged without --repo"
+    );
+}
+
+/// Lit une sortie git dans le bare `ws/repo.git` (`--git-dir` absolu).
+fn bare_git_output(ws: &Path, args: &[&str]) -> String {
+    let git_dir = ws.join("repo.git");
+    let output = Command::new("git")
+        .args(["--git-dir", git_dir.to_str().unwrap()])
+        .args(args)
+        .output()
+        .expect("git invocation failed");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 // ===== init_idempotent_refspec_not_duplicated =====

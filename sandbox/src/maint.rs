@@ -296,18 +296,60 @@ pub fn run_init(workspace: &Path, repo: &str, caches: &[String]) -> Result<(), M
 
 /// `fetch` : `git --git-dir=<workspace>/repo.git fetch --prune`.
 ///
+/// 0.2.0 (changement d'URL du dépôt, `maint.sdd` Must) : `repo` est une URL
+/// facultative. Présente, elle est validée comme celle d'`init`
+/// ([`validate_repo`]) puis posée sur le dépôt nu
+/// (`git --git-dir <workspace>/repo.git remote set-url origin -- <url>`)
+/// avant le fetch ; absente, rien ne change.
+///
 /// # Errors
 ///
-/// Rend [`MaintError::GitFailed`] (`VNL-MAINT-004`) : `git fetch --prune` en
-/// échec (sortie non nulle — bare absent compris — ou échec de spawn).
+/// - [`MaintError::InvalidRepo`] (`VNL-MAINT-002`) : `repo` présent mais
+///   URL vide, `-` initial ou à caractère de contrôle ;
+/// - [`MaintError::GitFailed`] (`VNL-MAINT-004`) : `remote set-url` ou
+///   `git fetch --prune` en échec (sortie non nulle — bare absent compris —
+///   ou échec de spawn).
 ///
 /// # Panics
 ///
 /// Si `workspace.join("repo.git")` n'est pas UTF-8 (même tolérance que
 /// `run_init`, cf. `maint.sdd` `Raises`).
 #[allow(clippy::unwrap_used)] // chemin construit en interne a partir d un nom deja valide (MaintError valide les entrees en amont), toujours UTF-8 dans ce deploiement
-pub fn run_fetch(workspace: &Path) -> Result<(), MaintError> {
+pub fn run_fetch(workspace: &Path, repo: Option<&str>) -> Result<(), MaintError> {
     let git_dir = workspace.join(BARE_REPO_DIR);
+
+    // Réalignement du remote avant fetch, si une URL est fournie (0.2.0).
+    if let Some(url) = repo {
+        validate_repo(url)?;
+        let set_url_args: Vec<String> = [
+            "--git-dir",
+            git_dir.to_str().unwrap(),
+            "remote",
+            "set-url",
+            "origin",
+            "--",
+            url,
+        ]
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect();
+        let output = Command::new("git")
+            .args(&set_url_args)
+            .output()
+            .map_err(|e| MaintError::GitFailed {
+                args: set_url_args.clone(),
+                status: e.to_string(),
+                stderr: String::new(),
+            })?;
+        if !output.status.success() {
+            return Err(MaintError::GitFailed {
+                args: set_url_args,
+                status: output.status.to_string(),
+                stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            });
+        }
+    }
+
     let output = Command::new("git")
         .args(["--git-dir", git_dir.to_str().unwrap(), "fetch", "--prune"])
         .output()

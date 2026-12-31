@@ -29,6 +29,9 @@ enum Cmd {
     Fetch {
         #[arg(long)]
         workspace: PathBuf,
+        /// URL du dépôt : si présente, réaligne `remote.origin.url` avant le fetch.
+        #[arg(long)]
+        repo: Option<String>,
     },
     /// Supprime repo.git, worktrees et cache du workspace.
     Purge {
@@ -86,7 +89,7 @@ async fn main() -> ExitCode {
             workspace,
             caches,
         } => maint::validate_repo(&repo).and_then(|()| maint::run_init(&workspace, &repo, &caches)),
-        Cmd::Fetch { workspace } => maint::run_fetch(&workspace),
+        Cmd::Fetch { workspace, repo } => maint::run_fetch(&workspace, repo.as_deref()),
         Cmd::Purge { workspace } => maint::run_purge(&workspace),
         Cmd::Checkout {
             workspace,
