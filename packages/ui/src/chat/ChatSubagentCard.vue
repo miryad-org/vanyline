@@ -12,7 +12,7 @@ export const subSessionLoaderKey: InjectionKey<(session: string) => Promise<UIMe
 </script>
 
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue';
+import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
 import ChatMessageList from './ChatMessageList.vue';
 import ChatNotice from './ChatNotice.vue';
 
@@ -33,9 +33,21 @@ import ChatNotice from './ChatNotice.vue';
  *  le run puis rouverte après sa fin, elle est relue ; un état vide est aussi
  *  relu à chaque réouverture ; après un échec de chargement, rouvrir réessaie — une notice
  *  au texte fixe s'affiche alors, jamais l'erreur brute, qui peut fuir une
- *  URL. Sans chargeur, pas de bouton. Couleurs exclusivement par les jetons
- *  de `frontend/src/theme.css` (Must `chatRender.sdd`). Rien n'est journalisé :
- *  ni les messages de la sous-conversation, ni l'erreur. */
+ *  URL. Sans chargeur, pas de bouton.
+ *  SOUS-AGENT EN DIRECT (Must `chatRender.sdd`, Scenario `suivre un
+ *  sous-agent en cours`) : tant que la carte est sans état final (en cours —
+ *  `running`, `detached` ou un état vide, qui ne permet pas de conclure que le
+ *  run est fini) et sa conversation ouverte, le chargeur est rappelé toutes
+ *  les 3 s, UNE lecture à la fois ; les messages affichés sont remplacés sans
+ *  replier les parties ouvertes par l'utilisateur (la liste garde ses
+ *  instances par identifiant de message). La relecture s'arrête quand la
+ *  conversation est fermée, la carte démontée, ou après une DERNIÈRE lecture à
+ *  l'arrivée de l'état final — si un état final arrive pendant une lecture en
+ *  cours, la dernière lecture suit celle-ci (jamais de lecture concurrente).
+ *  Un échec de lecture garde le dernier contenu (la notice s'affiche, jamais
+ *  l'erreur brute) et l'essai suivant a lieu. Couleurs exclusivement par les
+ *  jetons de `frontend/src/theme.css` (Must `chatRender.sdd`). Rien n'est
+ *  journalisé : ni les messages de la sous-conversation, ni l'erreur. */
 const props = defineProps<{
   /** Identifiant du run du sous-agent (tel que produit par `groupParts`). */
   run: string;
@@ -104,29 +116,129 @@ let loadedWhileFinished = false;
  *  vide suit la même règle, car il ne permet pas de conclure que le run est fini. */
 const RELOADING_STATES: readonly string[] = ['running', 'detached'];
 
+/** La carte est-elle SANS ÉTAT FINAL (en cours) ? Un run `running` ou
+ *  `detached` peut encore évoluer ; un état vide ne permet pas de conclure que
+ *  le run est fini (même règle que le rechargement à la réouverture). Tant
+ *  qu'elle l'est et que sa conversation est ouverte, le chargeur est rappelé
+ *  toutes les 3 s (Must `chatRender.sdd`, `Sous-agent en direct`). */
+function isUnfinished(state: string): boolean {
+  return state === '' || RELOADING_STATES.includes(state);
+}
+
+/** Intervalle entre deux lectures de la sous-conversation tant que la carte
+ *  suit un run en cours (Must `chatRender.sdd`, `Sous-agent en direct`). */
+const POLL_INTERVAL_MS = 3000;
+
+/** Timer de suivi en direct, ou `null` : jamais deux intervalles. */
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+/** Une lecture est-elle en cours ? UNE lecture à la fois : un rappel pendant
+ *  une lecture en cours est sauté. */
+let inFlight = false;
+/** La carte est-elle démontée ? Une lecture aboutie après le démontage ne
+ *  touche plus rien. */
+let unmounted = false;
+/** L'état final est arrivé pendant une lecture en cours : la dernière lecture
+ *  suivra celle-ci (une lecture à la fois). */
+let finalReadDue = false;
+
+function stopPolling(): void {
+  if (pollTimer === null) return;
+  clearInterval(pollTimer);
+  pollTimer = null;
+}
+
+function startPolling(): void {
+  if (loader === null || pollTimer !== null) return;
+  pollTimer = setInterval(() => {
+    void read();
+  }, POLL_INTERVAL_MS);
+}
+
+/** Lit la sous-conversation et remplace les messages affichés. UNE lecture à
+ *  la fois ; en cas d'échec, le DERNIER CONTENU est gardé (rien n'est effacé,
+ *  rien n'est journalisé — l'erreur brute peut fuir une URL) et l'essai
+ *  suivant a lieu. */
+async function read(): Promise<void> {
+  if (loader === null || inFlight || unmounted) return;
+  inFlight = true;
+  try {
+    const messages = await loader(props.session);
+    if (unmounted) return;
+    loaded.value = messages;
+    loadError.value = false;
+    loadedWhileFinished = !isUnfinished(props.state);
+  } catch {
+    if (unmounted) return;
+    // Échec : le dernier contenu est gardé, la notice s'affiche (jamais
+    // l'erreur brute), et le rappel suivant retentera sa lecture.
+    loadError.value = true;
+    loadedWhileFinished = false;
+  } finally {
+    inFlight = false;
+    // L'état final est arrivé pendant cette lecture : la dernière lecture suit
+    // ici — une lecture à la fois (Must `Sous-agent en direct`).
+    if (finalReadDue) {
+      finalReadDue = false;
+      if (open.value) void read();
+    }
+  }
+}
+
 async function toggle(): Promise<void> {
   open.value = !open.value;
-  if (!open.value || loader === null) return;
-  // Un état vide ne dit pas que le run est fini : il est rechargé à chaque
-  // réouverture (Scenario `carte de sous-agent sans état connu`).
-  const finished = props.state !== '' && !RELOADING_STATES.includes(props.state);
+  if (!open.value) {
+    // La relecture s'arrête quand la conversation est fermée (Must
+    // `chatRender.sdd`, `Sous-agent en direct`).
+    stopPolling();
+    finalReadDue = false;
+    return;
+  }
+  if (loader === null) return;
   // Un run FINI est chargé une seule fois — mais SEUL un chargement fait run
   // fini est gardé : ouverte pendant le run puis rouverte après sa fin, la
   // conversation est relue. Après un échec de chargement, rouvrir réessaie
   // TOUJOURS : le cache ne bloque jamais après un échec (Scenario
-  // `carte de sous-agent`).
+  // `carte de sous-agent`). Un état vide ne dit pas que le run est fini : il
+  // est rechargé à chaque réouverture (Scenario `carte de sous-agent sans état
+  // connu`).
+  const finished = !isUnfinished(props.state);
   if (finished && loaded.value !== null && !loadError.value && loadedWhileFinished) return;
-  try {
-    loaded.value = await loader(props.session);
-    loadError.value = false;
-    loadedWhileFinished = finished;
-  } catch {
-    // L'erreur brute peut fuir une URL interne : elle n'est JAMAIS affichée —
-    // une notice au texte fixe, et rien n'est journalisé (Must).
-    loadError.value = true;
-    loadedWhileFinished = false;
-  }
+  await read();
+  // Tant que la carte est sans état final et la conversation ouverte : le
+  // chargeur est rappelé toutes les 3 s (Must `Sous-agent en direct`).
+  if (open.value && isUnfinished(props.state)) startPolling();
 }
+
+// Arrivée d'un état final pendant que la conversation est ouverte : la
+// relecture s'arrête APRÈS UNE dernière lecture (qui suit une lecture déjà en
+// cours — une lecture à la fois). Un état qui redevient non final (ouverture
+// puis retour en arrière d'un état inconnu) reprend le suivi.
+watch(
+  () => props.state,
+  (state, previous) => {
+    if (loader === null || !open.value) return;
+    const wasUnfinished = isUnfinished(previous);
+    const nowUnfinished = isUnfinished(state);
+    if (wasUnfinished && !nowUnfinished) {
+      stopPolling();
+      if (inFlight) {
+        finalReadDue = true;
+      } else {
+        void read();
+      }
+    } else if (!wasUnfinished && nowUnfinished) {
+      startPolling();
+    }
+  },
+);
+
+// La carte démontée arrête la relecture (Must `chatRender.sdd`, `Sous-agent
+// en direct`) : le timer est nettoyé et une lecture aboutie après le démontage
+// ne touche plus rien.
+onBeforeUnmount(() => {
+  unmounted = true;
+  stopPolling();
+});
 </script>
 
 <template>

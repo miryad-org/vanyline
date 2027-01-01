@@ -360,3 +360,280 @@ describe('ChatSubagentCard — carte de sous-agent sans état connu', () => {
     expect(loader).toHaveBeenCalledTimes(2);
   });
 });
+
+/** Contrats testés ci-dessous : `chatRender.sdd` — Must `Sous-agent en direct`
+ *  (0.2.0) et Scenario `suivre un sous-agent en cours` : tant que la carte est
+ *  sans état final (en cours) et sa conversation ouverte, le chargeur est
+ *  rappelé toutes les 3 s, UNE lecture à la fois ; les messages affichés sont
+ *  remplacés sans replier les parties ouvertes par l'utilisateur ; la relecture
+ *  s'arrête quand la conversation est fermée, la carte démontée, ou après une
+ *  dernière lecture à l'arrivée de l'état final ; un échec garde le dernier
+ *  contenu et l'essai suivant a lieu. */
+describe('ChatSubagentCard — suivre un sous-agent en cours (Scenario `suivre un sous-agent en cours`, Must `Sous-agent en direct`)', () => {
+  /** Vide les macrotâches et microtasks sous FAUX timers : le rendu markdown
+   *  asynchrone de `@comark/vue` n'avance qu'avec elles (même attente que
+   *  `SshKeySection.spec.ts`). */
+  async function flushFake(): Promise<void> {
+    for (let i = 0; i < 8; i += 1) await vi.advanceTimersByTimeAsync(0);
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('Scenario `suivre un sous-agent en cours` : rappel toutes les 3 s, le second message apparaît, une dernière lecture à l\'état final, puis plus aucune', async () => {
+    vi.useFakeTimers();
+    const unMessage: UIMessage[] = [
+      subMessage('s-m1', 'user', [{ type: 'text', text: 'première question' }]),
+    ];
+    const deuxMessages: UIMessage[] = [
+      ...unMessage,
+      subMessage('s-m2', 'assistant', [{ type: 'text', text: 'réponse du sous-agent' }]),
+    ];
+    let appel = 0;
+    const loader = vi.fn(async () => {
+      appel += 1;
+      return appel === 1 ? unMessage : deuxMessages;
+    });
+    const wrapper = mountCard({ state: 'running' }, loader);
+
+    // Ouverture de la conversation : première lecture.
+    await wrapper.get('button').trigger('click');
+    await flushFake();
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(loader).toHaveBeenCalledWith('s1');
+    expect(wrapper.text()).toContain('première question');
+
+    // 3 s passent : le chargeur est rappelé — le second message apparaît.
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(loader).toHaveBeenCalledTimes(2);
+    await flushFake();
+    expect(wrapper.text()).toContain('réponse du sous-agent');
+
+    // La carte reçoit son état final : une DERNIÈRE lecture a lieu.
+    await wrapper.setProps({ state: 'valid', durationMs: 5000 });
+    await flushFake();
+    expect(loader).toHaveBeenCalledTimes(3);
+
+    // … puis plus aucune.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(loader).toHaveBeenCalledTimes(3);
+  });
+
+  it('pas de relecture tant que la conversation est fermée ; elle s\'arrête à la fermeture', async () => {
+    vi.useFakeTimers();
+    const loader = vi.fn(async () => SUB_MESSAGES);
+    const wrapper = mountCard({ state: 'running' }, loader);
+    const button = wrapper.get('button');
+
+    // Conversation fermée : aucun rappel du chargeur.
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(loader).toHaveBeenCalledTimes(0);
+
+    await button.trigger('click'); // ouverture → lecture 1 + suivi
+    await flushFake();
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(3000); // rappel
+    expect(loader).toHaveBeenCalledTimes(2);
+
+    await button.trigger('click'); // fermeture : la relecture s'arrête
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it('une lecture à la fois : un rappel pendant une lecture en cours ne lance pas de seconde lecture', async () => {
+    vi.useFakeTimers();
+    // Première lecture : promesse gardée (never résolue par le timer) ; les
+    // suivantes répondent immédiatement.
+    let resolveFirst: ((messages: UIMessage[]) => void) | null = null;
+    const loader = vi.fn(
+      () =>
+        new Promise<UIMessage[]>((resolve) => {
+          if (resolveFirst === null) {
+            resolveFirst = resolve;
+            return;
+          }
+          resolve(SUB_MESSAGES);
+        }),
+    );
+    const wrapper = mountCard({ state: 'running' }, loader);
+    await wrapper.get('button').trigger('click'); // lecture 1, en cours
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    // Rappels pendant la lecture 1 : sautés (une lecture à la fois).
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(loader).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    // La lecture 1 aboutit ; le rappel suivant relit.
+    resolveFirst!(SUB_MESSAGES);
+    await flushFake();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it('l\'état final arrive pendant une lecture en cours : la dernière lecture a lieu après elle', async () => {
+    vi.useFakeTimers();
+    let release: ((messages: UIMessage[]) => void) | null = null;
+    let appel = 0;
+    const loader = vi.fn(
+      () =>
+        new Promise<UIMessage[]>((resolve) => {
+          appel += 1;
+          if (appel === 1) {
+            release = resolve;
+            return;
+          }
+          resolve([subMessage('s-m9', 'assistant', [{ type: 'text', text: 'dernier contenu' }])]);
+        }),
+    );
+    const wrapper = mountCard({ state: 'running' }, loader);
+    await wrapper.get('button').trigger('click'); // lecture 1, en cours
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    // État final pendant la lecture 1 : pas de seconde lecture concurrente.
+    await wrapper.setProps({ state: 'valid', durationMs: 100 });
+    await flushFake();
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    // La lecture 1 aboutit : la dernière lecture suit.
+    release!(SUB_MESSAGES);
+    await flushFake();
+    expect(loader).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).toContain('dernier contenu');
+
+    // Plus aucune.
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it('la carte démontée arrête la relecture', async () => {
+    vi.useFakeTimers();
+    const loader = vi.fn(async () => SUB_MESSAGES);
+    const wrapper = mountCard({ state: 'running' }, loader);
+    await wrapper.get('button').trigger('click');
+    await flushFake();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(loader).toHaveBeenCalledTimes(2);
+
+    wrapper.unmount();
+    const at = mounted.indexOf(wrapper);
+    if (at !== -1) mounted.splice(at, 1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it('un échec de lecture garde le dernier contenu ; l\'essai suivant a lieu', async () => {
+    vi.useFakeTimers();
+    let appel = 0;
+    const loader = vi.fn(async () => {
+      appel += 1;
+      if (appel === 1) {
+        return [subMessage('s-m1', 'user', [{ type: 'text', text: 'premier lot' }])];
+      }
+      if (appel === 2) throw new Error('boom http://interne');
+      return [
+        subMessage('s-m1', 'user', [{ type: 'text', text: 'premier lot' }]),
+        subMessage('s-m2', 'assistant', [{ type: 'text', text: 'second lot' }]),
+      ];
+    });
+    const wrapper = mountCard({ state: 'running' }, loader);
+    await wrapper.get('button').trigger('click');
+    await flushFake();
+    expect(wrapper.text()).toContain('premier lot');
+
+    // Échec : le dernier contenu est gardé (notice — Scenario `carte de
+    // sous-agent` : « un chargement en échec affiche une notice »).
+    await vi.advanceTimersByTimeAsync(3000);
+    await flushFake();
+    expect(wrapper.text()).toContain('premier lot');
+    expect(wrapper.findComponent(ChatNotice).exists()).toBe(true);
+
+    // L'essai suivant a lieu : le second lot s'affiche, la notice s'efface.
+    await vi.advanceTimersByTimeAsync(3000);
+    await flushFake();
+    expect(wrapper.text()).toContain('second lot');
+    expect(wrapper.findComponent(ChatNotice).exists()).toBe(false);
+  });
+
+  it('les messages remplacés ne replient pas les parties ouvertes par l\'utilisateur', async () => {
+    vi.useFakeTimers();
+    const lot1: UIMessage[] = [
+      subMessage('s-m1', 'assistant', [
+        { type: 'text', text: 'intro' },
+        {
+          type: 'data-script',
+          data: {
+            calls: [{ function: 'rhai_pad' }],
+            script: 'let x = 1',
+            result: '{"ok":true}',
+            duration_ms: 12,
+          },
+        },
+      ]),
+    ];
+    const lot2: UIMessage[] = [
+      ...lot1,
+      subMessage('s-m2', 'assistant', [{ type: 'text', text: 'nouveau message' }]),
+    ];
+    let appel = 0;
+    const loader = vi.fn(async () => {
+      appel += 1;
+      return appel === 1 ? lot1 : lot2;
+    });
+    const wrapper = mountCard({ state: 'running' }, loader);
+    await wrapper.get('button').trigger('click');
+    await flushFake();
+
+    // Un pas avec résultat : son détail se déplie (bouton « Résultat »).
+    const resultToggle = wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Résultat');
+    expect(resultToggle, 'bouton « Résultat » absent').toBeDefined();
+    await resultToggle!.trigger('click');
+    expect(wrapper.find('.chat-activity__body').exists()).toBe(true);
+
+    // Relecture : les messages sont remplacés (même identifiant, contenu suivi).
+    await vi.advanceTimersByTimeAsync(3000);
+    await flushFake();
+    expect(wrapper.text()).toContain('nouveau message');
+
+    // La partie ouverte par l'utilisateur n'est PAS repliée.
+    const after = wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Résultat');
+    expect(after, 'bouton « Résultat » disparu après la relecture').toBeDefined();
+    expect(after!.attributes('aria-expanded')).toBe('true');
+    expect(wrapper.find('.chat-activity__body').exists()).toBe(true);
+  });
+
+  it.each([
+    ['vide', ''],
+    ['« detached »', 'detached'],
+  ])('état %s : sans état final, suivi en direct aussi', async (_label, state) => {
+    vi.useFakeTimers();
+    const loader = vi.fn(async () => SUB_MESSAGES);
+    const wrapper = mountCard({ state }, loader);
+    await wrapper.get('button').trigger('click');
+    await flushFake();
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it('un run fini dès l\'ouverture : chargé une fois, aucune relecture', async () => {
+    // Garde : la relecture en direct ne concerne QUE les états sans état final.
+    vi.useFakeTimers();
+    const loader = vi.fn(async () => SUB_MESSAGES);
+    const wrapper = mountCard({ state: 'valid', durationMs: 120 }, loader);
+    await wrapper.get('button').trigger('click');
+    await flushFake();
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(loader).toHaveBeenCalledTimes(1);
+  });
+});
