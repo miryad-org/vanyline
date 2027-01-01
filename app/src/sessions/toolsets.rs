@@ -3348,6 +3348,43 @@ mod tests {
         );
     }
 
+    /// Scenario « le format des widgets scriptés est trouvable » (`toolsets.sdd`,
+    /// 0.2.0), volet skill `config` : le skill porte la forme complète d'un widget
+    /// `scripted` (`config: #{ script, ttl_secs? }` — le script rend EXACTEMENT
+    /// `#{ type, config }`, un type scriptable du registre), un exemple copiable qui
+    /// appelle un outil MCP par le module (le rôle) du toolset accordé, et le préalable
+    /// `script_grants` — le type de contexte de l'écran accorde le toolset, écriture
+    /// d'administrateur. Le skill est LU (`Skill::parse`), pas recopié : une modification
+    /// du texte fait échouer ce test.
+    #[test]
+    fn le_skill_config_documente_la_forme_des_widgets_scriptes() {
+        let skill = lymaille::Skill::parse(include_str!("./skills/config.md"))
+            .expect("un SKILL.md valide se lit");
+        let corps = skill.body();
+        for attestation in [
+            // La forme : `script` et l'ancienneté optionnelle `ttl_secs`.
+            "ttl_secs",
+            // Le rendu exact : `#{ type, config }`, un type scriptable, la forme `bar`/`pie`.
+            "#{ type, config }",
+            "scriptable",
+            "data: [#{ label, value }]",
+            // L'exemple : un appel d'outil MCP par le module (rôle) du toolset accordé.
+            "search_dashboards",
+            "obs::",
+            // Le préalable : `script_grants` du type de contexte de l'écran, écriture d'administrateur.
+            "script_grants",
+            "modules: []",
+            "G_project",
+            "G_sandbox",
+            "administrateur",
+        ] {
+            assert!(
+                corps.contains(attestation),
+                "le corps du skill doit mentionner « {attestation} »"
+            );
+        }
+    }
+
     /// Le `Must` de `toolsets.sdd` pour les deux skills du toolset `SpecDD` : chacun est
     /// un `SKILL.md` lisible (`Skill::parse` — frontmatter `name`/`description`), dit
     /// que les règles du dépôt (`.specdd/bootstrap.project.md`, `AGENTS.md`) priment,
@@ -7711,6 +7748,41 @@ mod tests {
         }
     }
 
+    /// Scenario « le format des widgets scriptés est trouvable » (`toolsets.sdd`,
+    /// 0.2.0), volet documentation de `show_dashboard` : un graphique qui doit se
+    /// recalculer n'est pas éphémère — c'est un widget `scripted` d'un tableau
+    /// ENREGISTRÉ, écrit par l'agent de configuration (Réglages) ; l'agent le dit à
+    /// l'utilisateur et propose le script, au lieu de répondre qu'il ne sait pas faire.
+    /// Les fragments verrouillés de la forme de chaque `config` restent présents.
+    #[test]
+    fn la_doc_de_show_dashboard_redirige_vers_l_agent_de_configuration() {
+        let source = include_str!("ui_toolset.rhai");
+        let aide: String = source
+            .split("fn open(")
+            .nth(1)
+            .and_then(|reste| reste.split("fn show_dashboard(").next())
+            .expect("la documentation de show_dashboard précède la fonction")
+            .lines()
+            .filter_map(|ligne| ligne.trim().strip_prefix("///"))
+            .collect();
+        for attendu in [
+            // La redirection : widget `scripted` d'un tableau enregistré, agent de configuration.
+            "scripted",
+            "tableau enregistré",
+            "agent de configuration",
+            "Réglages",
+            "propose le script",
+            // Les fragments verrouillés de la forme de chaque `config` restent.
+            "data: [#{ label, value }]",
+            "#{ text }",
+            "#{ title?, source }",
+            "series: [#{ name, points: [[t, v]] }]",
+            "jamais une chaîne",
+        ] {
+            assert!(aide.contains(attendu), "aide sans « {attendu} »");
+        }
+    }
+
     // ── Scenario « les exemples des skills s'exécutent » (`toolsets.sdd`), volet
     // INSPECTION MCP (miryad-core 0.12.0 `inspect::open_mcp`, lymaille 0.9.0) ──────────────
     //
@@ -8189,6 +8261,286 @@ mod tests {
         };
         let texte = contenu.map(|valeur| valeur.to_string()).unwrap_or_default();
         repondre_http(connexion, statut, "application/json", &texte).await;
+    }
+
+    /// Le serveur MCP factice de l'exemple de widget scripté : un endpoint streamable HTTP qui
+    /// répond au dialogue d'initialisation, liste l'outil `search_dashboards`, répond à son appel
+    /// par un contenu structuré (`{"nombre": 3}` — la forme que `tool_value` rend au script) et
+    /// note chaque méthode reçue — une méthode `tools/call` notée est la preuve que l'outil a été
+    /// appelé par le module du toolset accordé.
+    struct ServeurMcpAppel {
+        adresse: String,
+        methodes: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl ServeurMcpAppel {
+        async fn demarrer() -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("un port local se lie");
+            let addr = listener
+                .local_addr()
+                .expect("un listener lié a une adresse");
+            let methodes: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+            let notees = Arc::clone(&methodes);
+            tokio::spawn(async move {
+                while let Ok((mut connexion, _pair)) = listener.accept().await {
+                    let notees = Arc::clone(&notees);
+                    tokio::spawn(async move { servir_mcp_appel(&mut connexion, notees).await });
+                }
+            });
+            Self {
+                adresse: format!("http://{addr}/mcp"),
+                methodes,
+            }
+        }
+
+        /// L'endpoint du serveur — l'URL de sa ligne dans la table.
+        fn adresse(&self) -> &str {
+            &self.adresse
+        }
+
+        /// Les méthodes JSON-RPC reçues, dans l'ordre.
+        fn methodes(&self) -> Vec<String> {
+            self.methodes
+                .lock()
+                .expect("le verrou des méthodes se reprend")
+                .clone()
+        }
+    }
+
+    /// Répond au dialogue MCP : `initialize`, `tools/list` (l'outil `search_dashboards`,
+    /// argument `query` requis), `tools/call` (contenu structuré `{"nombre": 3}`), toute
+    /// notification sans identifiant (`202`), le reste en erreur — même motif que
+    /// `servir_mcp_inspecte`, avec l'appel d'outil en plus.
+    async fn servir_mcp_appel(
+        connexion: &mut tokio::net::TcpStream,
+        methodes: Arc<Mutex<Vec<String>>>,
+    ) {
+        let Some(corps) = lire_requete_http(connexion).await else {
+            return;
+        };
+        let Ok(message) = serde_json::from_slice::<serde_json::Value>(&corps) else {
+            return;
+        };
+        let methode = message
+            .get("method")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        methodes
+            .lock()
+            .expect("le verrou des méthodes se reprend")
+            .push(methode.clone());
+        let identifiant = message.get("id").cloned();
+        let (statut, contenu) = match methode.as_str() {
+            "initialize" => (
+                "200 OK",
+                Some(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": identifiant,
+                    "result": {
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "grafana-factice", "version": "0.0.0"},
+                    },
+                })),
+            ),
+            "tools/list" => (
+                "200 OK",
+                Some(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": identifiant,
+                    "result": {"tools": [{
+                        "name": "search_dashboards",
+                        "description": "Cherche des tableaux de bord",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {"query": {"type": "string"}},
+                            "required": ["query"],
+                        },
+                    }]},
+                })),
+            ),
+            "tools/call" => (
+                "200 OK",
+                Some(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": identifiant,
+                    "result": {
+                        "content": [{"type": "text", "text": "3 tableaux de bord"}],
+                        "structuredContent": {"nombre": 3},
+                    },
+                })),
+            ),
+            _ if identifiant.is_none() => ("202 Accepted", None),
+            _ => (
+                "200 OK",
+                Some(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": identifiant,
+                    "error": {"code": -32601, "message": "method not found"},
+                })),
+            ),
+        };
+        let texte = contenu.map(|valeur| valeur.to_string()).unwrap_or_default();
+        repondre_http(connexion, statut, "application/json", &texte).await;
+    }
+
+    /// La base de la vraie chaîne du script : le compte local d'ana, un type de contexte du
+    /// catalogue accordant le toolset `supervision` dans `script_grants` (la forme
+    /// `#{ toolsets: [...], modules: [] }` que le skill documente), le contexte catalogue
+    /// `G_widgets` qui lie le rôle `obs` au serveur `grafana`, et le toolset privé d'ana
+    /// déclarant ce rôle (requis) — les lignes que `ScriptRunner` relit avant le script.
+    async fn semer_contexte_et_toolset_accordes(db: &DatabaseConnection) {
+        use chrono::Utc;
+        use lymaille::{ContextType, RoleDecl};
+        use miryad_core::lymaille::definitions::{catalog_context, context_type, private_toolset};
+        use miryad_core::users::resolve_user;
+        use serde_json::json;
+
+        // Le sujet du script : un compte local.
+        let ana = resolve_user(db, "ana", None)
+            .await
+            .expect("le compte local d'ana est créé");
+
+        // Le type de contexte de l'écran : il accorde le toolset `supervision` — la forme
+        // `#{ toolsets: [...], modules: [] }` que le skill documente.
+        let type_actif = ContextType::new(
+            "G_t_widgets".to_string(),
+            vynil_core::Semver::parse("1.0.0").expect("la version de fixture se parse"),
+            json!({}),
+        )
+        .expect("le type de contexte de fixture se construit");
+        context_type::Entity::insert(context_type::ActiveModel {
+            id: NotSet,
+            name: Set("G_t_widgets".to_string()),
+            version: Set("1.0.0".to_string()),
+            allowed_agents: Set(json!([])),
+            script_grants: Set(json!({"toolsets": ["supervision"], "modules": []})),
+            active: Set(Some(
+                serde_json::to_value(&type_actif).expect("la version active se sérialise"),
+            )),
+            draft: Set(None),
+            created_at: Set(Utc::now()),
+            managed_by: Set(None),
+            managed_version: Set(None),
+            managed_digest: Set(None),
+        })
+        .exec(db)
+        .await
+        .expect("la ligne de type de contexte s'insère");
+
+        // Le contexte du catalogue : le rôle `obs` est lié au serveur `grafana`.
+        let contexte = ToolsetContext::new("G_widgets".to_string(), ContextLevel::Shared)
+            .expect("le contexte se construit")
+            .with_role("obs".to_string(), "grafana".to_string())
+            .expect("le rôle est lié")
+            .with_toolset("supervision".to_string())
+            .expect("le toolset est listé");
+        catalog_context::Entity::insert(catalog_context::ActiveModel {
+            id: NotSet,
+            name: Set("G_widgets".to_string()),
+            context: Set(serde_json::to_value(&contexte).expect("le contexte se sérialise")),
+            context_type: Set(Some("G_t_widgets".to_string())),
+            created_at: Set(Utc::now()),
+            managed_by: Set(None),
+            managed_version: Set(None),
+            managed_digest: Set(None),
+        })
+        .exec(db)
+        .await
+        .expect("la ligne de contexte s'insère");
+
+        // Le toolset accordé : le toolset privé d'ana, déclarant le rôle `obs` (requis).
+        let toolset = Toolset::new(
+            "supervision".to_string(),
+            "Lire la supervision".to_string(),
+            vynil_core::Semver::parse("1.0.0").expect("la version de fixture se parse"),
+            "import \"obs\" as mcp;\n\nfn chercher(texte) {\n    mcp::search_dashboards(#{ query: texte })\n}"
+                .to_string(),
+        )
+        .expect("le toolset se construit")
+        .with_role(RoleDecl::new("obs".to_string(), true))
+        .expect("le rôle est déclaré")
+        .with_dependency("obs".to_string())
+        .expect("la dépendance est déclarée");
+        private_toolset::Entity::insert(private_toolset::ActiveModel {
+            id: NotSet,
+            owner_id: Set(ana.id),
+            toolset_id: Set("supervision".to_string()),
+            version: Set("1.0.0".to_string()),
+            active: Set(Some(
+                serde_json::to_value(&toolset).expect("le toolset se sérialise"),
+            )),
+            draft: Set(None),
+            created_at: Set(Utc::now()),
+        })
+        .exec(db)
+        .await
+        .expect("la ligne de toolset s'insère");
+    }
+
+    /// Scenario « le format des widgets scriptés est trouvable » (`toolsets.sdd`, 0.2.0),
+    /// volet exécution : l'exemple du skill `config` — le bloc rhai qui appelle
+    /// `search_dashboards` — est LU (pas recopié) puis exécuté par la vraie chaîne :
+    /// `ScriptRunner` (l'exécuteur même que l'exécuteur de la crate), sur le toolset accordé
+    /// — le type de contexte accorde `supervision` dans `script_grants`, le contexte lie le
+    /// rôle `obs` au serveur `grafana`, le toolset privé d'ana déclare le rôle — et le rendu
+    /// est accepté par la validation de sortie de la crate (`validate_output` : un type
+    /// enregistré et scriptable). Un script qui ne trouve pas son module, un rendu hors
+    /// contrat ou un outil jamais appelé font échouer ce test.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn l_exemple_de_widget_scripte_du_skill_s_execute() {
+        use miryad_core::lymaille::host_module::HostModules;
+        use miryad_core::lymaille::resource_module::ResourceRegistry;
+        use miryad_core::lymaille::script_runner::{ScriptDeps, ScriptLimits, ScriptRunner};
+        use serde_json::json;
+
+        crate::dashboards::configuration_garantie();
+        let db = real_db().await;
+        semer_contexte_et_toolset_accordes(&db).await;
+
+        // Le serveur MCP factice derrière la ligne `grafana`.
+        let mcp = ServeurMcpAppel::demarrer().await;
+        semer_serveur_mcp(&db, "grafana", mcp.adresse()).await;
+
+        // L'exemple du skill, LU dans le fichier : le bloc qui appelle l'outil.
+        let script = blocs_rhai(include_str!("./skills/config.md"))
+            .into_iter()
+            .find(|bloc| bloc.contains("search_dashboards"))
+            .expect("le skill `config` porte un exemple de widget scripté appelant un outil MCP");
+
+        // La vraie chaîne : `ScriptRunner` — les mêmes dépendances de montage que le runtime
+        // de production (registre de ressources vide, aucun module d'hôte) — puis la
+        // validation de sortie de la crate.
+        let runner = ScriptRunner::new(ScriptDeps::new(
+            db.clone(),
+            Arc::new(ResourceRegistry::new()),
+            Arc::new(HostModules::new()),
+            Arc::new(crate::secrets::AppSecretResolver),
+        ));
+        let sortie = runner
+            .run("G_widgets", "ana", &script, &ScriptLimits::default(), None)
+            .await
+            .expect("l'exemple du skill s'exécute dans le contexte qui accorde le toolset");
+        let rendu = miryad_core::dashboards::validate_output(sortie)
+            .expect("la sortie de l'exemple est acceptée par la validation de la crate");
+
+        assert_eq!(
+            rendu.widget_type, "pie",
+            "l'exemple rend un widget enregistré et scriptable"
+        );
+        assert_eq!(
+            rendu.config,
+            json!({"title": "Trouvés", "data": [{"label": "trouvés", "value": 3}]}),
+            "le rendu porte la sortie du script, valeur du contenu structuré du serveur"
+        );
+        let methodes = mcp.methodes();
+        assert!(
+            methodes.iter().any(|methode| methode == "tools/call"),
+            "l'outil MCP a été appelé par le module du toolset accordé : {methodes:?}"
+        );
     }
 
     /// Le fournisseur d'inférence factice : un VRAI serveur OpenAI-compatible (SSE — même motif

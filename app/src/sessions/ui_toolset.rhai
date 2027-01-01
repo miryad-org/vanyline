@@ -23,6 +23,10 @@ fn open(choix) {
 /// `bar`, `markdown`, `mermaid`, `pie`, `timeseries` — aucun widget scripté ni de
 /// domaine. Rendu `#{ shown, widgets }`.
 ///
+/// Un graphique qui doit se recalculer n'est pas éphémère : c'est un widget `scripted`
+/// d'un tableau enregistré, écrit par l'agent de configuration (Réglages). Dis-le à
+/// l'utilisateur et propose le script — ne réponds pas que tu ne sais pas faire.
+///
 /// `config` est une map Rhai, jamais une chaîne ; clés principales :
 /// `bar` et `pie` : `#{ title?, data: [#{ label, value }] }` ;
 /// `markdown` : `#{ text }` ;
