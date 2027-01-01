@@ -7365,6 +7365,68 @@ mod tests {
         }
     }
 
+    /// Scenario « filtre donné en map » (`toolsets.sdd`, 0.2.0) : `list(ressource, filtre)`
+    /// appelée avec une map pour filtre échoue avec un message qui montre la forme attendue
+    /// (filtre texte, `""` pour tout lister) SANS nommer le module interne (`r::list`) ;
+    /// et la documentation de `list` nomme les ressources propres à vanyline — `project-groups`
+    /// (groupes de projets), `project-contexts`, `project-subagents` — pour que
+    /// `find("group")` mène à la fonction. Run réel sur le toolset assemblé
+    /// (même montage que `un_nom_a_la_place_de_l_identifiant`) : sans garde de type, la map
+    /// ne convertit pas en `ImmutableString` et l'erreur ne dit rien du filtre texte.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn filtre_donne_en_map() {
+        use miryad_core::users::{ADMIN_GROUP_NAME, resolve_user, sync_group_memberships};
+
+        let db = real_db().await;
+        let admin = resolve_user(&db, "sub-admin", None)
+            .await
+            .expect("compte administrateur créé");
+        sync_group_memberships(&db, admin.id, &[ADMIN_GROUP_NAME.to_string()])
+            .await
+            .expect("appartenance au groupe admin");
+        let pad = Scratchpad::new(Arc::new(moteur_du_toolset_resources(db, "sub-admin")));
+        let redaction = Redactor::new();
+        let horloge = ManualClock::new(Timestamp::from_millis(0));
+        let annulation = CancelHandle::new();
+        let env = RunEnv::new("agent", &redaction, &horloge);
+
+        let sortie = pad
+            .run(
+                "G_resources::list(\"project-groups\", #{})",
+                &annulation,
+                &env,
+            )
+            .await;
+        assert!(
+            matches!(sortie.status(), RunStatus::Failed(_)),
+            "`G_resources::list` avec une map pour filtre doit échouer : {}",
+            sortie.text()
+        );
+        let texte = sortie.text();
+        assert!(
+            texte.contains("texte") && texte.contains("\"\""),
+            "l'erreur doit dire d'utiliser un filtre texte, la chaîne vide `\"\"` listant \
+             toutes les ressources : {texte}"
+        );
+        assert!(
+            !texte.contains("r::list"),
+            "l'erreur ne doit pas citer le module interne `r::list` : {texte}"
+        );
+
+        let sortie = pad.run("find(\"group\")", &annulation, &env).await;
+        assert!(
+            sortie.status() == RunStatus::Ok,
+            "`find(\"group\")` doit réussir : {}",
+            sortie.text()
+        );
+        assert!(
+            sortie.text().contains("G_resources::list"),
+            "la documentation de `list` doit nommer les ressources propres à vanyline pour \
+             que `find(\"group\")` mène à `G_resources::list` : {}",
+            sortie.text()
+        );
+    }
+
     /// Le toolset réel `G_resources` (source `./resources_toolset.rhai`), assemblé par
     /// `lymaille::assemble` avec le module `resources` RÉEL (même construction que
     /// `moteur_g_resources`), puis le moteur de session construit sur la présentation

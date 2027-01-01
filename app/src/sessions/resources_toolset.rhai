@@ -9,8 +9,13 @@ fn describe() {
     r::describe()
 }
 
-/// Liste les `ressource` dont le nom correspond au `filtre` (chaîne vide : toutes).
+/// Liste les `ressource` dont le nom correspond au `filtre` : un texte, la chaîne vide
+/// `""` pour toutes. Ressources propres à vanyline : `project-groups` (groupes de
+/// projets), `project-contexts`, `project-subagents`.
 fn list(ressource, filtre) {
+    if type_of(filtre) != "string" {
+        throw "le filtre est un texte : la chaîne vide \"\" liste toutes les ressources"
+    }
     r::list(ressource, filtre)
 }
 
