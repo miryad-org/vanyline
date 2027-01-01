@@ -79,6 +79,7 @@ Must:
   Être total : toute séquence d'événements, y compris dans un ordre inattendu, laisse un flux valide et clos.
   Ne rien journaliser du contenu des messages ni des scripts.
   **Todo (0.2.0)** : l'événement `todo_changed` est transmis à l'hôte avec `payload` = la liste `items` de l'événement.
+  **Durée du raisonnement (0.2.0)** : une partie `reasoning` terminée porte sa durée : en direct, mesurée entre le premier `reasoning_delta` et le premier autre morceau du tour ; à la relecture, `duration_ms` de l'événement (somme des fragments regroupés). L'affichage dit « Raisonnement · 3,2 s » (« · 12 s » au-delà de 10 s, « · 2 min 05 » au-delà d'une minute) ; sans durée connue, « Raisonnement » seul.
 
 Must not:
   Appeler `fetch` directement (le port est injecté) ; inventer un champ absent des événements.
@@ -212,7 +213,13 @@ Scenario: la liste arrive à l'hôte
   When il est traduit
   Then `onHostEvent` reçoit `{ kind: "todo_changed", payload: [les deux] }`
 
+Scenario: la durée du raisonnement s'affiche
+  Given deux `reasoning_delta` à 2 s d'écart du premier `text_delta`, puis une relecture avec `duration_ms: 3200`, puis sans
+  When les messages sont rendus
+  Then « Raisonnement · 2,0 s », « Raisonnement · 3,2 s », « Raisonnement »
+
 Tasks:
+  [ ] 0.2.0 durée du raisonnement ; après miryad-core 0.15.0 ; tests d'abord.
   [ ] 0.2.0 `todo_changed` porte la liste ; après miryad-core 0.15.0 ; test d'abord.
   [x] 0.2.0 : `inspection` sur `data-script`, partie `data-subagent` ; après l'intégration de miryad-core 0.13.0 ; tests d'abord.
       Validé 2026-12-30 : validator Sonnet (lot 0.2.0-alpha.7).
