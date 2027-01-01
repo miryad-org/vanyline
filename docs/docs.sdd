@@ -1,0 +1,36 @@
+Spec: Documentation — ce que contiennent README.md et docs/
+
+Platform: Markdown
+
+Purpose:
+  Garder une documentation courte et juste. Les décisions sont dans /dsd/, le comportement dans les specs : `README.md` et
+    `docs/` ne redisent ni les unes ni les autres.
+
+Owns:
+  ./architecture.md
+  ../README.md
+
+Can read:
+  ./release-runbook.md
+  /AGENTS.md
+
+Must:
+  `README.md` s'adresse à qui découvre le projet : ce qu'il fait, comment l'installer et y contribuer, les limites de sécurité.
+  `docs/architecture.md` : composants, ressources, flux, frontières, en 300 lignes au plus ; ni fonctions, ni types, ni routes.
+  Les deux se mettent à jour dans le lot qui change un composant, un flux, une frontière ou un prérequis d'installation, et se
+    relisent avant chaque version non alpha.
+  `docs/` ne garde que des documents tenus à jour. Un plan de chantier, un journal ou une liste d'idées n'y reste pas : ce
+    qui est ouvert va dans un DSD ou une spec, le reste est supprimé (git garde l'historique).
+
+Must not:
+  Affirmer un mécanisme qui n'existe plus ; porter un nom de personne ou un secret.
+
+Scenario: un chantier terminé
+  Given un lot livré qui avait un plan dans `docs/`
+  When il est clos
+  Then le plan est supprimé et ses restes sont dans un DSD
+
+Scenario: un composant change
+  Given un lot qui ajoute un flux entre `app` et la sandbox
+  When il est livré
+  Then `docs/architecture.md` le montre

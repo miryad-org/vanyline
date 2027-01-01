@@ -3,7 +3,7 @@ Spec: Lib
 Platform: Rust/vanyline-lib
 
 Purpose:
-  Racine du crate `vanyline-lib`, réduit par le chantier lymaille (`docs/chantier-lymaille.md`, bloc F) à
+  Racine du crate `vanyline-lib`, réduit par le chantier lymaille (`docs/chantier-lymaille.md` (retiré, voir l'historique git), bloc F) à
   une librairie d'interface avec le cluster et les sandboxes, partagée par `app` et par la CLI :
   le client Kubernetes (`./k8s.sdd` : lecture et écriture des CR Owner, Project, Sandbox, jeton d'Owner,
   URL du Service MCP), le client de l'accès fichier d'une sandbox (`./sandbox_fs.sdd` : ticket et
@@ -27,7 +27,6 @@ Can read:
 
 References:
   /dsd/cli.md — `DEC-12` (le client de la sandbox vit dans `vanyline-lib`)
-  /docs/chantier-lymaille.md — bloc F
 
 Structure:
   ./lib.rs — attributs de crate et câblage des modules.

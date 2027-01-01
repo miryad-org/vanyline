@@ -226,7 +226,7 @@ Les conversations existantes de `store.rs` ne sont pas reprises : leur format d�
 - **OI-2 (soldé le 2026-11-17) :** **Format de `secrets.yaml`** : association nom vers valeur ; éditable à la main ou par
   `vanyline secret set <nom>` (valeur lue sur l'entrée standard, jamais en argument).
 - **OI-3 (soldé le 2026-11-12) :** **Migration de `cfgstore`** (voir Compatibilité et migration) : aucune migration, les fichiers YAML de
-  `cfgstore` ne sont pas repris (chantier destructif voulu, `docs/chantier-lymaille.md`).
+  `cfgstore` ne sont pas repris (chantier destructif voulu, `docs/chantier-lymaille.md` (retiré, voir l'historique git)).
 - **OI-4 (soldé le 2026-11-17) :** **Versionnement du format de `.vanyline/`** : le seul format de lymaille, aucun champ de version.
 
 ## Références

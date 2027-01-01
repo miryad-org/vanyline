@@ -354,7 +354,7 @@ Le périmètre probablement touché n'est pas mesuré (à confirmer par un inven
 `cli`, une partie d'`app` (agents, configuration LLM, chat, workflows de kind `agent`, MCP de domaine) et, côté
 frontend, `ChatEvent`, `@vanyline/protocol` et `@vanyline/ui`. Inchangés : sandbox, controller, crds, health, `tools`
 côté sandbox. Les ~32 commits non poussés de la branche d'état final sont à trier avant tout push ; les passages
-« philosophie yolo » de `docs/architecture.md` et `docs/llm-exec-gap.md` sont à reformuler en « permissions fixées par
+« philosophie yolo » de `docs/architecture.md` et `docs/llm-exec-gap.md` (retiré, voir l'historique git) sont à reformuler en « permissions fixées par
 le contexte, pas par une approbation en session ».
 
 ## Acceptation et vérification

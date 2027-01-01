@@ -246,6 +246,7 @@ Les Scenarios de session WebSocket n'ont pas de harnais à ce jour (OI-8).
 - **OI-10 - Robustesse LSP:** `FrameReader` croît sans borne sur un en-tête invalide (`[!]`). Un `pending` fuit sur `-003` (`[!]`). `initialized` est consommé avant l'envoi (`[!]`). `initialize` jette l'erreur serveur et rend « neither result nor error » (`lsp_client.sdd`, `[!]`). Le percent-encodage de la racine n'est pas géré, et `file://{racine}` sans slash n'est pas réécrit. **TBD.**
 - **OI-11 - Limites FS et terminal:** `raw:true` sans plafond ; détection `truncated` par sous-chaîne (`[!]`) ; `TicketQuery` mort ; `edit` renvoie le message sous `content` ; `TERM` non posé ; `SHELL` vide non géré ; cast `as u16` tronquant ; canal mpsc de 16 384 messages de 16 KiB ; aucun quota de sessions ; enfant jamais `wait()`. Sources : `fs.sdd` et `terminal.sdd` (Tasks). **TBD.**
 - **OI-12 - Wrappers:** stderr du fils ruff et hadolint jeté ; aucun timeout sur le fils ; aucune machine d'état LSP ; `id: null` traité comme notification ; le `ruff` du `.venv` utilisateur est invisible au wrapper ; `eprintln!` sans exemption dédiée (`tooling.sdd`). Sources : `ruff_lsp.sdd` et `hadolint_lsp.sdd` (Tasks). **TBD.**
+- **OI-13 - Coloration rhai et handlebars :** aucune coloration CodeMirror dédiée ; pas de serveur de langage prévu. Repris de l'ancien backlog. **TBD.**
 
 ## Références
 

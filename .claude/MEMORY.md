@@ -417,7 +417,7 @@ attaqué) :
 
 ## Chantier lymaille (2026-11-12) — où reprendre
 
-Montée miryad-core 0.5 (2026-12-11, `docs/chantier-miryad-0.5.md`) : lot 1 fusionné dans `main` ; lot 2 (tableaux de bord sur la crate) fusionné aussi. **Montée 0.6.0 le 2026-12-17 (lymaille 0.7.2, vynil-core 0.10.3, utoipa 6 côté app) : les 14 issues vanyline (#114-#116, #118-#128) sont closes en amont, le blocage release/déploiement est levé** ; test de non-régression de la faille #118 en place (`toolsets.sdd`, rouge démontré sur 0.5.0). Reste à vérifier : création de ressources par le web (#128). Décision du développeur : ouvrir les issues miryad-core, lymaille et vynil-core au fil de l'eau (autorisation permanente), et livrer avec une version de miryad-core qui les corrige toutes (dont la faille #118, bloquante, et #119).
+Montée miryad-core 0.5 (2026-12-11, `docs/chantier-miryad-0.5.md` (retiré, voir l'historique git)) : lot 1 fusionné dans `main` ; lot 2 (tableaux de bord sur la crate) fusionné aussi. **Montée 0.6.0 le 2026-12-17 (lymaille 0.7.2, vynil-core 0.10.3, utoipa 6 côté app) : les 14 issues vanyline (#114-#116, #118-#128) sont closes en amont, le blocage release/déploiement est levé** ; test de non-régression de la faille #118 en place (`toolsets.sdd`, rouge démontré sur 0.5.0). Reste à vérifier : création de ressources par le web (#128). Décision du développeur : ouvrir les issues miryad-core, lymaille et vynil-core au fil de l'eau (autorisation permanente), et livrer avec une version de miryad-core qui les corrige toutes (dont la faille #118, bloquante, et #119).
 
 **Vagues backend du 2026-12-17 (après la montée 0.6.0), toutes validées Claude Sonnet et commitées** :
 artefacts (`e17bfd2` — chaîne sept, entité OwnerOnly, module d'hôte, `G_vanyline_artifacts`) ;
@@ -457,7 +457,7 @@ de test à recréer) ; `app` mono-réplique pour les sessions ; contextes `H_` (
 
 - DSD écrits : `dsd/app/sessions.md`, `dsd/app/dashboards.md`, `dsd/app/widgets.md`, `dsd/app/configuration.md` (ce dernier **non
   commité, à relire**) — domaine `dsd/app.md`. Restent à écrire : `ui-actions`, `artifacts`, `workflows`, `review`, `planning`.
-- **Tâches déléguées à Qwen : `docs/chantier-lymaille.md`** (40 tâches, vagues A à G). Qwen ne décide rien : ses questions
+- **Tâches déléguées à Qwen : `docs/chantier-lymaille.md` (retiré, voir l'historique git)** (40 tâches, vagues A à G). Qwen ne décide rien : ses questions
   sont des `[?]` dans les `Tasks` des specs concernées. **Première chose à faire à la reprise : relire ces `[?]`** (elles
   guident la suite), puis trancher.
 - **Avancement (2026-11-13)** : 22/40 closes — A1-A5, B1-B9, C1-C4, G1/G2/G4/G5 (tableaux de bord côté app : `app/src/dashboards/`, entité + migration `m20261113_000001` — 7ᵉ de chaîne, route `GET /api/dashboards/resolve` — 18ᵉ de `api_router`, 12 ressources router/MCP/openapi, `dashboard-domain.ts` exporté vers @vanyline/protocol). Specs 156, lint 0/0 ;

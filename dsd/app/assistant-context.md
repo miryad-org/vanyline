@@ -35,7 +35,7 @@ quelconques (PDF, archives) ; envoyer un message automatiquement.
 
 - **Pièces textuelles : vanyline seul.** Elles sont écrites dans le texte du message, chacune dans un bloc délimité par un
   marqueur que l'interface relit pour afficher le bloc. Aucune dépendance à une publication de `lymaille`.
-- **Images : besoin amont 11** (`docs/chantier-0.2.0-miryad-core.md`) : un message utilisateur porte des images, conservées
+- **Images : besoin amont 11** (`docs/chantier-0.2.0-miryad-core.md` (retiré, voir l'historique git)) : un message utilisateur porte des images, conservées
   avec la session et traitées par le compactage ; le profil dit s'il voit les images. Sa publication attend le travail sur
   les MCP OIDC.
 - **Interface :** un registre de pièces jointes par chat dans `@vanyline/ui` ; les écrans et panneaux y déposent, la zone de

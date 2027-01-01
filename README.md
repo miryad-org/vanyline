@@ -1,88 +1,82 @@
 # vanyline
 
-Environnement de développement cloud-native, multi-utilisateur et piloté par l'IA, construit pour Kubernetes.
+Un environnement de développement dans Kubernetes, avec des assistants qui travaillent au même endroit que toi, sur les
+mêmes fichiers et avec tes droits.
 
-## À quoi ça sert
+> En développement actif, en version 0.x : utilisable, mais les interfaces bougent encore. Depuis la 0.1.0, une mise à
+> jour préserve les données et la configuration existantes.
 
-vanyline offre des espaces de travail isolés dans des pods Kubernetes. Chaque développeur dispose d'un éditeur web complet et d'un assistant LLM qui a accès aux mêmes outils, fichiers et commandes que lui — pas une simulation, le vrai shell.
+## Ce qu'on y fait
 
-Les toolchains (Rust, Node, Go, Python…) sont composées à la volée à partir de définitions déclaratives : pas de rebuild d'image, pas de configuration manuelle. Tu déclares les outils dont tu as besoin, le pod les monte au démarrage.
+- **Coder dans le navigateur** : explorateur, éditeur, terminal, Git, diagnostics des serveurs de langage, sur un espace
+  de travail isolé dans un pod. Les toolchains (Rust, Node, Python, Docker) sont des images OCI montées dans le pod.
+- **Travailler avec des assistants** : un chat par écran (accueil, projet, sandbox, réglages), des agents, outils et
+  serveurs MCP configurables, des sous-agents, une mémoire par utilisateur et par projet.
+- **Voir la santé du code** : format, lints, tests et couverture recalculés en arrière-plan dans la sandbox, les mêmes
+  pour toi et pour les assistants.
+- **Automatiser** : workflows (agent, script, commande, porte de qualité) exécutés par [Restate](https://restate.dev),
+  déclenchés à la main ou planifiés.
+- **Suivre ses projets** : tableaux de bord personnalisables, groupes de projets, notifications, flux de nouveautés.
 
-## Pour qui
-
-Pour les développeurs qui font tourner un cluster Kubernetes et veulent :
-- des environnements de dev reproductibles et isolés par projet
-- un assistant IA qui opère dans le même contexte qu'eux (accès réel au code, aux commandes, aux fichiers)
-- une gestion multi-utilisateur sans friction
+Les assistants agissent avec l'identité de l'utilisateur. Une session de travail ne modifie pas la configuration : c'est
+le rôle de l'assistant des réglages.
 
 ## Composants
 
 | Composant | Rôle |
 |-----------|------|
-| **frontend** | Éditeur de code web + interface de conversation LLM |
-| **app** | Backend : authentification OIDC, sessions, orchestration LLM, API de configuration |
-| **sandbox** | Pod Kubernetes embarquant un serveur WebSocket/MCP — accès réel au code et aux commandes |
-| **controller** | Opérateur K8s gérant les ressources Application, Owner et Sandbox |
+| `frontend` | Application web (Vue) : IDE, tableaux de bord, chat, réglages |
+| `app` | Backend : authentification OIDC, configuration, sessions des assistants, workflows |
+| `sandbox` | Serveur dans le pod de travail : fichiers, terminal, Git, LSP, santé du code, MCP |
+| `controller` | Opérateur Kubernetes des ressources `Application`, `Owner`, `Project`, `Sandbox` |
+| `cli` | Client en terminal (TUI, exécution non interactive, gestion des ressources) |
 
-## Déploiement
+Détail : [docs/architecture.md](docs/architecture.md).
 
-Manifestes Kubernetes dans `deploy/` :
+## Installer
 
-- `deploy/web/` : l'app (déploiement, service, ingress, configmap, secret,
-  RestEndPoint_sso pour l'auth OIDC via kuberest)
-- `deploy/controller/` : l'opérateur (CRDs, RBAC, déploiement) — régénérer
-  `crds.yaml` après tout changement de schéma via `deploy/controller/generate-crds.sh`
-- `deploy/sandbox/` : manifeste de test pour une sandbox (pas géré par le
-  controller pour l'instant, usage développement)
+Prérequis : Kubernetes 1.31 ou plus avec le montage d'images en volume (activé par défaut depuis la 1.36), un fournisseur OIDC, une base PostgreSQL, un Ingress
+avec certificats (cert-manager), et un fournisseur de modèles compatible avec l'API OpenAI.
 
-Déployer l'app :
+1. Le controller et les CRD :
 
-```bash
-kubectl apply -f deploy/web/
-```
+   ```bash
+   kubectl apply -f deploy/controller/crds.yaml
+   kubectl apply -f deploy/controller/controller.yaml
+   ```
 
-Déployer le controller (CRDs d'abord, une fois) :
+2. Les Secrets OIDC et base de données, puis une ressource `Application`, à partir de
+   [deploy/web/application-example.yaml](deploy/web/application-example.yaml). Le controller en déduit le déploiement de
+   l'app, son Ingress et, si demandé, Restate.
+3. La recherche sémantique est facultative et demande l'extension `pgvector` :
+   [deploy/web/pgvector-example.yaml](deploy/web/pgvector-example.yaml).
 
-```bash
-kubectl apply -f deploy/controller/crds.yaml
-kubectl apply -f deploy/controller/controller.yaml
-```
+Les images sont publiées sur `ghcr.io/miryad-org/vanyline-{app,sandbox,controller}`. Le controller utilise sa propre
+version pour l'app et les sandboxes, sauf réglage contraire (`APP_IMAGE_TAG`, `SANDBOX_IMAGE_TAG`). Après une mise à
+jour, une sandbox déjà démarrée garde son image jusqu'à sa suspension puis reprise.
 
-Le controller lit `SANDBOX_IMAGE_TAG` et `APP_IMAGE_TAG` (args `--sandbox-image-tag`/
-`--app-image-tag` ou variables d'env de son déploiement) pour savoir quel tag utiliser
-sur `ghcr.io/miryad-org/vanyline-{sandbox,app}` — sans ces variables, il retombe sur sa
-propre version (`CARGO_PKG_VERSION`).
+## Développer
 
-## Build local
-
-Images (depuis la racine du repo, un Dockerfile par composant) :
+Un workspace Cargo et un workspace npm à la racine.
 
 ```bash
-podman build -f app/Dockerfile -t vanyline-app:dev .
-podman build -f sandbox/Dockerfile -t vanyline-sandbox:dev .
-podman build -f controller/Dockerfile -t vanyline-controller:dev .
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all -- --check
+
+npm ci && npm run test --workspace=frontend
 ```
 
-Binaires, hors image :
+Le projet suit SpecDD : chaque comportement est décrit dans une spec `.sdd` avant d'être testé puis codé, et les
+décisions de conception vivent dans [dsd/](dsd/). Les règles de travail sont dans [AGENTS.md](AGENTS.md).
 
-```bash
-cargo build --workspace
-npm run build   # frontend
-```
+## Sécurité
 
-## Limites de sécurité connues
+- Une sandbox n'accepte que le jeton du compte de service de son propriétaire ; ce compte n'a aucun droit dans le cluster.
+- Un assistant a dans la sandbox les accès de ton terminal, clé SSH comprise. Ses actions ne demandent pas de
+  confirmation : la frontière est le pod et sa `NetworkPolicy`.
+- Les opérations Git du controller acceptent la clé d'un hôte à la première connexion (`accept-new`).
 
-- **`StrictHostKeyChecking=no`** sur les jobs git du controller
-  (`GIT_SSH_COMMAND`, `controller/src/project.rs`) : la clé hôte du serveur
-  git n'est pas vérifiée lors du clone/fetch. Acceptable pour l'instant
-  (repos internes, réseau de confiance) — à durcir avant un usage avec des
-  remotes non maîtrisés.
-- **Mode `--no-auth` de la sandbox** (`sandbox/src/config.rs`) désactive
-  l'authentification JWT/TokenReview — usage développement uniquement (log de
-  warning au démarrage). La frontière de sécurité devient alors le pod
-  lui-même et sa NetworkPolicy, pas un token applicatif : ne jamais exposer
-  une sandbox `--no-auth` au-delà du réseau interne du namespace.
+## Licence
 
-## État du projet
-
-En développement actif. Pas encore utilisable en production.
+BSD-3-Clause.

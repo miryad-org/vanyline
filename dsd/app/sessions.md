@@ -75,7 +75,7 @@ Hors périmètre :
   ≥ 0.10.1 en découlent. Depuis `lymaille` 0.4, une définition d'agent ne porte plus aucun droit et une capacité (module hôte,
   rôle MCP) n'est jamais présentée à un LLM : seul un toolset du contexte qui la déclare en dépendance y donne accès
   (`miryad-core/lymaille#DEC-32`). La montée ne se défait pas une fois déployée (format d'état des sessions).
-    - **Source:** `CHANGELOG.md` de miryad-core, 0.5.0 ; essai de montée du 2026-12-10 (`docs/chantier-miryad-0.5.md`)
+    - **Source:** `CHANGELOG.md` de miryad-core, 0.5.0 ; essai de montée du 2026-12-10 (`docs/chantier-miryad-0.5.md` (retiré, voir l'historique git))
 - **CON-2:** Les migrations `miryad_lymaille_*` et celles de Matrix sont livrées par le `Migrator` de miryad-core, avec sa
   table de suivi propre (`seaql_migrations_miryad_core`) ; `app` les applique par l'appel existant à
   `miryad_core::migration::Migrator::up` et n'écrit aucune migration `vanyline_*` pour elles.
@@ -426,7 +426,7 @@ Hors périmètre :
 - **DEC-18 - Les besoins en amont passent par miryad-core** (2026-12-25)
     - **Context:** instructions ajoutées par l'hôte, agent personnel sur les contextes stockés, suppression, recherche et
       filtre par contexte manquent en miryad-core 0.9.0.
-    - **Decision:** ils sont demandés en amont (`docs/chantier-0.2.0-miryad-core.md`) ; aucun contournement dans `app`.
+    - **Decision:** ils sont demandés en amont (`docs/chantier-0.2.0-miryad-core.md` (retiré, voir l'historique git)) ; aucun contournement dans `app`.
     - **Source:** ASSUMPTION : proposition de Claude, 2026-12-25
 
 - **DEC-19 - La délégation vers une sandbox est portée par la bibliothèque** (2026-12-26)
