@@ -34,6 +34,7 @@ Handles:
 Must:
   N'afficher le groupe Administration qu'à un administrateur.
   Respecter `layout.sdd` : la page ne défile jamais, seule la zone d'écran défile.
+  **Agents externes (0.2.0)** : un écran « Agents externes » suit « Projets » dans le groupe `account`, visible de tous ; slot `external-agents`, fourni par le frontend (`AcpAgentsScreen`).
 
 Scenario: groupes visibles
   Given un utilisateur ordinaire, puis un administrateur
@@ -73,7 +74,13 @@ Scenario: navigation sur téléphone
     colonne à côté de l'écran ; ouvert, il défile dans une hauteur bornée
   And choisir un écran referme le menu
 
+Scenario: l'écran des agents externes
+  Given un utilisateur ordinaire
+  When il choisit « Agents externes »
+  Then le slot `external-agents` est rendu
+
 Tasks:
+  [ ] 0.2.0 entrée « Agents externes » ; test d'abord.
   [x] 0.2.0 : « navigation sur téléphone » ; test d'abord.
       Validé 2026-12-30 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] 0.1.1 déclaration de la saisie non enregistrée (Scenario ci-dessus), test d'abord.

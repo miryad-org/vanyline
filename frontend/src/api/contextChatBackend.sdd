@@ -59,6 +59,7 @@ Must:
     `data-subagent` ne porte déjà la `session` devient une carte `{run: session, session, agent, state: '', durationMs: null}` ;
     ces cartes forment, dans l'ordre reçu, les parties d'un message d'assistant final sans texte (id `subagents-history`). Aucune
     entrée à ajouter : aucun message.
+  **Agent externe (0.2.0)** : la préférence d'agent d'un contexte de sandbox (`acp:<id>` ou aucune) est mémorisée dans `localStorage`, clé `vanyline.chat.agent.<contextId>` ; elle remplace l'agent effectif à la création. Chaque session mémorisée retient l'`agent` rendu par la création quand il est externe. Une préférence visant une déclaration disparue est retirée et l'agent de vanyline s'ouvre.
 
 Must not:
   Contenir de logique d'interface.
@@ -143,7 +144,13 @@ Scenario: les sous-agents restent après rechargement
   Then un troisième message d'assistant porte une carte `data-subagent` de session `c-1` et d'agent `dev` ; avec `subagents`
     vide, deux messages ; et une session déjà portée par une carte n'est pas répétée
 
+Scenario: préférence d'agent externe
+  Given la préférence `acp:7` pour une sandbox
+  When une session est créée
+  Then `POST` porte `agent: "acp:7"`, sans consulter l'agent effectif
+
 Tasks:
+  [ ] 0.2.0 préférence d'agent externe ; test d'abord.
   [x] 0.2.0 sous-agents après rechargement ; test d'abord.
       Validé 2027-01-01 : validator Sonnet (lot 0.2.0-alpha.8).
   [x] 0.2.0 : « sous-agent clos après son tour » ; après `closeSubagentCards` ; test d'abord.

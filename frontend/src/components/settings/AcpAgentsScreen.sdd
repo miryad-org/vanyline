@@ -1,0 +1,48 @@
+Spec: AcpAgentsScreen — déclarer ses agents externes
+
+Platform: TypeScript/Vue 3
+
+Purpose:
+  Écran « Agents externes » de `/settings` : l'utilisateur déclare les commandes d'agents ACP lancées dans ses sandboxes
+    (/dsd/app/acp.md, `FR-2`, `FR-11`). Fichiers neufs.
+
+Owns:
+  ./AcpAgentsScreen.vue
+  ../../api/acpAgentsClient.ts
+
+Can modify:
+  ../SettingsView.vue — slot `external-agents`
+
+Can read:
+  ./AgentChoicesScreen.vue
+  ../../../../app/src/api/acp_agents.sdd
+
+Exposes:
+  `acpAgentsClient` : `listAcpAgents`, `createAcpAgent`, `updateAcpAgent`, `deleteAcpAgent` sur `/api/acp-agents`.
+  L'écran : la liste (nom, commande), un formulaire (nom, commande, arguments un par ligne, variables `NOM=valeur` une par ligne,
+    case « Outils natifs » cochée par défaut), la suppression avec confirmation, et un bouton « Modèle Claude » qui préremplit
+    `claude` / `claude-agent-acp`.
+
+Must:
+  Dire, sur l'écran, que le client s'installe et s'authentifie dans le home depuis le terminal d'une sandbox avec une toolchain
+    node (`npm install -g --prefix ~/.npm-global @agentclientprotocol/claude-agent-acp`), et que les secrets ne se déclarent pas ici.
+  Montrer tel quel un refus du serveur, sans perdre la saisie.
+  Jetons de thème et `--ctl-h`, utilisable à 360 px.
+
+Scenario: déclarer depuis le modèle
+  Given aucun agent
+  When « Modèle Claude » puis enregistrer
+  Then `POST` avec `command: "claude-agent-acp"`, `args: []`, `env: {}`, `nativeTools: true`, et la ligne apparaît
+
+Scenario: arguments et variables
+  Given deux lignes d'arguments et `LANG=fr_FR.UTF-8`
+  When enregistrer
+  Then deux arguments, tels quels, et la variable
+
+Scenario: refus
+  Given le serveur répond 422
+  When enregistrer
+  Then le message est affiché, la saisie reste
+
+Tasks:
+  [ ] 0.2.0 écran des agents externes ; tests d'abord.

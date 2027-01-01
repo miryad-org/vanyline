@@ -49,6 +49,7 @@ Must:
   Rendre les erreurs d'un tour (fournisseur injoignable) comme un message lisible dans le chat sans
     casser l'écran.
   Passer exclusivement par `./api/` (aucun `fetch` direct dans le composant).
+  **Agent externe (0.2.0, `kind = 'sandbox'` seulement, `dsd/app/acp.md#FR-1`)** : si l'utilisateur a au moins une déclaration, une liste « Agent » (nom accessible) au-dessus du chat propose « Vanyline » (défaut) puis chaque déclaration. Changer de valeur ouvre une nouvelle session avec cet agent et la montre ; la valeur suit la session montrée et vaut pour les sessions suivantes de ce contexte. C'est la seule dérogation à « ne jamais choisir un agent » ; les autres écrans n'ont rien. Liste des déclarations illisible : pas de liste, le chat fonctionne comme avant.
 
 Must not:
   Contenir de logique de domaine (outils, droits : tout est côté serveur).
@@ -111,7 +112,18 @@ Scenario: la conversation d'un sous-agent s'ouvre
   Then le chargeur fourni par `ContextChat` (`subSessionLoaderKey` de `@vanyline/ui`) lit l'historique de la session du
     sous-agent avec ses scripts et rend ses messages (la tâche en premier), sans changer la conversation courante
 
+Scenario: choisir un agent externe
+  Given un écran de sandbox et une déclaration `claude` d'id 7
+  When l'utilisateur la choisit
+  Then une conversation est créée avec `agent: "acp:7"` et montrée ; « + » en crée une autre avec le même agent
+
+Scenario: pas de choix ailleurs
+  Given un écran de projet, puis un écran de sandbox sans déclaration
+  When ContextChat s'affiche
+  Then aucune liste « Agent »
+
 Tasks:
+  [ ] 0.2.0 choix d'un agent externe sur l'écran d'une sandbox ; tests d'abord.
   [x] 0.2.0 : fournir `subSessionLoaderKey` ; après chatRender ; test d'abord.
       Validé 2026-12-30 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] `update:session` avec `null` à la fermeture ; état « aucun profil » sur liste de profils vide (validation du
