@@ -10,6 +10,7 @@
 
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use lymaille::{ContextLevel, ToolsetsResult};
@@ -37,6 +38,9 @@ pub(crate) const PROJECT_PREFIX: &str = "H_project_";
 pub(crate) const SANDBOX_PREFIX: &str = "H_sandbox_";
 /// Seul rôle MCP que l'hôte pourvoit (`FR-2`).
 pub(crate) const SANDBOX_ROLE: &str = "sandbox";
+/// Délai de requête du serveur MCP de la sandbox (`host.sdd`, 2027-01-01) : une commande de
+/// build ou de test dure plus que le défaut de 30 s de miryad-core.
+const SANDBOX_REQUEST_TIMEOUT: Duration = Duration::from_secs(3600);
 /// Nature d'un sous-agent (`lymaille::AgentKind::Sub`, sérialisée `"sub"`) — seule nature
 /// admissible dans une liste `project-subagents`
 /// (`../db/entities/project_subagents.rs`), recontrôlée à la lecture par
@@ -1001,6 +1005,8 @@ impl LymailleHost for VnlLymailleHost {
             url,
             token: Zeroizing::new(token.token),
             expires_at: Some(token.expires_at),
+            // Une commande de build ou de test dure plus que le défaut de 30 s (`host.sdd`).
+            request_timeout: Some(SANDBOX_REQUEST_TIMEOUT),
         }))
     }
 
@@ -1687,6 +1693,29 @@ mod tests {
         let g = state.lock().unwrap();
         assert_eq!(g.mcp_calls, vec![("ana".to_string(), "web".to_string())]);
         assert_eq!(g.token_calls, 1);
+    }
+
+    /// Scenario « la sandbox a une heure pour répondre » (`host.sdd`, 2027-01-01) : le
+    /// `McpGrant` du serveur MCP de la sandbox porte `request_timeout` = 3600 s — une
+    /// commande de build ou de test dure plus que le défaut de 30 s.
+    #[tokio::test]
+    async fn la_sandbox_a_une_heure_pour_repondre() {
+        let (host, _state, ids, _) = host_with(&[("sub-ana", "ana")], |_| {}).await;
+        let decision = host
+            .resolve_mcp(
+                &request(&h_sandbox_id("ana", "web"), "sandbox"),
+                &caller_for(&ids, "sub-ana"),
+            )
+            .await
+            .expect("la résolution réussit");
+        let McpDecision::Granted(grant) = decision else {
+            panic!("attendu Granted, obtenu : {decision:?}");
+        };
+        assert_eq!(
+            grant.request_timeout,
+            Some(std::time::Duration::from_secs(3600)),
+            "une commande de build ou de test dure plus que le défaut de 30 s"
+        );
     }
 
     /// Le jeton transite par un `Zeroizing` et le `Debug` du grant reste opaque (`FR-4`).

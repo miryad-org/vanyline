@@ -41,7 +41,7 @@ url = "2"
 parking_lot = "0.12"
 bytes = "1"
 percent-encoding = "2"
-miryad-core = { version = "0.14.0", default-features = false, features = [
+miryad-core = { version = "0.15.0", default-features = false, features = [
     "swagger-ui",
     "workflow",
     "mcp",
@@ -83,7 +83,7 @@ miryad-core = { version = "0.14.0", default-features = false, features = [
 # directement).
 # `http` : module Rhai `http` de `vynil-core` dans le registre `Capabilities::compiled()`
 # (test `le_registre_compile_contient_le_module_http`, app/src/sessions/toolsets.rs).
-lymaille = { version = "0.11.0", features = ["embedder", "http"] }
+lymaille = { version = "0.12.0", features = ["embedder", "http"] }
 zeroize = "1"
 # Jetons personnels (`app/src/user_secrets.sdd`, tâche 0.1.1) : AES-256-GCM + HKDF +
 # nonce aléatoire — le provider crypto déjà dans le graphe résolu (rustls `ring`),
