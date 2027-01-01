@@ -95,6 +95,7 @@ Must:
   Un pas d'activité n'affiche JAMAIS le nom d'un agent comme libellé quand des fonctions ou un outil sont connus.
   **Sous-agent relu (0.2.0)** : une carte dont l'état est vide n'affiche aucun libellé d'état, et sa conversation est relue à
     chaque réouverture (le sous-agent peut encore travailler).
+  **Sous-agent en direct (0.2.0)** : tant que la carte d'un sous-agent est sans état final (en cours) et sa conversation ouverte, le chargeur est rappelé toutes les 3 s, une lecture à la fois ; les messages affichés sont remplacés sans replier les parties ouvertes par l'utilisateur. La relecture s'arrête quand la conversation est fermée, la carte démontée, ou après une dernière lecture à l'arrivée de l'état final. Un échec garde le dernier contenu et l'essai suivant a lieu.
 
 Must not:
   Interpréter le résultat d'un script comme du HTML ou du markdown (il s'affiche dans un `<pre>`, texte).
@@ -293,7 +294,13 @@ Scenario: carte de sous-agent sans état connu
   When elle est ouverte, fermée puis rouverte
   Then aucun libellé d'état, et le chargeur est appelé deux fois
 
+Scenario: suivre un sous-agent en cours
+  Given une carte en cours dont on ouvre la conversation, un chargeur qui rend un message puis deux
+  When 3 s passent, puis la carte reçoit son état final
+  Then le second message apparaît, une dernière lecture a lieu, puis plus aucune
+
 Tasks:
+  [ ] 0.2.0 conversation d'un sous-agent suivie en direct ; test d'abord.
   [x] 0.2.0 carte d'état vide ; test d'abord.
       Validé 2027-01-01 : validator Sonnet (lot 0.2.0-alpha.8).
   [x] 0.2.0 : pastille « inspection » et carte de sous-agent (`data-subagent`) ; après lymailleTransport ; tests d'abord.

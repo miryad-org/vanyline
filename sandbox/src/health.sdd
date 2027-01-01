@@ -187,6 +187,7 @@ Must:
     réduites à leur nom. La comparaison porte sur cette seule référence masquée (aucune égalité sur l'empreinte brute). Une
     vérification qui réécrit un fichier SUIVI relance un calcul, comme auparavant. Sans empreinte possible (pas de
     dépôt), un calcul réussi reste `fresh`.
+  **Description de l'outil (0.2.0)** : la description de `code_health` dit qu'il est la vérification du projet (format, lints, tests, couverture), déjà calculée en arrière-plan : un agent le lit au lieu de lancer lui-même ces commandes, et ne lance à la main que ce que le rapport ne couvre pas ou un test précis qu'il est en train de corriger. Elle dit de regarder la phase : un calcul en cours ou en attente signifie un résultat pas encore à jour.
 
 Must not:
   Dupliquer la connaissance des presets, du parsing ou du calcul du code neuf.
@@ -251,7 +252,13 @@ Scenario: un dépôt sans commit voit les éditions au terminal
   When un fichier est modifié hors des outils, puis un autre ajouté, et un sondage a lieu
   Then un nouveau calcul suit à chaque fois ; sans changement, aucun
 
+Scenario: l'outil se présente comme la vérification
+  Given la déclaration de l'outil
+  When on lit sa description
+  Then elle dit de ne pas relancer format, lints et tests soi-même, et de regarder la phase
+
 Tasks:
+  [ ] 0.2.0 description de l'outil `code_health` ; test d'abord.
   [x] 0.2.0 correction : empreinte d'un dépôt sans commit ; une assertion par nom difficile ; tests d'abord.
       Validé 2027-01-01 (validator Sonnet PASS).
   [x] 0.2.0 correction : référence après calcul (suivis du début, non suivis de la fin, sorties masquées) ; une assertion par nom
