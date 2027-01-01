@@ -3371,12 +3371,16 @@ pub struct CodeHealthArgs {
 
 /// Déclaration `tools/list` de l'outil `code_health` (même famille de
 /// déclarations que `lsp_tools`, concaténée par ./mcp.rs — spec `./health.sdd`,
-/// `Exposes`).
+/// `Exposes`). La description positionne l'outil comme LA vérification du
+/// projet, déjà calculée en arrière-plan (Must « Description de l'outil
+/// (0.2.0) » de `./health.sdd`, Scenario `l'outil se présente comme la
+/// vérification`) : l'agent la lit au lieu de relancer format, lints et tests
+/// lui-même, et regarde la phase.
 #[must_use]
 pub fn code_health_tool() -> serde_json::Value {
     serde_json::json!({
         "name": "code_health",
-        "description": "Read the pod's code-health state (always available, computed in the background — this tool never triggers a computation). Default detail 'summary': phase, global status, one line per check, coverage totals, unchecked languages, and the first 20 issues. 'issues' and 'coverage' render the details, filterable by path (prefix) and limit. Output is bounded (vanyline_tools::output ceilings).",
+        "description": "The project's verification (format, lints, tests, coverage), already computed in the background for this pod — read it here instead of running those commands yourself; only run commands by hand for what the report does not cover, or a specific test you are currently fixing. Check the phase: 'computing' or 'stale' means a computation is running or pending and the result is not up to date yet. Default detail 'summary': phase, global status, one line per check, coverage totals, unchecked languages, and the first 20 issues. 'issues' and 'coverage' render the details, filterable by path (prefix) and limit. Output is bounded (vanyline_tools::output ceilings); this tool never triggers a computation.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -7902,5 +7906,63 @@ mod tests {
         )
         .expect_err("limite + 1 octet est refusé");
         assert!(err.to_string().contains("larger than"), "{err}");
+    }
+
+    // ── Scenario `l'outil se présente comme la vérification` (health.sdd,
+    //    Must « Description de l'outil (0.2.0) ») ──────────────────────────────
+
+    /// Scenario `l'outil se présente comme la vérification` : la description
+    /// de `code_health` ([`code_health_tool`], déclaration `tools/list`) dit
+    /// qu'il EST la vérification du projet (format, lints, tests, couverture),
+    /// déjà calculée en arrière-plan — l'agent la lit au lieu de relancer ces
+    /// commandes lui-même, et ne lance à la main que ce que le rapport ne
+    /// couvre pas ou un test précis qu'il est en train de corriger ; elle dit
+    /// de regarder la phase (un calcul en cours ou en attente = résultat pas
+    /// encore à jour).
+    #[test]
+    fn outil_se_presente_comme_la_verification() {
+        let tool = code_health_tool();
+        let desc = tool["description"]
+            .as_str()
+            .expect("code_health déclaré avec une description");
+        let lower = desc.to_lowercase();
+
+        // C'est la vérification du projet : les quatre vérifications nommées.
+        for word in ["format", "lint", "test", "coverage"] {
+            assert!(
+                lower.contains(word),
+                "la description doit nommer « {word} » (la vérification du projet) : {desc}"
+            );
+        }
+
+        // Déjà calculée en arrière-plan : l'agent la lit AU LIEU de relancer
+        // ces commandes lui-même.
+        assert!(
+            lower.contains("background"),
+            "la vérification est déjà calculée en arrière-plan : {desc}"
+        );
+        assert!(
+            lower.contains("instead of") && lower.contains("yourself"),
+            "lire le rapport au lieu de relancer soi-même : {desc}"
+        );
+
+        // À la main : seulement ce que le rapport ne couvre pas, ou un test
+        // précis en cours de correction.
+        assert!(
+            lower.contains("not cover") && lower.contains("fixing"),
+            "les commandes manuelles se bornent à ce que le rapport ne couvre pas \
+             ou un test en cours de correction : {desc}"
+        );
+
+        // Regarder la phase : un calcul en cours ou en attente signifie un
+        // résultat pas encore à jour.
+        assert!(
+            lower.contains("phase"),
+            "la description doit dire de regarder la phase : {desc}"
+        );
+        assert!(
+            lower.contains("up to date"),
+            "un calcul en cours ou en attente = résultat pas encore à jour : {desc}"
+        );
     }
 }
