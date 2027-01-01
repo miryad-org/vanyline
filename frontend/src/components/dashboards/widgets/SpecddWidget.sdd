@@ -26,13 +26,20 @@ Must:
   Le filtre « fichier ouvert » vise le dernier éditeur actif : il reste disponible quand l'onglet Spécifications a le focus (le
     shell le fournit, ./../../ide.sdd). Un bouton « Actualiser » relit la liste.
   Le type `specdd` est déclaré dans le registre du frontend (../widgetRegistry.sdd) et celui de l'app, comme `code-health`.
+  **Sandbox antérieure (0.2.0)** : un 404 de la lecture affiche « Spécifications indisponibles : cette sandbox tourne sur une image antérieure, suspendez puis reprenez-la. ».
 
 Scenario: le fichier ouvert reste proposé dans l'onglet
   Given un éditeur sur `src/a.rs`, puis l'onglet Spécifications ouvert dans le même groupe
   When l'onglet est affiché
   Then le filtre « Fichier ouvert » est présent et vise `src/a.rs`
 
+Scenario: sandbox sans la route
+  Given la lecture répond 404
+  When le widget s'affiche
+  Then ce message, jamais un cadre vide
+
 Tasks:
+  [ ] 0.2.0 message pour une sandbox antérieure ; test d'abord.
   [x] 0.2.0 correction : registre des widgets, dernier éditeur actif, actualisation ; tests d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).
   [x] widget, onglet et registre, tests d'abord

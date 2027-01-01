@@ -19,6 +19,7 @@ Must:
     corps NON vide mais malformé reste une erreur (JSON invalide ≠ absence de corps).
   Lever `ApiError` (statut, code extrait du message `VNL-…`) sur toute réponse non ok, `HTTP <statut>` quand le
     corps n'est pas du JSON.
+  **Erreur sans texte (0.2.0)** : un corps d'erreur JSON dont le message est vide ou absent donne `HTTP <statut>` ; le message d'une `ApiError` n'est jamais vide.
 
 Must not:
   Journaliser des corps de requête ou de réponse ; appeler un hôte autre que celui de l'app.
@@ -33,7 +34,13 @@ Scenario: erreur_typee
   When la requête est faite
   Then une `ApiError` de statut 422 et de code `VNL-LLM-008`
 
+Scenario: erreur au message vide
+  Given une réponse 404 `{"error": ""}`
+  When la requête est faite
+  Then le message est `HTTP 404`
+
 Tasks:
+  [ ] 0.2.0 jamais de message vide ; test d'abord.
   [x] 0.2.0 renouvellement de session sans rechargement (Scenario « un 401 rafraîchit la session ») ; tests d'abord.
   [x] 0.2.0 après une reconnexion, revenir à la page quittée (Scenario « la reconnexion ramène où l'on était ») ; tests d'abord.
   [x] 0.2.0 pas de boucle de reconnexion (Scenario « une route qui rend toujours 401 ne boucle pas ») ; test d'abord.

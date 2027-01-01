@@ -30,6 +30,7 @@ Must:
   Les phases viennent du flux d'états, jamais d'un calcul client.
   Rester utilisable à 360 px, sans défilement horizontal ; le défilement est interne au widget (`layout.sdd`).
   Passer par `useDashboardData()` pour toute donnée partagée (`FR-10`) ; ne jamais appeler la sandbox directement.
+  **À redémarrer (0.2.0)** : une sandbox dont `status.conditions` porte `RestartPending` `True` montre un repère « à redémarrer » dont l'infobulle reprend le message et dit « suspendre puis reprendre ».
 
 Must not:
   Contenir un secret, un jeton ou le contenu d'un script de workflow ; interpréter une valeur de `config` comme du HTML ou du code.
@@ -106,7 +107,13 @@ Scenario: en-tête du bloc sandboxes
   When il est rendu
   Then un en-tête « Sandboxes » (`../../common/WidgetHeader.vue`) portant, sur l'écran d'un projet, un bouton « + » nommé « Nouvelle sandbox »
 
+Scenario: sandbox à redémarrer
+  Given une sandbox à `RestartPending` `True`, une autre à `False`
+  When le widget s'affiche
+  Then seule la première porte le repère
+
 Tasks:
+  [ ] 0.2.0 repère « à redémarrer » ; test d'abord.
   [x] Retours UI 2026-12-24, lot F : tests des Scenario ci-dessus d'abord, puis le code.
   [x] alpha.21 (`dsd/workspaces/sandboxes.md#FR-15`) : la carte d'une sandbox affiche `status.toolchains` (pastilles) quand il est présent, avec la mention « auto » (`title` « déduite des langages du projet ») sur chaque pastille `derived` ; repli sur `spec.toolchains` si le statut est absent ; « aucune toolchain » si les deux sont vides. Test d'abord (Scenario `toolchains_effectives`).
   [x] `SandboxesWidget.vue` et ses tests (un test par Scenario) — G6.

@@ -49,6 +49,8 @@ Must:
   `set_vscode` écrit `spec.vscode` (@set_sandbox_vscode_for, `../api/sandboxes.sdd`) sans redémarrer le Pod, qui est immuable (`workspaces/sandboxes#FR-11`) : `restart_required`
     vaut `true` quand la sandbox a un Pod (phase autre que suspendue) et que la valeur change, `false` sinon. Le skill `domain` dit comment appliquer : `set_suspended`
     à `true` puis à `false` recrée le Pod avec l'option (le bouton « VS Code » de l'écran n'apparaît qu'ensuite). Une sandbox d'un autre Owner : `VNL-APP-DOM-002`.
+  **Sans argument (0.2.0)** : toute fonction du module dont aucune clé n'est obligatoire s'appelle aussi sans map (`list_projects()` vaut `list_projects(#{})`).
+  `list_projects` rend en plus, pour un projet dont la condition `RepoUrlApplied` est `False`, la clé `repo_url_error` (« la nouvelle adresse n'a pas pu être appliquée »).
 
 Must not:
   Supprimer un projet (geste de l'utilisateur, comme `artifacts`) ; supprimer une sandbox sans avoir vérifié qu'il n'y a rien à perdre, ou offrir un
@@ -144,7 +146,13 @@ Scenario: fichiers non suivis masqués par la configuration git
 Scenario: sandbox absente de la liste
   Then `VNL-APP-DOM-002` : aucune suppression n'est tentée sans vérification
 
+Scenario: lister sans argument
+  Given un script `G_domain::list_projects()`
+  When il s'exécute
+  Then le même résultat qu'avec `#{}`
+
 Tasks:
+  [ ] 0.2.0 appels sans argument et `repo_url_error` ; tests d'abord.
   [x] 0.2.0 `update_project` (module, toolset, skill) ; les comptes d'outils des tests suivent ; test d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).
   [x] 0.2.0 phase et dernier fetch des projets ; test d'abord.

@@ -190,6 +190,7 @@ Must:
     CronJob existant ne porte pas la même URL (ou aucune), @apply crée en plus, une fois, un Job de fetch immédiat tiré du gabarit
     du nouveau CronJob (`project-<name>-seturl-<generation>`, déjà existant toléré), pour que le changement prenne effet sans
     attendre la période. `repoUrl` devient ainsi modifiable après le clone.
+  **Échec du changement d'URL (0.2.0)** : quand le Job `project-<name>-seturl-<generation>` de la génération courante a échoué définitivement, le statut porte la condition `RepoUrlApplied` `False`, raison `SetUrlFailed` ; `True` quand il a réussi ; absente sans Job. Aucune sortie du Job ni URL dans le message.
 
 Must not:
   Interpoler `spec.repoUrl`, un nom de cache, un nom de Project/Sandbox ou une quelconque
@@ -362,7 +363,13 @@ Scenario: changer l'URL prend effet tout de suite
   Then le CronJob porte `--repo` avec la nouvelle URL et un Job `project-<name>-seturl-<generation>` de même gabarit est créé ;
     à URL égale, aucun Job n'est créé
 
+Scenario: l'URL n'a pas pu être appliquée
+  Given un Job `seturl` de la génération courante en échec
+  When le statut est calculé
+  Then `RepoUrlApplied` `False`/`SetUrlFailed`
+
 Tasks:
+  [ ] 0.2.0 rapporter l'échec du changement d'URL ; test d'abord.
   [x] 0.2.0 URL modifiable (le Scenario `build_fetch_cronjob_shape` gagne `--repo`) ; tests d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).
   [x] 0.2.0 co-localisation des pods sur le volume du workspace ; test d'abord.

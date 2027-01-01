@@ -363,6 +363,7 @@ Must:
   **Co-localisation (0.2.0, `./project.sdd`)** : le Pod porte le label `vanyline.solidite.fr/workspace: <project>` et, si le PVC workspace est `ReadWriteOnce`,
     la même `podAffinity` requise que les jobs. Un Pod existant sans ce label le reçoit par patch (les labels se changent sans redémarrage), pour que les jobs
     le rejoignent après une mise à jour ; son affinité n'est pas modifiable et arrive à sa prochaine création. Ni le label ni l'affinité n'entrent dans `spec-hash`.
+  **Image antérieure (0.2.0)** : `RestartPending` vaut aussi `True`, raison `ImageOutdated` (message « image de sandbox antérieure à celle de l'installation »), quand le Pod existe, que `spec.image` est absent et que l'image de son conteneur `sandbox` diffère de l'image par défaut du contexte. `SpecDrift` l'emporte quand les deux sont vrais.
 
 Must not:
   Modifier un Pod, un Job, un Service ou une NetworkPolicy existants par autre chose que
@@ -519,7 +520,13 @@ Scenario: l'état suit le Pod
   When son Pod redémarre, est supprimé ou redevient prêt
   Then le changement du Pod déclenche une réconciliation de la Sandbox, sans attendre la remise en file de 300 s
 
+Scenario: sandbox restée sur l'ancienne image
+  Given un Pod dont le conteneur `sandbox` porte une autre image que celle par défaut, spec inchangée, puis une sandbox à `spec.image` explicite
+  When `compute_status`
+  Then `RestartPending` `True`/`ImageOutdated`, puis `False`
+
 Tasks:
+  [ ] 0.2.0 signaler l'image antérieure ; test d'abord.
   [x] 0.2.0 (retour d'alpha.7 : sandboxes annoncées actives pendant leur redémarrage) : @build_controller surveille les Pods que la Sandbox possède
     (`owns`), et la phase `Running` exige un conteneur prêt et un Pod sans suppression en cours ; test d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).
