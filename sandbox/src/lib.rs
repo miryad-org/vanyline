@@ -14,6 +14,8 @@
     )
 )]
 
+/// Relais du processus agent ACP et du pont MCP (spec : `./acp.sdd`).
+pub mod acp;
 pub mod auth;
 /// Configuration de démarrage du binaire : surface CLI/env, validation d'amorçage,
 /// source des clés de vérification (spec : `./config.sdd`).
@@ -310,6 +312,7 @@ pub fn build_app(state: AppState) -> Router {
             get(jobs::handle_get).delete(jobs::handle_cancel),
         )
         .route("/jobs/{job_id}/logs", get(jobs::handle_logs))
+        .route("/acp", get(acp::handle))
         .route("/ws/ticket", post(handle_ws_ticket))
         .layer(middleware::from_fn_with_state(
             state.clone(),

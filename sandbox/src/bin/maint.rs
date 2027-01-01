@@ -73,6 +73,11 @@ enum Cmd {
         #[arg(long, default_value = "/dev/termination-log")]
         result_file: PathBuf,
     },
+    /// Relie stdio à une socket Unix pour le pont MCP ACP.
+    McpBridge {
+        /// Socket Unix du relais ACP.
+        socket: PathBuf,
+    },
 }
 
 // tooling.sdd D3c — maint.sdd Must : discipline stdout/stderr du CLI — stdout réservée à
@@ -118,6 +123,16 @@ async fn main() -> ExitCode {
                 source,
             })
         }),
+        Cmd::McpBridge { socket } => Box::pin(vanyline_sandbox::acp::run_mcp_bridge(
+            &socket,
+            tokio::io::stdin(),
+            tokio::io::stdout(),
+        ))
+        .await
+        .map_err(|source| maint::MaintError::Io {
+            path: socket.to_string_lossy().into_owned(),
+            source,
+        }),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -125,5 +140,17 @@ async fn main() -> ExitCode {
             eprintln!("vanyline-maint: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cli;
+    use clap::Parser;
+
+    // Scenario: le pont MCP
+    #[test]
+    fn le_pont_mcp() {
+        assert!(Cli::try_parse_from(["vanyline-maint", "mcp-bridge", "/tmp/mcp.sock"]).is_ok());
     }
 }
