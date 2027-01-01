@@ -35,6 +35,7 @@ Must:
   Passer par `useDashboardData()` pour toute donnée partagée (`FR-10`) ; ne jamais appeler la sandbox directement.
   0.2.0 : le menu d'une carte offre « Changer l'URL du dépôt… » : un champ prérempli de l'URL actuelle, « Enregistrer » envoie
     `PATCH /api/projects/{name}` `{repoUrl}` puis recharge les projets ; un refus est affiché dans la carte et le champ reste.
+  **Pliage visible (0.2.0)** : le titre d'un groupe porte un chevron (vers le bas déplié, vers la droite plié, masqué aux lecteurs d'écran) et réagit au survol : on voit qu'il se clique.
 
 Must not:
   Contenir un secret, un jeton ou le contenu d'un script de workflow ; interpréter une valeur de `config` comme du HTML ou du code.
@@ -88,7 +89,13 @@ Scenario: changer l'URL d'un dépôt depuis la carte
   When le menu « Changer l'URL du dépôt… » est validé avec `b`
   Then un `PATCH` `{repoUrl: "b"}` part, la carte montre `b` ; sur un refus, un message s'affiche et la saisie est gardée
 
+Scenario: chevron de groupe
+  Given un groupe déplié
+  When on clique son titre
+  Then ses cartes sont masquées et le chevron passe de « bas » à « droite »
+
 Tasks:
+  [ ] 0.2.0 chevron sur le titre de groupe ; test d'abord.
   [x] 0.2.0 changer l'URL du dépôt depuis la carte ; test d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).
   [x] 0.2.0 groupes de projets (Scenario « ranger un projet », « groupes indisponibles ») ; tests d'abord.
