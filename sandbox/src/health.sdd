@@ -182,6 +182,11 @@ Must:
   **Empreinte, robustesse (0.2.0)** : les noms non suivis sont lus avec `ls-files -z`, sans rognage ni citation (`"`, `\`, espace
     en tête) ; la lecture d'un contenu s'arrête à 1 Mio + 1 octet même si le fichier grossit ; les lectures se font hors des
     threads de l'exécuteur (`spawn_blocking`).
+  **Référence après un calcul (0.2.0)** : la référence comparée aux sondages est faite de `HEAD` et du diff suivi pris au DÉBUT du
+    calcul (une édition ou un commit fait pendant le calcul relance donc), et des fichiers non suivis pris à sa FIN, les sorties
+    réduites à leur nom. La comparaison porte sur cette seule référence masquée (aucune égalité sur l'empreinte brute). Une
+    vérification qui réécrit un fichier SUIVI relance un calcul, comme auparavant. Sans empreinte possible (pas de dépôt, aucun
+    commit), un calcul réussi reste `fresh`.
 
 Must not:
   Dupliquer la connaissance des presets, du parsing ou du calcul du code neuf.
@@ -231,7 +236,19 @@ Scenario: noms difficiles et borne de lecture
   When leur contenu change (ou la cible du lien)
   Then l'empreinte voit les trois noms difficiles et le gros fichier, et ne suit pas le lien
 
+Scenario: une édition d'un fichier suivi pendant un calcul relance
+  Given un calcul en cours et un fichier suivi modifié hors des outils, sans notification
+  When le calcul finit puis un sondage a lieu
+  Then un nouveau calcul suit
+
+Scenario: une sortie ne compte plus que par son nom
+  Given un fichier non suivi reconnu comme sortie du calcul
+  When son contenu change, puis un autre fichier non suivi change
+  Then le premier changement ne relance rien et le second relance
+
 Tasks:
+  [ ] 0.2.0 correction : référence après calcul (suivis du début, non suivis de la fin, sorties masquées) ; une assertion par nom
+      difficile ; dépôt sans commit `fresh` ; tests d'abord.
   [ ] 0.2.0 correction : sorties du calcul sans boucle, noms non suivis, borne et lectures hors exécuteur ; tests d'abord.
   [x] 0.2.0 correction : contenu des fichiers non suivis dans l'empreinte ; tests d'abord.
     Validé 2027-01-01 (validator Sonnet PASS).
