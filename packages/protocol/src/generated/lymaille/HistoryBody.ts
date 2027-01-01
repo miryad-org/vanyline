@@ -9,4 +9,12 @@ export type HistoryBody = {
 /**
  * L'état persisté rendu en événements (chronologique).
  */
-events: Array<SessionEvent>, };
+events: Array<SessionEvent>, 
+/**
+ * Cartes de sous-agent de la conversation (`Must` de 0.14.0) : sessions `<id>-…` du même
+ * sujet, dans l'ordre de création ; liste vide sans sous-agent. Le type TypeScript est rendu
+ * **en ligne** (`#[ts(type = …)]`) : `SubagentBody` n'est pas exporté et la liste
+ * d'`export_typescript` de ../interactive/event.rs reste inchangée (précédent
+ * `TextBody.images`).
+ */
+subagents: Array<{ session: string; agent: string }>, };

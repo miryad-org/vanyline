@@ -4160,15 +4160,16 @@ checksum = "112b39cec0b298b6c1999fee3e31427f74f676e4cb9879ed1a121b43661a4154"
 
 [[package]]
 name = "lymaille"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "891d91ea4c3462a9550ff6f3891e598a4cde6584f616bbae1f49fddd4ec7529c"
+checksum = "e5c43f2a2397d57d182419b18fcdf9138fea4c4739c3c20eab8f98467043582c"
 dependencies = [
  "base64 0.23.1",
  "futures-core",
  "handlebars",
  "http",
  "jsonschema 0.61.2",
+ "miryad-connectors",
  "rhai",
  "rig-core 0.43.0",
  "rmcp 3.13.0",
@@ -4769,10 +4770,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "miryad-core"
-version = "0.13.0"
+name = "miryad-connectors"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7718c0ee3509b7074d727d70ec49f7368b2f5f6b59c249cbd3b0e4037a24cc05"
+checksum = "1cb7c0a11ef70474d68528ddb86581b75fd8f49ca63dd0b1aefcd11d83994f05"
+dependencies = [
+ "chrono",
+ "feed-rs",
+ "hex",
+ "reqwest 0.12.28",
+ "rhai",
+ "serde",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "tracing",
+ "url",
+ "vynil-core",
+]
+
+[[package]]
+name = "miryad-core"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "737c6ea4dc40231bf40e7cc326b14b9b8ca843a953a07d6d6f6be9835540a8a1"
 dependencies = [
  "ammonia",
  "async-trait",
@@ -4793,6 +4813,7 @@ dependencies = [
  "matrix-sdk",
  "matrix-sdk-crypto",
  "matrix-sdk-store-encryption",
+ "miryad-connectors",
  "openidconnect",
  "rand 0.10.5",
  "reqwest 0.12.28",
@@ -9347,7 +9368,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "vanyline"
-version = "0.2.0-alpha.7"
+version = "0.2.0-alpha.8"
 dependencies = [
  "chrono",
  "clap",
@@ -9381,7 +9402,7 @@ dependencies = [
 
 [[package]]
 name = "vanyline-app"
-version = "0.2.0-alpha.7"
+version = "0.2.0-alpha.8"
 dependencies = [
  "async-trait",
  "axum",
@@ -9428,7 +9449,7 @@ dependencies = [
 
 [[package]]
 name = "vanyline-controller"
-version = "0.2.0-alpha.7"
+version = "0.2.0-alpha.8"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -9453,7 +9474,7 @@ dependencies = [
 
 [[package]]
 name = "vanyline-crds"
-version = "0.2.0-alpha.7"
+version = "0.2.0-alpha.8"
 dependencies = [
  "k8s-openapi",
  "kube",
@@ -9466,7 +9487,7 @@ dependencies = [
 
 [[package]]
 name = "vanyline-health"
-version = "0.2.0-alpha.7"
+version = "0.2.0-alpha.8"
 dependencies = [
  "serde",
  "serde_json",
@@ -9478,7 +9499,7 @@ dependencies = [
 
 [[package]]
 name = "vanyline-lib"
-version = "0.2.0-alpha.7"
+version = "0.2.0-alpha.8"
 dependencies = [
  "axum",
  "chrono",
@@ -9501,7 +9522,7 @@ dependencies = [
 
 [[package]]
 name = "vanyline-sandbox"
-version = "0.2.0-alpha.7"
+version = "0.2.0-alpha.8"
 dependencies = [
  "anyhow",
  "axum",
@@ -9543,7 +9564,7 @@ dependencies = [
 
 [[package]]
 name = "vanyline-specdd"
-version = "0.2.0-alpha.7"
+version = "0.2.0-alpha.8"
 dependencies = [
  "serde",
  "serde_json",
@@ -9551,7 +9572,7 @@ dependencies = [
 
 [[package]]
 name = "vanyline-tools"
-version = "0.2.0-alpha.7"
+version = "0.2.0-alpha.8"
 dependencies = [
  "futures",
  "globset",
@@ -9627,14 +9648,13 @@ dependencies = [
 
 [[package]]
 name = "vynil-core"
-version = "0.10.3"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab4849d412a8517e6cf817aacb56087ee8907472fdef60728f78977df594b5a5"
+checksum = "75b621c65a0e9eb10a28e52984eb037365664f312a3e173fc1b7b340219a14f1"
 dependencies = [
  "base64 0.23.1",
  "chrono",
  "crc32fast",
- "feed-rs",
  "handlebars",
  "handlebars_misc_helpers",
  "hex",
