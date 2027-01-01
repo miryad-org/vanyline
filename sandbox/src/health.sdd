@@ -246,10 +246,17 @@ Scenario: une sortie ne compte plus que par son nom
   When son contenu change, puis un autre fichier non suivi change
   Then le premier changement ne relance rien et le second relance
 
+Scenario: un dépôt sans commit voit les éditions au terminal
+  Given un dépôt sans commit et un calcul réussi
+  When un fichier est modifié hors des outils, puis un autre ajouté, et un sondage a lieu
+  Then un nouveau calcul suit à chaque fois ; sans changement, aucun
+
 Tasks:
+  [ ] 0.2.0 correction : empreinte d'un dépôt sans commit ; une assertion par nom difficile ; tests d'abord.
   [ ] 0.2.0 correction : référence après calcul (suivis du début, non suivis de la fin, sorties masquées) ; une assertion par nom
       difficile ; dépôt sans commit `fresh` ; tests d'abord.
-  [ ] 0.2.0 correction : sorties du calcul sans boucle, noms non suivis, borne et lectures hors exécuteur ; tests d'abord.
+  [x] 0.2.0 correction : sorties du calcul sans boucle, noms non suivis, borne et lectures hors exécuteur ; tests d'abord.
+      Validé 2027-01-01 (validator Sonnet PASS).
   [x] 0.2.0 correction : contenu des fichiers non suivis dans l'empreinte ; tests d'abord.
     Validé 2027-01-01 (validator Sonnet PASS).
   [?] @out_dir `<tmp>/vanyline-health/<n>` est machine-global (dette notée validation
