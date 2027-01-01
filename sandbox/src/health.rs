@@ -281,13 +281,9 @@ struct Fields {
     base: Option<String>,
     /// Sélection de langages fournie à `/refresh` (`None` = détection).
     languages_override: Option<Vec<String>>,
-    /// Empreinte canonicalisée du worktree vue par le dernier calcul TERMINÉ :
-    /// les sorties du calcul n'y portent que leur nom.
+    /// Référence masquée du dernier calcul TERMINÉ : `HEAD` et le diff suivi
+    /// du DÉBUT, les non-suivis de la FIN ; les sorties n'y portent que leur nom.
     last_fingerprint: Option<String>,
-    /// Instantané brut du dernier calcul terminé. Il permet de distinguer une
-    /// modification utilisateur postérieure d'une réécriture pendant le calcul,
-    /// même lorsque le contenu d'une sortie est masqué dans `last_fingerprint`.
-    last_raw_fingerprint: Option<Fingerprint>,
     /// Fichiers non suivis identifiés comme sorties du dernier calcul. Leur
     /// contenu est ignoré dans `fingerprint()` jusqu'au calcul suivant.
     output_files: BTreeSet<PathBuf>,
@@ -422,7 +418,6 @@ impl CodeHealth {
                     base: initial_base,
                     languages_override: None,
                     last_fingerprint: None,
-                    last_raw_fingerprint: None,
                     output_files: BTreeSet::new(),
                     computing: false,
                     dirty: false,
@@ -596,8 +591,8 @@ impl CodeHealth {
         let mut forced = matches!(trigger, Trigger::Event(Event::Refresh));
 
         if matches!(trigger, Trigger::Poll) {
-            // Sondage : comparaison de l'instantané brut et de sa forme
-            // canonicalisée avec celles du dernier calcul terminé.
+            // Sondage : comparaison de la référence masquée avec celle du
+            // dernier calcul terminé.
             let snapshot = self.fingerprint_snapshot().await;
             let same = self.fingerprint_guard(snapshot.as_ref());
             if same {
@@ -638,7 +633,7 @@ impl CodeHealth {
 
         // Garde d'empreinte (ignorée par le refresh forcé).
         let snapshot = self.fingerprint_snapshot().await;
-        let unchanged = self.fingerprint_guard(snapshot.as_ref());
+        let unchanged = snapshot.is_some() && self.fingerprint_guard(snapshot.as_ref());
         if !forced && unchanged {
             self.mark_fresh();
             return;
@@ -719,20 +714,13 @@ impl CodeHealth {
                 f.report = Some(report);
                 f.computed_at = Some(now_millis());
                 f.computing = false;
-                if let Some(publication) = publication {
-                    f.output_files = publication.output_files;
-                    f.last_fingerprint = publication.fingerprint;
-                    f.last_raw_fingerprint = publication.raw_fingerprint;
-                    f.phase = if publication.fresh {
-                        Phase::Fresh
-                    } else {
-                        Phase::Stale
-                    };
+                f.output_files = publication.output_files;
+                f.last_fingerprint = publication.fingerprint;
+                f.phase = if publication.fresh {
+                    Phase::Fresh
                 } else {
-                    // Impossible de lire l'état final : ne pas présenter le
-                    // rapport comme frais sur une empreinte inconnue.
-                    f.phase = Phase::Stale;
-                }
+                    Phase::Stale
+                };
                 if f.phase == Phase::Fresh {
                     f.stale_since = None;
                 } else if f.stale_since.is_none() {
@@ -757,7 +745,8 @@ impl CodeHealth {
                 let mut f = self.fields();
                 f.computing = false;
                 let rapport_courant = snapshot.as_ref().is_some_and(|snapshot| {
-                    f.report.is_some() && f.last_raw_fingerprint.as_ref() == Some(snapshot)
+                    let rendered = snapshot.render(&f.output_files);
+                    f.report.is_some() && f.last_fingerprint.as_deref() == Some(rendered.as_str())
                 });
                 if rapport_courant && !f.dirty {
                     f.phase = Phase::Fresh;
@@ -846,17 +835,20 @@ impl CodeHealth {
         })
     }
 
-    /// Compare les deux représentations à l'état du dernier calcul terminé.
-    /// La forme canonicalisée masque les sorties ; l'instantané brut permet de
-    /// détecter une modification utilisateur faite après la fin du calcul.
+    /// Compare la SEULE référence masquée à l'état du dernier calcul terminé.
+    /// Les sorties ne portent que leur nom ; aucune égalité brute n'est faite.
+    /// Sans instantané, une réussite sans empreinte est stable pour un sondage ;
+    /// le cycle d'une notification impose `snapshot.is_some()` pour recalculer.
     fn fingerprint_guard(&self, snapshot: Option<&Fingerprint>) -> bool {
-        let Some(snapshot) = snapshot else {
-            return false;
-        };
         let f = self.fields();
+        if f.dirty {
+            return false;
+        }
+        let Some(snapshot) = snapshot else {
+            return f.report.is_some() && f.last_fingerprint.is_none() && f.attempted;
+        };
         let rendered = snapshot.render(&f.output_files);
         f.last_fingerprint.as_deref() == Some(rendered.as_str())
-            && f.last_raw_fingerprint.as_ref() == Some(snapshot)
     }
 
     /// Empreinte canonicalisée du worktree, utilisée par les tests. `None` si
@@ -1042,36 +1034,46 @@ fn changed_untracked(before: Option<&Fingerprint>, after: &Fingerprint) -> BTree
 struct FingerprintPublication {
     output_files: BTreeSet<PathBuf>,
     fingerprint: Option<String>,
-    raw_fingerprint: Option<Fingerprint>,
     fresh: bool,
 }
 
-/// Choisit l'empreinte à publier. Sans notification pendant le calcul, les
-/// signatures qui ont changé sont des sorties et ne portent que leur nom dans
-/// la forme canonicalisée. Avec une notification, l'ancienne empreinte de
-/// départ est conservée pour que le cycle suivant reste nécessaire.
+/// Construit la référence de publication : `HEAD` et le diff suivi du DÉBUT,
+/// non-suivis de la FIN. Sans notification pendant le calcul, les signatures
+/// qui ont changé sont des sorties et ne portent que leur nom ; avec une
+/// notification, aucune sortie n'est masquée. Sans empreinte possible au
+/// départ (pas de dépôt ou aucun commit), un calcul réussi reste frais ; une
+/// empreinte de fin absente après un début valide reste stale, comme tout
+/// changement de `HEAD` ou de diff suivi pendant le calcul.
 fn fingerprint_publication(
     snapshot: Option<&Fingerprint>,
     end: Option<Fingerprint>,
     dirty: bool,
-) -> Option<FingerprintPublication> {
-    if dirty {
-        return Some(FingerprintPublication {
+) -> FingerprintPublication {
+    let (Some(start), Some(end)) = (snapshot, end) else {
+        return FingerprintPublication {
             output_files: BTreeSet::new(),
-            fingerprint: snapshot.map(|snapshot| snapshot.render(&BTreeSet::new())),
-            raw_fingerprint: snapshot.cloned(),
-            fresh: false,
-        });
-    }
-    let end = end?;
-    let output_files = changed_untracked(snapshot, &end);
-    let fingerprint = end.render(&output_files);
-    Some(FingerprintPublication {
+            fingerprint: None,
+            fresh: snapshot.is_none() && !dirty,
+        };
+    };
+    let tracked_unchanged =
+        start.head.as_str() == end.head.as_str() && start.diff.as_str() == end.diff.as_str();
+    let output_files = if dirty {
+        BTreeSet::new()
+    } else {
+        changed_untracked(Some(start), &end)
+    };
+    let reference = Fingerprint {
+        head: start.head.clone(),
+        diff: start.diff.clone(),
+        untracked: end.untracked,
+    };
+    let fingerprint = reference.render(&output_files);
+    FingerprintPublication {
         output_files,
         fingerprint: Some(fingerprint),
-        raw_fingerprint: Some(end),
-        fresh: true,
-    })
+        fresh: !dirty && tracked_unchanged,
+    }
 }
 
 // ── Métriques de fin de calcul (tâche 0.2.0, `dsd/workspaces/
@@ -1492,6 +1494,42 @@ mod tests {
         (tmp, health)
     }
 
+    fn writer_check() -> Check {
+        Check {
+            id: "writer".to_string(),
+            kind: CheckKind::Tests,
+            argv: vec![
+                "/bin/sh".to_string(),
+                "-c".to_string(),
+                "printf 'x\\n' >> sortie.txt".to_string(),
+            ],
+            cwd: String::new(),
+            output: vanyline_health::checks::OutputKind::None,
+            expand: None,
+            serial_group: Some("writer".to_string()),
+            after: None,
+            skip_if_exists: None,
+        }
+    }
+
+    fn slow_check(lock: &Path) -> Check {
+        Check {
+            id: "slow".to_string(),
+            kind: CheckKind::Tests,
+            argv: vec![
+                "/bin/sh".to_string(),
+                "-c".to_string(),
+                format!("while [ -e '{}' ]; do sleep 0.05; done", lock.display()),
+            ],
+            cwd: String::new(),
+            output: vanyline_health::checks::OutputKind::None,
+            expand: None,
+            serial_group: Some("slow".to_string()),
+            after: None,
+            skip_if_exists: None,
+        }
+    }
+
     /// Le volet LSP du Scenario `diagnostics_lsp_transmis_au_calcul` (côté
     /// conversion, lot H3a) : un diagnostic `PublishDiagnostics` sur une URI
     /// `file://` sous la racine rend une [`Issue`] — `check_id` `lsp`, chemin
@@ -1826,21 +1864,7 @@ mod tests {
         let source_counter = Arc::clone(&counter);
         let source: CheckSource = Arc::new(move |_: &[String]| {
             source_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            vec![Check {
-                id: "writer".to_string(),
-                kind: CheckKind::Tests,
-                argv: vec![
-                    "/bin/sh".to_string(),
-                    "-c".to_string(),
-                    "printf 'x\\n' >> sortie.txt".to_string(),
-                ],
-                cwd: String::new(),
-                output: vanyline_health::checks::OutputKind::None,
-                expand: None,
-                serial_group: Some("writer".to_string()),
-                after: None,
-                skip_if_exists: None,
-            }]
+            vec![writer_check()]
         });
         let config = Arc::new(crate::auth::test_support::test_config(&root));
         let health = CodeHealth::with_timing(
@@ -1867,12 +1891,230 @@ mod tests {
         );
 
         std::fs::write(root.join("sortie.txt"), "modification utilisateur\n").unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            counter.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "seul le nom de la sortie compte : son contenu ne relance rien"
+        );
+
+        std::fs::write(root.join("autre.txt"), "autre fichier\n").unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while counter.load(std::sync::atomic::Ordering::SeqCst) < 2 {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
-        .expect("la modification utilisateur doit relancer un calcul");
+        .expect("un AUTRE fichier non suivi doit relancer un calcul");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while health.snapshot().phase != Phase::Fresh {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("second calcul publié");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            counter.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "le second calcul ne doit pas boucle sur sa propre sortie"
+        );
+    }
+
+    /// Scenario `une sortie ne compte plus que par son nom` : après un calcul,
+    /// modifier le contenu de la sortie est invisible, mais changer un autre
+    /// fichier non suivi reste visible.
+    #[tokio::test]
+    async fn une_sortie_ne_compte_plus_que_par_son_nom() {
+        let (_tmp, depot) = depot_pour_empreinte();
+        let root = depot.root().to_path_buf();
+        let config = Arc::new(crate::auth::test_support::test_config(&root));
+        let source: CheckSource = Arc::new(|_: &[String]| vec![writer_check()]);
+        let health = CodeHealth::with_timing(
+            config,
+            source,
+            Duration::ZERO,
+            Duration::ZERO,
+            empty_preliminary(),
+        );
+        let initial = health
+            .fingerprint_snapshot()
+            .await
+            .expect("empreinte initiale");
+        health.compute(Some(initial)).await;
+        assert!(health.snapshot().report.is_some());
+
+        std::fs::write(root.join("sortie.txt"), "utilisateur\n").unwrap();
+        let sortie = health
+            .fingerprint_snapshot()
+            .await
+            .expect("empreinte après modification de la sortie");
+        assert!(
+            health.fingerprint_guard(Some(&sortie)),
+            "le contenu d'une sortie reconnue ne change pas la référence"
+        );
+
+        std::fs::write(root.join("autre.txt"), "autre\n").unwrap();
+        let autre = health
+            .fingerprint_snapshot()
+            .await
+            .expect("empreinte après autre fichier");
+        assert!(
+            !health.fingerprint_guard(Some(&autre)),
+            "un autre fichier non suivi change la référence"
+        );
+    }
+
+    /// Scenario `une édition d'un fichier suivi pendant un calcul relance` :
+    /// la référence conserve le diff suivi du DÉBUT, donc le sondage doit
+    /// déclencher un second calcul même sans notification.
+    #[tokio::test]
+    async fn edition_d_un_fichier_suivi_pendant_un_calcul_relace() {
+        let (_tmp, depot) = depot_pour_empreinte();
+        let root = depot.root().to_path_buf();
+        let control = tempfile::tempdir().unwrap();
+        let lock = control.path().join("hold.lock");
+        std::fs::write(&lock, "x").unwrap();
+        let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let source_counter = Arc::clone(&counter);
+        let lock_for_source = lock.clone();
+        let source: CheckSource = Arc::new(move |_: &[String]| {
+            source_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            vec![slow_check(&lock_for_source)]
+        });
+        let config = Arc::new(crate::auth::test_support::test_config(&root));
+        let health = CodeHealth::with_timing(
+            config,
+            source,
+            Duration::ZERO,
+            Duration::ZERO,
+            empty_preliminary(),
+        );
+        let initial = health
+            .fingerprint_snapshot()
+            .await
+            .expect("empreinte initiale");
+        let compute_health = Arc::clone(&health);
+        let computation = tokio::spawn(async move {
+            compute_health.compute(Some(initial)).await;
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while counter.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("calcul initial démarré");
+
+        std::fs::write(root.join("tracked.txt"), "modifié hors outils\n").unwrap();
+        std::fs::remove_file(&lock).unwrap();
+        computation.await.expect("calcul initial terminé");
+        assert_eq!(
+            health.snapshot().phase,
+            Phase::Stale,
+            "une édition suivie pendant le calcul rend le rapport périmé"
+        );
+
+        let current = health
+            .fingerprint_snapshot()
+            .await
+            .expect("empreinte après édition suivie");
+        assert!(
+            !health.fingerprint_guard(Some(&current)),
+            "le diff suivi du début doit rester différent après l'édition"
+        );
+        health.cycle(Trigger::Poll).await;
+        assert_eq!(
+            counter.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "le sondage doit relancer un calcul"
+        );
+    }
+
+    /// Must `Référence après un calcul` : une empreinte de fin absente après
+    /// un début valide ne doit pas présenter le rapport comme frais.
+    #[test]
+    fn empreinte_fin_absente_ne_est_pas_frais() {
+        let start = Fingerprint {
+            head: "head".to_string(),
+            diff: "diff".to_string(),
+            untracked: Vec::new(),
+        };
+        let publication = fingerprint_publication(Some(&start), None, false);
+        assert!(!publication.fresh);
+    }
+
+    /// Must `Référence après un calcul` : même avec une notification pendant
+    /// le calcul, les suivis viennent du début et les non-suivis de la fin.
+    #[test]
+    fn reference_apres_calcul_garde_suivis_du_debut_meme_avec_notification() {
+        let entry = |name: &str, signature: &str| UntrackedFingerprint {
+            name: PathBuf::from(name),
+            signature: signature.to_string(),
+        };
+        let start = Fingerprint {
+            head: "head-start".to_string(),
+            diff: "diff-start".to_string(),
+            untracked: vec![entry("sortie.txt", "avant")],
+        };
+        let end = Fingerprint {
+            head: "head-end".to_string(),
+            diff: "diff-end".to_string(),
+            untracked: vec![entry("sortie.txt", "apres"), entry("autre.txt", "stable")],
+        };
+        let expected = Fingerprint {
+            head: start.head.clone(),
+            diff: start.diff.clone(),
+            untracked: end.untracked.clone(),
+        }
+        .render(&BTreeSet::new());
+
+        let publication = fingerprint_publication(Some(&start), Some(end), true);
+
+        assert!(!publication.fresh);
+        assert!(publication.output_files.is_empty());
+        assert_eq!(publication.fingerprint.as_deref(), Some(expected.as_str()));
+    }
+
+    /// Must `Référence après un calcul` : sans HEAD, un calcul réussi ne doit
+    /// pas être présenté comme stale faute d'empreinte.
+    #[tokio::test]
+    async fn calcul_reussi_sans_commit_reste_fresh() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        git_pour_empreinte(root, &["init", "-q", "-b", "main"]);
+        let config = Arc::new(crate::auth::test_support::test_config(root));
+        let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let source_counter = Arc::clone(&counter);
+        let source: CheckSource = Arc::new(move |_: &[String]| {
+            source_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Vec::new()
+        });
+        let health = CodeHealth::with_timing(
+            config,
+            source,
+            Duration::ZERO,
+            Duration::from_millis(50),
+            empty_preliminary(),
+        );
+        let initial = health.fingerprint_snapshot().await;
+        assert!(initial.is_none(), "aucun commit ne permet HEAD");
+        health.spawn_background();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while counter.load(std::sync::atomic::Ordering::SeqCst) == 0
+                || health.snapshot().report.is_none()
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("calcul sans empreinte publié");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            counter.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "un dépôt sans commit ne doit pas recalculer à chaque sondage"
+        );
+        assert_eq!(health.snapshot().phase, Phase::Fresh);
     }
 }
