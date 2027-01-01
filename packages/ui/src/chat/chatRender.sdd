@@ -93,6 +93,8 @@ Must:
   Rendre un message identique en direct et à la reprise (mêmes parties, mêmes composants), à UNE exception connue et dite à l'utilisateur : le source et le résultat d'un script
     ne sont pas conservés par l'amont (voir `ChatActivity`) ; le pas repris dit « détail non conservé » plutôt que d'afficher un résultat vide.
   Un pas d'activité n'affiche JAMAIS le nom d'un agent comme libellé quand des fonctions ou un outil sont connus.
+  **Sous-agent relu (0.2.0)** : une carte dont l'état est vide n'affiche aucun libellé d'état, et sa conversation est relue à
+    chaque réouverture (le sous-agent peut encore travailler).
 
 Must not:
   Interpréter le résultat d'un script comme du HTML ou du markdown (il s'affiche dans un `<pre>`, texte).
@@ -286,7 +288,13 @@ Scenario: carte de sous-agent
     fois ; seul un chargement fait run fini est gardé : ouverte pendant le run puis rouverte après sa fin, elle est relue ;
     après un échec de chargement, rouvrir réessaie
 
+Scenario: carte de sous-agent sans état connu
+  Given une carte d'état `''` et un chargeur
+  When elle est ouverte, fermée puis rouverte
+  Then aucun libellé d'état, et le chargeur est appelé deux fois
+
 Tasks:
+  [ ] 0.2.0 carte d'état vide ; test d'abord.
   [x] 0.2.0 : pastille « inspection » et carte de sous-agent (`data-subagent`) ; après lymailleTransport ; tests d'abord.
       Validé 2026-12-30 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] Retours UI 2026-12-24, lot A : tests des Scenario ci-dessus d'abord, puis le code.

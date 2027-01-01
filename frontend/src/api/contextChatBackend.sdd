@@ -55,6 +55,10 @@ Must:
   Ne jamais proposer de choix d'agent ni modifier une définition d'agent : la seule table d'agents est @contextAgent.
   Ne mémoriser dans le navigateur que des identifiants de session et leur date, jamais un contenu ni un titre.
   Ne rien journaliser du contenu des messages.
+  **Sous-agents après rechargement (0.2.0)** : chaque entrée `{session, agent}` de `history.subagents` dont aucune carte
+    `data-subagent` ne porte déjà la `session` devient une carte `{run: session, session, agent, state: '', durationMs: null}` ;
+    ces cartes forment, dans l'ordre reçu, les parties d'un message d'assistant final sans texte (id `subagents-history`). Aucune
+    entrée à ajouter : aucun message.
 
 Must not:
   Contenir de logique d'interface.
@@ -133,7 +137,14 @@ Scenario: donnée de contexte invalide
     figée `G_project`/`G_sandbox` ; pour `G_home` et `G_config`, l'agent n'est passé que s'il diffère de celui du catalogue. Route en échec : le
     comportement antérieur (table figée).
 
+Scenario: les sous-agents restent après rechargement
+  Given un historique d'une question et d'une réponse, avec `subagents` `[{session: "c-1", agent: "dev"}]`
+  When `loadMessages`
+  Then un troisième message d'assistant porte une carte `data-subagent` de session `c-1` et d'agent `dev` ; avec `subagents`
+    vide, deux messages ; et une session déjà portée par une carte n'est pas répétée
+
 Tasks:
+  [ ] 0.2.0 sous-agents après rechargement ; test d'abord.
   [x] 0.2.0 : « sous-agent clos après son tour » ; après `closeSubagentCards` ; test d'abord.
       Validé 2026-12-30 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] 0.2.0 agent effectif à l'ouverture ; test d'abord.
