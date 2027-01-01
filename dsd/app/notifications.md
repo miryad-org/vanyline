@@ -55,6 +55,11 @@ les courriels, Matrix ou le push navigateur ; un écran d'administration des not
 - **FR-7 - SHOULD:** L'agent peut lire et marquer lues les notifications de l'utilisateur par le MCP de configuration (outils de la crate), sans en créer.
     - **Source:** `miryad-core/notifications#FR-7`
     - **Verified by:** `AC-7`
+- **FR-8 - MUST:** Une notification de nouvelle entrée de flux (`feeds.entry.created`) porte le titre de l'entrée et sa version à la place du
+  type brut ; au clic elle se déplie sur les notes de version, avec un lien vers la page d'origine, et passe en lue. Entrée disparue :
+  « Entrée indisponible ». Lu côté frontend sur `/api/v1/feeds/entries/{id}`, sans changer miryad-core. Lot suivant l'alpha.8.
+    - **Source:** user instruction, 2027-01-01
+    - **Verified by:** test du frontend à écrire avec la spec
 
 ## Conception proposée
 

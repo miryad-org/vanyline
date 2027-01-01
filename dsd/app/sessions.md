@@ -182,8 +182,9 @@ Hors périmètre :
 
 - **FR-16 - MUST:** Une session de l'agent de vanyline ouverte sur une sandbox reçoit dans ses instructions le `AGENTS.md`
   à la racine du worktree, lu à l'ouverture. Fichier absent : rien. Au-delà de 32 Kio, il est tronqué et la troncature est
-  dite.
-    - **Source:** user instruction, 2026-12-25 ; ASSUMPTION : racine seule, borne de 32 Kio
+  dite. Les sous-agents délégués depuis une telle session le reçoivent aussi (demande à miryad-core : le prompt d'un
+  sous-agent ne passe pas par l'assemblage de la session en 0.14.0).
+    - **Source:** user instruction, 2026-12-25 (sous-agents : 2027-01-01) ; ASSUMPTION : racine seule, borne de 32 Kio
     - **Verified by:** `AC-12`
 
 - **FR-17 - MUST:** Chaque utilisateur choisit son agent de configuration, son agent d'accueil, son agent de projet par

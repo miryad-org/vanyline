@@ -172,6 +172,10 @@ Must:
     `<tmp>/vanyline-health/cache`, gardés d'un calcul à l'autre ; une variable d'environnement déjà posée n'est pas remplacée (`ANSIBLE_HOME` n'est pas
     ajouté non plus si un autre chemin Ansible — `ANSIBLE_LIBRARY`, `ANSIBLE_ROLES_PATH`, `ANSIBLE_COLLECTIONS_PATH` — est posé).
   Borner la sortie de l'outil MCP (aucun rapport complet non borné dans le contexte d'un LLM).
+  **Empreinte et fichiers non suivis (0.2.0)** : l'empreinte couvre le CONTENU des fichiers non suivis hors ignores, pas seulement
+    leur liste (`ls-files --others` avec `core.quotepath=off`). Fichier régulier d'au plus 1 Mio : condensé de ses octets ; plus
+    gros, lien symbolique ou illisible : taille et date de modification, sans suivre le lien. Réécrire un fichier à l'identique
+    (au plus 1 Mio) ne change pas l'empreinte, donc ne relance aucun calcul.
 
 Must not:
   Dupliquer la connaissance des presets, du parsing ou du calcul du code neuf.
@@ -199,7 +203,18 @@ Raises:
     (@VNL-SBX-CH-002, cause serveur), 401/403 (./auth.sdd, garde du routeur).
   Horodatages @HealthState (@computed_at, @stale_since) : millisecondes unix (@u64).
 
+Scenario: un fichier non suivi modifié change l'empreinte
+  Given un dépôt avec un fichier non suivi, nom accentué compris
+  When son contenu change sans que la liste des fichiers change
+  Then l'empreinte diffère
+
+Scenario: une réécriture identique d'un fichier non suivi ne change rien
+  Given un dépôt avec un fichier non suivi
+  When il est réécrit avec les mêmes octets et une date plus récente
+  Then l'empreinte est la même
+
 Tasks:
+  [ ] 0.2.0 correction : contenu des fichiers non suivis dans l'empreinte ; tests d'abord.
   [?] @out_dir `<tmp>/vanyline-health/<n>` est machine-global (dette notée validation
     2026-10-09) : deux @cargo test du crate en parallèle sur une même machine se croisent (le
     nettoyage du test `calcul_echoue_ne_ment_jamais` peut retirer le poison d'une autre
