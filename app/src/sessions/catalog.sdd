@@ -73,6 +73,8 @@ Must:
     l'app n'ajoute aucune restriction au-delà de celles de miryad-core ; l'écriture d'une session
     `Config` reste confinée au niveau `User`, la promotion vers `Shared` ou le catalogue restant
     une action humaine hors session (`FR-7`, `AC-5`).
+  **Validateur livré (0.2.0)** : publier le sous-agent `G_validator` (nature `sub`, sans profil, `toolsets` restreints à `G_review` et `G_specdd`, sortie `{verdict: PASS|FAIL, ecarts: [string], tests: [string]}`). Son prompt dit : la vérification du projet est déjà calculée, la lire par `code_health` (attendre que la phase ne soit plus en cours ni en attente) puis ses détails ; relire les fichiers modifiés face à la demande ; ne rien modifier ; signaler dans `ecarts` ce que le rapport ne couvre pas, sans le donner pour vérifié ; `FAIL` au moindre échec ou si la santé est indisponible ; en Rhai le `;` sépare les instructions.
+  Les contextes `G_project` et `G_sandbox` publiés listent aussi `G_review`.
 
 Must not:
   Recréer les quatre agents système de ./../system_agents.rs : ce fichier a été retiré
@@ -158,7 +160,13 @@ Scenario: aide de l'agent de configuration (0.1.1)
   And le prompt et les deux skills disent que la cible s'ouvre par `inspect::open_context` ou `inspect::open_session` DANS `rhai_pad`, puis s'explore dans
     `rhai_prod_inspect` (un petit modèle les appelait dans ce dernier, qui refuse tout sans cible : constaté le 2026-12-26)
 
+Scenario: le validateur est publié
+  Given un démarrage
+  When le catalogue est publié
+  Then `G_validator` est un sous-agent dont la restriction est `G_review`, `G_specdd`, et les contextes projet et sandbox listent `G_review`
+
 Tasks:
+  [ ] 0.2.0 sous-agent `G_validator` ; tests d'abord.
   [x] 0.2.0 consigne « chercher d'abord » dans le prompt de `G_config` ; test d'abord.
   [x] 0.1.1 contexte et prompt de configuration (2026-12-24) ; suppose miryad-core 0.9 pour `rhai_prod_inspect` ; test d'abord.
   [x] Retours UI 2026-12-24, lot H : consigne du point-virgule dans les prompts de `catalog.rs` ; test d'abord.

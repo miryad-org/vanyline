@@ -106,6 +106,7 @@ Must:
     `list_agent_choices` et `set_agent_choice` ; skill `choix-agents` (./skills/choix-agents.md). Douze toolsets sont publiés ; `G_config` et
     `G_home` le nomment.
   `G_authoring` (0.1.1) : aucune fonction, skills `config-sessions` et `toolset-authoring` ; onze toolsets sont publiés (les sept d'origine, `G_feeds`, `G_authoring`, `G_delegate`, `G_project_sandboxes`).
+  **`G_review` (0.2.0)** : toolset de lecture seule, dépendance `sandbox`, fonctions transmises sans transformation et documentées : `code_health`, `specdd`, `read_file`, `list_directory`, `find_files`, `search`, `lsp_diagnostics`. Aucune écriture, aucune commande. Les contextes `G_project` et `G_sandbox` publiés le listent ; il compte parmi les toolsets publiés.
 
 Must not:
   Enregistrer dans le registre de ressources des sessions une entité autre que les entités de configuration de
@@ -233,7 +234,13 @@ Scenario: le module http
     catalogue qui en dépend. Les requêtes partent du pod de l'application, sans filtre de destination (arbitré le 2026-12-29 : l'inspection doit
     montrer les modules réels, dont `http`)
 
+Scenario: le toolset de relecture ne peut rien exécuter
+  Given `G_review` assemblé
+  When on liste ses fonctions
+  Then les sept ci-dessus, ni `execute_command` ni aucune écriture
+
 Tasks:
+  [ ] 0.2.0 toolset `G_review` ; tests d'abord.
   [x] 0.2.0 `G_project_sandboxes` et son skill, adapter les comptes de toolsets publiés ; après ./project_module.sdd ; test d'abord.
       Validé 2026-12-31 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] 0.2.0 `G_resources` : identifiant non numérique expliqué ; skill sous-agent : `output_schema` obligatoire ; tests d'abord.
