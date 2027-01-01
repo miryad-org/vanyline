@@ -1,3 +1,5 @@
+pub mod acp_agents;
+pub mod acp_sessions;
 pub mod agent_choices;
 pub mod app_settings;
 pub mod artifacts;

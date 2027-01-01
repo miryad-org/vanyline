@@ -16,6 +16,7 @@ mod m20261228_000001_create_vanyline_project_contexts;
 mod m20261228_000002_create_vanyline_project_subagents;
 mod m20261229_000001_add_artifacts_format;
 mod m20261229_000002_create_vanyline_project_groups;
+mod m20270101_000001_create_vanyline_acp;
 
 use sea_orm::sea_query::{Alias, DynIden, IntoIden};
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
@@ -72,6 +73,9 @@ impl MigratorTrait for Migrator {
             // (`../db/entities/project_groups.sdd`) : dernière position — table additive,
             // aucune autre table touchée (`Must`).
             Box::new(m20261229_000002_create_vanyline_project_groups::Migration),
+            // Déclarations et sessions des agents ACP externes
+            // (`../api/acp_agents.sdd`) : dernière position, migration additive.
+            Box::new(m20270101_000001_create_vanyline_acp::Migration),
         ]
     }
 
@@ -225,8 +229,9 @@ mod migrations_apply_cleanly {
                 "m20261228_000002_create_vanyline_project_subagents",
                 "m20261229_000001_add_artifacts_format",
                 "m20261229_000002_create_vanyline_project_groups",
+                "m20270101_000001_create_vanyline_acp",
             ],
-            "la table de suivi doit porter exactement dix-huit lignes dans l'ordre de `Must`"
+            "la table de suivi doit porter exactement dix-neuf lignes dans l'ordre de `Must`"
         );
         for withdrawn in [
             "m20260825_000001_create_vanyline_skills",
@@ -3477,5 +3482,173 @@ mod project_groups_migration {
         )
         .await;
         assert_eq!(alice, 1, "alice doit survivre au down");
+    }
+}
+
+/// Tests de la migration ACP (`../api/acp_agents.sdd`) sur une vraie base SQLite.
+#[cfg(test)]
+mod acp_migration_tests {
+    use sea_orm_migration::{MigratorTrait, SchemaManager};
+
+    /// Les deux tables ACP sont posées par la chaîne complète et leur `down` les retire.
+    #[tokio::test]
+    async fn acp_tables_sont_creees_puis_retirees_par_down() {
+        let db = crate::db::test_support::real_db().await;
+        let manager = SchemaManager::new(&db);
+        assert!(
+            manager
+                .has_table("vanyline_acp_agents")
+                .await
+                .expect("existence de vanyline_acp_agents vérifiable"),
+            "la migration ACP doit créer vanyline_acp_agents"
+        );
+        assert!(
+            manager
+                .has_table("vanyline_acp_sessions")
+                .await
+                .expect("existence de vanyline_acp_sessions vérifiable"),
+            "la migration ACP doit créer vanyline_acp_sessions"
+        );
+
+        crate::migration::Migrator::down(&db, Some(1))
+            .await
+            .expect("down de la migration ACP");
+        assert!(
+            !manager
+                .has_table("vanyline_acp_sessions")
+                .await
+                .expect("existence de vanyline_acp_sessions vérifiable"),
+            "down doit retirer vanyline_acp_sessions"
+        );
+        assert!(
+            !manager
+                .has_table("vanyline_acp_agents")
+                .await
+                .expect("existence de vanyline_acp_agents vérifiable"),
+            "down doit retirer vanyline_acp_agents"
+        );
+    }
+}
+
+/// Schéma et unicité de la migration ACP, vérifiés en SQL brut.
+#[cfg(test)]
+mod acp_schema_tests {
+    use sea_orm::{ConnectionTrait, Statement};
+    use sea_orm_migration::SchemaManager;
+
+    async fn colonnes(db: &impl ConnectionTrait, table: &str) -> Vec<String> {
+        let statement = Statement::from_string(
+            db.get_database_backend(),
+            format!("PRAGMA table_info({table})"),
+        );
+        db.query_all_raw(statement)
+            .await
+            .expect("table_info lisible")
+            .iter()
+            .map(|row| row.try_get_by_index::<String>(1).expect("nom de colonne"))
+            .collect()
+    }
+
+    async fn id_agent(db: &impl ConnectionTrait, subject: &str) -> i32 {
+        let statement = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT id FROM vanyline_acp_agents WHERE subject = ? AND name = 'claude'",
+            [subject.into()],
+        );
+        db.query_one_raw(statement)
+            .await
+            .expect("id lisible")
+            .expect("déclaration présente")
+            .try_get_by_index::<i32>(0)
+            .expect("id entier")
+    }
+
+    /// `Must` : les colonnes contractées, l'unicité `(subject, name)` et la clé
+    /// `session_id` sont posées par la migration.
+    #[tokio::test]
+    async fn schema_acp_complet_et_unicite_par_sujet() {
+        let db = crate::db::test_support::real_db().await;
+        assert!(
+            SchemaManager::new(&db)
+                .has_table("vanyline_acp_agents")
+                .await
+                .expect("table agents")
+        );
+        assert_eq!(
+            colonnes(&db, "vanyline_acp_agents").await,
+            vec![
+                "id",
+                "subject",
+                "name",
+                "command",
+                "args",
+                "env",
+                "native_tools"
+            ]
+        );
+        assert_eq!(
+            colonnes(&db, "vanyline_acp_sessions").await,
+            vec!["session_id", "subject", "agent_id", "sandbox", "context"]
+        );
+
+        let insertion = |subject: &str| {
+            Statement::from_sql_and_values(
+                db.get_database_backend(),
+                "INSERT INTO vanyline_acp_agents \
+                 (subject, name, command, args, env, native_tools) \
+                 VALUES (?, 'claude', 'claude-agent-acp', '[]', '{}', 1)",
+                [subject.into()],
+            )
+        };
+        db.execute_raw(insertion("sujet-a"))
+            .await
+            .expect("première déclaration");
+        let doublon = db.execute_raw(insertion("sujet-a")).await;
+        assert!(
+            doublon
+                .expect_err("le doublon doit être refusé")
+                .to_string()
+                .contains("UNIQUE"),
+            "l'unicité doit être portée par la base"
+        );
+        db.execute_raw(insertion("sujet-b"))
+            .await
+            .expect("le même nom est permis pour un autre sujet");
+
+        let agent_id = id_agent(&db, "sujet-a").await;
+        let session = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "INSERT INTO vanyline_acp_sessions \
+             (session_id, subject, agent_id, sandbox, context) VALUES (?, ?, ?, ?, ?)",
+            vec![
+                "session-1".into(),
+                "sujet-a".into(),
+                agent_id.into(),
+                "sandbox-1".into(),
+                "context-1".into(),
+            ],
+        );
+        db.execute_raw(session)
+            .await
+            .expect("session externe retenue");
+        let doublon_session = Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "INSERT INTO vanyline_acp_sessions \
+             (session_id, subject, agent_id, sandbox, context) VALUES (?, ?, ?, ?, ?)",
+            vec![
+                "session-1".into(),
+                "sujet-a".into(),
+                agent_id.into(),
+                "autre".into(),
+                "autre".into(),
+            ],
+        );
+        assert!(
+            db.execute_raw(doublon_session)
+                .await
+                .expect_err("la clé session_id doit être unique")
+                .to_string()
+                .contains("UNIQUE")
+        );
     }
 }

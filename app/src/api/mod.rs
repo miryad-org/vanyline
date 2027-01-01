@@ -1,3 +1,4 @@
+pub mod acp_agents;
 pub mod agent_choices;
 pub mod artifacts;
 pub mod feeds;
@@ -17,6 +18,7 @@ use axum::{
 
 use crate::AppState;
 
+#[allow(clippy::too_many_lines)] // api/mod.sdd : table de routage contractuelle en une fonction
 pub fn api_router() -> Router<AppState> {
     Router::new()
         .route("/me", get(me::handler_me))
@@ -125,6 +127,15 @@ pub fn api_router() -> Router<AppState> {
         .route(
             "/v1/probes/mcp-servers/{id}/tools",
             post(probes::handler_mcp_tools),
+        )
+        // Déclarations d'agents ACP externes (api/acp_agents.sdd).
+        .route(
+            "/acp-agents",
+            get(acp_agents::list).post(acp_agents::create),
+        )
+        .route(
+            "/acp-agents/{id}",
+            put(acp_agents::update).delete(acp_agents::delete),
         )
         // Choix d'agents par emplacement et par projet (api/agent_choices.sdd —
         // `dsd/app/sessions.md#FR-17`, `FR-18`).
@@ -409,5 +420,357 @@ mod tests {
             StatusCode::UNAUTHORIZED,
             "PATCH /api/projects/{{name}} doit être monté : l'authentification refuse avant tout"
         );
+    }
+
+    /// État de test sur une vraie base SQLite, avec le même montage que la production.
+    fn etat_avec_db(db: sea_orm::DatabaseConnection) -> AppState {
+        let mut state = test_state();
+        state.auth = crate::auth::test_support::test_auth_state_with_db(db);
+        state
+    }
+
+    /// Cookie de session d'un sujet de test, signé avec la clé de `test_state`.
+    async fn cookie_session(db: &sea_orm::DatabaseConnection, subject: &str) -> String {
+        miryad_core::users::resolve_user(db, subject, None)
+            .await
+            .expect("le sujet de test se résout");
+        let identity = miryad_core::auth::OidcIdentity {
+            id_token: "e30.eyJleHAiOjQxMDI0NDQ4MDB9.signature".to_string(),
+            subject: subject.to_string(),
+            email: None,
+            preferred_username: None,
+        };
+        miryad_core::auth::cookie::build_set_cookie(
+            &identity,
+            &cookie::Key::from(&[0u8; 64]),
+            false,
+        )
+        .split(';')
+        .next()
+        .expect("cookie avec paire nom=valeur")
+        .to_string()
+    }
+
+    /// Requête HTTP de test avec cookie et corps JSON facultatifs.
+    async fn appel_api(
+        app: &axum::Router,
+        method: axum::http::Method,
+        uri: &str,
+        cookie: Option<&str>,
+        corps: Option<serde_json::Value>,
+    ) -> axum::response::Response {
+        let mut builder = Request::builder().method(method).uri(uri);
+        if let Some(cookie) = cookie {
+            builder = builder.header("Cookie", cookie);
+        }
+        let body = match corps {
+            Some(corps) => {
+                builder = builder.header("Content-Type", "application/json");
+                Body::from(corps.to_string())
+            }
+            None => Body::empty(),
+        };
+        app.clone()
+            .oneshot(builder.body(body).expect("requête valide"))
+            .await
+            .expect("le routeur répond")
+    }
+
+    /// Corps JSON d'une réponse de test.
+    async fn corps_json(response: axum::response::Response) -> serde_json::Value {
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("corps lisible");
+        serde_json::from_slice(&bytes).expect("corps JSON")
+    }
+
+    /// Routeur ACP de test monté sur une base migrée.
+    fn routeur_acp(db: &sea_orm::DatabaseConnection) -> axum::Router {
+        axum::Router::new()
+            .nest("/api", api_router())
+            .with_state(etat_avec_db(db.clone()))
+    }
+
+    /// Corps de déclaration valide de test.
+    fn declaration_valide(nom: &str) -> serde_json::Value {
+        serde_json::json!({
+            "name": nom,
+            "command": "claude-agent-acp",
+            "args": [],
+            "env": {},
+            "nativeTools": true
+        })
+    }
+
+    /// Scenario: `déclarer et relire` (`./acp_agents.sdd`) — le sujet crée puis relit sa
+    /// déclaration ; l'autre sujet ne la voit pas et ne peut pas la supprimer.
+    #[tokio::test]
+    async fn declarer_et_relire() {
+        let db = crate::db::test_support::real_db().await;
+        let app = routeur_acp(&db);
+        let sujet_a = cookie_session(&db, "sujet-a").await;
+        let sujet_b = cookie_session(&db, "sujet-b").await;
+
+        let response = appel_api(
+            &app,
+            axum::http::Method::POST,
+            "/api/acp-agents",
+            Some(&sujet_a),
+            Some(declaration_valide("claude")),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let creee = corps_json(response).await;
+        let id = i32::try_from(
+            creee["id"]
+                .as_i64()
+                .expect("la déclaration rend un identifiant entier"),
+        )
+        .expect("l'identifiant tient en i32");
+
+        let response = appel_api(
+            &app,
+            axum::http::Method::GET,
+            "/api/acp-agents",
+            Some(&sujet_a),
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            corps_json(response).await,
+            serde_json::json!([creee.clone()])
+        );
+
+        let response = appel_api(
+            &app,
+            axum::http::Method::GET,
+            "/api/acp-agents",
+            Some(&sujet_b),
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(corps_json(response).await, serde_json::json!([]));
+
+        let response = appel_api(
+            &app,
+            axum::http::Method::DELETE,
+            &format!("/api/acp-agents/{id}"),
+            Some(&sujet_b),
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let response = appel_api(
+            &app,
+            axum::http::Method::GET,
+            "/api/acp-agents",
+            Some(&sujet_a),
+            None,
+        )
+        .await;
+        assert_eq!(corps_json(response).await, serde_json::json!([creee]));
+    }
+
+    /// Scenario: `déclaration invalide` (`./acp_agents.sdd`) — commande vide, nom de
+    /// variable invalide puis variable sensible : 422 nommant le champ, aucune écriture.
+    #[tokio::test]
+    async fn declaration_invalide() {
+        let db = crate::db::test_support::real_db().await;
+        let app = routeur_acp(&db);
+        let cookie = cookie_session(&db, "sujet-a").await;
+        let cas = [
+            (
+                serde_json::json!({
+                    "name": "commande-vide",
+                    "command": "",
+                    "args": [],
+                    "env": {},
+                    "nativeTools": true
+                }),
+                "command",
+            ),
+            (
+                serde_json::json!({
+                    "name": "variable-invalide",
+                    "command": "claude-agent-acp",
+                    "args": [],
+                    "env": {"A-B": "valeur"},
+                    "nativeTools": true
+                }),
+                "env",
+            ),
+            (
+                serde_json::json!({
+                    "name": "variable-sensible",
+                    "command": "claude-agent-acp",
+                    "args": [],
+                    "env": {"ANTHROPIC_API_KEY": "ne-pas-stocker"},
+                    "nativeTools": true
+                }),
+                "env",
+            ),
+        ];
+        for (corps, champ) in cas {
+            let response = appel_api(
+                &app,
+                axum::http::Method::POST,
+                "/api/acp-agents",
+                Some(&cookie),
+                Some(corps),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+            let erreur = corps_json(response).await;
+            let message = erreur["error"].as_str().expect("erreur textuelle");
+            assert!(
+                message.contains("VNL-APP-ACP-010"),
+                "marqueur absent : {message}"
+            );
+            assert!(message.contains(champ), "champ {champ} absent : {message}");
+        }
+
+        let response = appel_api(
+            &app,
+            axum::http::Method::GET,
+            "/api/acp-agents",
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(corps_json(response).await, serde_json::json!([]));
+    }
+
+    /// Scenario: `nom en double` (`./acp_agents.sdd`) — le doublon du même sujet est un
+    /// 409, mais le même nom est autorisé pour un autre sujet.
+    #[tokio::test]
+    async fn nom_en_double() {
+        let db = crate::db::test_support::real_db().await;
+        let app = routeur_acp(&db);
+        let sujet_a = cookie_session(&db, "sujet-a").await;
+        let sujet_b = cookie_session(&db, "sujet-b").await;
+
+        let response = appel_api(
+            &app,
+            axum::http::Method::POST,
+            "/api/acp-agents",
+            Some(&sujet_a),
+            Some(declaration_valide("claude")),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+
+        let response = appel_api(
+            &app,
+            axum::http::Method::POST,
+            "/api/acp-agents",
+            Some(&sujet_a),
+            Some(declaration_valide("claude")),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let erreur = corps_json(response).await;
+        assert!(
+            erreur["error"]
+                .as_str()
+                .expect("erreur textuelle")
+                .contains("VNL-APP-ACP-012")
+        );
+
+        let response = appel_api(
+            &app,
+            axum::http::Method::POST,
+            "/api/acp-agents",
+            Some(&sujet_b),
+            Some(declaration_valide("claude")),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+
+    /// `Raises` : chaque route ACP exige une session ; sans cookie, 401.
+    #[tokio::test]
+    async fn sans_cookie_401() {
+        let db = crate::db::test_support::real_db().await;
+        let app = routeur_acp(&db);
+        for (method, uri) in [
+            (axum::http::Method::GET, "/api/acp-agents"),
+            (axum::http::Method::POST, "/api/acp-agents"),
+            (axum::http::Method::PUT, "/api/acp-agents/1"),
+            (axum::http::Method::DELETE, "/api/acp-agents/1"),
+        ] {
+            let response = appel_api(&app, method.clone(), uri, None, None).await;
+            assert_eq!(
+                response.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {uri} sans cookie"
+            );
+        }
+    }
+
+    /// `Exposes` / `Must` : `PUT` modifie la déclaration de l'appelant, rend l'objet
+    /// mis à jour, et un identifiant d'autrui reste un 404 sans modification.
+    #[tokio::test]
+    async fn mise_a_jour_et_isolation() {
+        let db = crate::db::test_support::real_db().await;
+        let app = routeur_acp(&db);
+        let sujet_a = cookie_session(&db, "sujet-a").await;
+        let sujet_b = cookie_session(&db, "sujet-b").await;
+        let response = appel_api(
+            &app,
+            axum::http::Method::POST,
+            "/api/acp-agents",
+            Some(&sujet_a),
+            Some(declaration_valide("claude")),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let creee = corps_json(response).await;
+        let id = i32::try_from(creee["id"].as_i64().expect("identifiant entier"))
+            .expect("identifiant i32");
+
+        let mise_a_jour = serde_json::json!({
+            "name": "claude-modifie",
+            "command": "claude-agent-acp",
+            "args": ["--verbose"],
+            "env": {"LANG": "fr_FR.UTF-8"},
+            "nativeTools": false
+        });
+        let response = appel_api(
+            &app,
+            axum::http::Method::PUT,
+            &format!("/api/acp-agents/{id}"),
+            Some(&sujet_a),
+            Some(mise_a_jour.clone()),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let modifiee = corps_json(response).await;
+        assert_eq!(modifiee["name"], mise_a_jour["name"]);
+        assert_eq!(modifiee["args"], mise_a_jour["args"]);
+        assert_eq!(modifiee["env"], mise_a_jour["env"]);
+        assert_eq!(modifiee["nativeTools"], serde_json::json!(false));
+
+        let response = appel_api(
+            &app,
+            axum::http::Method::PUT,
+            &format!("/api/acp-agents/{id}"),
+            Some(&sujet_b),
+            Some(mise_a_jour),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let response = appel_api(
+            &app,
+            axum::http::Method::GET,
+            "/api/acp-agents",
+            Some(&sujet_a),
+            None,
+        )
+        .await;
+        assert_eq!(corps_json(response).await, serde_json::json!([modifiee]));
     }
 }
