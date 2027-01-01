@@ -37,9 +37,11 @@
 //! couverture par langage — aucun chemin ni message en label.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher as _;
-use std::path::Path;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -220,6 +222,53 @@ enum Trigger {
     Poll,
 }
 
+/// Instantané brut du worktree utilisé pour comparer les signatures avant et
+/// après un calcul. Les noms sont des `PathBuf` : `git ls-files -z` ne les cite
+/// pas et ne les rogne pas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Fingerprint {
+    head: String,
+    diff: String,
+    untracked: Vec<UntrackedFingerprint>,
+}
+
+/// Signature d'un fichier non suivi, associée à son nom exact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UntrackedFingerprint {
+    name: PathBuf,
+    signature: String,
+}
+
+impl Fingerprint {
+    /// Rend l'empreinte comparable. Pour les sorties du calcul, seul le nom est
+    /// présent ; les autres fichiers conservent leur signature de contenu.
+    fn render(&self, outputs: &BTreeSet<PathBuf>) -> String {
+        let names = self
+            .untracked
+            .iter()
+            .map(|entry| entry.name.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let contents = self
+            .untracked
+            .iter()
+            .map(|entry| {
+                let name = entry.name.to_string_lossy();
+                if outputs.contains(&entry.name) {
+                    format!("{name}\x1fname")
+                } else {
+                    format!("{name}\x1f{}", entry.signature)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "head\x1f{}\x1fdiff\x1f{}\x1funtracked\x1f{names}\x1funtracked_content\x1f{contents}",
+            self.head, self.diff
+        )
+    }
+}
+
 /// Champs de l'état mutable (lock std, jamais tenue à travers un `await`).
 #[derive(Debug)]
 struct Fields {
@@ -232,9 +281,16 @@ struct Fields {
     base: Option<String>,
     /// Sélection de langages fournie à `/refresh` (`None` = détection).
     languages_override: Option<Vec<String>>,
-    /// Empreinte du worktree vue par le dernier calcul TERMINÉ (ou le dernier
-    /// refus de recalcul) ; `None` = aucun cycle terminé.
+    /// Empreinte canonicalisée du worktree vue par le dernier calcul TERMINÉ :
+    /// les sorties du calcul n'y portent que leur nom.
     last_fingerprint: Option<String>,
+    /// Instantané brut du dernier calcul terminé. Il permet de distinguer une
+    /// modification utilisateur postérieure d'une réécriture pendant le calcul,
+    /// même lorsque le contenu d'une sortie est masqué dans `last_fingerprint`.
+    last_raw_fingerprint: Option<Fingerprint>,
+    /// Fichiers non suivis identifiés comme sorties du dernier calcul. Leur
+    /// contenu est ignoré dans `fingerprint()` jusqu'au calcul suivant.
+    output_files: BTreeSet<PathBuf>,
     /// Un calcul est en cours.
     computing: bool,
     /// Une modification est survenue pendant le calcul en cours (le résultat
@@ -366,6 +422,8 @@ impl CodeHealth {
                     base: initial_base,
                     languages_override: None,
                     last_fingerprint: None,
+                    last_raw_fingerprint: None,
+                    output_files: BTreeSet::new(),
                     computing: false,
                     dirty: false,
                     attempted: false,
@@ -538,12 +596,10 @@ impl CodeHealth {
         let mut forced = matches!(trigger, Trigger::Event(Event::Refresh));
 
         if matches!(trigger, Trigger::Poll) {
-            // Sondage : empreinte comparée à celle du dernier calcul terminé.
-            let fingerprint = self.fingerprint().await;
-            let same = {
-                let f = self.fields();
-                fingerprint.is_some() && fingerprint == f.last_fingerprint
-            };
+            // Sondage : comparaison de l'instantané brut et de sa forme
+            // canonicalisée avec celles du dernier calcul terminé.
+            let snapshot = self.fingerprint_snapshot().await;
+            let same = self.fingerprint_guard(snapshot.as_ref());
             if same {
                 return;
             }
@@ -581,24 +637,19 @@ impl CodeHealth {
         }
 
         // Garde d'empreinte (ignorée par le refresh forcé).
-        let fingerprint = self.fingerprint().await;
-        if !forced {
-            let unchanged = {
-                let f = self.fields();
-                fingerprint.is_some() && fingerprint == f.last_fingerprint
-            };
-            if unchanged {
-                self.mark_fresh();
-                return;
-            }
+        let snapshot = self.fingerprint_snapshot().await;
+        let unchanged = self.fingerprint_guard(snapshot.as_ref());
+        if !forced && unchanged {
+            self.mark_fresh();
+            return;
         }
 
-        self.compute(fingerprint).await;
+        self.compute(snapshot).await;
     }
 
     /// Le calcul lui-même : état `computing`, exécution du runner, publication
     /// du rapport porteur de l'empreinte vue. Jamais annulé, jamais concurrent.
-    async fn compute(&self, fingerprint: Option<String>) {
+    async fn compute(&self, snapshot: Option<Fingerprint>) {
         let (base, languages_override) = {
             let mut f = self.fields();
             f.computing = true;
@@ -658,15 +709,34 @@ impl CodeHealth {
                     let f = self.fields();
                     publish_success_metrics(&report, elapsed, &f.coverage_languages)
                 };
+                // Les signatures de fin sont capturées après le runner. Si une
+                // notification est arrivée pendant cette capture, `dirty` est lu
+                // sous le verrou et les sorties ne sont pas masquées.
+                let end_snapshot = self.fingerprint_snapshot().await;
                 let mut f = self.fields();
+                let publication = fingerprint_publication(snapshot.as_ref(), end_snapshot, f.dirty);
                 f.coverage_languages = published;
                 f.report = Some(report);
                 f.computed_at = Some(now_millis());
-                f.last_fingerprint = fingerprint;
                 f.computing = false;
-                f.phase = if f.dirty { Phase::Stale } else { Phase::Fresh };
-                if !f.dirty {
+                if let Some(publication) = publication {
+                    f.output_files = publication.output_files;
+                    f.last_fingerprint = publication.fingerprint;
+                    f.last_raw_fingerprint = publication.raw_fingerprint;
+                    f.phase = if publication.fresh {
+                        Phase::Fresh
+                    } else {
+                        Phase::Stale
+                    };
+                } else {
+                    // Impossible de lire l'état final : ne pas présenter le
+                    // rapport comme frais sur une empreinte inconnue.
+                    f.phase = Phase::Stale;
+                }
+                if f.phase == Phase::Fresh {
                     f.stale_since = None;
+                } else if f.stale_since.is_none() {
+                    f.stale_since = Some(now_millis());
                 }
             }
             Err(error) => {
@@ -686,9 +756,9 @@ impl CodeHealth {
                 publish_failure_metrics(elapsed);
                 let mut f = self.fields();
                 f.computing = false;
-                let rapport_courant = fingerprint.is_some()
-                    && f.report.is_some()
-                    && f.last_fingerprint == fingerprint;
+                let rapport_courant = snapshot.as_ref().is_some_and(|snapshot| {
+                    f.report.is_some() && f.last_raw_fingerprint.as_ref() == Some(snapshot)
+                });
                 if rapport_courant && !f.dirty {
                     f.phase = Phase::Fresh;
                     f.stale_since = None;
@@ -727,35 +797,75 @@ impl CodeHealth {
             .unwrap_or(false)
     }
 
-    /// Empreinte du worktree : `HEAD` + contenu du `git diff HEAD` + liste et
-    /// contenu des fichiers non suivis (spec : `Handles`, empreinte). Trois git
-    /// en argv (jamais de shell) ; `None` si l'un échoue (hors repo, zéro
-    /// commit) : absence d'empreinte ⇒ pas de refus de recalcul sur cette base.
-    async fn fingerprint(&self) -> Option<String> {
-        let head = self.git(&["rev-parse", "HEAD"]).await.ok()?;
-        let diff = self
-            .git(&["-c", "core.quotepath=off", "diff", "HEAD"])
-            .await
-            .ok()?;
-        let untracked = self
-            .git(&[
+    /// Instantané brut du worktree : `HEAD`, `git diff HEAD` et les fichiers
+    /// non suivis avec leurs signatures. Les noms viennent de `ls-files -z` ;
+    /// toutes les lectures du système de fichiers sont confiées à
+    /// `spawn_blocking` (spec : `Must` « Empreinte, robustesse »).
+    async fn fingerprint_snapshot(&self) -> Option<Fingerprint> {
+        let head = String::from_utf8_lossy(&self.git_bytes(&["rev-parse", "HEAD"]).await.ok()?)
+            .into_owned();
+        let diff = String::from_utf8_lossy(
+            &self
+                .git_bytes(&["-c", "core.quotepath=off", "diff", "HEAD"])
+                .await
+                .ok()?,
+        )
+        .into_owned();
+        let untracked_bytes = self
+            .git_bytes(&[
                 "-c",
                 "core.quotepath=off",
                 "ls-files",
                 "--others",
                 "--exclude-standard",
+                "-z",
             ])
             .await
             .ok()?;
-        let contents = untracked
-            .lines()
-            .filter(|line| !line.is_empty())
-            .map(|line| format!("{line}\x1f{}", untracked_fingerprint(self.root(), line)))
-            .collect::<Vec<_>>()
-            .join("\n");
-        Some(format!(
-            "head\x1f{head}\x1fdiff\x1f{diff}\x1funtracked\x1f{untracked}\x1funtracked_content\x1f{contents}"
-        ))
+        let names = untracked_bytes
+            .split(|byte| *byte == 0)
+            .filter(|name| !name.is_empty())
+            .map(|name| PathBuf::from(String::from_utf8_lossy(name).into_owned()))
+            .collect::<Vec<_>>();
+        let root = self.root().to_path_buf();
+        let untracked = tokio::task::spawn_blocking(move || {
+            names
+                .into_iter()
+                .map(|name| {
+                    let signature = untracked_fingerprint(&root, &name);
+                    UntrackedFingerprint { name, signature }
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .ok()?;
+        Some(Fingerprint {
+            head,
+            diff,
+            untracked,
+        })
+    }
+
+    /// Compare les deux représentations à l'état du dernier calcul terminé.
+    /// La forme canonicalisée masque les sorties ; l'instantané brut permet de
+    /// détecter une modification utilisateur faite après la fin du calcul.
+    fn fingerprint_guard(&self, snapshot: Option<&Fingerprint>) -> bool {
+        let Some(snapshot) = snapshot else {
+            return false;
+        };
+        let f = self.fields();
+        let rendered = snapshot.render(&f.output_files);
+        f.last_fingerprint.as_deref() == Some(rendered.as_str())
+            && f.last_raw_fingerprint.as_ref() == Some(snapshot)
+    }
+
+    /// Empreinte canonicalisée du worktree, utilisée par les tests. `None` si
+    /// l'un des git échoue.
+    #[cfg(test)]
+    async fn fingerprint(&self) -> Option<String> {
+        let snapshot = self.fingerprint_snapshot().await?;
+        let outputs = self.fields().output_files.clone();
+        Some(snapshot.render(&outputs))
     }
 
     /// Langages du worktree : `git ls-files` (suivis + non suivis hors ignores)
@@ -807,9 +917,10 @@ impl CodeHealth {
         }
     }
 
-    /// Lance un git en argv dans la racine (motif async du runner, jamais de
-    /// shell) ; sortie stdout perdue ou stderr trimé.
-    async fn git(&self, args: &[&str]) -> Result<String, GitRun> {
+    /// Lance un git en argv dans la racine et conserve les octets de stdout.
+    /// La variante texte conserve l'ancien rognage pour les autres appelants ;
+    /// l'empreinte utilise cette variante brute pour `ls-files -z`.
+    async fn git_bytes(&self, args: &[&str]) -> Result<Vec<u8>, GitRun> {
         let output = TokioCommand::new("git")
             .args(args)
             .current_dir(self.root())
@@ -821,7 +932,13 @@ impl CodeHealth {
                 String::from_utf8_lossy(&output.stderr).trim().to_string(),
             ));
         }
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+        Ok(output.stdout)
+    }
+
+    /// Variante texte de [`CodeHealth::git_bytes`], avec le rognage historique.
+    async fn git(&self, args: &[&str]) -> Result<String, GitRun> {
+        let stdout = self.git_bytes(args).await?;
+        Ok(String::from_utf8_lossy(&stdout).trim().to_string())
     }
 }
 
@@ -853,22 +970,108 @@ fn metadata_fingerprint(metadata: &std::fs::Metadata) -> String {
     format!("metadata:{}:{mtime}", metadata.len())
 }
 
+/// Métadonnées les plus récentes après une lecture bornée interrompue par une
+/// croissance, avec repli sur celles du début si le chemin a disparu.
+fn current_metadata_fingerprint(path: &Path, fallback: &std::fs::Metadata) -> String {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata_fingerprint(&metadata),
+        Err(_) => metadata_fingerprint(fallback),
+    }
+}
+
+/// Lit au plus 1 Mio + 1 octet. `None` signifie que le fichier a grossi au-delà
+/// de la borne (ou a changé de taille pendant la lecture) : l'appelant utilise
+/// alors les métadonnées au lieu de condenser un préfixe.
+fn read_untracked_content(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let file = std::fs::File::open(path)?;
+    let limit = usize::try_from(UNTRACKED_CONTENT_LIMIT).unwrap_or(usize::MAX);
+    let mut bytes = Vec::new();
+    file.take(UNTRACKED_CONTENT_LIMIT.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Ok(None);
+    }
+    let metadata = std::fs::symlink_metadata(path)?;
+    let read_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    if metadata.len() != read_len {
+        return Ok(None);
+    }
+    Ok(Some(bytes))
+}
+
 /// Empreinte d'un chemin non suivi. Les fichiers réguliers d'au plus 1 Mio
 /// sont lus et condensés ; les autres, les liens et les lectures impossibles
 /// utilisent leurs métadonnées, jamais la cible d'un lien (`health.sdd`, Must
 /// « Empreinte et fichiers non suivis »).
-fn untracked_fingerprint(root: &Path, relative: &str) -> String {
+fn untracked_fingerprint(root: &Path, relative: impl AsRef<Path>) -> String {
     let path = root.join(relative);
     match std::fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.is_file() && metadata.len() <= UNTRACKED_CONTENT_LIMIT => {
-            match std::fs::read(&path) {
-                Ok(bytes) => format!("content:{}", content_digest(&bytes)),
+            match read_untracked_content(&path) {
+                Ok(Some(bytes)) => format!("content:{}", content_digest(&bytes)),
+                Ok(None) => current_metadata_fingerprint(&path, &metadata),
                 Err(_) => metadata_fingerprint(&metadata),
             }
         }
         Ok(metadata) => metadata_fingerprint(&metadata),
         Err(_) => "unreadable".to_string(),
     }
+}
+
+/// Fichiers non suivis dont la signature a changé pendant un
+/// calcul. Une création est également une sortie ; une suppression disparaît
+/// naturellement de l'instantané final.
+fn changed_untracked(before: Option<&Fingerprint>, after: &Fingerprint) -> BTreeSet<PathBuf> {
+    let Some(before) = before else {
+        return BTreeSet::new();
+    };
+    let signatures = before
+        .untracked
+        .iter()
+        .map(|entry| (entry.name.clone(), entry.signature.clone()))
+        .collect::<BTreeMap<_, _>>();
+    after
+        .untracked
+        .iter()
+        .filter(|entry| signatures.get(&entry.name) != Some(&entry.signature))
+        .map(|entry| entry.name.clone())
+        .collect()
+}
+
+/// Résultat de la publication d'une empreinte après un calcul.
+struct FingerprintPublication {
+    output_files: BTreeSet<PathBuf>,
+    fingerprint: Option<String>,
+    raw_fingerprint: Option<Fingerprint>,
+    fresh: bool,
+}
+
+/// Choisit l'empreinte à publier. Sans notification pendant le calcul, les
+/// signatures qui ont changé sont des sorties et ne portent que leur nom dans
+/// la forme canonicalisée. Avec une notification, l'ancienne empreinte de
+/// départ est conservée pour que le cycle suivant reste nécessaire.
+fn fingerprint_publication(
+    snapshot: Option<&Fingerprint>,
+    end: Option<Fingerprint>,
+    dirty: bool,
+) -> Option<FingerprintPublication> {
+    if dirty {
+        return Some(FingerprintPublication {
+            output_files: BTreeSet::new(),
+            fingerprint: snapshot.map(|snapshot| snapshot.render(&BTreeSet::new())),
+            raw_fingerprint: snapshot.cloned(),
+            fresh: false,
+        });
+    }
+    let end = end?;
+    let output_files = changed_untracked(snapshot, &end);
+    let fingerprint = end.render(&output_files);
+    Some(FingerprintPublication {
+        output_files,
+        fingerprint: Some(fingerprint),
+        raw_fingerprint: Some(end),
+        fresh: true,
+    })
 }
 
 // ── Métriques de fin de calcul (tâche 0.2.0, `dsd/workspaces/
@@ -1562,5 +1765,114 @@ mod tests {
             avant, reecrit,
             "des octets identiques avec une date plus récente gardent l'empreinte"
         );
+    }
+
+    /// Scenario `noms difficiles et borne de lecture` : les noms sont lus sans
+    /// citation ni rognage, le gros fichier change l'empreinte et la cible du
+    /// lien symbolique n'est pas lue.
+    #[tokio::test]
+    async fn noms_difficiles_et_borne_de_lecture() {
+        let (_tmp, health) = depot_pour_empreinte();
+        let root = health.root().to_path_buf();
+        let difficults = ["quote\".txt", "back\\slash.txt", " leading.txt"];
+        for (index, name) in difficults.iter().enumerate() {
+            std::fs::write(root.join(name), format!("avant-{index}")).unwrap();
+        }
+        let big_len = usize::try_from(UNTRACKED_CONTENT_LIMIT + 1).unwrap();
+        let big = root.join("gros.txt");
+        std::fs::write(&big, vec![b'x'; big_len]).unwrap();
+
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("cible.txt");
+        std::fs::write(&target, "cible avant").unwrap();
+        std::os::unix::fs::symlink(&target, root.join("lien.txt")).unwrap();
+
+        let avant = health.fingerprint().await.expect("empreinte initiale");
+        for (index, name) in difficults.iter().enumerate() {
+            std::fs::write(root.join(name), format!("apres-{index}")).unwrap();
+        }
+        let apres_noms = health.fingerprint().await.expect("empreinte après noms");
+        assert_ne!(
+            avant, apres_noms,
+            "les noms avec guillemet, barre oblique inverse et espace en tête doivent être vus"
+        );
+
+        std::fs::write(&big, vec![b'y'; big_len]).unwrap();
+        let apres_gros = health
+            .fingerprint()
+            .await
+            .expect("empreinte après gros fichier");
+        assert_ne!(
+            apres_noms, apres_gros,
+            "le fichier de plus de 1 Mio doit contribuer à l'empreinte"
+        );
+
+        std::fs::write(&target, "cible après").unwrap();
+        let apres_cible = health.fingerprint().await.expect("empreinte après cible");
+        assert_eq!(
+            apres_gros, apres_cible,
+            "la cible d'un lien symbolique ne doit pas être suivie"
+        );
+    }
+
+    /// Scenario `un fichier réécrit par les vérifications ne boucle pas` : le
+    /// fichier de sortie est réécrit à chaque calcul, puis modifié par
+    /// l'utilisateur après le calcul.
+    #[tokio::test]
+    async fn un_fichier_reecrit_par_les_verifications_ne_boucle_pas() {
+        let (_tmp, depot) = depot_pour_empreinte();
+        let root = depot.root().to_path_buf();
+        let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let source_counter = Arc::clone(&counter);
+        let source: CheckSource = Arc::new(move |_: &[String]| {
+            source_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            vec![Check {
+                id: "writer".to_string(),
+                kind: CheckKind::Tests,
+                argv: vec![
+                    "/bin/sh".to_string(),
+                    "-c".to_string(),
+                    "printf 'x\\n' >> sortie.txt".to_string(),
+                ],
+                cwd: String::new(),
+                output: vanyline_health::checks::OutputKind::None,
+                expand: None,
+                serial_group: Some("writer".to_string()),
+                after: None,
+                skip_if_exists: None,
+            }]
+        });
+        let config = Arc::new(crate::auth::test_support::test_config(&root));
+        let health = CodeHealth::with_timing(
+            config,
+            source,
+            Duration::ZERO,
+            Duration::from_millis(50),
+            empty_preliminary(),
+        );
+        health.spawn_background();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while health.snapshot().report.is_none() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("premier calcul publié");
+
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            counter.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "les réécritures du calcul ne doivent pas relancer de calcul"
+        );
+
+        std::fs::write(root.join("sortie.txt"), "modification utilisateur\n").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while counter.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("la modification utilisateur doit relancer un calcul");
     }
 }
