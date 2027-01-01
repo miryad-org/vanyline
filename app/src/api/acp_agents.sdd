@@ -1,0 +1,64 @@
+Spec: API acp_agents — agents externes déclarés par l'utilisateur, et tables des sessions externes
+
+Platform: Rust/vanyline-app — axum, SeaORM
+
+Purpose:
+  Chaque utilisateur déclare les commandes d'agents ACP qu'il veut lancer dans ses sandboxes (/dsd/app/acp.md, `FR-2`, `FR-11`),
+    et `app` retient quelles sessions sont externes (`DEC-7`). Fichiers neufs, un seul contrat de données.
+
+Owns:
+  ./acp_agents.rs
+  ../db/entities/acp_agents.rs
+  ../db/entities/acp_sessions.rs
+  ../migration/m20270101_000001_create_vanyline_acp.rs
+
+Can modify:
+  ./mod.rs — module et routes
+  ../db/entities/mod.rs
+  ../migration — enregistrement de la migration, comme les précédentes
+
+Can read:
+  ./agent_choices.sdd — patron d'une ressource par utilisateur
+  ../db/entities/agent_choices.sdd
+
+Accepts:
+  `GET /api/acp-agents` ; `POST /api/acp-agents` et `PUT /api/acp-agents/{id}` avec
+    `{ name, command, args: [string], env: {NOM: valeur}, nativeTools: bool }` ; `DELETE /api/acp-agents/{id}`.
+
+Returns:
+  Liste et objets `{ id, name, command, args, env, nativeTools }` ; 201 à la création, 204 à la suppression.
+
+Must:
+  Tables `vanyline_acp_agents` (`id`, `subject`, `name`, `command`, `args` JSON, `env` JSON, `native_tools`) avec unicité
+    (`subject`, `name`), et `vanyline_acp_sessions` (`session_id` clé, `subject`, `agent_id` de la déclaration, `sandbox`, `context`).
+    La migration ajoute, ne réécrit rien, et son retour retire les deux tables.
+  Un utilisateur ne lit, ne modifie et ne supprime que ses déclarations ; l'identifiant d'autrui est un 404.
+  `name` : 1 à 64 caractères sans contrôle ; `command` : non vide, sans caractère de contrôle, ne commençant pas par `-` ; au
+    plus 64 arguments et 64 variables ; un nom de variable suit `[A-Za-z_][A-Za-z0-9_]*`.
+  Une variable dont le nom contient `TOKEN`, `SECRET`, `PASSWORD` ou `API_KEY` (sans casse) est refusée : les secrets vivent dans
+    le home de l'Owner, pas en base.
+
+Raises:
+  401 sans cookie ; 404 `VNL-APP-ACP-011` ; 422 `VNL-APP-ACP-010` déclaration invalide (le champ est nommé) ; 409
+    `VNL-APP-ACP-012` nom déjà pris.
+
+Exposes:
+  `find(db, subject, id)`, `remember_session`, `session_of(db, subject, session_id)`.
+
+Scenario: déclarer et relire
+  Given Ana
+  When elle crée `claude` puis liste
+  Then sa déclaration, et Bob ne la voit ni ne la supprime (404)
+
+Scenario: déclaration invalide
+  Given une commande vide, un nom de variable `A-B`, puis une variable `ANTHROPIC_API_KEY`
+  When elle est envoyée
+  Then 422 qui nomme le champ, rien n'est écrit
+
+Scenario: nom en double
+  Given une déclaration `claude`
+  When Ana en crée une autre du même nom
+  Then 409 ; Bob peut en avoir une du même nom
+
+Tasks:
+  [ ] 0.2.0 déclarations d'agents externes et tables ACP ; tests d'abord.

@@ -1,0 +1,95 @@
+Spec: relay — conduire une session d'agent externe derrière les routes de conversation
+
+Platform: Rust/vanyline-app — axum, tokio
+
+Purpose:
+  Faire d'une session d'agent externe une conversation comme les autres : `app` intercepte les routes de conversation de lymaille,
+    parle à la sandbox (./protocol.sdd pour le sens des messages), enregistre la transcription chez miryad-core et émet les
+    événements de session que le chat sait déjà afficher (/dsd/app/acp.md, `DEC-7`, `FR-1`, `FR-4` à `FR-9`). Fichier neuf.
+
+Owns:
+  ./relay.rs
+
+Can modify:
+  ./mod.rs
+  ../sessions/mod.rs — `lymaille_router` garde un clone du `SessionManager` et pose la couche d'interception
+  ../../Cargo.toml — `tokio-tungstenite` (client WebSocket)
+  ../metrics.rs — seulement si le montage l'exige
+
+Can read:
+  ./protocol.sdd
+  ../api/acp_agents.sdd
+  ../api/sandboxes.sdd — `scope_owned_sandbox`, URL et jeton de l'Owner
+  ../api/agent_choices.sdd — `effective`
+  /sandbox/src/acp.sdd — protocole de la route `/acp`
+
+Accepts:
+  Sous `/api/v1/lymaille/conversations`, identité par `AuthPrincipal` comme les routes de la crate :
+    `POST` avec `agent` = `acp:<id de déclaration>` et un `context` de sandbox ; `POST {id}/messages`, `GET {id}/events`,
+    `POST {id}/cancel`, `DELETE {id}` sur une session externe.
+  Toute autre requête passe inchangée à la crate.
+
+Returns:
+  Les mêmes corps et statuts que la crate : ouverture `{id, kind, agent_id, context}` (`agent_id` = `acp:<id>`) ; message 202 ;
+    événements en SSE de `SessionEvent` de miryad-core ; annulation `{cancelled}`.
+
+Must:
+  Ouverture : la déclaration est celle de l'appelant ; la sandbox du contexte est la sienne (`scope_owned_sandbox`, jeton de
+    l'Owner, jamais celui de l'utilisateur vers la sandbox) ; `open_external` avec l'agent de vanyline effectif du contexte ; la
+    session est retenue (`remember_session`). Le processus est lancé au premier message.
+  Message : refusé (409, comme un tour actif) pendant un tour ; `external_record` du message, puis `session/prompt`. Le tour
+    continue sans abonné ; le jeton Bearer de la requête, s'il existe, est celui passé à `external_run_pad`, jamais autre chose.
+  Événements, dans l'ordre : `turn_started`, `user_message`, des `text_delta`, pour un appel terminé `tool_call_summary` (et
+    `script` pour un `rhai_pad`), puis un seul `turn_ended` avec le texte complet. Un abonné qui arrive pendant un tour reçoit
+    d'abord tout ce que ce tour a déjà émis (`FR-9`, rechargement de page).
+  Transcription : chaque appel terminé est enregistré (`ToolCall`), la réponse complète en fin de tour, même annulé ou en échec
+    (texte déjà reçu). Un `rhai_pad` n'est enregistré qu'une fois.
+  Appels MCP `rhai_pad` : `external_run_pad` ; son refus est rendu à l'agent en résultat d'erreur, jamais le détail interne.
+  Annulation : `session/cancel`, puis le tour se termine annulé même si l'agent se tait 10 s.
+  Processus mort, connexion perdue ou lancement refusé : le tour se termine en échec avec `VNL-APP-ACP-002` (commande
+    introuvable), `-003` (processus mort, la fin de l'erreur standard dans le texte, sans secret), `-004` (authentification),
+    chacun orientant vers le terminal de la sandbox ; le message suivant relance un processus.
+  Un processus par session, gardé entre les tours, fermé après 30 minutes sans tour, à la suppression, et à la fermeture de `app`.
+  Au plus 4 processus vivants par utilisateur (`VNL-APP-ACP-005`).
+  `DELETE` ferme le processus puis laisse la crate supprimer.
+  Toute fonction refuse (404) la session d'un autre utilisateur, sans rien révéler.
+
+Must not:
+  Donner à la sandbox ou au processus un jeton de l'utilisateur ; journaliser un message, un script, un résultat ou une ligne
+    relayée ; changer une réponse d'une session qui n'est pas externe.
+
+Exposes:
+  `layer(routeur, état)`.
+
+Scenario: un tour de bout en bout
+  Given une sandbox factice qui répond comme un agent : un fragment, un appel d'outil, `end_turn`
+  When Ana ouvre avec `acp:1` et envoie un message en écoutant les événements
+  Then les événements dans l'ordre, et l'historique de la crate porte le message, l'appel et la réponse
+
+Scenario: le pad par le pont
+  Given la sandbox factice qui appelle `rhai_pad`
+  When le tour court
+  Then le script s'exécute avec les droits d'Ana, le résultat revient par `mcp`, un événement `script` sort
+
+Scenario: abonnement tardif
+  Given un tour en cours qui a émis deux fragments
+  When un abonné arrive
+  Then il reçoit le début du tour puis la suite
+
+Scenario: commande introuvable
+  Given la sandbox répond `error VNL-SBX-ACP-002`
+  When un message est envoyé
+  Then le tour finit en échec `VNL-APP-ACP-002` qui parle du terminal
+
+Scenario: annulation
+  Given un tour dont l'agent ne répond plus
+  When `cancel`
+  Then `turn_ended` annulé dans les 10 s
+
+Scenario: autrui et sessions ordinaires
+  Given une session externe d'Ana et une session lymaille
+  When Bob appelle la première, Ana la seconde
+  Then 404 pour Bob ; la seconde se comporte comme avant
+
+Tasks:
+  [ ] 0.2.0 relais des sessions externes ; tests d'abord.

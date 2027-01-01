@@ -1,0 +1,85 @@
+Spec: protocol — le client ACP et le serveur MCP du rhai_pad, sans entrées-sorties
+
+Platform: Rust/vanyline-app
+
+Purpose:
+  Traduire les messages JSON-RPC d'un agent ACP (version 1) en effets : événements de session à montrer, entrées de transcription
+    à enregistrer, réponses à renvoyer (/dsd/app/acp.md, `FR-6`, `FR-7`, `FR-11`). Module pur : ni socket, ni base. Fichier neuf.
+
+Owns:
+  ./protocol.rs
+
+Can modify:
+  ./mod.rs — créé avec la déclaration du module
+  ../main.rs — la ligne `mod acp;`
+
+Can read:
+  /spikes/acp/client.mjs
+  /spikes/acp/wire-claude.jsonl
+
+Accepts:
+  Les lignes JSON-RPC de l'agent et du pont MCP ; le texte d'un message de l'utilisateur ; la définition du pad
+    (`{name, description, parameters}`).
+
+Returns:
+  Les lignes à envoyer : `initialize` (version 1, `clientCapabilities: {}`), `session/new` (`cwd`, `mcpServers` : un serveur
+    stdio `vanyline` avec la commande et les arguments reçus de la sandbox, `env: []`), `session/prompt` (un bloc `text`),
+    `session/cancel` (notification).
+  Des effets typés : fragment de texte, appel d'outil terminé (`call_id`, `name`, `arguments`, `result`, `is_error`), fin de tour,
+    réponse à envoyer, erreur.
+
+Must:
+  `session/update` : `agent_message_chunk` donne un fragment ; `tool_call` ouvre un appel (titre, entrée brute) ;
+    `tool_call_update` de statut `completed` ou `failed` le termine avec son contenu texte (`is_error` si `failed`). Un appel
+    resté ouvert à la fin du tour est terminé en erreur « interrompu ». Les autres mises à jour sont ignorées.
+  `session/request_permission` : répondre aussitôt `selected` avec l'option `allow_once`, à défaut `allow_always`, à défaut la
+    première dont le genre commence par `allow` ; aucune : `cancelled`.
+  Toute autre requête de l'agent : erreur JSON-RPC `-32601`. Toute notification inconnue, dont `_auth/status_update` et
+    `quota/status_update` : ignorée, jamais enregistrée (elles portent l'adresse du compte).
+  Réponse à `session/prompt` : `end_turn` donne un tour valide, `cancelled` un tour annulé, un autre `stopReason` ou une erreur
+    un tour en échec avec un code ; le code d'erreur `-32000` (authentification requise) donne `VNL-APP-ACP-004`.
+  `nativeTools: false` : `session/new` porte `_meta.claudeCode.options = {tools: [], settingSources: [], skills: []}` et
+    `strictMcpConfig: true`.
+  MCP : `initialize` (version reprise de la demande, capacité `tools`), `tools/list` (le seul `rhai_pad`, `parameters` rendu en
+    `inputSchema`), `tools/call` de `rhai_pad` donne un effet « exécuter ce script » dont le résultat est rendu en
+    `content: [{type: text}]` avec `isError` ; autre outil ou méthode : `-32601`. Les notifications n'ont pas de réponse.
+  Une ligne illisible donne une erreur, jamais une panique.
+
+Must not:
+  Journaliser le texte d'un message, un argument ou un résultat.
+
+Exposes:
+  `AcpClient`, `AcpEffect`, `mcp_answer`.
+
+Scenario: un tour
+  Given un échange `initialize`, `session/new`, `session/prompt`, des fragments, un appel terminé, `end_turn`
+  When les lignes sont traitées dans l'ordre
+  Then les lignes envoyées sont celles attendues, les fragments, l'appel et la fin valide sortent en effets
+
+Scenario: permission accordée
+  Given une demande avec les options `reject_once`, `allow_always`, `allow_once`
+  When elle est traitée
+  Then la réponse choisit `allow_once`
+
+Scenario: rien du compte n'est retenu
+  Given `_auth/status_update` portant une adresse
+  When elle est traitée
+  Then aucun effet
+
+Scenario: authentification requise
+  Given une erreur `-32000` à `session/new`
+  When elle est traitée
+  Then une erreur `VNL-APP-ACP-004`
+
+Scenario: sans outils natifs
+  Given `nativeTools: false`
+  When `session/new` est construit
+  Then il porte la liste d'outils vide
+
+Scenario: le pad par MCP
+  Given `initialize`, `tools/list` puis `tools/call rhai_pad {script}`
+  When ils sont traités
+  Then un seul outil, au schéma du pad, et un effet d'exécution du script
+
+Tasks:
+  [ ] 0.2.0 client ACP et serveur MCP purs ; tests d'abord.
