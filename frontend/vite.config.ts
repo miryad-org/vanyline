@@ -18,6 +18,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
+    // Node 25+ active le localStorage natif par défaut ; on le désactive dans
+    // les processus de test pour que celui de jsdom serve (contrat : tooling.sdd).
+    execArgv: ['--no-experimental-webstorage'],
   },
   server: {
     proxy: {
