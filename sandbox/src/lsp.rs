@@ -394,7 +394,11 @@ async fn spawn_aux_startup(
         .current_dir(sandbox_root)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
+        .stderr(std::process::Stdio::piped())
+        // lsp.sdd — filet de sécurité : tout `Child` lâché sans `start_kill`
+        // préalable est tué à son drop (jamais orphelin — tâche « Fuite de
+        // processus (2027-01-01) »).
+        .kill_on_drop(true);
 
     let mut child = cmd
         .spawn()
@@ -996,7 +1000,11 @@ impl LspSession {
             .current_dir(sandbox_root)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
+            .stderr(std::process::Stdio::piped())
+            // lsp.sdd — filet de sécurité : tout `Child` lâché sans
+            // `start_kill` préalable est tué à son drop (jamais orphelin —
+            // tâche « Fuite de processus (2027-01-01) »).
+            .kill_on_drop(true);
 
         let mut child = cmd
             .spawn()
@@ -1176,7 +1184,11 @@ impl LspSession {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .take()
                 {
-                    drop(child.kill());
+                    // lsp.sdd — arrêt SYNCHRONE : `drop(child.kill())` jette le
+                    // futur de `kill()` sans jamais l'exécuter — le processus
+                    // survivait (fuite, tâche « Fuite de processus
+                    // (2027-01-01) »).
+                    let _ = child.start_kill();
                 }
             }
         });
@@ -2768,7 +2780,10 @@ impl Drop for LspSessionInner {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
         {
-            drop(child.kill());
+            // lsp.sdd — arrêt SYNCHRONE : `drop(child.kill())` jette le futur
+            // de `kill()` sans jamais l'exécuter — le processus survivait
+            // (fuite, tâche « Fuite de processus (2027-01-01) »).
+            let _ = child.start_kill();
         }
         for aux in &self.aux {
             aux.alive.store(false, Ordering::SeqCst);
@@ -2778,7 +2793,8 @@ impl Drop for LspSessionInner {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take()
             {
-                drop(child.kill());
+                // lsp.sdd — même arrêt synchrone que ci-dessus.
+                let _ = child.start_kill();
             }
         }
     }
@@ -3325,6 +3341,44 @@ while True:
             .await
             .ok()
             .flatten()
+    }
+
+    /// Poll borné (10 ms, 5 s) jusqu'à ce que `path` contienne un pid lisible.
+    /// `None` si le délai expire — un fake qui n'a jamais écrit son pid.
+    async fn wait_pid_file(path: &Path) -> Option<i64> {
+        for _ in 0..500 {
+            if let Ok(content) = std::fs::read_to_string(path)
+                && let Ok(pid) = content.trim().parse::<i64>()
+            {
+                return Some(pid);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        None
+    }
+
+    /// Le processus `pid` tourne-t-il encore ? Faux si son entrée `/proc`
+    /// n'existe plus OU s'il est zombie (`Z`) — tué mais non encore récolté
+    /// par quiconque : le Scenario « la fermeture d'une session tue ses
+    /// processus » rend « n'existent plus (ou sont zombies) » comme issue
+    /// attendue. Linux-only, comme tout le reste de ce module de tests.
+    fn proc_is_running(pid: i64) -> bool {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return false;
+        };
+        // Le champ d'état suit le champ `comm` entre parenthèses (peut contenir
+        // espaces et parenthèses) : tout ce qui suit la DERNIÈRE `)`.
+        let Some(pos) = stat.rfind(')') else {
+            return false;
+        };
+        // `checked_add` : harnais `arithmetic_side_effects` (tooling.sdd).
+        let Some(after) = pos.checked_add(1).and_then(|i| stat.get(i..)) else {
+            return false;
+        };
+        match after.split_whitespace().next() {
+            Some("Z") | None => false,
+            Some(_) => true,
+        }
     }
 
     // ── Tests unitaires (encode, FrameReader, parse) ───────────────────────
@@ -4456,6 +4510,144 @@ while True:
         assert!(
             !session.is_alive(),
             "la mort du primaire doit emporter la session"
+        );
+
+        drop(tmpdir);
+    }
+
+    /// Primaire factice du Scenario « la fermeture d'une session tue ses
+    /// processus » : écrit son pid dans son fichier-log (argv[1]), lit les
+    /// trames et sort UNIQUEMENT sur la notification `x/destroy` — jamais à la
+    /// fermeture de son entrée (Given du Scenario : ces processus ne meurent
+    /// que par kill de la session).
+    const FAKE_LSP_PID_DESTROY_PY: &str = r#"
+import sys, os, time, json
+
+def read_frame():
+    header = b""
+    while True:
+        ch = sys.stdin.buffer.read(1)
+        if not ch:
+            return None
+        header += ch
+        if header.endswith(b"\r\n\r\n"):
+            break
+    text = header.decode("ascii", errors="replace")
+    length = 0
+    for line in text.strip().split("\r\n"):
+        if line.lower().startswith("content-length:"):
+            length = int(line.split(":")[1].strip())
+    if length <= 0:
+        return b""
+    payload = b""
+    while len(payload) < length:
+        chunk = sys.stdin.buffer.read(length - len(payload))
+        if not chunk:
+            break
+        payload += chunk
+    return payload
+
+with open(sys.argv[1], "w") as f:
+    f.write(str(os.getpid()))
+
+while True:
+    payload = read_frame()
+    if payload is None:
+        # Given du Scenario : la fermeture de l'entrée ne fait PAS sortir le
+        # processus — il ne meurt que par kill (ou par `x/destroy` du test).
+        time.sleep(0.05)
+        continue
+    try:
+        msg = json.loads(payload)
+    except Exception:
+        continue
+    if isinstance(msg, dict) and msg.get("method") == "x/destroy":
+        break
+
+sys.exit(0)
+"#;
+
+    /// Aux factice du Scenario « la fermeture d'une session tue ses processus » :
+    /// écrit son pid dans son fichier-log (argv[1]) puis ne sort JAMAIS — ni à
+    /// la fermeture de son entrée (Given), ni par lui-même. Il ne meurt que par
+    /// kill de la session.
+    const FAKE_LSP_FOREVER_PY: &str = r#"
+import sys, os, time
+
+with open(sys.argv[1], "w") as f:
+    f.write(str(os.getpid()))
+
+while True:
+    time.sleep(0.05)
+"#;
+
+    /// Scenario « la fermeture d'une session tue ses processus » (lsp.sdd,
+    /// tâche « Fuite de processus (2027-01-01) ») : `drop(child.kill())` ne tue
+    /// RIEN — le futur de `kill()` est jeté sans jamais être exécuté. Session à
+    /// un primaire et un auxiliaire factices qui ne sortent PAS à la fermeture
+    /// de leur entrée : détruire la session doit tuer RÉELLEMENT les deux
+    /// processus. La destruction de session n'a d'autre déclencheur que la mort
+    /// du primaire (les tâches lectrices tiennent un `Arc` jusqu'à son EOF —
+    /// cf. Tasks lsp.sdd « aucune purge ni timeout d'inactivité ») : le fake
+    /// primaire sort donc sur la trame `x/destroy` envoyée par le test, jamais
+    /// sur la fermeture de son entrée.
+    #[tokio::test]
+    async fn la_fermeture_d_une_session_tue_ses_processus() {
+        let (spec, tmpdir) = make_fake_composite(
+            FAKE_LSP_PID_DESTROY_PY,
+            &[("tsserver-forward", FAKE_LSP_FOREVER_PY, vec![])],
+        )
+        .await;
+        let root = tmpdir.path().to_path_buf();
+        let session = LspSession::spawn(&spec, &root)
+            .await
+            .expect("spawn composite ok");
+
+        // argv[1] de chaque fake = son fichier-log = le pid qui s'y écrit.
+        let primary_pid = wait_pid_file(&primary_log_path(&tmpdir))
+            .await
+            .expect("le primaire factice écrit son pid");
+        let aux_pid = wait_pid_file(&aux_log_path(&tmpdir, 0))
+            .await
+            .expect("l'aux factice écrit son pid");
+        assert!(
+            proc_is_running(primary_pid),
+            "le primaire doit être vivant avant la fermeture"
+        );
+        assert!(
+            proc_is_running(aux_pid),
+            "l'aux doit être vivant avant la fermeture"
+        );
+
+        // Destruction de la session : la trame `x/destroy` fait sortir le
+        // primaire (sa mort est LE déclencheur de la destruction), puis le
+        // dernier Arc de test part.
+        let (client, rx) = session.subscribe();
+        let destroy = serde_json::json!({"jsonrpc": "2.0", "method": "x/destroy"});
+        session
+            .send(client, destroy.to_string().into_bytes())
+            .await
+            .expect("trame x/destroy envoyée");
+        drop(rx);
+        drop(session);
+
+        // Court délai borné : les DEUX processus ne doivent plus exister —
+        // ou être des zombies (tués, non récoltés par quiconque).
+        for _ in 0..500 {
+            if !proc_is_running(primary_pid) && !proc_is_running(aux_pid) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            !proc_is_running(primary_pid),
+            "le primaire doit mourir avec la session"
+        );
+        assert!(
+            !proc_is_running(aux_pid),
+            "l'aux doit être tué avec la session : `drop(child.kill())` jette \
+             le futur de `kill()` sans l'exécuter — c'est la fuite de la \
+             tâche « Fuite de processus (2027-01-01) »"
         );
 
         drop(tmpdir);
