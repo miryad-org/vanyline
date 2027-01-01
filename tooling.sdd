@@ -100,6 +100,7 @@ Must:
   ci-dessous et ne devant jamais grossir.
   Reprendre la commande CI exacte dans la batterie du `validator` :
   `cargo clippy --workspace --all-targets -- -D warnings` et `cargo fmt --all -- --check`.
+  Les tests Vitest (frontend et packages à DOM) passent sous Node 22 (CI) comme sous Node 25 et suivants (toolchain de sandbox) : le `localStorage` natif de Node est désactivé dans les processus de test (`--no-experimental-webstorage`) pour que celui de jsdom serve.
 
 Must not:
   Accepter un `#[allow(...)]` d'un lint du harnais dans du code de production sans
@@ -143,7 +144,13 @@ Scenario: dette qui grossit
   When le validateur compare le compteur de dette avant/après
   Then la tâche est rejetée : la dette ne doit jamais grossir
 
+Scenario: localStorage sous Node 26
+  Given un test en environnement jsdom qui appelle `localStorage.clear()`
+  When la suite tourne sous Node 26
+  Then le test passe
+
 Tasks:
+  [ ] localStorage indéfini sous Node 26 (2027-01-01) : la santé ts-coverage de la sandbox échouait.
   [x] Dockerfiles : créer `./.hadolint.yaml` (ignorances justifiées), corriger les défauts réels (DL4006 ×4 : `toolchains/{docker,python,rust,vscode}/Dockerfile` ; DL3016 ×3 : `toolchains/{docker,node,python}/Dockerfile`),
     ajouter le job CI `hadolint` ; `hadolint` sans avertissement sur les 8 Dockerfiles.
   [ ] Purger la dette crate par crate, en commençant par les feuilles de l'ordre de build.

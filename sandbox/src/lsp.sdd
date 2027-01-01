@@ -508,6 +508,7 @@ Must:
   Résoudre la course de @get_or_spawn en acceptant la session d'une autre tâche
     vivante (`Arc::ptr_eq` distinct ⇒ utiliser `existing`), le process surnuméraire
     n'étant tué que par son @Drop.
+  Les serveurs de langage (primaire et auxiliaires) meurent réellement avec leur session : l'arrêt est envoyé de façon synchrone (`start_kill`, et `kill_on_drop` au lancement) ; un futur de `kill()` jeté sans être attendu ne tue rien.
 
 Must not:
   Envoyer `shutdown`, `exit`, `didClose` ou négocier une fermeture propre : le kill
@@ -532,7 +533,13 @@ Must not:
   Faire grossir la dette harnais (../../tooling.sdd) : aucun `unwrap`/`expect`/
     `panic!`/`dbg!`/`print!` hors `cfg(test)`.
 
+Scenario: la fermeture d'une session tue ses processus
+  Given une session à un primaire et un auxiliaire factices qui ne sortent pas à la fermeture de leur entrée
+  When la session est détruite
+  Then les deux processus n'existent plus (ou sont zombies) au bout d'un court délai
+
 Tasks:
+  [ ] Fuite de processus (2027-01-01, une quarantaine de faux serveurs orphelins sur une sandbox) : `drop(child.kill())` ne tue rien.
   [ ] Convertir chaque `Scenario` sans « test existant » en test dédié taggé par son
     titre ; re-tagger les tests existants (~90, tous dans `mod tests` du fichier) vers
     les titres de Scenario correspondants cités entre parenthèses.
