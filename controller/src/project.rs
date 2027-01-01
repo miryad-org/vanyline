@@ -625,6 +625,18 @@ fn fetch_cronjob_repo_url(cronjob: &CronJob) -> Option<&str> {
     command.get(position.saturating_add(1)).map(String::as_str)
 }
 
+/// Nom du Job de fetch immédiat `project-<name>-seturl-<generation>` — partagé
+/// entre [`build_seturl_job`] (création) et [`apply`] (relecture de son état
+/// pour la condition `RepoUrlApplied`, Must project.sdd « Échec du
+/// changement d'URL »).
+fn seturl_job_name(project: &Project) -> String {
+    format!(
+        "project-{}-seturl-{}",
+        project.name_any(),
+        project.meta().generation.unwrap_or_default()
+    )
+}
+
 /// Job de fetch immédiat `project-<name>-seturl-<generation>` (0.2.0,
 /// project.sdd Must « changement d'URL du dépôt ») : reprend le gabarit du
 /// nouveau `CronJob` de fetch (fetch avec `--repo` + detect, `backoffLimit` 3,
@@ -636,11 +648,7 @@ fn build_seturl_job(project: &Project, ctx: &ProjectJobContext) -> Job {
     let job_spec = cronjob.spec.job_template.spec.unwrap_or_default();
     Job {
         metadata: ObjectMeta {
-            name: Some(format!(
-                "project-{}-seturl-{}",
-                project.name_any(),
-                project.meta().generation.unwrap_or_default()
-            )),
+            name: Some(seturl_job_name(project)),
             namespace: project.namespace(),
             owner_references,
             ..Default::default()
@@ -696,12 +704,73 @@ pub struct Context {
     pub sandbox_image: String,
 }
 
+/// Le Job a-t-il échoué définitivement — condition `Failed`/`True` posée par
+/// le contrôleur Job (backoffLimit dépassé) ou Pods échoués sans Pod actif ni
+/// réussi ? Même détection que `owner::home_init_requeue`.
+fn job_failed_definitively(job: &Job) -> bool {
+    job.status.as_ref().is_some_and(|status| {
+        let terminal_failure = status.conditions.as_ref().is_some_and(|conditions| {
+            conditions
+                .iter()
+                .any(|condition| condition.type_ == "Failed" && condition.status == "True")
+        });
+        let failed_pods_without_active = status.failed.unwrap_or(0) > 0
+            && status.active.unwrap_or(0) == 0
+            && status.succeeded.unwrap_or(0) == 0;
+        terminal_failure || failed_pods_without_active
+    })
+}
+
+/// Condition `RepoUrlApplied` d'après le Job seturl de la génération
+/// courante (project.sdd Must « Échec du changement d'URL », 0.2.0) :
+/// `True`/`SetUrlSucceeded` quand le Job a réussi, `False`/`SetUrlFailed`
+/// quand il a échoué définitivement, `None` sinon — absente sans Job, et tant
+/// que le Job n'a pas d'issue définitive (encours). Le message est statique :
+/// aucune sortie du Job ni URL du dépôt n'y figure.
+fn repo_url_applied_condition(project: &Project, seturl: Option<&Job>) -> Option<Condition> {
+    let job = seturl?;
+    let succeeded = job
+        .status
+        .as_ref()
+        .and_then(|status| status.succeeded)
+        .unwrap_or(0)
+        > 0;
+    let (status, reason, message) = if succeeded {
+        (
+            "True",
+            "SetUrlSucceeded",
+            "changement d'URL du dépôt appliqué",
+        )
+    } else if job_failed_definitively(job) {
+        (
+            "False",
+            "SetUrlFailed",
+            "le changement d'URL du dépôt a échoué",
+        )
+    } else {
+        return None;
+    };
+    Some(Condition {
+        type_: "RepoUrlApplied".to_string(),
+        status: status.to_string(),
+        reason: reason.to_string(),
+        message: message.to_string(),
+        last_transition_time: Time(k8s_openapi::jiff::Timestamp::now()),
+        observed_generation: project.meta().generation,
+    })
+}
+
 /// Status attendu : `pvc_name`, `cloned`, condition `Ready` reflétant `cloned`
 /// (`True`/`"Init job succeeded"` une fois cloné, `False`/`"Waiting for init job"`
-/// sinon). `last_fetch` et `worktrees` restent vides en v1 (pas encore suivis —
+/// sinon). En plus, la condition `RepoUrlApplied` (project.sdd Must « Échec du
+/// changement d'URL », 0.2.0) d'après `seturl` — le Job
+/// `project-<name>-seturl-<generation>` de la génération courante relu par
+/// l'appelant : `True`/`SetUrlSucceeded` s'il a réussi, `False`/`SetUrlFailed`
+/// s'il a échoué définitivement, absente sans Job (ou sans issue définitive).
+/// `last_fetch` et `worktrees` restent vides en v1 (pas encore suivis —
 /// `last_fetch` viendrait du status du `CronJob`, `worktrees` du reconciler Sandbox,
 /// tous deux hors scope ici).
-pub fn compute_status(project: &Project, cloned: bool) -> ProjectStatus {
+pub fn compute_status(project: &Project, cloned: bool, seturl: Option<&Job>) -> ProjectStatus {
     let (status, reason, message) = if cloned {
         (
             "True",
@@ -715,19 +784,26 @@ pub fn compute_status(project: &Project, cloned: bool) -> ProjectStatus {
             "En attente de la fin du job project-init",
         )
     };
+    let mut conditions = vec![Condition {
+        type_: "Ready".to_string(),
+        status: status.to_string(),
+        reason: reason.to_string(),
+        message: message.to_string(),
+        last_transition_time: Time(k8s_openapi::jiff::Timestamp::now()),
+        observed_generation: project.meta().generation,
+    }];
+    // Must project.sdd « Échec du changement d'URL » (0.2.0) : `seturl` est le
+    // Job `project-<name>-seturl-<generation>` de la génération courante relu
+    // par l'appelant — son état rapporté en condition `RepoUrlApplied`.
+    if let Some(condition) = repo_url_applied_condition(project, seturl) {
+        conditions.push(condition);
+    }
     ProjectStatus {
         pvc_name: Some(effective_pvc_name(project)),
         cloned,
         last_fetch: None,
         worktrees: Vec::new(),
-        conditions: vec![Condition {
-            type_: "Ready".to_string(),
-            status: status.to_string(),
-            reason: reason.to_string(),
-            message: message.to_string(),
-            last_transition_time: Time(k8s_openapi::jiff::Timestamp::now()),
-            observed_generation: project.meta().generation,
-        }],
+        conditions,
         languages: Vec::new(),
         detected_at: None,
     }
@@ -887,8 +963,13 @@ async fn apply(project: &Project, ctx: &Context, ns: &str) -> Result<Action, Con
         .and_then(|cj| cj.status.and_then(|s| s.last_successful_time))
         .or_else(|| project.status.as_ref().and_then(|s| s.last_fetch.clone()));
 
+    // Must project.sdd « Échec du changement d'URL » (0.2.0) : le statut
+    // rapporte l'état du Job seturl de la génération courante — son nom
+    // encode la génération, donc cette relecture ne porte que sur elle.
+    let seturl_job = jobs.get_opt(&seturl_job_name(project)).await?;
+
     let projects: Api<Project> = Api::namespaced(ctx.client.clone(), ns);
-    let mut status = compute_status(project, cloned);
+    let mut status = compute_status(project, cloned, seturl_job.as_ref());
     status.last_fetch = last_fetch;
     let patch = serde_json::json!({ "status": status });
     projects
@@ -1024,6 +1105,7 @@ pub fn build_controller(client: Client) -> Controller<Project> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+    use k8s_openapi::api::batch::v1::{JobCondition, JobStatus};
     use std::sync::{Mutex, PoisonError};
     use vanyline_crds::ProjectSpec;
 
@@ -1539,6 +1621,73 @@ mod tests {
         assert_eq!(refs[0].name, "demo");
     }
 
+    // Scenario project.sdd: l'URL n'a pas pu être appliquée (0.2.0, Must
+    // « Échec du changement d'URL ») : le Job seturl de la génération
+    // courante a échoué définitivement ⇒ condition `RepoUrlApplied` False,
+    // raison SetUrlFailed ; aucune sortie du Job ni URL dans le message.
+    #[test]
+    fn url_n_a_pas_pu_etre_appliquee() {
+        let project = make_project(None);
+        let failed_job = Job {
+            status: Some(JobStatus {
+                conditions: Some(vec![JobCondition {
+                    type_: "Failed".to_string(),
+                    status: "True".to_string(),
+                    message: Some("sortie interne du Job".to_string()),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let status = compute_status(&project, true, Some(&failed_job));
+        let cond = status
+            .conditions
+            .iter()
+            .find(|c| c.type_ == "RepoUrlApplied")
+            .expect("RepoUrlApplied présente");
+        assert_eq!(cond.status, "False");
+        assert_eq!(cond.reason, "SetUrlFailed");
+        assert!(
+            !cond.message.contains("sortie interne du Job"),
+            "aucune sortie du Job dans le message : {}",
+            cond.message
+        );
+        assert!(
+            !cond.message.contains(&project.spec.repo_url),
+            "aucune URL dans le message : {}",
+            cond.message
+        );
+        assert_eq!(cond.observed_generation, project.meta().generation);
+    }
+
+    // Must project.sdd « Échec du changement d'URL » (0.2.0) : Job seturl
+    // réussi ⇒ condition `RepoUrlApplied` True ; absente sans Job (verrou
+    // existant : `compute_status_cloned_true/false`, une seule condition).
+    #[test]
+    fn repo_url_applied_true_quand_le_job_seturl_a_reussi() {
+        let project = make_project(None);
+        let succeeded_job = Job {
+            status: Some(JobStatus {
+                succeeded: Some(1),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let status = compute_status(&project, true, Some(&succeeded_job));
+        let cond = status
+            .conditions
+            .iter()
+            .find(|c| c.type_ == "RepoUrlApplied")
+            .expect("RepoUrlApplied présente");
+        assert_eq!(cond.status, "True");
+        assert!(
+            !cond.message.contains(&project.spec.repo_url),
+            "aucune URL dans le message : {}",
+            cond.message
+        );
+    }
+
     // 22. build_purge_job_shape
     #[test]
     fn build_purge_job_shape() {
@@ -1703,7 +1852,7 @@ mod tests {
     #[test]
     fn compute_status_cloned_true() {
         let project = make_project(None);
-        let status = compute_status(&project, true);
+        let status = compute_status(&project, true, None);
         assert!(status.cloned);
         assert_eq!(status.pvc_name.as_ref().unwrap(), "project-demo");
         assert_eq!(status.conditions.len(), 1);
@@ -1717,7 +1866,7 @@ mod tests {
     #[test]
     fn compute_status_cloned_false() {
         let project = make_project(None);
-        let status = compute_status(&project, false);
+        let status = compute_status(&project, false, None);
         assert!(!status.cloned);
         assert_eq!(status.pvc_name.as_ref().unwrap(), "project-demo");
         assert_eq!(status.conditions.len(), 1);
@@ -1731,11 +1880,11 @@ mod tests {
     #[test]
     fn compute_status_worktrees_and_last_fetch_empty() {
         let project = make_project(None);
-        let status_true = compute_status(&project, true);
+        let status_true = compute_status(&project, true, None);
         assert!(status_true.worktrees.is_empty());
         assert!(status_true.last_fetch.is_none());
 
-        let status_false = compute_status(&project, false);
+        let status_false = compute_status(&project, false, None);
         assert!(status_false.worktrees.is_empty());
         assert!(status_false.last_fetch.is_none());
     }
@@ -2281,7 +2430,7 @@ mod tests {
     #[test]
     fn compute_status_json_omet_languages_et_detected_at() {
         let project = make_project(None);
-        let status = compute_status(&project, true);
+        let status = compute_status(&project, true, None);
         assert!(status.languages.is_empty());
         assert!(status.detected_at.is_none());
         let envelope = serde_json::json!({ "status": status });
@@ -2295,8 +2444,8 @@ mod tests {
         let mut project = make_project(None);
         project.meta_mut().generation = Some(7);
         let before = k8s_openapi::jiff::Timestamp::now();
-        let first = compute_status(&project, true);
-        let second = compute_status(&project, true);
+        let first = compute_status(&project, true, None);
+        let second = compute_status(&project, true, None);
         let c1 = &first.conditions[0];
         assert_eq!(c1.observed_generation, Some(7));
         assert!(c1.last_transition_time.0 >= before);
@@ -2441,6 +2590,50 @@ mod tests {
                     && r.contains("https://github.com/new/repo")
             }),
             "le CronJob doit porter la nouvelle --repo : {recorded:?}"
+        );
+    }
+
+    // Scenario project.sdd « l'URL n'a pas pu être appliquée » (0.2.0) bout-en-
+    // bout : le Job seturl de la génération courante existe en échec
+    // définitif ⇒ le patch de status porte `RepoUrlApplied` False/SetUrlFailed,
+    // et la relecture porte bien sur le Job de la génération courante.
+    #[tokio::test]
+    async fn le_statut_rapporte_l_echec_du_job_seturl() {
+        let requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let client = fake_seturl_failed_apiserver(requests.clone());
+        let ctx = Context {
+            client,
+            sandbox_image: "registry.example/vanyline-sandbox:latest".to_string(),
+        };
+        let mut project = make_project(None);
+        project.spec.repo_url = "https://github.com/new/repo".to_string();
+        project.meta_mut().generation = Some(3);
+        apply(&project, &ctx, "ns")
+            .await
+            .expect("reconcile du projet avec Job seturl en échec");
+        let recorded = requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert!(
+            recorded
+                .iter()
+                .any(|r| r
+                    .starts_with("GET /apis/batch/v1/namespaces/ns/jobs/project-demo-seturl-3 ")),
+            "le Job seturl de la génération courante doit être relu : {recorded:?}"
+        );
+        let body = status_patch_body(&requests);
+        assert!(
+            body.contains("RepoUrlApplied"),
+            "le statut doit porter RepoUrlApplied : {body}"
+        );
+        assert!(
+            body.contains("SetUrlFailed"),
+            "la raison doit être SetUrlFailed : {body}"
+        );
+        assert!(
+            !body.contains("sortie interne du Job"),
+            "aucune sortie du Job dans le message : {body}"
         );
     }
 
@@ -2637,6 +2830,23 @@ mod tests {
                 "metadata": { "name": "project-demo-init", "namespace": "ns" },
                 "status": { "succeeded": 1 }
             })
+        } else if path.contains("/jobs/project-demo-seturl-") {
+            // Job seturl de la génération courante (Must project.sdd « Échec
+            // du changement d'URL ») : existant sans issue définitive — le
+            // statut ne porte alors pas de condition `RepoUrlApplied`.
+            serde_json::json!({
+                "apiVersion": "batch/v1",
+                "kind": "Job",
+                "metadata": { "name": "project-demo-seturl", "namespace": "ns" },
+                "spec": {
+                    "template": {
+                        "spec": {
+                            "containers": [ { "name": "git", "image": "i" } ],
+                            "restartPolicy": "Never"
+                        }
+                    }
+                }
+            })
         } else if path.contains("/cronjobs/project-demo-fetch") {
             let mut cronjob = fake_fetch_cronjob_body(Some(fake_fetch_argv()));
             cronjob["status"] = cronjob_status.clone();
@@ -2728,5 +2938,55 @@ mod tests {
         };
         let bytes = serde_json::to_vec(&body).expect("JSON sérialisable");
         http::Response::new(kube::client::Body::from(bytes))
+    }
+
+    /// Apiserver simulé pour le Scenario « l'URL n'a pas pu être appliquée » :
+    /// même motif que `fake_url_change_apiserver`, mais le GET du Job seturl
+    /// répond un Job en échec définitif (condition `Failed`/`True`, avec une
+    /// sortie interne qui ne doit jamais figurer dans le message du statut).
+    fn fake_seturl_failed_apiserver(requests: Arc<Mutex<Vec<String>>>) -> Client {
+        let service = tower::service_fn(move |req: http::Request<kube::client::Body>| {
+            let requests = requests.clone();
+            async move {
+                let (parts, body) = req.into_parts();
+                let bytes = body.collect_bytes().await.unwrap_or_default();
+                let path = parts.uri.path().to_string();
+                requests
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(format!(
+                        "{} {path} {}",
+                        parts.method,
+                        String::from_utf8_lossy(&bytes)
+                    ));
+                let body = if path.ends_with("/jobs/project-demo-seturl-3") {
+                    serde_json::json!({
+                        "apiVersion": "batch/v1",
+                        "kind": "Job",
+                        "metadata": { "name": "project-demo-seturl-3", "namespace": "ns" },
+                        "status": {
+                            "failed": 3,
+                            "conditions": [
+                                {
+                                    "type": "Failed",
+                                    "status": "True",
+                                    "message": "sortie interne du Job",
+                                    "lastTransitionTime": "2026-12-31T00:00:00Z"
+                                }
+                            ]
+                        }
+                    })
+                } else {
+                    return Ok::<_, std::convert::Infallible>(fake_url_change_response(
+                        &path, None,
+                    ));
+                };
+                let bytes = serde_json::to_vec(&body).expect("JSON sérialisable");
+                Ok::<_, std::convert::Infallible>(http::Response::new(kube::client::Body::from(
+                    bytes,
+                )))
+            }
+        });
+        Client::new(service, "ns")
     }
 }

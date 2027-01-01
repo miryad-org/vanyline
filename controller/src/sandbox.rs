@@ -1623,6 +1623,12 @@ pub fn build_sandbox_egress_netpol(
 /// `pod` existe et que son annotation d'empreinte diffère de `spec_hash(spec)` ou est absente ;
 /// `False`/`UpToDate` sinon. `pod` = Pod existant de la sandbox, `None` s'il est absent ou supprimé
 /// (suspension). La phase ne dépend jamais de `RestartPending`.
+/// Must « Image antérieure » (0.2.0) : `RestartPending` vaut aussi
+/// `True`/`ImageOutdated` (message « image de sandbox antérieure à celle de
+/// l'installation ») quand le Pod existe, `spec.image` est absent et l'image
+/// du conteneur `sandbox` diffère de `default_image` ; `SpecDrift` l'emporte
+/// quand les deux sont vrais. `default_image` = `Context.default_image` du
+/// controller (image par défaut posée sur les Pods sans `spec.image`).
 /// `effective` = toolchains effectives résolues par l'appelant via
 /// `effective_toolchains(sandbox, project, ctx)` ; publiées dans
 /// `status.toolchains` (alpha.21, `dsd/workspaces/sandboxes.md#FR-15`) : ordre
@@ -1634,6 +1640,7 @@ pub fn compute_status(
     phase: &str,
     pod: Option<&Pod>,
     effective: &[Toolchain],
+    default_image: &str,
 ) -> SandboxStatus {
     let (status, reason) = match phase {
         "Running" => ("True", "PodRunning"),
@@ -1648,11 +1655,31 @@ pub fn compute_status(
             .and_then(|a| a.get(SPEC_HASH_ANNOTATION))
             != Some(&current)
     });
+    // Must sandbox.sdd « Image antérieure » (0.2.0) : Pod existant, `spec.image`
+    // absent et conteneur `sandbox` sur une image autre que celle par défaut du
+    // contexte — l'installation a changé d'image depuis le démarrage du Pod.
+    // `SpecDrift` l'emporte quand les deux sont vrais (ordre du branchement).
+    let image_outdated = sandbox.spec.image.is_none()
+        && pod.is_some_and(|p| {
+            p.spec.as_ref().is_some_and(|spec| {
+                spec.containers
+                    .iter()
+                    .find(|c| c.name == SANDBOX_CONTAINER_NAME)
+                    .and_then(|c| c.image.as_deref())
+                    .is_some_and(|image| image != default_image)
+            })
+        });
     let (restart_status, restart_reason, restart_message) = if drift {
         (
             "True",
             "SpecDrift",
             "spec modifiée depuis le démarrage du Pod",
+        )
+    } else if image_outdated {
+        (
+            "True",
+            "ImageOutdated",
+            "image de sandbox antérieure à celle de l'installation",
         )
     } else {
         ("False", "UpToDate", "pod à jour avec la spec courante")
@@ -2005,7 +2032,7 @@ async fn apply(sandbox: &Sandbox, ctx: &Context, ns: &str) -> Result<Action, Con
     // réconciliation et publiées dans `status.toolchains` — sans incidence sur le
     // hash de spec ni sur `RestartPending`.
     let effective = effective_toolchains(sandbox, &project, &pod_ctx);
-    let status = compute_status(sandbox, &phase, status_pod, &effective);
+    let status = compute_status(sandbox, &phase, status_pod, &effective, &ctx.default_image);
     let patch = serde_json::json!({ "status": status });
     sandboxes
         .patch_status(
@@ -2139,13 +2166,18 @@ mod tests {
         ApplicationSpec, IngressControllerRef, ProjectSpec, ProjectStatus, SandboxSpec,
     };
 
+    /// Image par défaut du contexte — même valeur que `Context::default_image`
+    /// du controller ; passée à `compute_status` comme image de comparaison
+    /// (`ImageOutdated`, Must sandbox.sdd « Image antérieure »).
+    const DEFAULT_IMAGE_TEST: &str = "registry.example/vanyline-sandbox:latest";
+
     fn make_ctx() -> SandboxPodContext {
         SandboxPodContext {
             owner_name: "alice".to_string(),
             owner_pvc_name: "owner-alice-home".to_string(),
             owner_service_account: "owner-alice".to_string(),
             token_issuer: "https://k8s.example".to_string(),
-            default_image: "registry.example/vanyline-sandbox:latest".to_string(),
+            default_image: DEFAULT_IMAGE_TEST.to_string(),
             toolchain_image_rust: "docker.io/library/rust:slim-trixie".to_string(),
             toolchain_image_node: "docker.io/library/node:trixie-slim".to_string(),
             toolchain_image_docker: "IMG-DOCKER".to_string(),
@@ -3715,7 +3747,7 @@ mod tests {
     #[test]
     fn compute_status_running() {
         let sandbox = make_sandbox("demo-branch", vec![], None);
-        let status = compute_status(&sandbox, "Running", None, &[]);
+        let status = compute_status(&sandbox, "Running", None, &[], DEFAULT_IMAGE_TEST);
 
         assert_eq!(status.phase, Some("Running".to_string()));
         assert_eq!(status.service, Some("sandbox-demo-branch".to_string()));
@@ -3728,7 +3760,7 @@ mod tests {
     #[test]
     fn compute_status_provisioning() {
         let sandbox = make_sandbox("demo-branch", vec![], None);
-        let status = compute_status(&sandbox, "Provisioning", None, &[]);
+        let status = compute_status(&sandbox, "Provisioning", None, &[], DEFAULT_IMAGE_TEST);
 
         assert_eq!(status.phase, Some("Provisioning".to_string()));
         assert_eq!(status.service, Some("sandbox-demo-branch".to_string()));
@@ -3741,7 +3773,7 @@ mod tests {
     #[test]
     fn compute_status_suspended() {
         let sandbox = make_sandbox("demo-branch", vec![], None);
-        let status = compute_status(&sandbox, "Suspended", None, &[]);
+        let status = compute_status(&sandbox, "Suspended", None, &[], DEFAULT_IMAGE_TEST);
 
         assert_eq!(status.phase, Some("Suspended".to_string()));
         assert_eq!(status.service, Some("sandbox-demo-branch".to_string()));
@@ -3760,7 +3792,7 @@ mod tests {
         // Les langages du Project ne doivent pas fusionner avec la spec explicite.
         let project = make_project_with_languages(&["rust"]);
         let effective = effective_toolchains(&sandbox, &project, &make_ctx());
-        let status = compute_status(&sandbox, "Running", None, &effective);
+        let status = compute_status(&sandbox, "Running", None, &effective, DEFAULT_IMAGE_TEST);
 
         assert_eq!(
             status.toolchains.len(),
@@ -3786,7 +3818,7 @@ mod tests {
         let project = make_project_with_languages(&["rust", "vue"]);
         let ctx = make_ctx();
         let effective = effective_toolchains(&sandbox, &project, &ctx);
-        let status = compute_status(&sandbox, "Running", None, &effective);
+        let status = compute_status(&sandbox, "Running", None, &effective, DEFAULT_IMAGE_TEST);
 
         assert_eq!(
             status.toolchains.len(),
@@ -3814,7 +3846,7 @@ mod tests {
         // Project sans status => aucune langue détectée.
         let project = make_project(None);
         let effective = effective_toolchains(&sandbox, &project, &make_ctx());
-        let status = compute_status(&sandbox, "Running", None, &effective);
+        let status = compute_status(&sandbox, "Running", None, &effective, DEFAULT_IMAGE_TEST);
 
         assert!(
             status.toolchains.is_empty(),
@@ -3831,7 +3863,13 @@ mod tests {
 
         let project = make_project_with_languages(&["rust"]);
         let effective = effective_toolchains(&sandbox, &project, &ctx);
-        let status = compute_status(&sandbox, "Running", Some(&pod), &effective);
+        let status = compute_status(
+            &sandbox,
+            "Running",
+            Some(&pod),
+            &effective,
+            DEFAULT_IMAGE_TEST,
+        );
         let rp = condition(&status, "RestartPending");
         assert_eq!(rp.status, "False");
         assert_eq!(rp.reason, "UpToDate");
@@ -3841,7 +3879,13 @@ mod tests {
         // de spec (et donc `RestartPending`) ne bouge pas.
         let project2 = make_project_with_languages(&["rust", "python"]);
         let effective2 = effective_toolchains(&sandbox, &project2, &ctx);
-        let status2 = compute_status(&sandbox, "Running", Some(&pod), &effective2);
+        let status2 = compute_status(
+            &sandbox,
+            "Running",
+            Some(&pod),
+            &effective2,
+            DEFAULT_IMAGE_TEST,
+        );
         assert_eq!(
             status2.toolchains.len(),
             2,
@@ -3865,6 +3909,29 @@ mod tests {
                 annotations,
                 ..Default::default()
             },
+            ..Default::default()
+        }
+    }
+
+    /// Pod dont le conteneur `sandbox` porte `image` et, optionnellement,
+    /// l'annotation d'empreinte de spec — pour la raison `ImageOutdated`
+    /// (Must sandbox.sdd « Image antérieure »).
+    fn pod_with_sandbox_container(image: &str, hash: Option<&str>) -> Pod {
+        let annotations =
+            hash.map(|h| BTreeMap::from([(SPEC_HASH_ANNOTATION.to_string(), h.to_string())]));
+        Pod {
+            metadata: ObjectMeta {
+                annotations,
+                ..Default::default()
+            },
+            spec: Some(PodSpec {
+                containers: vec![Container {
+                    name: SANDBOX_CONTAINER_NAME.to_string(),
+                    image: Some(image.to_string()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
             ..Default::default()
         }
     }
@@ -3921,7 +3988,7 @@ mod tests {
         let old = make_sandbox("demo-branch", vec![], None);
         let pod = pod_annotated(Some(&spec_hash(&old.spec)));
         let new = make_sandbox("demo-branch", vec![make_rust_tc(BTreeMap::new())], None);
-        let status = compute_status(&new, "Running", Some(&pod), &[]);
+        let status = compute_status(&new, "Running", Some(&pod), &[], DEFAULT_IMAGE_TEST);
         assert_eq!(status.phase.as_deref(), Some("Running"));
         let rp = condition(&status, "RestartPending");
         assert_eq!(rp.status, "True");
@@ -3933,12 +4000,12 @@ mod tests {
     fn restart_pending_faux_apres_redemarrage() {
         let sandbox = make_sandbox("demo-branch", vec![make_rust_tc(BTreeMap::new())], None);
         let pod = pod_annotated(Some(&spec_hash(&sandbox.spec)));
-        let running = compute_status(&sandbox, "Running", Some(&pod), &[]);
+        let running = compute_status(&sandbox, "Running", Some(&pod), &[], DEFAULT_IMAGE_TEST);
         let rp = condition(&running, "RestartPending");
         assert_eq!(rp.status, "False");
         assert_eq!(rp.reason, "UpToDate");
 
-        let suspended = compute_status(&sandbox, "Suspended", None, &[]);
+        let suspended = compute_status(&sandbox, "Suspended", None, &[], DEFAULT_IMAGE_TEST);
         let rp = condition(&suspended, "RestartPending");
         assert_eq!(rp.status, "False");
         assert_eq!(rp.reason, "UpToDate");
@@ -3948,10 +4015,49 @@ mod tests {
     fn restart_pending_pod_sans_annotation() {
         let sandbox = make_sandbox("demo-branch", vec![], None);
         let pod = pod_annotated(None);
-        let status = compute_status(&sandbox, "Running", Some(&pod), &[]);
+        let status = compute_status(&sandbox, "Running", Some(&pod), &[], DEFAULT_IMAGE_TEST);
         let rp = condition(&status, "RestartPending");
         assert_eq!(rp.status, "True");
         assert_eq!(rp.reason, "SpecDrift");
+    }
+
+    // Scenario sandbox.sdd: sandbox restée sur l'ancienne image (0.2.0, Must
+    // « Image antérieure ») : Pod existant, `spec.image` absent et conteneur
+    // `sandbox` sur une image autre que celle par défaut du contexte ⇒
+    // `RestartPending` True/ImageOutdated ; avec `spec.image` explicite,
+    // l'image posée par l'utilisateur n'est jamais « antérieure » ⇒ False.
+    #[test]
+    fn sandbox_restee_sur_l_ancienne_image() {
+        let old_image = "registry.example/vanyline-sandbox:ancienne";
+
+        // Pod sur l'ancienne image, spec inchangée (empreinte concordante).
+        let sandbox = make_sandbox("demo-branch", vec![], None);
+        let pod = pod_with_sandbox_container(old_image, Some(&spec_hash(&sandbox.spec)));
+        let status = compute_status(&sandbox, "Running", Some(&pod), &[], DEFAULT_IMAGE_TEST);
+        let rp = condition(&status, "RestartPending");
+        assert_eq!(rp.status, "True");
+        assert_eq!(rp.reason, "ImageOutdated");
+        assert_eq!(
+            rp.message,
+            "image de sandbox antérieure à celle de l'installation"
+        );
+
+        // `spec.image` explicite : le Pod concordant avec sa spec, aucun
+        // redémarrage n'est annoncé — même si son image diffère du défaut.
+        let mut explicite = make_sandbox("demo-branch", vec![], None);
+        explicite.spec.image = Some(old_image.to_string());
+        let pod_explicite =
+            pod_with_sandbox_container(old_image, Some(&spec_hash(&explicite.spec)));
+        let status2 = compute_status(
+            &explicite,
+            "Running",
+            Some(&pod_explicite),
+            &[],
+            DEFAULT_IMAGE_TEST,
+        );
+        let rp2 = condition(&status2, "RestartPending");
+        assert_eq!(rp2.status, "False");
+        assert_eq!(rp2.reason, "UpToDate");
     }
 
     // ===== pod_phase (sandbox.sdd, tâche 0.2.0 « retour d'alpha.7 ») =====
@@ -6117,7 +6223,7 @@ mod tests {
     #[test]
     fn status_failed_ready_false_not_running() {
         let sandbox = make_sandbox("demo-branch", vec![], None);
-        let status = compute_status(&sandbox, "Failed", None, &[]);
+        let status = compute_status(&sandbox, "Failed", None, &[], DEFAULT_IMAGE_TEST);
         assert_eq!(status.phase.as_deref(), Some("Failed"));
         let ready = &status.conditions[0];
         assert_eq!(ready.type_, "Ready");
@@ -6130,7 +6236,7 @@ mod tests {
         let mut sandbox = make_sandbox("demo-branch", vec![], None);
         sandbox.meta_mut().generation = Some(3);
         for phase in ["Provisioning", "Running", "Suspended", "Failed"] {
-            let status = compute_status(&sandbox, phase, None, &[]);
+            let status = compute_status(&sandbox, phase, None, &[], DEFAULT_IMAGE_TEST);
             assert_eq!(
                 status.service.as_deref(),
                 Some("sandbox-demo-branch"),
