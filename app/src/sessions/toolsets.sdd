@@ -107,6 +107,7 @@ Must:
     `G_home` le nomment.
   `G_authoring` (0.1.1) : aucune fonction, skills `config-sessions` et `toolset-authoring` ; onze toolsets sont publiés (les sept d'origine, `G_feeds`, `G_authoring`, `G_delegate`, `G_project_sandboxes`).
   **`G_review` (0.2.0)** : toolset de lecture seule, dépendance `sandbox`, fonctions transmises sans transformation et documentées : `code_health`, `specdd`, `read_file`, `list_directory`, `find_files`, `search`, `lsp_diagnostics`. Aucune écriture, aucune commande. Les contextes `G_project` et `G_sandbox` publiés le listent ; il compte parmi les toolsets publiés.
+  **`G_todo` (0.2.0)** : toolset de dépendance `todo` (module natif de miryad-core), fonctions `add`, `set_status`, `list`, `get` transmises sans transformation et documentées, avec un skill `todo` : pour un travail de plus de deux étapes, écrire la liste d'abord, passer une tâche `in_progress` avant de la faire et `done` après. Les contextes `G_home`, `G_project` et `G_sandbox` le listent ; il compte parmi les toolsets publiés.
 
 Must not:
   Enregistrer dans le registre de ressources des sessions une entité autre que les entités de configuration de
@@ -239,7 +240,13 @@ Scenario: le toolset de relecture ne peut rien exécuter
   When on liste ses fonctions
   Then les sept ci-dessus, ni `execute_command` ni aucune écriture
 
+Scenario: la todo est offerte aux agents
+  Given les toolsets publiés
+  When on assemble le contexte d'une sandbox
+  Then `G_todo` y figure, ses quatre fonctions et son skill ; `G_config` ne le liste pas
+
 Tasks:
+  [ ] 0.2.0 toolset `G_todo` ; après miryad-core 0.15.0 ; test d'abord avec un run réel qui ajoute une tâche.
   [ ] 0.2.0 toolset `G_review` ; tests d'abord.
   [x] 0.2.0 `G_project_sandboxes` et son skill, adapter les comptes de toolsets publiés ; après ./project_module.sdd ; test d'abord.
       Validé 2026-12-31 : validator Sonnet (lot 0.2.0-alpha.7).

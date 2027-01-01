@@ -50,6 +50,7 @@ Must:
     casser l'écran.
   Passer exclusivement par `./api/` (aucun `fetch` direct dans le composant).
   **Agent externe (0.2.0, `kind = 'sandbox'` seulement, `dsd/app/acp.md#FR-1`)** : si l'utilisateur a au moins une déclaration, une liste « Agent » (nom accessible) au-dessus du chat propose « Vanyline » (défaut) puis chaque déclaration. Changer de valeur ouvre une nouvelle session avec cet agent et la montre ; la valeur suit la session montrée et vaut pour les sessions suivantes de ce contexte. C'est la seule dérogation à « ne jamais choisir un agent » ; les autres écrans n'ont rien. Liste des déclarations illisible : pas de liste, le chat fonctionne comme avant.
+  **Todo de la session (0.2.0, ./ChatTodo.vue)** : quand la session montrée a une liste non vide, un bandeau au-dessus du chat l'affiche : titre « Tâches 2/5 » (faites/total) repliable, une ligne par tâche avec son état par un signe et un nom accessible (à faire, en cours, faite), la tâche en cours mise en évidence ; hauteur bornée avec défilement interne, utilisable à 360 px. Elle vient de `todo` de l'historique à l'ouverture, puis des `todo_changed` du flux (`payload`). Changer de session change la liste.
 
 Must not:
   Contenir de logique de domaine (outils, droits : tout est côté serveur).
@@ -122,7 +123,18 @@ Scenario: pas de choix ailleurs
   When ContextChat s'affiche
   Then aucune liste « Agent »
 
+Scenario: la todo avance sous les yeux
+  Given une session à l'historique sans tâche
+  When le flux apporte `todo_changed` à deux tâches, puis la première `done`
+  Then le bandeau apparaît « Tâches 0/2 » puis « Tâches 1/2 »
+
+Scenario: pas de todo
+  Given une session sans tâche
+  When elle s'affiche
+  Then aucun bandeau
+
 Tasks:
+  [ ] 0.2.0 bandeau de la todo ; après lymailleTransport ; tests d'abord.
   [ ] 0.2.0 choix d'un agent externe sur l'écran d'une sandbox ; tests d'abord.
   [x] 0.2.0 : fournir `subSessionLoaderKey` ; après chatRender ; test d'abord.
       Validé 2026-12-30 : validator Sonnet (lot 0.2.0-alpha.7).
