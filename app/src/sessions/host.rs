@@ -612,21 +612,23 @@ impl VnlLymailleHost {
         Some(utilisables)
     }
 
-    /// Nomme `G_delegate` dans le contexte `ctx` (motif `ajouter_toolsets_personnels`) —
-    /// seulement si la liste de sous-agents du projet de `context` n'est pas vide
-    /// (`host.sdd`, `G_delegate` 0.2.0, `dsd/app/sessions.md#DEC-21`) : même règle de
-    /// lecture que `delegation_subagents` — liste absente, illisible ou vide ⇒ pas de
-    /// `G_delegate`, donc aucun avis « toolset omitted » à l'assemblage (le module brut
-    /// `delegate` ne monte que pour une liste non vide). Une panne de cette lecture
-    /// n'empêche pas d'ouvrir l'écran : le contexte est rendu SANS `G_delegate`. Sur
+    /// Nomme les toolsets de délégation dans le contexte `ctx` (motif
+    /// `ajouter_toolsets_personnels`) — seulement si la liste de sous-agents du projet de
+    /// `context` n'est pas vide (`host.sdd`, `G_delegate` 0.2.0, `dsd/app/sessions.md#DEC-21`) :
+    /// même règle de lecture que `delegation_subagents` — liste absente, illisible ou vide ⇒
+    /// pas de délégation, donc aucun avis « toolset omitted » à l'assemblage (le module brut
+    /// `delegate` ne monte que pour une liste non vide). Nomme `G_delegate`, puis — quand la
+    /// liste contient `G_validator` ET que le contexte liste `G_sandbox` (donc un contexte de
+    /// sandbox) — `G_review` (0.2.0 « validateur d'office », `host.sdd`). Une panne de cette
+    /// lecture n'empêche pas d'ouvrir l'écran : le contexte est rendu SANS délégation. Sur
     /// refus de la crate toolsets, le clone est conservé — le nom est ignoré.
-    async fn nommer_delegate_si_liste(
+    async fn nommer_toolsets_delegation(
         &self,
         ctx: lymaille::ToolsetContext,
         context: &str,
         caller: &CallerPrincipal,
     ) -> lymaille::ToolsetContext {
-        // Liste absente, illisible, contexte hors portée ou panne : pas de `G_delegate`.
+        // Liste absente, illisible, contexte hors portée ou panne : pas de délégation.
         let Ok(Some(liste)) = self.delegation_subagents(context, caller).await else {
             return ctx;
         };
@@ -634,16 +636,39 @@ impl VnlLymailleHost {
             return ctx;
         }
         // `with_toolset` consomme le contexte ; sur refus de la crate on conserve le clone.
-        if let Ok(suivant) = ctx
+        let Ok(mut suivant) = ctx
             .clone()
             .with_toolset(crate::sessions::toolsets::G_VANYLINE_DELEGATE.to_string())
-        {
-            return suivant;
+        else {
+            tracing::debug!(
+                "VNL-APP-SES-105: hôte lymaille — `G_delegate` refusé par la crate toolsets, ignoré"
+            );
+            return ctx;
+        };
+        // `G_review` seulement si la liste contient `G_validator` et que le contexte liste
+        // `G_sandbox` (`host.sdd`, 0.2.0 « validateur d'office ») — de fait les contextes de
+        // sandbox uniquement : la dépendance `sandbox` de `G_review` ne se monte jamais en
+        // contexte projet (le rôle `"sandbox"` n'y est jamais accordé).
+        let relecture_permise = liste
+            .iter()
+            .any(|nom| nom == crate::sessions::catalog::G_VANYLINE_VALIDATOR)
+            && suivant
+                .toolset_names()
+                .iter()
+                .any(|nom| nom == crate::sessions::toolsets::G_VANYLINE_SANDBOX);
+        if relecture_permise {
+            if let Ok(apres) = suivant
+                .clone()
+                .with_toolset(crate::sessions::toolsets::G_VANYLINE_REVIEW.to_string())
+            {
+                suivant = apres;
+            } else {
+                tracing::debug!(
+                    "VNL-APP-SES-105: hôte lymaille — `G_review` refusé par la crate toolsets, ignoré"
+                );
+            }
         }
-        tracing::debug!(
-            "VNL-APP-SES-105: hôte lymaille — `G_delegate` refusé par la crate toolsets, ignoré"
-        );
-        ctx
+        suivant
     }
 }
 
@@ -937,11 +962,10 @@ impl LymailleHost for VnlLymailleHost {
                 }
             };
             let ctx = project_context(id, &owner, &name, &entity)?;
-            // `G_delegate` seulement si la liste de sous-agents du projet n'est pas vide
-            // (`host.sdd`, `G_delegate` 0.2.0, `dsd/app/sessions.md#DEC-21`) — après les
-            // toolsets de l'application, avant le contexte attribué et les toolsets
-            // personnels.
-            let ctx = self.nommer_delegate_si_liste(ctx, id, caller).await;
+            // Toolsets de délégation (`G_delegate` ; `G_review` jamais ici — le contexte
+            // projet ne liste pas `G_sandbox`) — après les toolsets de l'application, avant
+            // le contexte attribué et les toolsets personnels (`host.sdd`, 0.2.0).
+            let ctx = self.nommer_toolsets_delegation(ctx, id, caller).await;
             // Contexte attribué de l'APPELANT (`FR-25`, `DEC-20`) : ajouté après les toolsets
             // de l'application et avant les toolsets personnels — l'écran projet.
             let ctx = self
@@ -979,10 +1003,10 @@ impl LymailleHost for VnlLymailleHost {
             }
         };
         let ctx = sandbox_context(id, &owner, &name, &entity)?;
-        // `G_delegate` seulement si la liste de sous-agents du projet de la sandbox n'est
-        // pas vide (`host.sdd`, `G_delegate` 0.2.0) — après les toolsets de l'application,
-        // avant le contexte attribué et les toolsets personnels.
-        let ctx = self.nommer_delegate_si_liste(ctx, id, caller).await;
+        // Toolsets de délégation (`G_delegate` ; `G_review` quand la liste contient
+        // `G_validator` — 0.2.0 « validateur d'office », `host.sdd`) — après les toolsets de
+        // l'application, avant le contexte attribué et les toolsets personnels.
+        let ctx = self.nommer_toolsets_delegation(ctx, id, caller).await;
         // Contexte attribué de l'APPELANT (`FR-25`, `DEC-20`) : pour le projet dont la
         // sandbox dépend (`spec.project`), emplacement `sandbox` — ajouté après les toolsets
         // de l'application et avant les toolsets personnels.
@@ -1141,10 +1165,12 @@ impl LymailleHost for VnlLymailleHost {
     /// de l'APPELANT pour ce projet — contexte projet nommé directement ; contexte sandbox
     /// obtenu par la relecture gateway de la sandbox (motif `shared_memory_reference`) —
     /// privée des agents qui ne sont plus utilisables (sous-agent privé de l'appelant ou
-    /// sous-agent du catalogue, nature `sub` ; liste vide permise). Sans ligne, contexte
-    /// d'un autre type, sandbox absente ou lecture en panne : `None` (la définition de
-    /// l'agent s'applique ; la panne est tracée `VNL-APP-SES-117` SANS CONTENU — jamais
-    /// `HostError` sur ce chemin).
+    /// sous-agent du catalogue, nature `sub` ; liste vide permise). Sans ligne, le défaut
+    /// `["G_validator"]` est rendu TEL QUEL, sans filtrage (0.2.0 « validateur d'office »,
+    /// `host.sdd` — remplace « sans ligne : `None` ») ; une ligne, même vide, l'emporte.
+    /// Contexte d'un autre type, sandbox absente, projet de la sandbox inconnu ou lecture en
+    /// panne : `None` (la définition de l'agent s'applique ; la panne est tracée
+    /// `VNL-APP-SES-117` SANS CONTENU — jamais `HostError` sur ce chemin).
     async fn delegation_subagents(
         &self,
         context: &str,
@@ -1178,7 +1204,13 @@ impl LymailleHost for VnlLymailleHost {
             .await
         {
             Ok(Some(ligne)) => ligne,
-            Ok(None) => return Ok(None),
+            // Sans ligne : le validateur d'office (0.2.0, `host.sdd`) — rendu TEL QUEL, sans
+            // filtrage ; une ligne, même vide, l'emporte (branche `Ok(Some)` ci-dessus).
+            Ok(None) => {
+                return Ok(Some(vec![
+                    crate::sessions::catalog::G_VANYLINE_VALIDATOR.to_string(),
+                ]));
+            }
             Err(_) => {
                 tracing::warn!(
                     "VNL-APP-SES-117: hôte lymaille — lecture de la liste de sous-agents du projet en échec"
@@ -1866,7 +1898,7 @@ mod tests {
     /// que depuis le projet, `dsd/app/sessions.md#FR-21`).
     #[tokio::test]
     async fn les_contextes_d_ecran_nomment_leurs_toolsets() {
-        let (host, _state, ids, _) = host_with(&[("sub-ana", "ana")], |g| {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |g| {
             g.projects
                 .insert(("ana".to_string(), "mon-projet".to_string()));
             g.sandboxes.insert(
@@ -1875,6 +1907,10 @@ mod tests {
             );
         })
         .await;
+        // Test hors délégation : ligne de sous-agents vide — sans elle, le validateur
+        // d'office (`host.sdd`, 0.2.0) nommerait `G_delegate` aux deux contextes.
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        poser_ligne_subagents(&db, ana, "mon-projet", &[]).await;
         let projet = host
             .resolve_context(&h_project_id("mon-projet"), &caller_for(&ids, "sub-ana"))
             .await
@@ -2398,6 +2434,11 @@ mod tests {
         })
         .await;
         let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        let bob = *ids.get("sub-bob").expect("Bob dans les fixtures");
+        // Test hors délégation : lignes vides — sans elles, le validateur d'office
+        // (`host.sdd`, 0.2.0) nommerait `G_delegate` aux contextes des deux sandboxes.
+        poser_ligne_subagents(&db, ana, "mon-projet", &[]).await;
+        poser_ligne_subagents(&db, bob, "mon-projet", &[]).await;
         poser_toolset_prive(&db, ana, "mes_outils", true).await;
         poser_preference(
             &db,
@@ -2460,6 +2501,9 @@ mod tests {
         .await;
         let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
         let bob = *ids.get("sub-bob").expect("Bob dans les fixtures");
+        // Test hors délégation : ligne vide — sans elle, le validateur d'office
+        // (`host.sdd`, 0.2.0) nommerait `G_delegate` au contexte de la sandbox.
+        poser_ligne_subagents(&db, ana, "mon-projet", &[]).await;
         // Un brouillon jamais activé (d'Ana) et le toolset actif d'un autre (de Bob) ;
         // « supprime » ne désigne aucune ligne.
         poser_toolset_prive(&db, ana, "brouillon_seul", false).await;
@@ -2501,6 +2545,9 @@ mod tests {
         })
         .await;
         let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        // Test hors délégation : ligne vide — sans elle, le validateur d'office
+        // (`host.sdd`, 0.2.0) nommerait `G_delegate` au contexte du projet.
+        poser_ligne_subagents(&db, ana, "mon-projet", &[]).await;
         poser_toolset_prive(&db, ana, "mes_outils", true).await;
         let id = h_project_id("mon-projet");
         let sans = host
@@ -2569,6 +2616,10 @@ mod tests {
         .insert(&db)
         .await
         .expect("lien d'owner posé");
+        // Test hors délégation : ligne vide — sans elle, le validateur d'office
+        // (`host.sdd`, 0.2.0) nommerait `G_delegate` au contexte du projet, et le
+        // module `delegate` n'est pas monté ici (avis « toolset omitted »).
+        poser_ligne_subagents(&db, ana.id, "mon-projet", &[]).await;
         poser_toolset_prive(&db, ana.id, "mes_outils", true).await;
         poser_preference(
             &db,
@@ -2970,6 +3021,12 @@ mod tests {
         })
         .await;
         let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        let bob = *ids.get("sub-bob").expect("Bob dans les fixtures");
+        // Test hors délégation : lignes vides — sans elles, le validateur d'office
+        // (`host.sdd`, 0.2.0) nommerait `G_delegate` aux contextes des trois projets.
+        poser_ligne_subagents(&db, ana, "p", &[]).await;
+        poser_ligne_subagents(&db, ana, "autre", &[]).await;
+        poser_ligne_subagents(&db, bob, "p", &[]).await;
         // Le toolset que le contexte attribué nomme existe : toolset privé actif d'Ana.
         poser_toolset_prive(&db, ana, "forge", true).await;
         let contexte = lymaille::ToolsetContext::new(
@@ -3122,6 +3179,10 @@ mod tests {
         })
         .await;
         let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        // Test hors délégation : lignes vides — sans elles, le validateur d'office
+        // (`host.sdd`, 0.2.0) nommerait `G_delegate` aux contextes des deux projets.
+        poser_ligne_subagents(&db, ana, "p", &[]).await;
+        poser_ligne_subagents(&db, ana, "casse", &[]).await;
 
         // Disparu : la ligne d'attribution nomme un contexte absent des deux tables.
         poser_attribution(
@@ -3278,6 +3339,9 @@ mod tests {
         })
         .await;
         let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        // Test hors délégation : ligne vide — sans elle, le validateur d'office
+        // (`host.sdd`, 0.2.0) nommerait `G_delegate` au contexte du projet.
+        poser_ligne_subagents(&db, ana, "p", &[]).await;
         poser_toolset_prive(&db, ana, "forge", true).await;
         let contexte = lymaille::ToolsetContext::new(
             "contexte-attribue".to_string(),
@@ -3609,6 +3673,9 @@ mod tests {
         })
         .await;
         let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        // Test hors délégation : ligne vide — sans elle, le validateur d'office
+        // (`host.sdd`, 0.2.0) nommerait `G_delegate` au contexte du projet.
+        poser_ligne_subagents(&db, ana, "p", &[]).await;
         poser_toolset_prive(&db, ana, "forge", true).await;
         let contexte =
             lymaille::ToolsetContext::new("G_partage".to_string(), lymaille::ContextLevel::Shared)
@@ -3673,6 +3740,9 @@ mod tests {
         })
         .await;
         let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        // Test hors délégation : ligne vide — sans elle, le validateur d'office
+        // (`host.sdd`, 0.2.0) nommerait `G_delegate` au contexte du projet.
+        poser_ligne_subagents(&db, ana, "p", &[]).await;
         poser_toolset_prive(&db, ana, "forge", true).await;
         let contexte = lymaille::ToolsetContext::new(
             "contexte-doublonneur".to_string(),
@@ -3724,6 +3794,9 @@ mod tests {
         })
         .await;
         let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        // Test hors délégation : ligne vide — sans elle, le validateur d'office
+        // (`host.sdd`, 0.2.0) nommerait `G_delegate` au contexte du projet.
+        poser_ligne_subagents(&db, ana, "p", &[]).await;
         poser_toolset_prive(&db, ana, "forge", true).await;
         poser_toolset_prive(&db, ana, "mes_outils", true).await;
         let contexte = lymaille::ToolsetContext::new(
@@ -3863,8 +3936,9 @@ mod tests {
 
     /// Scenario: `la liste du projet remplace celle de l'agent` (`host.sdd`, `FR-28`,
     /// `DEC-21`) : le projet dont la ligne nomme `relecteur` le rend ; le projet à liste
-    /// vide rend la liste vide (aucune délégation) ; le projet sans ligne rend `None` (la
-    /// définition de l'agent s'applique).
+    /// vide rend la liste vide (aucune délégation) ; le projet sans ligne rend le défaut
+    /// `["G_validator"]` (0.2.0 « validateur d'office », `host.sdd` — remplace « sans
+    /// ligne : `None` » ; le Scenario d'origine est périmé).
     #[tokio::test]
     async fn la_liste_du_projet_remplace_celle_de_l_agent() {
         let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |_| {}).await;
@@ -3893,8 +3967,56 @@ mod tests {
             host.delegation_subagents(&h_project_id("sans-ligne"), &caller)
                 .await
                 .expect("la résolution réussit"),
-            None,
-            "sans ligne, la définition de l'agent s'applique"
+            Some(vec![
+                crate::sessions::catalog::G_VANYLINE_VALIDATOR.to_string()
+            ]),
+            "sans ligne, le validateur d'office est proposé (0.2.0)"
+        );
+    }
+
+    /// Scenario: `validateur sans réglage` (`host.sdd`, 0.2.0) : sans ligne, le défaut
+    /// `["G_validator"]` est rendu TEL QUEL (sans filtrage d'utilisabilité) ; une ligne, même
+    /// vide, l'emporte ; une ligne qui nomme un sous-agent réel le rend — le filtrage
+    /// d'utilisabilité ne s'applique qu'aux listes réglées, pas au défaut.
+    #[tokio::test]
+    async fn validateur_sans_reglage() {
+        let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |g| {
+            for projet in ["sans-ligne", "liste-vide", "avec-dev"] {
+                g.projects.insert(("ana".to_string(), projet.to_string()));
+            }
+        })
+        .await;
+        let ana = *ids.get("sub-ana").expect("Ana dans les fixtures");
+        // « dev » doit être un sous-agent réel pour survivre au filtrage d'utilisabilité de
+        // la liste réglée (sinon il serait retiré et la liste rendue vide).
+        poser_sous_agent_prive(&db, ana, "dev").await;
+        poser_ligne_subagents(&db, ana, "liste-vide", &[]).await;
+        poser_ligne_subagents(&db, ana, "avec-dev", &["dev"]).await;
+        // "sans-ligne" : aucune ligne pour (ana, "sans-ligne").
+
+        let caller = caller_for(&ids, "sub-ana");
+        assert_eq!(
+            host.delegation_subagents(&h_project_id("sans-ligne"), &caller)
+                .await
+                .expect("la résolution réussit"),
+            Some(vec![
+                crate::sessions::catalog::G_VANYLINE_VALIDATOR.to_string()
+            ]),
+            "sans ligne, le défaut propose le validateur d'office"
+        );
+        assert_eq!(
+            host.delegation_subagents(&h_project_id("liste-vide"), &caller)
+                .await
+                .expect("la résolution réussit"),
+            Some(vec![]),
+            "une ligne, même vide, l'emporte sur le défaut"
+        );
+        assert_eq!(
+            host.delegation_subagents(&h_project_id("avec-dev"), &caller)
+                .await
+                .expect("la résolution réussit"),
+            Some(vec!["dev".to_string()]),
+            "une ligne qui nomme un sous-agent réel le rend"
         );
     }
 
@@ -4079,10 +4201,13 @@ mod tests {
     /// Scenario: `le toolset de délégation suit la liste du projet` (`host.sdd`, 0.2.0,
     /// `dsd/app/sessions.md#DEC-21`) : le projet dont la liste nomme un sous-agent nomme
     /// `G_delegate` EN PLUS des autres toolsets, en contexte projet comme en contexte
-    /// sandbox ; le projet sans liste (liste vide, ligne illisible, sans ligne) ne le nomme
-    /// pas — donc aucun avis « toolset omitted » à l'assemblage (vérifié par le run réel
+    /// sandbox ; le projet SANS ligne nomme aussi `G_delegate` (défaut `["G_validator"]`,
+    /// 0.2.0 « validateur d'office ») et, en contexte sandbox, `G_review` ; le projet à
+    /// liste vide ou à ligne illisible ne nomme pas `G_delegate` — donc aucun avis « toolset
+    /// omitted » à l'assemblage (vérifié par le run réel
     /// `un_run_reel_delegue_depuis_la_liste_puis_vers_une_sandbox`).
     #[tokio::test]
+    #[allow(clippy::too_many_lines)] // un cas par forme de liste du projet (Scenario « le toolset de délégation suit la liste du projet », `host.sdd`)
     async fn le_toolset_delegation_suit_la_liste_du_projet() {
         let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |g| {
             for projet in ["p", "vide", "illisible", "sans-ligne"] {
@@ -4093,6 +4218,10 @@ mod tests {
             g.sandboxes.insert(
                 ("ana".to_string(), "vide-web".to_string()),
                 "vide".to_string(),
+            );
+            g.sandboxes.insert(
+                ("ana".to_string(), "sans-web".to_string()),
+                "sans-ligne".to_string(),
             );
         })
         .await;
@@ -4124,7 +4253,29 @@ mod tests {
             "le projet dont la liste nomme un sous-agent nomme `G_delegate` en plus des autres toolsets"
         );
 
-        for projet in ["vide", "illisible", "sans-ligne"] {
+        // Projet sans ligne : le défaut `["G_validator"]` est non vide, donc `G_delegate` est
+        // nommé ; le contexte projet ne liste pas `G_sandbox`, donc jamais `G_review`.
+        let projet_sans_ligne = host
+            .resolve_context(&h_project_id("sans-ligne"), &caller)
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte du projet se rend");
+        assert_eq!(
+            projet_sans_ligne.toolset_names(),
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
+                crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_FEEDS,
+                crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
+                crate::sessions::toolsets::G_VANYLINE_DELEGATE,
+            ],
+            "le projet sans ligne nomme `G_delegate` (défaut) mais pas `G_review`"
+        );
+
+        for projet in ["vide", "illisible"] {
             let contexte = host
                 .resolve_context(&h_project_id(projet), &caller)
                 .await
@@ -4141,7 +4292,7 @@ mod tests {
                     crate::sessions::toolsets::G_VANYLINE_FEEDS,
                     crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
                 ],
-                "le projet {projet} (liste vide, illisible ou sans ligne) ne nomme pas `G_delegate`"
+                "le projet {projet} (liste vide ou illisible) ne nomme pas `G_delegate`"
             );
         }
 
@@ -4162,6 +4313,28 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_DELEGATE,
             ],
             "la sandbox du projet avec liste nomme `G_delegate` en plus des autres toolsets"
+        );
+        // Sandbox du projet sans ligne : le défaut `["G_validator"]` nomme `G_delegate`, et
+        // comme le contexte liste `G_sandbox` et la liste contient `G_validator`, `G_review`
+        // est nommé aussi.
+        let sandbox_sans_ligne = host
+            .resolve_context(&h_sandbox_id("ana", "sans-web"), &caller)
+            .await
+            .expect("la résolution réussit")
+            .expect("le contexte de la sandbox se rend");
+        assert_eq!(
+            sandbox_sans_ligne.toolset_names(),
+            [
+                crate::sessions::toolsets::G_VANYLINE_RESOURCES,
+                crate::sessions::toolsets::G_VANYLINE_SANDBOX,
+                crate::sessions::toolsets::G_VANYLINE_UI,
+                crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
+                crate::sessions::toolsets::G_VANYLINE_SPECDD,
+                crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_DELEGATE,
+                crate::sessions::toolsets::G_VANYLINE_REVIEW,
+            ],
+            "la sandbox du projet sans ligne nomme `G_delegate` et `G_review` (défaut)"
         );
         let sandbox_sans_liste = host
             .resolve_context(&h_sandbox_id("ana", "vide-web"), &caller)

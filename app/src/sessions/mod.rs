@@ -404,7 +404,7 @@ mod tests {
     };
     use crate::sessions::host::{HostEntity, HostGatewayError, h_project_id, h_sandbox_id};
     use chrono::Utc;
-    use sea_orm::{ActiveModelTrait, ActiveValue::NotSet, Set};
+    use sea_orm::{ActiveModelTrait, ActiveValue::NotSet, EntityTrait, Set};
     use std::collections::HashSet;
     use std::future::Future;
     use std::pin::Pin;
@@ -1220,6 +1220,11 @@ mod tests {
         ensure_catalog(&db).await.expect("catalogue publié");
         semer_configuration_modelle(&db).await;
         lier_ana(&db).await;
+        // Test hors délégation : ligne vide — sans elle, le validateur d'office
+        // (`host.sdd`, 0.2.0) nomme `G_delegate` dans les contextes `H_` du projet et le
+        // module `delegate` (monté seulement pour une liste non vide) est omis à
+        // l'assemblage — avis d'omission non toléré par `verifier_session_ac9`.
+        poser_ligne_subagents_vide_pour_ana(&db, "mon-projet").await;
 
         let mcp = FausseSandboxMcp::demarrer().await;
         let hote: SharedHost = Arc::new(VnlLymailleHost::new(
@@ -1320,6 +1325,11 @@ mod tests {
         ensure_catalog(&db).await.expect("catalogue publié");
         semer_configuration_modelle(&db).await;
         lier_ana(&db).await;
+        // Test hors délégation : ligne vide — sans elle, le validateur d'office
+        // (`host.sdd`, 0.2.0) nomme `G_delegate` dans le contexte `H_` du projet et le
+        // module `delegate` (monté seulement pour une liste non vide) est omis à
+        // l'assemblage — avis « toolset omitted » non toléré par cet écran.
+        poser_ligne_subagents_vide_pour_ana(&db, "mon-projet").await;
 
         let hote: SharedHost = Arc::new(VnlLymailleHost::new(
             db.clone(),
@@ -2084,6 +2094,29 @@ mod tests {
         .insert(db)
         .await
         .expect("lien d'owner posé");
+    }
+
+    /// Pose une ligne `project-subagents` VIDE pour `sub-ana` sur `project` — fixture des
+    /// tests hors délégation (`host.sdd`, 0.2.0 « validateur d'office ») : sans elle, le
+    /// validateur s'applique d'office, nomme `G_delegate` dans les contextes `H_` du projet
+    /// et le module `delegate` — qui ne se monte que pour une liste non vide — est omis à
+    /// l'assemblage avec un avis d'omission.
+    async fn poser_ligne_subagents_vide_pour_ana(db: &DatabaseConnection, project: &str) {
+        let owner = miryad_core::users::resolve_user(db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana résolu");
+        crate::db::entities::project_subagents::Entity::insert(
+            crate::db::entities::project_subagents::ActiveModel {
+                id: NotSet,
+                owner_id: Set(owner.id),
+                project: Set(project.to_string()),
+                agents: Set(serde_json::json!([])),
+                created_at: Set(Utc::now()),
+            },
+        )
+        .exec(db)
+        .await
+        .expect("la ligne de sous-agents vide se pose");
     }
 
     /// `AppState` de test (même forme que `state_sur` de `../main.rs`) : aucun appel réseau

@@ -1,5 +1,5 @@
 //! Les toolsets de catalogue par lesquels les agents de `app` agissent — contrat :
-//! `./toolsets.sdd`. Douze toolsets : `G_resources` (dépendance
+//! `./toolsets.sdd`. Treize toolsets : `G_resources` (dépendance
 //! `resources`, tous les écrans, skills `config` et les cinq skills
 //! d'action — Scenario « un skill par action »), `G_sandbox` (dépendance `sandbox`,
 //! écran sandbox seulement — source et skill `sandbox` portés par `vanyline-lib`),
@@ -19,10 +19,14 @@
 //! les contextes dont la liste de sous-agents du projet n'est pas vide — `host.sdd`),
 //! `G_project_sandboxes` (dépendance du module d'hôte `project_sandboxes` —
 //! `./project_module.sdd`, skill `project-sandboxes` ; nommé seulement
-//! par le contexte `H_project_…` — `host.sdd`, `dsd/app/sessions.md#FR-21`)
-//! et `G_agent_choices` (dépendance du module d'hôte `agent_choices` —
+//! par le contexte `H_project_…` — `host.sdd`, `dsd/app/sessions.md#FR-21`),
+//! `G_agent_choices` (dépendance du module d'hôte `agent_choices` —
 //! `./choices_module.sdd`, skill `choix-agents` ; nommé par les contextes
-//! `G_config` et `G_home` — `catalog.sdd`).
+//! `G_config` et `G_home` — `catalog.sdd`) et `G_review` (dépendance `sandbox`,
+//! rôle MCP optionnel, lecture seule — sept fonctions de relecture, skill
+//! `review` ; `toolsets.sdd`, `G_review` 0.2.0 — nommé par les contextes dont la
+//! liste de sous-agents porte `G_validator` et qui listent `G_sandbox` —
+//! `host.sdd`).
 
 use lymaille::{RoleDecl, Toolset};
 use miryad_core::lymaille::store::publish::{Provenance, ensure_toolset};
@@ -175,6 +179,20 @@ const VERSION_AGENT_CHOICES: &str = "1.0.0";
 /// blanche est refusée à la construction d'un `Toolset` lymaille) ; elle dit que
 /// l'emplacement `config` se lit mais ne se règle que depuis l'écran.
 const DESCRIPTION_AGENT_CHOICES: &str = "Choix d'agents de l'appelant : lister les choix et régler, à la demande de l'utilisateur, quel agent ouvre l'accueil, la vue projet et la vue sandbox — par défaut ou pour un projet ; l'emplacement `config` se lit mais ne se règle que depuis l'écran de configuration.";
+/// Identifiant du toolset de relecture — lecture seule sur la sandbox
+/// (`toolsets.sdd`, `G_review` 0.2.0) : les sept fonctions de lecture du module
+/// `sandbox`, ni écriture ni commande ; nommé par les contextes dont la liste de
+/// sous-agents porte `G_validator` et qui listent `G_sandbox` (`host.sdd`).
+pub(crate) const G_VANYLINE_REVIEW: &str = "G_review";
+/// Version du contrat des fonctions du toolset de relecture
+/// (`toolsets.sdd` `Must`, 0.2.0) : les sept fonctions de lecture seule du
+/// module `sandbox`, mêmes noms et mêmes arités.
+const VERSION_REVIEW: &str = "1.0.0";
+/// Description du toolset de relecture — non blanche (une description blanche
+/// est refusée à la construction d'un `Toolset` lymaille) ; elle dit la lecture
+/// seule : santé du code, éléments `SpecDD` ouverts, lecture de fichiers, liste de
+/// répertoires, recherche et diagnostics LSP — aucune écriture, aucune commande.
+const DESCRIPTION_REVIEW: &str = "Relecture de la sandbox : santé du code, éléments SpecDD ouverts, lecture de fichiers, liste de répertoires, recherche de fichiers et de contenu, diagnostics LSP — lecture seule, aucune écriture, aucune commande.";
 
 /// Publie les toolsets du catalogue, de façon idempotente, avec la provenance du
 /// catalogue : mêmes règles que les agents (une ligne modifiée ou créée par un
@@ -228,6 +246,11 @@ pub(crate) async fn publier_toolsets(
     // par fonction du module, plus le skill `choix-agents` — dépendance sans
     // rôle (le module vit dans l'app — pas un serveur MCP à déclarer).
     let agent_choices = toolset_agent_choices()?;
+    // Le toolset de relecture (`toolsets.sdd`, `G_review` 0.2.0) : sept
+    // fonctions de lecture seule de la sandbox (dépendance `sandbox`, rôle MCP
+    // optionnel — le module ne se monte que pour un contexte sandbox), plus le
+    // skill `review`. Aucune écriture, aucune commande.
+    let review = toolset_review()?;
     ensure_toolset(db, provenance, &ressources)
         .await
         .map(|_| ())
@@ -273,6 +296,10 @@ pub(crate) async fn publier_toolsets(
         .map(|_| ())
         .map_err(panne_crate)?;
     ensure_toolset(db, provenance, &agent_choices)
+        .await
+        .map(|_| ())
+        .map_err(panne_crate)?;
+    ensure_toolset(db, provenance, &review)
         .await
         .map(|_| ())
         .map_err(panne_crate)?;
@@ -1521,6 +1548,42 @@ fn toolset_agent_choices() -> Result<Toolset, crate::error::AppError> {
     .map_err(panne_crate)
 }
 
+/// Construit le toolset `G_review` : source `./review_toolset.rhai`, dépendance
+/// `sandbox` (rôle MCP optionnel — le module ne se monte que pour un contexte
+/// sandbox), plus le skill `review` (`toolsets.sdd` `Must`, `G_review` 0.2.0).
+/// Les sept fonctions du source sont transmises sans transformation à la
+/// dépendance — aucune écriture, aucune commande. Consommé par
+/// [`publier_toolsets`] et par les tests d'assemblage du source.
+///
+/// # Errors
+///
+/// [`crate::error::AppError::InternalError`] citant `VNL-APP-SES-108` quand la
+/// construction est refusée — même fatalité que la publication.
+fn toolset_review() -> Result<Toolset, crate::error::AppError> {
+    Toolset::new(
+        G_VANYLINE_REVIEW.to_string(),
+        DESCRIPTION_REVIEW.to_string(),
+        vynil_core::Semver::parse(VERSION_REVIEW).map_err(panne_crate)?,
+        include_str!("./review_toolset.rhai").to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_dependency(SANDBOX_DEPENDENCY.to_string())
+    .map_err(panne_crate)?
+    // Le rôle MCP `sandbox` est déclaré sur le toolset : miryad-core ne monte un
+    // rôle que s'il est déclaré (`role_requirements` ne lit que
+    // `toolset.roles()`) — sans lui, la dépendance `sandbox` ne se résout jamais
+    // et le toolset est omis. Optionnel : une sandbox injoignable omet le
+    // toolset avec un avis, pas d'échec.
+    .with_role(RoleDecl::new(SANDBOX_DEPENDENCY.to_string(), false))
+    .map_err(panne_crate)?
+    // Le skill `review` (`toolsets.sdd`, Scenario « chaque toolset livré a un
+    // skill », `G_review` 0.2.0) : sans lui, les assistants de relecture
+    // tâtonaient — la santé du code « en cours » lue comme définitive, des
+    // champs requis oubliés.
+    .with_skill(lymaille::Skill::parse(include_str!("./skills/review.md")).map_err(panne_crate)?)
+    .map_err(panne_crate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1858,11 +1921,11 @@ mod tests {
     }
 
     /// Scenario « les toolsets sont publiés » (`toolsets.sdd`) : une base vide, deux
-    /// exécutions, exactement les douze toolsets du catalogue (la tâche 0.2.0 de
-    /// `toolsets.sdd` adapte le comptage de onze à douze — `G_agent_choices` ; la
-    /// tâche 0.2.0 précédente l'avait adapté de dix à onze — `G_project_sandboxes` ;
-    /// celle d'avant, de neuf à dix — `G_delegate`), gérés par
-    /// `vanyline`, et la seconde exécution ne change rien.
+    /// exécutions, exactement les treize toolsets du catalogue (la tâche 0.2.0 de
+    /// `toolsets.sdd` adapte le comptage de douze à treize — `G_review` ; la tâche
+    /// précédente l'avait adapté de onze à douze — `G_agent_choices` ; celle d'avant,
+    /// de dix à onze — `G_project_sandboxes` ; celle d'avant, de neuf à dix —
+    /// `G_delegate`), gérés par `vanyline`, et la seconde exécution ne change rien.
     #[tokio::test]
     async fn les_toolsets_sont_publies() {
         let db = real_db().await;
@@ -1901,13 +1964,16 @@ mod tests {
             // `G_agent_choices` (`toolsets.sdd`, 0.2.0, `./choices_module.sdd`) :
             // le douzième toolset, dépendance du module d'hôte `agent_choices`.
             G_VANYLINE_AGENT_CHOICES.to_string(),
+            // `G_review` (`toolsets.sdd`, 0.2.0) : le treizième toolset,
+            // lecture seule — dépendance `sandbox`, rôle optionnel.
+            G_VANYLINE_REVIEW.to_string(),
         ];
         expectes.sort();
         let mut observes = noms;
         observes.sort();
         assert_eq!(
             observes, expectes,
-            "exactement les douze toolsets du catalogue, sans doublon"
+            "exactement les treize toolsets du catalogue, sans doublon"
         );
         for id in [
             &G_VANYLINE_RESOURCES,
@@ -1922,6 +1988,7 @@ mod tests {
             &G_VANYLINE_DELEGATE,
             &G_VANYLINE_PROJECT_SANDBOXES,
             &G_VANYLINE_AGENT_CHOICES,
+            &G_VANYLINE_REVIEW,
         ] {
             assert_eq!(
                 managed_by(&db, id).await.as_deref(),
@@ -1942,6 +2009,7 @@ mod tests {
         verifier_toolset_delegate(&db).await;
         verifier_toolset_project_sandboxes(&db).await;
         verifier_toolset_agent_choices(&db).await;
+        verifier_toolset_review(&db).await;
     }
 
     /// Le toolset des sandboxes du projet (`toolsets.sdd`, `G_project_sandboxes` 0.2.0,
@@ -2040,6 +2108,55 @@ mod tests {
             noms,
             vec!["delegate"],
             "exactement le skill de délégation, rattaché à son toolset"
+        );
+    }
+
+    /// Le toolset de relecture (`toolsets.sdd`, `G_review` 0.2.0) : dépendance
+    /// `sandbox` avec son rôle MCP déclaré OPTIONNEL (miryad-core ne monte un rôle
+    /// que s'il est déclaré — sans lui la dépendance ne se résout jamais ;
+    /// optionnel, une sandbox injoignable omet le toolset avec un avis), source =
+    /// `./review_toolset.rhai`, version et description du contrat, et le skill
+    /// `review` rattaché.
+    async fn verifier_toolset_review(db: &DatabaseConnection) {
+        let (_, brut) = ligne(db, G_VANYLINE_REVIEW)
+            .await
+            .expect("le toolset de relecture est publié");
+        let review: Toolset =
+            serde_json::from_value(brut).expect("la colonne active relit un Toolset");
+        assert_eq!(
+            review.dependencies().iter().collect::<Vec<_>>(),
+            vec![&SANDBOX_DEPENDENCY.to_string()],
+            "dépendance `sandbox`"
+        );
+        let role = review
+            .roles()
+            .get(SANDBOX_DEPENDENCY)
+            .expect("le rôle MCP `sandbox` est déclaré");
+        assert!(
+            !role.required(),
+            "le rôle est optionnel : une sandbox injoignable omet le toolset avec un avis"
+        );
+        assert_eq!(
+            review.version().to_string(),
+            VERSION_REVIEW,
+            "la version porte celle du contrat des sept fonctions"
+        );
+        assert_eq!(
+            review.description(),
+            DESCRIPTION_REVIEW,
+            "la description dit la lecture seule"
+        );
+        assert_eq!(
+            review.source(),
+            include_str!("./review_toolset.rhai"),
+            "le source publié est celui de `./review_toolset.rhai`"
+        );
+        let mut noms: Vec<&str> = review.skills().keys().map(String::as_str).collect();
+        noms.sort_unstable();
+        assert_eq!(
+            noms,
+            vec!["review"],
+            "exactement le skill de relecture, rattaché à son toolset"
         );
     }
 
@@ -3328,10 +3445,10 @@ mod tests {
         );
     }
 
-    /// Les douze toolsets du catalogue, construits par les MÊMES helpers que
+    /// Les treize toolsets du catalogue, construits par les MÊMES helpers que
     /// `publier_toolsets` (mêmes sources, mêmes dépendances, mêmes skills) — pour
     /// l'assemblage pur.
-    fn les_toolsets_du_catalogue() -> [Toolset; 12] {
+    fn les_toolsets_du_catalogue() -> [Toolset; 13] {
         [
             toolset_ressources().expect("le toolset ressources se construit"),
             toolset_sandbox().expect("le toolset sandbox se construit"),
@@ -3345,13 +3462,14 @@ mod tests {
             toolset_delegate().expect("le toolset de délégation se construit"),
             toolset_project_sandboxes().expect("le toolset des sandboxes du projet se construit"),
             toolset_agent_choices().expect("le toolset des choix d'agents se construit"),
+            toolset_review().expect("le toolset de relecture se construit"),
         ]
     }
 
     /// Scenario « les sources s'assemblent » (`toolsets.sdd`) : un registre de
     /// capacités portant `resources` et des modules factices `sandbox`, `ui`,
     /// `artifacts`, `domain`, `workflows`, `project_feeds`, `delegate`,
-    /// `project_sandboxes` et `agent_choices` ; les douze toolsets assemblés —
+    /// `project_sandboxes` et `agent_choices` ; les treize toolsets assemblés —
     /// aucun n'est omis (failures vides), la présentation porte les modules et les
     /// skills `specdd`, `dsd`, `domain`, `workflows`,
     /// `feeds`, `config` (rattaché à `G_resources`,
@@ -3362,20 +3480,21 @@ mod tests {
     /// (rattaché à `G_sandbox`, alpha.21), `artifacts` (rattaché à
     /// `G_artifacts`), `ui` (rattaché à `G_ui`), `delegate`
     /// (rattaché à `G_delegate`, 0.2.0), `project-sandboxes`
-    /// (rattaché à `G_project_sandboxes`, 0.2.0) et `choix-agents`
-    /// (rattaché à `G_agent_choices`, 0.2.0) — « chaque toolset livré a un
+    /// (rattaché à `G_project_sandboxes`, 0.2.0), `choix-agents`
+    /// (rattaché à `G_agent_choices`, 0.2.0) et `review` (rattaché à
+    /// `G_review`, 0.2.0) — « chaque toolset livré a un
     /// skill » —, et `config-sessions`, `toolset-authoring` (rattachés à
     /// `G_authoring`, 0.1.1) et `inspecter` (rattaché à `G_authoring`,
     /// Scenario « un skill par action »).
     ///
     /// Clause « la présentation porte les modules hôtes » : la présentation de
     /// lymaille nomme chaque module d'après son toolset (`Presentation::modules`)
-    /// — donc douze modules nommés `G_*`, portant les dix modules hôtes
+    /// — donc treize modules nommés `G_*`, portant les onze modules hôtes
     /// (`resources`, `sandbox`, `ui`, `artifacts`, `domain`, `workflows`,
-    /// `project_feeds`, `delegate`, `project_sandboxes`, `agent_choices`)
-    /// consommés par les dix toolsets enveloppants.
-    /// Les deux autres (`G_specdd`, `G_authoring`) ne consomment aucun module : ils
-    /// portent les skills.
+    /// `project_feeds`, `delegate`, `project_sandboxes`, `agent_choices` — `sandbox`
+    /// consommé deux fois, par `G_sandbox` et par `G_review`) consommés par les
+    /// onze toolsets enveloppants. Les deux autres (`G_specdd`, `G_authoring`) ne
+    /// consomment aucun module : ils portent les skills.
     #[test]
     fn les_sources_s_assemblent() {
         let capacites = capacites_du_catalogue();
@@ -3391,7 +3510,7 @@ mod tests {
         );
         assert!(
             assemblage.failures().is_empty(),
-            "aucun des douze toolsets n'est omis : {:?}",
+            "aucun des treize toolsets n'est omis : {:?}",
             assemblage.failures()
         );
         let presentation = assemblage.presentation();
@@ -3414,16 +3533,17 @@ mod tests {
             G_VANYLINE_DELEGATE,
             G_VANYLINE_PROJECT_SANDBOXES,
             G_VANYLINE_AGENT_CHOICES,
+            G_VANYLINE_REVIEW,
         ];
         attendus.sort_unstable();
         assert_eq!(
             modules, attendus,
-            "la présentation nomme chaque module d'après son toolset — les douze"
+            "la présentation nomme chaque module d'après son toolset — les treize"
         );
         assert_eq!(
             presentation.toolsets().len(),
-            12,
-            "les douze toolsets sont présentés"
+            13,
+            "les treize toolsets sont présentés"
         );
         let mut skills: Vec<(&str, Option<&str>)> = presentation
             .skills()
@@ -3448,6 +3568,7 @@ mod tests {
                 ("feeds", Some(G_VANYLINE_FEEDS)),
                 ("inspecter", Some("G_authoring")),
                 ("project-sandboxes", Some(G_VANYLINE_PROJECT_SANDBOXES)),
+                ("review", Some(G_VANYLINE_REVIEW)),
                 ("sandbox", Some(G_VANYLINE_SANDBOX)),
                 ("sous-agent", Some(G_VANYLINE_RESOURCES)),
                 ("specdd", Some(G_VANYLINE_SPECDD)),
@@ -3455,12 +3576,13 @@ mod tests {
                 ("ui", Some(G_VANYLINE_UI)),
                 ("workflows", Some(G_VANYLINE_WORKFLOWS)),
             ],
-            "les vingt skills suivent leur toolset — `config` et les cinq \
+            "les vingt et un skills suivent leur toolset — `config` et les cinq \
              skills d'action au toolset des ressources, `sandbox` au toolset de \
              la sandbox, `artifacts` et `ui` à leurs toolsets, \
              `delegate` au toolset de délégation, \
              `project-sandboxes` au toolset des sandboxes du projet, \
              `choix-agents` au toolset des choix d'agents, \
+             `review` au toolset de relecture, \
              `config-sessions`, `toolset-authoring` et `inspecter` à \
              `G_authoring`"
         );
@@ -4045,6 +4167,203 @@ mod tests {
         }
     }
 
+    // ── Toolset de relecture `G_review` (`toolsets.sdd`, `G_review` 0.2.0) ──
+
+    /// Les sept fonctions de lecture seule du toolset de relecture
+    /// (`toolsets.sdd`, `G_review` 0.2.0) : transmises sans transformation à la
+    /// dépendance `sandbox`, documentées, et RIEN d'autre — ni `execute_command`
+    /// ni aucune écriture.
+    const FONCTIONS_REVIEW: [&str; 7] = [
+        "code_health",
+        "specdd",
+        "read_file",
+        "list_directory",
+        "find_files",
+        "search",
+        "lsp_diagnostics",
+    ];
+
+    /// Contrat du source `./review_toolset.rhai` (`toolsets.sdd`, `G_review`
+    /// 0.2.0) : il importe la dépendance `sandbox` et déclare EXACTEMENT les
+    /// sept fonctions de relecture — chacune documentée par un commentaire `///`
+    /// dont la PREMIÈRE ligne est l'usage (`Usage: `, comme le source de
+    /// `vanyline-lib`), et dont le corps transmet la map sans transformation à
+    /// la fonction de même nom de la dépendance. Aucune écriture, aucune
+    /// commande.
+    #[test]
+    fn le_toolset_review_declare_sept_fonctions_documentees() {
+        let source = include_str!("./review_toolset.rhai");
+        assert!(
+            source.contains("import \"sandbox\" as sandbox;"),
+            "le source importe la dépendance `sandbox` : {source}"
+        );
+        let mut attendues: Vec<&str> = FONCTIONS_REVIEW.to_vec();
+        attendues.sort_unstable();
+        let observees: Vec<&str> = source
+            .lines()
+            .filter_map(|ligne| ligne.strip_prefix("fn "))
+            .filter_map(|reste| reste.split('(').next())
+            .collect();
+        let mut observees = observees;
+        observees.sort_unstable();
+        assert_eq!(
+            observees, attendues,
+            "exactement les sept fonctions de relecture, ni `execute_command` ni aucune écriture"
+        );
+
+        let lignes: Vec<&str> = source.lines().collect();
+        for nom in attendues {
+            let declaration = format!("fn {nom}(args) {{");
+            let position = lignes
+                .iter()
+                .position(|ligne| *ligne == declaration.as_str())
+                .unwrap_or_else(|| panic!("la fonction `{nom}(args)` est déclarée : {source}"));
+            assert_eq!(
+                lignes.get(position + 1).map_or_else(
+                    || panic!("le corps de `{nom}` existe : {source}"),
+                    |ligne| ligne.trim(),
+                ),
+                format!("sandbox::{nom}(args)"),
+                "`{nom}` transmet la map sans transformation à la dépendance"
+            );
+            // Le bloc `///` juste au-dessus de la déclaration, remonté du bas vers
+            // le haut : sa PREMIÈRE ligne (la dernière collectée) est l'usage.
+            let mut haut = position;
+            let mut bloc = Vec::new();
+            while haut > 0 {
+                let Some(ligne) = lignes.get(haut - 1).copied() else {
+                    break;
+                };
+                let Some(suite) = ligne.strip_prefix("///") else {
+                    break;
+                };
+                bloc.push(suite.trim());
+                haut -= 1;
+            }
+            let premiere = bloc.last().unwrap_or_else(|| {
+                panic!("`{nom}` est documentée par un commentaire `///` : {source}")
+            });
+            assert!(
+                premiere.starts_with("Usage: "),
+                "la première ligne de la documentation de `{nom}` est son usage (`Usage: `) : \
+                 {premiere}"
+            );
+        }
+
+        for interdit in ["execute_command", "write_file", "edit_file", "delete_file"] {
+            assert!(
+                !observees.contains(&interdit),
+                "aucune fonction `{interdit}` : le toolset de relecture ne peut rien exécuter"
+            );
+        }
+    }
+
+    /// Le toolset réel `G_review`, assemblé par `lymaille::assemble` avec le
+    /// module factice enregistré sous `sandbox`, puis le moteur de session
+    /// construit sur la présentation rendue — même montage que
+    /// [`moteur_du_toolset_assemble`].
+    fn moteur_du_toolset_review(journal: &Journal) -> ScratchpadEngine {
+        let toolset = toolset_review().expect("le toolset de relecture se construit");
+        let capacites = Capabilities::compiled()
+            .with_module(SANDBOX_DEPENDENCY, module_factice_sandbox(journal))
+            .expect("un nom frais au registre");
+        let contexte = ToolsetContext::new("ctx-review".to_owned(), ContextLevel::Session)
+            .expect("un contexte valide se construit")
+            .resolve(Vec::<(String, String, serde_json::Value)>::new())
+            .expect("un contexte vide se résout");
+        let assemble = assemble(&[toolset], &capacites, &contexte, &ScratchpadLimits::new());
+        assert!(
+            assemble.failures().is_empty(),
+            "l'assemblage ne doit rien omettre : {:?}",
+            assemble.failures()
+        );
+        ScratchpadEngine::builder(ScratchpadLimits::new(), assemble.into_presentation())
+            .build()
+            .expect("le moteur se construit sur la présentation")
+    }
+
+    /// Scenario « le toolset de relecture ne peut rien exécuter »
+    /// (`toolsets.sdd`, `G_review` 0.2.0) : `G_review` assemblé, le catalogue de
+    /// son moteur ne porte que les sept fonctions de lecture seule ; chacune
+    /// atteint la fonction de même nom du module `sandbox` factice et rend sa
+    /// valeur ; `execute_command`, `write_file`, `edit_file` et `delete_file`
+    /// sont introuvables — aucune écriture, aucune commande.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn le_toolset_review_ne_peut_rien_executer() {
+        let journal: Journal = Arc::new(Mutex::new(Vec::new()));
+        let moteur = moteur_du_toolset_review(&journal);
+
+        let prefixe = format!("{G_VANYLINE_REVIEW}::");
+        let mut au_catalogue: Vec<&str> = moteur
+            .catalog()
+            .functions()
+            .iter()
+            .filter_map(|entree| entree.path().strip_prefix(prefixe.as_str()))
+            .collect();
+        au_catalogue.sort_unstable();
+        let mut attendues: Vec<&str> = FONCTIONS_REVIEW.to_vec();
+        attendues.sort_unstable();
+        assert_eq!(
+            au_catalogue, attendues,
+            "exactement les sept fonctions de relecture au catalogue du moteur"
+        );
+
+        let pad = Scratchpad::new(Arc::new(moteur));
+        for nom in attendues {
+            let script = format!("{G_VANYLINE_REVIEW}::{nom}(#{{path: \"a\"}})");
+            let redaction = Redactor::new();
+            let horloge = ManualClock::new(Timestamp::from_millis(0));
+            let annulation = CancelHandle::new();
+            let env = RunEnv::new("agent", &redaction, &horloge);
+            let sortie = pad.run(&script, &annulation, &env).await;
+            assert!(
+                matches!(sortie.status(), RunStatus::Ok),
+                "`{nom}` doit réussir : {}",
+                sortie.text()
+            );
+            assert_eq!(
+                sortie.text(),
+                format!("valeur-factice-{nom}"),
+                "la valeur du factice revient telle quelle"
+            );
+        }
+
+        for interdit in ["execute_command", "write_file", "edit_file", "delete_file"] {
+            let script = format!("{G_VANYLINE_REVIEW}::{interdit}(#{{path: \"a\"}})");
+            let redaction = Redactor::new();
+            let horloge = ManualClock::new(Timestamp::from_millis(0));
+            let annulation = CancelHandle::new();
+            let env = RunEnv::new("agent", &redaction, &horloge);
+            let sortie = pad.run(&script, &annulation, &env).await;
+            assert!(
+                matches!(
+                    sortie.status(),
+                    RunStatus::Failed(lymaille::ScriptErrorClass::NotFound)
+                ),
+                "`{interdit}` est introuvable au pad — aucune écriture, aucune commande : \
+                 {:?}",
+                sortie.status()
+            );
+        }
+
+        let appels = journal.lock().expect("le journal se verrouille");
+        assert_eq!(
+            appels.len(),
+            FONCTIONS_REVIEW.len(),
+            "un appel par fonction de relecture, rien d'autre"
+        );
+        for (nom, argument) in appels.iter() {
+            assert!(
+                FONCTIONS_REVIEW.contains(&nom.as_str()),
+                "seules les sept fonctions de relecture sont atteintes : {nom}"
+            );
+            assert_eq!(
+                argument, "#{\"path\": \"a\"}",
+                "`{nom}` transmet la map inchangée"
+            );
+        }
+    }
+
     // ── Scenario « un toolset dépendant du module brut `host` est réservé aux
     //    administrateurs » (`toolsets.sdd`) : reproduction de la faille
     //    sebt3/miryad-core#118 — toolset privé dont le source rhai dépend du module brut
@@ -4472,11 +4791,11 @@ mod tests {
     // suivent le renommage » (`toolsets.sdd`) ─────────────────────────────────
 
     /// Scenario « noms courts (0.1.1) » : le catalogue publié s'appelle en noms courts —
-    /// toolsets `G_*`, agents `G_*`, et aucun nom ne porte plus `vanyline_`. Les douze
-    /// toolsets livrés, `G_authoring`, `G_delegate`, `G_project_sandboxes` et
-    /// `G_agent_choices` compris (`toolsets.sdd`, Scénarios « toolset d'écriture pour la
-    /// configuration » 0.1.1, `G_delegate` 0.2.0, `G_project_sandboxes` 0.2.0 et
-    /// `G_agent_choices` 0.2.0).
+    /// toolsets `G_*`, agents `G_*`, et aucun nom ne porte plus `vanyline_`. Les treize
+    /// toolsets livrés, `G_authoring`, `G_delegate`, `G_project_sandboxes`,
+    /// `G_agent_choices` et `G_review` compris (`toolsets.sdd`, Scénarios « toolset
+    /// d'écriture pour la configuration » 0.1.1, `G_delegate` 0.2.0,
+    /// `G_project_sandboxes` 0.2.0, `G_agent_choices` 0.2.0 et `G_review` 0.2.0).
     #[tokio::test]
     async fn noms_cours_du_catalogue_publie() {
         use miryad_core::lymaille::definitions::{agent, catalog_context, context_type, toolset};
@@ -4506,12 +4825,13 @@ mod tests {
                 "G_feeds",
                 "G_project_sandboxes",
                 "G_resources",
+                "G_review",
                 "G_sandbox",
                 "G_specdd",
                 "G_ui",
                 "G_workflows",
             ],
-            "exactement les douze toolsets du catalogue, en noms courts"
+            "exactement les treize toolsets du catalogue, en noms courts"
         );
 
         let mut agents: Vec<String> = agent::Entity::find()
@@ -4524,8 +4844,15 @@ mod tests {
         agents.sort();
         assert_eq!(
             agents,
-            vec!["G_config", "G_home", "G_project", "G_sandbox"],
-            "exactement les quatre agents système, en noms courts"
+            vec![
+                "G_config",
+                "G_home",
+                "G_project",
+                "G_sandbox",
+                "G_validator",
+            ],
+            "exactement les cinq agents du catalogue, en noms courts (les quatre \
+             agents d'écran et le sous-agent `G_validator`, `catalog.sdd` 0.2.0)"
         );
 
         // Aucun nom ne porte plus `vanyline_` : toolsets, agents, types et contextes.

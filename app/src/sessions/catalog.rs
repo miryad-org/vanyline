@@ -19,9 +19,9 @@ use crate::error::AppError;
 
 /// Source déclarée de la publication : la marque `managed_by` des lignes publiées.
 const SOURCE_CATALOGUE: &str = "vanyline";
-/// Règle du point-virgule Rhai, consignée dans les quatre prompts d'agent
+/// Règle du point-virgule Rhai, consignée dans les cinq prompts d'agent
 /// (`catalog.sdd`, Scenario « les agents connaissent la règle du point-virgule »,
-/// 2026-12-24).
+/// 2026-12-24 ; `G_validator`, `catalog.sdd` `Must` 0.2.0).
 const REGLE_POINT_VIRGULE: &str = " En Rhai, le point-virgule `;` est OBLIGATOIRE entre deux instructions : il ne s'omet que sur la dernière expression, pour retourner sa valeur. Un `let` seul n'est pas une valeur : `let x = f()` ne retourne rien (`()`), écris `f()` ou `let x = f(); x`. Un saut de ligne ne remplace jamais `;`. Un objet s'écrit `#{ clé: valeur }` (avec `#` ; `{ }` seul est un bloc, et l'erreur parle alors à tort de `;`). Exemple :\nlet p = G_domain::list_projects(#{});\nlet r = #{ total: p.len(), projets: p };\nr";
 
 /// Version du schéma du type de contexte (champ `version` du `ContextType` lymaille), sans
@@ -115,8 +115,11 @@ pub(crate) async fn ensure_catalog_version(
     Ok(())
 }
 
-/// Publication des quatre agents par défaut (`catalog.sdd`) — boucle extraite de
-/// [`ensure_catalog_version`] (borne de lignes de `clippy::too_many_lines`).
+/// Publication des agents par défaut (`catalog.sdd`) — les quatre agents
+/// d'écran (boucle extraite de [`ensure_catalog_version`], borne de lignes de
+/// `clippy::too_many_lines`) puis le sous-agent `G_validator` (`catalog.sdd`
+/// `Must` 0.2.0, « validateur livré »), publié à part : sa définition porte une
+/// restriction de toolsets et un schéma de sortie.
 async fn publier_agents_par_defaut(
     db: &DatabaseConnection,
     provenance: &Provenance,
@@ -163,7 +166,75 @@ async fn publier_agents_par_defaut(
     ] {
         publier_agent(db, provenance, id, nature, &prompt).await?;
     }
+    publier_validateur(db, provenance).await?;
     Ok(())
+}
+
+/// Publie le sous-agent `G_validator` (`catalog.sdd`, `Must` 0.2.0,
+/// « validateur livré ») : nature `sub`, SANS profil (le profil vient de
+/// `default_profile` de l'hôte, `host.sdd`), restriction de toolsets à
+/// `G_review` et `G_specdd`, schéma de sortie [`schema_validateur`]. Un
+/// sous-agent sans schéma de sortie n'est jamais délégable — le sien est
+/// obligatoire. Consommé par [`publier_agents_par_defaut`].
+///
+/// # Errors
+///
+/// [`crate::error::AppError::InternalError`] citant `VNL-APP-SES-108` quand la
+/// publication est refusée — même fatalité que les autres agents.
+async fn publier_validateur(
+    db: &DatabaseConnection,
+    provenance: &Provenance,
+) -> Result<(), AppError> {
+    let definition = AgentDefinition::new(
+        G_VANYLINE_VALIDATOR.to_string(),
+        AgentKind::Sub,
+        prompt_validateur(),
+    )
+    .with_toolset_restriction(vec![
+        toolsets::G_VANYLINE_REVIEW.to_string(),
+        toolsets::G_VANYLINE_SPECDD.to_string(),
+    ])
+    .with_output_schema(schema_validateur());
+    ensure_agent(db, provenance, &definition)
+        .await
+        .map(|_| ())
+        .map_err(panne_crate)
+}
+
+/// Schéma de sortie du validateur (`catalog.sdd`, `Must` 0.2.0) :
+/// `{type: object, properties: {verdict: chaîne énumérée `PASS`/`FAIL`,
+/// ecarts: tableau de chaînes, tests: tableau de chaînes}, required: les
+/// trois clés}` — la forme que `result::submit` du sous-agent doit soumettre.
+fn schema_validateur() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "verdict": {"type": "string", "enum": ["PASS", "FAIL"]},
+            "ecarts": {"type": "array", "items": {"type": "string"}},
+            "tests": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["verdict", "ecarts", "tests"],
+    })
+}
+
+/// Prompt du sous-agent `G_validator` (`catalog.sdd`, `Must` 0.2.0) : la
+/// vérification du projet est déjà calculée, la lire par `code_health` (attendre
+/// que la phase ne soit plus en cours ni en attente) puis ses détails ; relire
+/// les fichiers modifiés face à la demande ; ne rien modifier ; signaler dans
+/// `ecarts` ce que le rapport ne couvre pas, sans le donner pour vérifié ;
+/// `FAIL` au moindre échec ou si la santé est indisponible ; plus la règle du
+/// point-virgule. Utilisé par [`publier_validateur`] et lu tel quel par les
+/// tests du catalogue.
+fn prompt_validateur() -> String {
+    format!(
+        "Sous-agent de validation des projets de vanyline. \
+         La vérification du projet est déjà calculée : lis-la par \
+         `code_health` (attendre que la phase ne soit plus en cours ni en \
+         attente), puis ses détails. Relis les fichiers modifiés face à la \
+         demande. Ne rien modifier. Signale dans `ecarts` ce que le rapport \
+         ne couvre pas, sans le donner pour vérifié. Rends `FAIL` au moindre \
+         échec ou si la santé est indisponible.{REGLE_POINT_VIRGULE}"
+    )
 }
 
 /// Prompt de l'agent `G_config` — consignes de mémoire (`catalog.sdd` `Must` du
@@ -310,6 +381,11 @@ pub(crate) const G_VANYLINE_CONFIG: &str = "G_config";
 pub(crate) const G_VANYLINE_PROJECT: &str = "G_project";
 /// Agent productif par défaut des sandboxes — désigné par la table écran → agent (`DEC-6`).
 pub(crate) const G_VANYLINE_SANDBOX: &str = "G_sandbox";
+/// Sous-agent de validation d'office (`catalog.sdd`, `Must` 0.2.0) : nature `sub`,
+/// restriction `G_review` et `G_specdd`, schéma de sortie `{verdict, ecarts, tests}` ;
+/// nommé par défaut quand un contexte `H_` n'a pas de ligne `project-subagents`
+/// (`host.sdd`, « validateur d'office »).
+pub(crate) const G_VANYLINE_VALIDATOR: &str = "G_validator";
 
 #[cfg(test)]
 mod tests {
@@ -319,8 +395,8 @@ mod tests {
     use crate::sessions::host::{h_project_id, h_sandbox_id};
     use crate::sessions::toolsets::{
         G_VANYLINE_AGENT_CHOICES, G_VANYLINE_ARTIFACTS, G_VANYLINE_DELEGATE, G_VANYLINE_DOMAIN,
-        G_VANYLINE_FEEDS, G_VANYLINE_PROJECT_SANDBOXES, G_VANYLINE_RESOURCES, G_VANYLINE_SANDBOX,
-        G_VANYLINE_SPECDD, G_VANYLINE_UI, G_VANYLINE_WORKFLOWS,
+        G_VANYLINE_FEEDS, G_VANYLINE_PROJECT_SANDBOXES, G_VANYLINE_RESOURCES, G_VANYLINE_REVIEW,
+        G_VANYLINE_SANDBOX, G_VANYLINE_SPECDD, G_VANYLINE_UI, G_VANYLINE_WORKFLOWS,
     };
     use chrono::{DateTime, Utc};
     use lymaille::{AgentDefinition, AgentKind, ContextType, SessionKind, ToolsetContext};
@@ -330,14 +406,16 @@ mod tests {
     use sea_orm::{ActiveValue::NotSet, ActiveValue::Set, ColumnTrait};
 
     /// Identifiants attendus au catalogue : quatre types (dont `G_project`/`G_sandbox`, sans
-    /// contexte stocké), deux contextes, quatre agents.
+    /// contexte stocké), deux contextes, cinq agents (les quatre agents d'écran et le
+    /// sous-agent `G_validator`, `catalog.sdd` 0.2.0).
     const TYPES_ATTENDUS: [&str; 4] = [G_HOME, G_CONFIG, G_PROJECT, G_SANDBOX];
     const CONTEXTES_ATTENDUS: [&str; 2] = [G_HOME, G_CONFIG];
-    const AGENTS_ATTENDUS: [&str; 4] = [
+    const AGENTS_ATTENDUS: [&str; 5] = [
         G_VANYLINE_CONFIG,
         G_VANYLINE_HOME,
         G_VANYLINE_PROJECT,
         G_VANYLINE_SANDBOX,
+        G_VANYLINE_VALIDATOR,
     ];
 
     /// Snapshot du catalogue : `(table, identifiant, created_at)` de chaque ligne, trié — la
@@ -422,7 +500,7 @@ mod tests {
                     .collect(),
             ),
             attendus(&AGENTS_ATTENDUS),
-            "exactement quatre agents"
+            "exactement cinq agents"
         );
         assert_eq!(
             noms(
@@ -457,8 +535,11 @@ mod tests {
                 // `./choices_module.sdd`) : le douzième toolset, dépendance du
                 // module d'hôte `agent_choices`.
                 G_VANYLINE_AGENT_CHOICES,
+                // `G_review` (`toolsets.sdd`, 0.2.0) : le treizième toolset,
+                // lecture seule — dépendance `sandbox`, rôle optionnel.
+                G_VANYLINE_REVIEW,
             ]),
-            "exactement les douze toolsets du catalogue"
+            "exactement les treize toolsets du catalogue"
         );
     }
 
@@ -652,8 +733,8 @@ mod tests {
                 .map(|ligne| ligne.agent_id)
                 .collect::<Vec<_>>()
                 .len(),
-            4,
-            "les trois autres agents sont publiés, sans doublon"
+            5,
+            "les quatre autres agents sont publiés, sans doublon"
         );
     }
 
@@ -856,9 +937,10 @@ mod tests {
     }
 
     /// Scenario « les agents connaissent la règle du point-virgule » (`catalog.sdd`,
-    /// 2026-12-24) : chacun des quatre prompts dit qu'en Rhai le `;` est OBLIGATOIRE
-    /// entre deux instructions, et qu'il ne s'omet que sur la dernière expression,
-    /// pour retourner sa valeur.
+    /// 2026-12-24) : chacun des cinq prompts (les quatre agents d'écran et le
+    /// sous-agent `G_validator`, `catalog.sdd` `Must` 0.2.0) dit qu'en Rhai le `;`
+    /// est OBLIGATOIRE entre deux instructions, et qu'il ne s'omet que sur la
+    /// dernière expression, pour retourner sa valeur.
     #[tokio::test]
     async fn les_agents_connaissent_la_regle_du_point_virgule() {
         let db = real_db().await;
@@ -976,6 +1058,127 @@ mod tests {
             assert!(
                 prompt.contains(fragment),
                 "le prompt de G_config doit dire « {fragment} » : {prompt}"
+            );
+        }
+    }
+
+    /// Scenario « le validateur est publié » (`catalog.sdd`, 0.2.0) : `G_validator`
+    /// est un sous-agent (nature `sub`), SANS profil, dont la restriction de
+    /// toolsets est `G_review` et `G_specdd`, et dont le schéma de sortie est
+    /// `{type: object, properties: {verdict: PASS|FAIL, ecarts: [string],
+    /// tests: [string]}, required: [verdict, ecarts, tests]}`. Son prompt (Must
+    /// `catalog.sdd`, 0.2.0) dit : la vérification du projet est déjà calculée,
+    /// la lire par `code_health` (attendre que la phase ne soit plus en cours ni
+    /// en attente) puis ses détails ; relire les fichiers modifiés face à la
+    /// demande ; ne rien modifier ; signaler dans `ecarts` ce que le rapport ne
+    /// couvre pas, sans le donner pour vérifié ; `FAIL` au moindre échec ou si la
+    /// santé est indisponible — et il porte la règle du point-virgule comme les
+    /// quatre autres prompts.
+    #[tokio::test]
+    async fn le_validateur_est_publie() {
+        let db = real_db().await;
+        ensure_catalog(&db).await.expect("démarrage");
+
+        let ligne = agent::Entity::find()
+            .filter(agent::Column::AgentId.eq(G_VANYLINE_VALIDATOR))
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap_or_else(|| {
+                panic!("le sous-agent {G_VANYLINE_VALIDATOR} est publié au catalogue")
+            });
+        assert_eq!(
+            ligne.kind, "sub",
+            "le validateur est un sous-agent — la forme sérialisée de `AgentKind::Sub`"
+        );
+        assert_eq!(
+            ligne.managed_by.as_deref(),
+            Some("vanyline"),
+            "publié par vanyline"
+        );
+
+        let definition = serde_json::from_value::<AgentDefinition>(ligne.definition)
+            .expect("la colonne definition relit un `AgentDefinition`");
+        assert_eq!(
+            definition.kind(),
+            AgentKind::Sub,
+            "la définition porte la nature `sub`"
+        );
+        assert_eq!(
+            definition.profile(),
+            None,
+            "le validateur n'a pas de profil — le profil vient de `default_profile` de l'hôte"
+        );
+        assert_eq!(
+            definition.toolset_restriction(),
+            Some(
+                [G_VANYLINE_REVIEW, G_VANYLINE_SPECDD]
+                    .map(String::from)
+                    .as_slice()
+            ),
+            "la restriction est exactement `G_review` et `G_specdd`"
+        );
+
+        // Le schéma de sortie : les trois clés, `verdict` énuméré, les tableaux
+        // de chaînes, les trois requises.
+        let schema = definition
+            .output_schema()
+            .expect("un sous-agent porte un schéma de sortie — sans lui il n'est jamais délégable");
+        assert_eq!(schema["type"], serde_json::json!("object"));
+        let proprietes = &schema["properties"];
+        assert_eq!(proprietes["verdict"]["type"], serde_json::json!("string"));
+        assert_eq!(
+            proprietes["verdict"]["enum"],
+            serde_json::json!(["PASS", "FAIL"]),
+            "`verdict` vaut PASS ou FAIL"
+        );
+        assert_eq!(
+            proprietes["ecarts"]["type"],
+            serde_json::json!("array"),
+            "`ecarts` est un tableau"
+        );
+        assert_eq!(
+            proprietes["ecarts"]["items"]["type"],
+            serde_json::json!("string"),
+            "`ecarts` est un tableau de chaînes"
+        );
+        assert_eq!(
+            proprietes["tests"]["type"],
+            serde_json::json!("array"),
+            "`tests` est un tableau"
+        );
+        assert_eq!(
+            proprietes["tests"]["items"]["type"],
+            serde_json::json!("string"),
+            "`tests` est un tableau de chaînes"
+        );
+        assert_eq!(
+            schema["required"],
+            serde_json::json!(["verdict", "ecarts", "tests"]),
+            "les trois clés sont requises"
+        );
+
+        // Le prompt (Must `catalog.sdd`, 0.2.0) et la règle du point-virgule.
+        let prompt = definition.prompt();
+        for fragment in [
+            "code_health",
+            "en cours",
+            "en attente",
+            "fichiers modifiés",
+            "Ne rien modifier",
+            "`ecarts`",
+            "ne couvre pas",
+            "sans le donner pour vérifié",
+            "`FAIL`",
+            "moindre échec",
+            "santé est indisponible",
+            "point-virgule",
+            "OBLIGATOIRE",
+            "deux instructions",
+        ] {
+            assert!(
+                prompt.contains(fragment),
+                "le prompt du validateur doit dire « {fragment} » : {prompt}"
             );
         }
     }
