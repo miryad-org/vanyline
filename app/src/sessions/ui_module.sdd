@@ -58,6 +58,8 @@ Raises:
 Must:
   Vérifier l'appartenance sous l'identité de l'appelant (`HostCall::subject`) AVANT de publier.
   Publier dans la session appelante seulement (`HostSession::emit`).
+  **Écrans d'un projet (0.2.0)** : fonction `dashboard_screens(#{ project })` : pour un projet de l'appelant désigné par son NOM, rend `#{ project: "project/<id>", sandbox: "sandbox/<id>" }`, les valeurs du champ `screen` d'un tableau ; lecture seule, sans effet à l'écran. Projet inconnu ou d'autrui : la même erreur, qui ne révèle rien.
+  Le toolset `G_ui` la déclare et la documente (./toolsets.sdd), et le skill `config` dit de l'appeler avant d'écrire un tableau de projet ou de sandbox, au lieu de demander l'identifiant.
 
 Must not:
   Accepter une URL, un chemin ou toute destination hors de l'énumération.
@@ -102,5 +104,11 @@ Scenario: tableau refusé
   When `show_dashboard`
   Then `VNL-APP-UI-004` à chaque fois, avec la raison, et aucun événement
 
+Scenario: trouver l'écran d'un projet
+  Given le projet `vynil` d'Ana
+  When Ana, puis Bob, appellent `G_ui::dashboard_screens(#{project: "vynil"})`
+  Then `project/<id>` et `sandbox/<id>` de sa ligne, puis une erreur
+
 Tasks:
+  [ ] 0.2.0 `dashboard_screens` ; test d'abord avec un run réel.
   [x] Tests d'abord, puis `ui_module.rs` et l'export `ui-actions.ts` — FAIT 2026-12-17 (montée 0.6.0 faite, validateur Sonnet PASS). Consommation frontend de l'événement : passe UI.
