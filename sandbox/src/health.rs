@@ -37,6 +37,8 @@
 //! couverture par langage — aucun chemin ni message en label.
 
 use std::collections::BTreeMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::Hasher as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -72,6 +74,10 @@ const MAX_PARALLEL: usize = 2;
 
 /// Niveau de priorité des commandes (`nice -n 10`, décision 2026-10-04).
 const NICENESS: i32 = 10;
+
+/// Taille maximale d'un fichier non suivi dont le contenu est condensé dans
+/// l'empreinte (`health.sdd`, Must « Empreinte et fichiers non suivis »).
+const UNTRACKED_CONTENT_LIMIT: u64 = 1024 * 1024;
 
 /// Source des vérifications pour une sélection de langages. La production
 /// passe `vanyline_health::checks::checks_for_languages` ; les tests
@@ -721,10 +727,10 @@ impl CodeHealth {
             .unwrap_or(false)
     }
 
-    /// Empreinte du worktree : `HEAD` + contenu du `git diff HEAD` + liste des
-    /// fichiers non suivis (spec : `Handles`, empreinte). Trois git en argv
-    /// (jamais de shell) ; `None` si l'un échoue (hors repo, zéro commit) :
-    /// absence d'empreinte ⇒ pas de refus de recalcul sur cette base.
+    /// Empreinte du worktree : `HEAD` + contenu du `git diff HEAD` + liste et
+    /// contenu des fichiers non suivis (spec : `Handles`, empreinte). Trois git
+    /// en argv (jamais de shell) ; `None` si l'un échoue (hors repo, zéro
+    /// commit) : absence d'empreinte ⇒ pas de refus de recalcul sur cette base.
     async fn fingerprint(&self) -> Option<String> {
         let head = self.git(&["rev-parse", "HEAD"]).await.ok()?;
         let diff = self
@@ -732,11 +738,23 @@ impl CodeHealth {
             .await
             .ok()?;
         let untracked = self
-            .git(&["ls-files", "--others", "--exclude-standard"])
+            .git(&[
+                "-c",
+                "core.quotepath=off",
+                "ls-files",
+                "--others",
+                "--exclude-standard",
+            ])
             .await
             .ok()?;
+        let contents = untracked
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(|line| format!("{line}\x1f{}", untracked_fingerprint(self.root(), line)))
+            .collect::<Vec<_>>()
+            .join("\n");
         Some(format!(
-            "head\x1f{head}\x1fdiff\x1f{diff}\x1funtracked\x1f{untracked}"
+            "head\x1f{head}\x1fdiff\x1f{diff}\x1funtracked\x1f{untracked}\x1funtracked_content\x1f{contents}"
         ))
     }
 
@@ -812,6 +830,45 @@ impl CodeHealth {
 enum GitRun {
     Spawn(String),
     Failed(String),
+}
+
+/// Condensé des octets d'un petit fichier non suivi. `DefaultHasher` ne sert
+/// qu'à comparer des empreintes en mémoire dans ce processus, pas à stocker ou
+/// à authentifier une valeur (`health.sdd`, Must « Empreinte et fichiers non
+/// suivis »).
+fn content_digest(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(bytes);
+    hasher.finish()
+}
+
+/// Repli metadata pour un fichier non suivi non condensé : taille et date de
+/// modification, sans suivre de lien symbolique.
+fn metadata_fingerprint(metadata: &std::fs::Metadata) -> String {
+    let mtime = metadata
+        .modified()
+        .ok()
+        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    format!("metadata:{}:{mtime}", metadata.len())
+}
+
+/// Empreinte d'un chemin non suivi. Les fichiers réguliers d'au plus 1 Mio
+/// sont lus et condensés ; les autres, les liens et les lectures impossibles
+/// utilisent leurs métadonnées, jamais la cible d'un lien (`health.sdd`, Must
+/// « Empreinte et fichiers non suivis »).
+fn untracked_fingerprint(root: &Path, relative: &str) -> String {
+    let path = root.join(relative);
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() && metadata.len() <= UNTRACKED_CONTENT_LIMIT => {
+            match std::fs::read(&path) {
+                Ok(bytes) => format!("content:{}", content_digest(&bytes)),
+                Err(_) => metadata_fingerprint(&metadata),
+            }
+        }
+        Ok(metadata) => metadata_fingerprint(&metadata),
+        Err(_) => "unreadable".to_string(),
+    }
 }
 
 // ── Métriques de fin de calcul (tâche 0.2.0, `dsd/workspaces/
@@ -1187,6 +1244,51 @@ mod tests {
         std::path::PathBuf::from("/workspace")
     }
 
+    fn git_pour_empreinte(root: &Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .output()
+            .expect("git disponible");
+        assert!(
+            output.status.success(),
+            "git {args:?} a échoué : {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn depot_pour_empreinte() -> (tempfile::TempDir, Arc<CodeHealth>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        git_pour_empreinte(root, &["init", "-q", "-b", "main"]);
+        std::fs::write(root.join("tracked.txt"), "tracked\n").unwrap();
+        git_pour_empreinte(root, &["add", "tracked.txt"]);
+        git_pour_empreinte(
+            root,
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@test",
+                "commit",
+                "-q",
+                "-m",
+                "initial",
+            ],
+        );
+        let config = Arc::new(crate::auth::test_support::test_config(root));
+        let health = CodeHealth::with_timing(
+            config,
+            Arc::new(|_: &[String]| Vec::new()),
+            Duration::ZERO,
+            Duration::ZERO,
+            empty_preliminary(),
+        );
+        (tmp, health)
+    }
+
     /// Le volet LSP du Scenario `diagnostics_lsp_transmis_au_calcul` (côté
     /// conversion, lot H3a) : un diagnostic `PublishDiagnostics` sur une URI
     /// `file://` sous la racine rend une [`Issue`] — `check_id` `lsp`, chemin
@@ -1417,5 +1519,48 @@ mod tests {
 
         assert!(json["report"].is_null());
         assert!(json["summary"].is_null());
+    }
+
+    /// Scenario `un fichier non suivi modifié change l'empreinte`.
+    #[tokio::test]
+    async fn un_fichier_non_suivi_modifie_change_l_empreinte() {
+        let (_tmp, health) = depot_pour_empreinte();
+        let path = health.root().join("é.txt");
+        std::fs::write(&path, "AAAAA").unwrap();
+        let avant = health.fingerprint().await.expect("empreinte initiale");
+
+        std::fs::write(&path, "BBBBB").unwrap();
+        let apres = health.fingerprint().await.expect("empreinte modifiée");
+
+        assert_ne!(
+            avant, apres,
+            "le contenu d'un fichier non suivi doit changer l'empreinte"
+        );
+    }
+
+    /// Scenario `une réécriture identique d'un fichier non suivi ne change rien`.
+    /// Le changement intermédiaire est un témoin : sans lui, l'assertion finale
+    /// passerait aussi avec l'ancienne empreinte qui ne voit que la liste.
+    #[tokio::test]
+    async fn une_reecriture_identique_d_un_fichier_non_suivi_ne_change_rien() {
+        let (_tmp, health) = depot_pour_empreinte();
+        let path = health.root().join("meme.txt");
+        std::fs::write(&path, "meme").unwrap();
+        let avant = health.fingerprint().await.expect("empreinte initiale");
+
+        std::fs::write(&path, "autre").unwrap();
+        let different = health.fingerprint().await.expect("empreinte de témoin");
+        assert_ne!(
+            avant, different,
+            "témoin : un contenu différent doit changer l'empreinte"
+        );
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        std::fs::write(&path, "meme").unwrap();
+        let reecrit = health.fingerprint().await.expect("empreinte réécrite");
+        assert_eq!(
+            avant, reecrit,
+            "des octets identiques avec une date plus récente gardent l'empreinte"
+        );
     }
 }
