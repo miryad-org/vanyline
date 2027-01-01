@@ -24,7 +24,7 @@ mod ui_module;
 mod workflows_module;
 
 /// Formes des identifiants de contexte `H_…` (`./host.sdd`), consommées par `../dashboards/host.rs`.
-pub(crate) use host::{h_project_id, h_sandbox_id};
+pub(crate) use host::{h_project_id, h_sandbox_id, parse_sandbox_id};
 
 use std::future::Future;
 use std::pin::Pin;
@@ -381,12 +381,15 @@ pub(crate) fn lymaille_router(
             "VNL-APP-SES-109: montage des sessions lymaille refusé — aucun hôte fourni".to_string(),
         ));
     };
-    Ok(conversations_router::<AppState>(lymaille_session_manager(
-        Some(host),
-        db,
-        state,
-        embedding,
-    )?))
+    let manager = lymaille_session_manager(Some(host), db, state.clone(), embedding)?;
+    let router = conversations_router::<AppState>(manager.clone());
+    match state {
+        Some(state) => Ok(crate::acp::relay::layer(
+            router,
+            crate::acp::relay::RelayState::new(manager, state),
+        )),
+        None => Ok(router),
+    }
 }
 
 #[cfg(test)]
