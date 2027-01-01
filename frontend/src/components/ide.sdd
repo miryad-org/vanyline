@@ -142,6 +142,7 @@ Must:
   Montrer la fraîcheur de la santé du code dans l'indicateur (un rapport périmé n'est jamais présenté comme à jour).
   Passer par l'API de l'app pour la santé et les runs (aucun appel direct à la sandbox en HTTP).
   Accessibilité : barre d'activité et onglets en `role="tablist"`/`tab`/`tabpanel` avec `aria-selected` ; séparateurs au clavier ; focus visible.
+  **Marge des spécifications (0.2.0)** : l'onglet « Spécifications » a la même marge que celui de la santé du code (`.ide-specdd-doc` comme `.ide-health-doc`), et défile dans l'onglet.
 
 Must not:
   Calculer le statut de santé côté client.
@@ -481,7 +482,13 @@ Scenario: un onglet modifié de l'IDE se déclare
   Given un document marqué modifié
   Then le déclarant `vanyline.unsavedInput` répond vrai tant qu'un document l'est, et il est retiré au démontage
 
+Scenario: marge des spécifications
+  Given l'onglet « Spécifications » ouvert avec des éléments
+  When il s'affiche
+  Then son contenu garde une marge sur les quatre côtés et défile dans l'onglet
+
 Tasks:
+  [ ] 0.2.0 marge de l'onglet « Spécifications » ; test d'abord.
   [x] 0.2.0 l'onglet Spécifications reçoit le chemin du dernier éditeur actif (./dashboards/widgets/SpecddWidget.sdd) ; test d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).
   [x] 0.2.0 aperçu seul depuis l'arborescence et visualisation des images (Scenario « aperçu depuis l'arborescence », « visualiser une image ») ; tests d'abord.
