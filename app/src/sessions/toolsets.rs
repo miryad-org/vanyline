@@ -114,11 +114,14 @@ const VERSION_SPECDD: &str = "1.0.0";
 /// refusée à la construction d'un `Toolset` lymaille).
 const DESCRIPTION_SPECDD: &str = "Méthode SpecDD + DSD : skills de planification — lire le bootstrap du dépôt, écrire et suivre des specs `.sdd`, tests d'abord depuis les Scenario, lancer `specdd lint`.";
 /// Version du contrat des fonctions du toolset du domaine (`toolsets.sdd` `Must`) :
-/// les huit fonctions du module `domain`, mêmes noms et mêmes arités — 1.1.0 :
-/// `update_project` (tâche 0.2.0 de `./domain_module.sdd`). Le bump est requis :
-/// `ensure_toolset` ne met à jour qu'à version SUPERIEURE — sans lui, les
-/// installations existantes ne recevraient pas la nouvelle fonction.
-const VERSION_DOMAIN: &str = "1.1.0";
+/// les huit fonctions du module `domain`, mêmes noms et mêmes arités — 1.2.0 :
+/// `list_projects` et `list_sandboxes` (seules fonctions sans clé obligatoire)
+/// publiées aux arités 0 et 1 (tâche 0.2.0 « Sans argument » de
+/// `./domain_module.sdd`) ; 1.1.0 : `update_project` (tâche 0.2.0 de
+/// `./domain_module.sdd`). Le bump est requis : `ensure_toolset` ne met à jour
+/// qu'à version SUPERIEURE — sans lui, les installations existantes ne
+/// recevraient pas les nouvelles arités.
+const VERSION_DOMAIN: &str = "1.2.0";
 /// Description du toolset du domaine — non blanche (une description blanche est
 /// refusée à la construction d'un `Toolset` lymaille) ; elle dit le changement
 /// d'URL du dépôt (tâche 0.2.0 `update_project` de `./domain_module.sdd`).
@@ -2293,10 +2296,12 @@ mod tests {
     }
 
     /// Le `Must` de `toolsets.sdd` pour `G_domain` : le source déclare
-    /// exactement `list_projects/1`, `create_project/1`, `update_project/1`,
-    /// `list_sandboxes/1`, `create_sandbox/1`, `set_suspended/1`,
+    /// `list_projects` (0 et 1), `create_project/1`, `update_project/1`,
+    /// `list_sandboxes` (0 et 1), `create_sandbox/1`, `set_suspended/1`,
     /// `delete_sandbox/1`, `set_vscode/1` — les huit fonctions du module
-    /// `domain`, mêmes noms et mêmes arités — et dit que la suppression d'une
+    /// `domain` ; les deux listes (seules fonctions sans clé obligatoire)
+    /// sont appelables sans argument (0.2.0 `./domain_module.sdd` `Must`
+    /// « Sans argument ») — et dit que la suppression d'une
     /// sandbox est refusée si du travail serait perdu, qu'aucune suppression de
     /// projet n'est exposée (`./domain_module.sdd` `Must not`).
     #[test]
@@ -2320,7 +2325,9 @@ mod tests {
             ("create_project".to_string(), 1usize),
             ("create_sandbox".to_string(), 1),
             ("delete_sandbox".to_string(), 1),
+            ("list_projects".to_string(), 0),
             ("list_projects".to_string(), 1),
+            ("list_sandboxes".to_string(), 0),
             ("list_sandboxes".to_string(), 1),
             ("set_suspended".to_string(), 1),
             ("set_vscode".to_string(), 1),
@@ -2329,7 +2336,7 @@ mod tests {
         attendues.sort();
         assert_eq!(
             declarees, attendues,
-            "une fonction par fonction du module `domain`, mêmes noms et arités"
+            "une fonction par fonction du module `domain`, mêmes noms et arités (les deux listes en deux arités, 0.2.0 « Sans argument »)"
         );
         for nom in [
             "list_projects",

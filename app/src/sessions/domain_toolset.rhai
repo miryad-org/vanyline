@@ -1,18 +1,28 @@
 // Toolset `G_domain` (`./toolsets.sdd`) : une fonction par fonction du
 // module d'hôte `domain` (`./domain_module.sdd`), mêmes noms et mêmes arités,
-// argument transmis sans transformation. Les projets et les sandboxes sont les
-// CR Kubernetes de l'utilisateur : les fonctions agissent sous son identité.
-// La suppression d'une sandbox est exposée (`delete_sandbox`, refusée si du
-// travail serait perdu) ; aucune suppression de projet n'est exposée — c'est
-// un geste de l'utilisateur.
+// argument transmis sans transformation. Les deux listes (`list_projects`,
+// `list_sandboxes` — seules fonctions dont aucune clé n'est obligatoire) sont
+// publiées aux DEUX arités (0 et 1, 0.2.0 `Must` « Sans argument »). Les
+// projets et les sandboxes sont les CR Kubernetes de l'utilisateur : les
+// fonctions agissent sous son identité. La suppression d'une sandbox est
+// exposée (`delete_sandbox`, refusée si du travail serait perdu) ; aucune
+// suppression de projet n'est exposée — c'est un geste de l'utilisateur.
 
 import "domain" as d;
+
+/// Liste les projets de l'utilisateur SANS argument (0.2.0 `Must` « Sans
+/// argument ») : vaut `list_projects(#{})` — les deux arités rendent le même
+/// résultat.
+fn list_projects() {
+    d::list_projects()
+}
 
 /// Liste les projets de l'utilisateur : rend
 /// `[{ name, repo_url, phase, last_fetch }]` — `phase` vaut `Cloned`
 /// (`status.cloned`), `Cloning` (status présent, pas cloné) ou `Unknown`
 /// (sans status) ; `last_fetch` est la date RFC 3339 du dernier fetch, ou
-/// `()`.
+/// `()` ; un projet dont la condition `RepoUrlApplied` est `False` porte en
+/// plus `repo_url_error`.
 fn list_projects(args) {
     d::list_projects(args)
 }
@@ -30,6 +40,12 @@ fn create_project(args) {
 /// (`VNL-APP-DOM-003`).
 fn update_project(args) {
     d::update_project(args)
+}
+
+/// Liste les sandboxes de l'utilisateur SANS argument (0.2.0 `Must` « Sans
+/// argument ») : vaut `list_sandboxes(#{})`.
+fn list_sandboxes() {
+    d::list_sandboxes()
 }
 
 /// Liste les sandboxes de l'utilisateur : `#{ project: "nom" }` restreint à un

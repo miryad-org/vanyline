@@ -339,14 +339,22 @@ pub async fn delete_project(
 }
 
 /// Vrai quand l'URL du dépôt peut être posée (`./projects.sdd`, tâche 0.2.0) :
-/// non vide, non blanche, sans caractère de contrôle et ne commençant pas par
-/// `-` (injection d'option git) — sinon `AppError::ProjectRepoUrlInvalid`
-/// (`VNL-APP-PRJ-001`, 422). PURE : aucun I/O, aucun appel d'écriture.
+/// non vide, non blanche, sans caractère de contrôle, ne commençant pas par
+/// `-` (injection d'option git) et pas de forme scp sans deux-points (0.2.0
+/// « Adresse mal formée » : sans `://`, avec `@`, sans `:` — ex.
+/// `git@org/depot.git`) — sinon `AppError::ProjectRepoUrlInvalid`
+/// (`VNL-APP-PRJ-001`, 422, le message montre la forme attendue
+/// `git@hôte:org/depot.git`). PURE : aucun I/O, aucun appel d'écriture.
 #[must_use]
 pub(crate) fn depot_valide(repo_url: &str) -> bool {
+    // Forme scp incomplète : pas de `://`, porte un `@`, aucun `:` —
+    // la forme attendue est `git@hôte:org/depot.git`.
+    let scp_incomplet =
+        repo_url.contains('@') && !repo_url.contains(':') && !repo_url.contains("://");
     !repo_url.trim().is_empty()
         && !repo_url.starts_with('-')
         && !repo_url.chars().any(char::is_control)
+        && !scp_incomplet
 }
 
 /// Change l'URL du dépôt d'un projet de l'utilisateur (`./projects.sdd`,
@@ -360,10 +368,11 @@ pub(crate) fn depot_valide(repo_url: &str) -> bool {
 /// fonction (`../sessions/domain_module.sdd`, `./mcp_domain.sdd`).
 ///
 /// # Errors
-/// `AppError::ProjectRepoUrlInvalid` (URL vide, blanche ou commençant par `-`),
-/// `AppError::Forbidden` (aucun Owner, ou projet d'un autre Owner), panne de
-/// base (`VNL-DB-006`), client K8s indisponible (`VNL-K8S-001` → 502), projet
-/// absent (`VNL-K8S-003` → 404) ou erreur de l'API Kubernetes.
+/// `AppError::ProjectRepoUrlInvalid` (URL vide, blanche, commençant par `-` ou
+/// en forme scp sans deux-points), `AppError::Forbidden` (aucun Owner, ou projet
+/// d'un autre Owner), panne de base (`VNL-DB-006`), client K8s indisponible
+/// (`VNL-K8S-001` → 502), projet absent (`VNL-K8S-003` → 404) ou erreur de
+/// l'API Kubernetes.
 pub(crate) async fn update_project_for(
     state: &AppState,
     subject: &str,
@@ -642,6 +651,43 @@ mod tests {
                 "URL acceptée attendue : {acceptee:?}"
             );
         }
+    }
+
+    // Scenario: `forme scp sans deux-points` (projects.sdd, 0.2.0 « Adresse mal
+    // formée ») : une adresse sans `://` qui contient `@` et aucun `:` (forme
+    // scp incomplète, ex. `git@miryad-org/vanyline.git`) est refusée ; la
+    // forme scp complète (deux-points) et toute adresse avec `://` passent.
+    #[test]
+    fn forme_scp_sans_deux_points_est_refusee() {
+        assert!(
+            !depot_valide("git@miryad-org/vanyline.git"),
+            "forme scp sans deux-points refusée"
+        );
+        assert!(
+            depot_valide("git@github.com:miryad-org/vanyline.git"),
+            "forme scp complète (deux-points) acceptée"
+        );
+        assert!(
+            depot_valide("ssh://git@github.com/o/r.git"),
+            "adresse avec `://` acceptée"
+        );
+    }
+
+    // Scenario: `forme scp sans deux-points` (volet service) : le refus porte
+    // AVANT tout I/O — avec une base réelle sans lien Owner, une URL valide
+    // aboutirait au refus `Forbidden` de la résolution Owner ; l'URL de forme
+    // scp incomplète rend `ProjectRepoUrlInvalid` (`VNL-APP-PRJ-001`, 422) :
+    // la validation pure précède toute lecture et toute écriture.
+    #[tokio::test]
+    async fn update_project_for_refuse_la_forme_scp_avant_tout_io() {
+        let state = etat_sans_lien(real_db().await);
+        let err = update_project_for(&state, "sub-scp", None, "p1", "git@miryad-org/vanyline.git")
+            .await
+            .expect_err("forme scp sans deux-points refusée");
+        assert!(
+            matches!(err, AppError::ProjectRepoUrlInvalid),
+            "refus attendu ProjectRepoUrlInvalid (422), obtenu {err:?}"
+        );
     }
 
     // Must 0.2.0 (`./projects.sdd`) : le corps de `PATCH /projects/{name}` ne

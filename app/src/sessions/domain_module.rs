@@ -31,7 +31,9 @@ use crate::error::AppError;
 pub(crate) const DOMAIN_MODULE: &str = "domain";
 
 /// Le module d'hôte `domain` : les huit fonctions du contrat, sous l'identité de l'appelant,
-/// construites sur un `AppState` cloné. `delete_sandbox` refuse toute suppression où du
+/// construites sur un `AppState` cloné. `list_projects` et `list_sandboxes` — les seules
+/// fonctions dont aucune clé n'est obligatoire — sont publiées aux DEUX arités (0 et 1,
+/// 0.2.0 `Must` « Sans argument »). `delete_sandbox` refuse toute suppression où du
 /// travail serait perdu (`VNL-APP-DOM-005`, `Must not`).
 pub(crate) struct DomainModule {
     state: AppState,
@@ -58,6 +60,16 @@ impl HostModule for DomainModule {
         let state = self.state.clone();
         let sujet = call.subject().to_string();
         vec![
+            // 0.2.0 `Must` « Sans argument » : rhai résout les fonctions par arité,
+            // `list_projects()` et `list_projects(#{})` sont donc DEUX fonctions du
+            // même nom — les deux arités sont enregistrées, mêmes corps de service.
+            fonction_arite("list_projects", 0, {
+                let (state, sujet) = (state.clone(), sujet.clone());
+                move |_args: &mut [Dynamic]| {
+                    let (state, sujet) = (state.clone(), sujet.clone());
+                    pont(async move { lister_projets(state, sujet).await })
+                }
+            }),
             fonction("list_projects", {
                 let (state, sujet) = (state.clone(), sujet.clone());
                 move |args: &mut [Dynamic]| {
@@ -83,6 +95,16 @@ impl HostModule for DomainModule {
                     let (nom, depot) = arguments_update_projet(&map)?;
                     let (state, sujet) = (state.clone(), sujet.clone());
                     pont(async move { changer_depot(state, sujet, nom, depot).await })
+                }
+            }),
+            // 0.2.0 `Must` « Sans argument » : `list_sandboxes()` vaut
+            // `list_sandboxes(#{})` — `project` est optionnelle, la fonction est
+            // publiée aux deux arités.
+            fonction_arite("list_sandboxes", 0, {
+                let (state, sujet) = (state.clone(), sujet.clone());
+                move |_args: &mut [Dynamic]| {
+                    let (state, sujet) = (state.clone(), sujet.clone());
+                    pont(async move { lister_sandboxes(state, sujet, None).await })
                 }
             }),
             fonction("list_sandboxes", {
@@ -142,9 +164,22 @@ pub(super) fn fonction(
     nom: &'static str,
     corps: impl Fn(&mut [Dynamic]) -> Result<Dynamic, HostCallError> + Send + Sync + 'static,
 ) -> HostFunction {
+    fonction_arite(nom, 1, corps)
+}
+
+/// Enregistre le corps d'une fonction d'hôte sous son nom à l'arité `arite` : rhai
+/// résout les fonctions par arité, deux arités du même nom coexistent — c'est ce
+/// qui publie `list_projects()` ET `list_projects(#{})` (0.2.0 `Must` « Sans
+/// argument »). Un appel d'une arité différente est une fonction inconnue pour
+/// rhai (contrat [`HostFunction`]).
+fn fonction_arite(
+    nom: &'static str,
+    arite: usize,
+    corps: impl Fn(&mut [Dynamic]) -> Result<Dynamic, HostCallError> + Send + Sync + 'static,
+) -> HostFunction {
     HostFunction {
         name: nom,
-        params: 1,
+        params: arite,
         call: Arc::new(corps),
     }
 }
@@ -196,6 +231,16 @@ const PHASE_RUNNING: &str = "Running";
 /// Valeur de `branch` dans `GET /git/status` quand HEAD est détaché (sandbox
 /// `GitStatus`) — état invérifiable, jamais de suppression par défaut.
 const BRANCH_DETACHEE: &str = "(detached)";
+
+/// La condition K8s du status d'un Project dont le changement d'URL du dépôt
+/// a échoué définitivement (controller `RepoUrlApplied` `False`/`SetUrlFailed`,
+/// `../api/projects.sdd` 0.2.0).
+const CONDITION_REPO_URL: &str = "RepoUrlApplied";
+
+/// Valeur de la clé `repo_url_error` rendue par `list_projects` quand la
+/// condition `RepoUrlApplied` est `False` (0.2.0 `Must`) : message fixe,
+/// aucune sortie du Job ni URL du dépôt n'y figure.
+const REPO_URL_ERREUR: &str = "la nouvelle adresse n'a pas pu être appliquée";
 
 /// L'argument unique d'un appel : une map.
 pub(super) fn argument(valeur: &Dynamic) -> Result<Map, HostCallError> {
@@ -370,9 +415,10 @@ pub(super) fn traduire(erreur: &AppError) -> HostCallError {
 }
 
 /// Projection d'un Project vers sa map de sortie : `#{ name, repo_url, phase, last_fetch }`
-/// et RIEN d'autre (`Must` : aucun jeton, aucun secret). `phase` vaut `Cloned`
-/// (`status.cloned`), `Cloning` (status présent, pas cloné) ou `Unknown` (sans status) ;
-/// `last_fetch` est la date RFC 3339 de `status.lastFetch`, ou `()`.
+/// et RIEN d'autre (`Must` : aucun jeton, aucun secret) — plus la clé `repo_url_error`
+/// UNIQUEMENT quand la condition `RepoUrlApplied` est `False` (0.2.0 `Must`). `phase`
+/// vaut `Cloned` (`status.cloned`), `Cloning` (status présent, pas cloné) ou `Unknown`
+/// (sans status) ; `last_fetch` est la date RFC 3339 de `status.lastFetch`, ou `()`.
 fn projet_vers_map(projet: &Project) -> Map {
     let mut map = Map::new();
     map.insert(
@@ -385,7 +431,22 @@ fn projet_vers_map(projet: &Project) -> Map {
     );
     map.insert("phase".into(), Dynamic::from(phase_projet(projet)));
     map.insert("last_fetch".into(), dernier_fetch(projet));
+    if condition_repo_url_echouee(projet) {
+        map.insert("repo_url_error".into(), Dynamic::from(REPO_URL_ERREUR));
+    }
     map
+}
+
+/// `true` quand le status du Project porte la condition `RepoUrlApplied` à
+/// `False` — le changement d'URL du dépôt a échoué définitivement (controller,
+/// `SetUrlFailed`).
+fn condition_repo_url_echouee(projet: &Project) -> bool {
+    projet.status.as_ref().is_some_and(|status| {
+        status
+            .conditions
+            .iter()
+            .any(|condition| condition.type_ == CONDITION_REPO_URL && condition.status == "False")
+    })
 }
 
 /// La phase d'un Project (0.2.0, `Must`) : `Cloned` si `status.cloned`, `Cloning` si le
@@ -866,6 +927,7 @@ fn decision_suppression(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::test_support::real_db;
     use vanyline_crds::{ProjectSpec, ProjectStatus, SandboxStatus};
 
     /// Scenario « argument inconnu » — `create_project(#{name, repo_url, couleur})` :
@@ -953,7 +1015,10 @@ mod tests {
     /// Scenario « aucune suppression de projet » — la seule fonction de
     /// suppression du module est `delete_sandbox` (huit fonctions du contrat,
     /// `update_project` ajoutée en 0.2.0) ; aucune fonction ne supprime un
-    /// projet (geste de l'utilisateur, `Must not`).
+    /// projet (geste de l'utilisateur, `Must not`). Les noms sont dédupliqués :
+    /// `list_projects` et `list_sandboxes` (seules fonctions sans clé
+    /// obligatoire, 0.2.0 `Must` « Sans argument ») sont publiées en DEUX
+    /// arités (0 et 1), d'où un nom en double dans la liste brute.
     #[test]
     fn aucune_suppression_de_projet() {
         let module = DomainModule::new(etat_test());
@@ -964,6 +1029,7 @@ mod tests {
             .collect();
         let mut tries = noms.clone();
         tries.sort_unstable();
+        tries.dedup();
         assert_eq!(
             tries,
             [
@@ -1620,6 +1686,161 @@ mod tests {
             "sans status"
         );
         assert!(unite(&map, "last_fetch"), "sans status : `()`");
+    }
+
+    /// Must 0.2.0 (`./domain_module.sdd`) : `list_projects` rend en plus, pour
+    /// un projet dont la condition `RepoUrlApplied` est `False`, la clé
+    /// `repo_url_error` (« la nouvelle adresse n'a pas pu être appliquée ») ;
+    /// condition `True`, condition absente ou status absent : la clé ne
+    /// paraît pas (la projection reste `#{ name, repo_url, phase, last_fetch }`).
+    #[test]
+    fn repo_url_error_rendu_quand_condition_fausse() {
+        // Condition `RepoUrlApplied` `False` (changement d'URL échoué —
+        // controller, raison `SetUrlFailed`).
+        let statut: ProjectStatus = serde_json::from_str(
+            r#"{"cloned":true,"conditions":[{"type":"RepoUrlApplied","status":"False","reason":"SetUrlFailed","message":"le changement d'URL du dépôt a échoué","lastTransitionTime":"2026-12-31T00:00:00Z"}]}"#,
+        )
+        .expect("status conforme");
+        let mut projet = projet_sans_status("vynil");
+        projet.status = Some(statut);
+        let map = projet_vers_map(&projet);
+        assert_eq!(
+            map.len(),
+            5,
+            "quatre champs plus `repo_url_error` : {map:?}"
+        );
+        assert_eq!(
+            champ(&map, "repo_url_error"),
+            Some("la nouvelle adresse n'a pas pu être appliquée".to_string()),
+            "le message est rendu : {map:?}"
+        );
+
+        // Condition `True` (changement appliqué) : pas de clé.
+        let statut: ProjectStatus = serde_json::from_str(
+            r#"{"cloned":true,"conditions":[{"type":"RepoUrlApplied","status":"True","reason":"SetUrlSucceeded","message":"","lastTransitionTime":"2026-12-31T00:00:00Z"}]}"#,
+        )
+        .expect("status conforme");
+        let mut projet = projet_sans_status("vynil");
+        projet.status = Some(statut);
+        let map = projet_vers_map(&projet);
+        assert_eq!(map.len(), 4, "condition `True` : {map:?}");
+        assert_eq!(champ(&map, "repo_url_error"), None, "pas de clé");
+
+        // Status sans la condition (pas de Job seturl) : pas de clé.
+        let mut projet = projet_sans_status("vynil");
+        projet.status = Some(ProjectStatus::default());
+        let map = projet_vers_map(&projet);
+        assert_eq!(map.len(), 4, "status sans condition : {map:?}");
+        assert_eq!(champ(&map, "repo_url_error"), None, "pas de clé");
+
+        // Sans status : pas de clé (la projection existante reste vraie).
+        let projet = projet_sans_status("vynil");
+        let map = projet_vers_map(&projet);
+        assert_eq!(map.len(), 4, "sans status : {map:?}");
+        assert_eq!(champ(&map, "repo_url_error"), None, "pas de clé");
+    }
+
+    /// Scenario « lister sans argument » (0.2.0, `Must` « Sans argument ») :
+    /// `list_projects()` vaut `list_projects(#{})` — le module enregistre la
+    /// fonction aux DEUX arités (0 et 1) et les deux appels rendent le MÊME
+    /// résultat : ici la liste vide, l'appelant n'ayant pas d'Owner (la branche
+    /// `None` court-circuite avant tout appel cluster ; aucune écriture).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn lister_sans_argument() {
+        let db = real_db().await;
+        let module = DomainModule::new(etat_test_avec_db(db));
+        let fonctions = module.functions(&HostCall::new("sub-ana"));
+        assert_eq!(
+            arites_de(&fonctions, "list_projects"),
+            vec![0, 1],
+            "`list_projects` est publiée aux arités 0 et 1"
+        );
+        let rendu0 = (corps_de(&fonctions, "list_projects", 0).call)(&mut Vec::new())
+            .expect("l'appel sans argument réussit");
+        let mut avec_map = vec![Dynamic::from(Map::new())];
+        let rendu1 = (corps_de(&fonctions, "list_projects", 1).call)(&mut avec_map)
+            .expect("l'appel avec la map vide réussit");
+        assert!(
+            liste_vide(&rendu0),
+            "`list_projects()` rend la liste vide : {rendu0:?}"
+        );
+        assert!(
+            liste_vide(&rendu1),
+            "`list_projects(#{{}})` rend la même liste vide : {rendu1:?}"
+        );
+    }
+
+    /// `Must` 0.2.0 (« toute fonction du module dont aucune clé n'est
+    /// obligatoire s'appelle aussi sans map ») — même règle pour
+    /// `list_sandboxes` (`project` est optionnelle) : arités 0 et 1, même
+    /// résultat (liste vide sans Owner).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn lister_sandboxes_sans_argument() {
+        let db = real_db().await;
+        let module = DomainModule::new(etat_test_avec_db(db));
+        let fonctions = module.functions(&HostCall::new("sub-ana"));
+        assert_eq!(
+            arites_de(&fonctions, "list_sandboxes"),
+            vec![0, 1],
+            "`list_sandboxes` est publiée aux arités 0 et 1"
+        );
+        let rendu0 = (corps_de(&fonctions, "list_sandboxes", 0).call)(&mut Vec::new())
+            .expect("l'appel sans argument réussit");
+        let mut avec_map = vec![Dynamic::from(Map::new())];
+        let rendu1 = (corps_de(&fonctions, "list_sandboxes", 1).call)(&mut avec_map)
+            .expect("l'appel avec la map vide réussit");
+        assert!(
+            liste_vide(&rendu0),
+            "`list_sandboxes()` rend la liste vide : {rendu0:?}"
+        );
+        assert!(
+            liste_vide(&rendu1),
+            "`list_sandboxes(#{{}})` rend la même liste vide : {rendu1:?}"
+        );
+    }
+
+    /// Les arités publiées d'une fonction du module, triées.
+    fn arites_de(fonctions: &[HostFunction], nom: &str) -> Vec<usize> {
+        let mut arites: Vec<usize> = fonctions
+            .iter()
+            .filter(|fonction| fonction.name == nom)
+            .map(|fonction| fonction.params)
+            .collect();
+        arites.sort_unstable();
+        arites
+    }
+
+    /// Le corps de la fonction `nom` publiée à l'arité `params`.
+    fn corps_de<'a>(fonctions: &'a [HostFunction], nom: &str, params: usize) -> &'a HostFunction {
+        fonctions
+            .iter()
+            .find(|fonction| fonction.name == nom && fonction.params == params)
+            .unwrap_or_else(|| panic!("`{nom}` d'arité {params} est publiée"))
+    }
+
+    /// Vrai quand le rendu est une liste (rhai) vide.
+    fn liste_vide(valeur: &Dynamic) -> bool {
+        valeur
+            .clone()
+            .try_cast::<rhai::Array>()
+            .is_some_and(|liste| liste.is_empty())
+    }
+
+    /// `AppState` de test avec une base RÉELLE (sqlite en mémoire migrée,
+    /// `db::test_support::real_db`) — pour les appels de service des fonctions
+    /// d'hôte (résolution du compte, liste vide sans Owner, aucun appel
+    /// cluster).
+    fn etat_test_avec_db(db: sea_orm::DatabaseConnection) -> AppState {
+        AppState {
+            config: config_test(),
+            cookie_key: cookie::Key::from(&[0u8; 64]),
+            k8s: Arc::new(tokio::sync::Mutex::new(None)),
+            auth: crate::auth::test_support::test_auth_state_with_db(db),
+            shared_sandbox_state: crate::ws::sandbox_state::SharedState::new(),
+            workflow: None,
+            feeds: None,
+            widgets: crate::widgets::runtime::WidgetRuntime::pour_tests(),
+        }
     }
 
     /// Un Project sans status (le status d'un Project est un `Option`).

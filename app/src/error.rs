@@ -32,10 +32,13 @@ pub enum AppError {
     #[error("VNL-SBX-003: invalid git path segment")]
     GitPathInvalid,
     /// URL du dépôt d'un projet refusée (422, `./api/projects.sdd` 0.2.0) : vide,
-    /// faite de blancs ou commençant par `-` (injection d'option git). Amendement
-    /// de `./error.sdd` à faire ratifier par spec-dd (la spec n'énumère pas encore
-    /// cette plage).
-    #[error("VNL-APP-PRJ-001: repo URL must not be empty, blank, or start with '-'")]
+    /// faite de blancs, commençant par `-` (injection d'option git), ou forme scp
+    /// sans deux-points (ex. `git@org/depot.git`) ; le message montre la forme
+    /// attendue `git@hôte:org/depot.git`. Amendement de `./error.sdd` à faire
+    /// ratifier par spec-dd (la spec n'énumère pas encore cette plage).
+    #[error(
+        "VNL-APP-PRJ-001: repo URL must not be empty, blank, or start with '-'; scp-style addresses need a colon, e.g. git@hôte:org/depot.git"
+    )]
     ProjectRepoUrlInvalid,
     /// Panne de RELAIS app→sandbox (transport, timeout, statut de la frappe du ticket) —
     /// `./api/sandboxes.sdd` §Must « Erreurs du RELAIS opaques ». SANS champ embarqué : le
@@ -264,8 +267,9 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
-    /// `./api/projects.sdd` 0.2.0 — URL du dépôt vide, blanche ou commençant par
-    /// `-` : `VNL-APP-PRJ-001`, 422 (même patron que `SandboxBranchEmpty`).
+    /// `./api/projects.sdd` 0.2.0 — URL du dépôt vide, blanche, commençant par
+    /// `-` ou en forme scp sans deux-points : `VNL-APP-PRJ-001`, 422 (même patron
+    /// que `SandboxBranchEmpty`).
     #[test]
     fn project_repo_url_invalid_maps_to_422() {
         let resp = AppError::ProjectRepoUrlInvalid.into_response();
@@ -346,7 +350,7 @@ mod tests {
             ),
             (
                 AppError::ProjectRepoUrlInvalid,
-                "VNL-APP-PRJ-001: repo URL must not be empty, blank, or start with '-'".into(),
+                "VNL-APP-PRJ-001: repo URL must not be empty, blank, or start with '-'; scp-style addresses need a colon, e.g. git@hôte:org/depot.git".into(),
                 StatusCode::UNPROCESSABLE_ENTITY,
             ),
             (
