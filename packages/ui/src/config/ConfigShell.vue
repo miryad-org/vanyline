@@ -18,7 +18,9 @@ import ContextTypeForm from './forms/ContextTypeForm.vue';
  *  ressource (le champ `form` de la table), l'écran du compte, l'écran « Mémoire »
  *  (slot `memory`, il suit le compte dans le groupe `account`), l'écran « Projets »
  *  (slot `agent-choices`, il suit « Mémoire », visible de tous —
- *  `AgentChoicesScreen.sdd`) et l'écran « Global » (slots fournis par le frontend).
+ *  `AgentChoicesScreen.sdd`), l'écran « Agents externes » (slot `external-agents`,
+ *  il suit « Projets », visible de tous — `AcpAgentsScreen.sdd`) et l'écran
+ *  « Global » (slots fournis par le frontend).
  *  Elle ne contient aucune logique de ressource. */
 
 const props = defineProps<{ isAdmin: boolean }>();
@@ -46,12 +48,12 @@ interface ScreenRef {
   id: string;
   label: string;
   group: ConfigGroupId;
-  kind: 'account' | 'memory' | 'agent-choices' | 'global' | 'list';
+  kind: 'account' | 'memory' | 'agent-choices' | 'external-agents' | 'global' | 'list';
   entry?: ResourceEntry;
 }
 
-/** Écrans construits depuis la table : le compte, « Mémoire » et « Projets »
- *  (slots — hors ressource, « Mémoire » et « Projets » suivent le compte dans le
+/** Écrans construits depuis la table : le compte, « Mémoire », « Projets » et
+ *  « Agents externes » (slots — hors ressource, les quatre suivent le compte dans le
  *  MÊME groupe `account`, visibles de tous), les ressources de chaque groupe visible
  *  (listes) et « Global » (slot — ressource sans formulaire). Le groupe
  *  Administration et ses ressources n'existent que pour l'administrateur. */
@@ -62,6 +64,7 @@ const screens = computed<ScreenRef[]>(() => {
       result.push({ id: 'account', label: group.label, group: group.id, kind: 'account' });
       result.push({ id: 'memory', label: 'Mémoire', group: group.id, kind: 'memory' });
       result.push({ id: 'agent-choices', label: 'Projets', group: group.id, kind: 'agent-choices' });
+      result.push({ id: 'external-agents', label: 'Agents externes', group: group.id, kind: 'external-agents' });
       continue;
     }
     for (const entry of RESOURCES) {
@@ -306,6 +309,7 @@ const navOpen = ref(false);
       <slot v-else-if="openScreen !== undefined && openScreen.kind === 'account'" name="account" />
       <slot v-else-if="openScreen !== undefined && openScreen.kind === 'memory'" name="memory" />
       <slot v-else-if="openScreen !== undefined && openScreen.kind === 'agent-choices'" name="agent-choices" />
+      <slot v-else-if="openScreen !== undefined && openScreen.kind === 'external-agents'" name="external-agents" />
       <slot v-else-if="openScreen !== undefined && openScreen.kind === 'global'" name="global" />
     </main>
   </div>

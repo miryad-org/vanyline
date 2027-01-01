@@ -52,6 +52,7 @@ function monter(repo: ResourceRepo, props: Record<string, unknown> = {}) {
       account: '<div data-testid="account-slot">Mon compte</div>',
       memory: '<div data-testid="memory-slot">Mémoire</div>',
       'agent-choices': '<div data-testid="agent-choices-slot">Projets</div>',
+      'external-agents': '<div data-testid="external-agents-slot">Agents externes</div>',
       global: '<div data-testid="global-slot">Réglages globaux</div>',
     },
     attachTo: document.body,
@@ -170,6 +171,47 @@ describe('ConfigShell', () => {
     expect(wrapper.emitted('nav-change')).toHaveLength(2);
     expect(wrapper.emitted('nav-change')?.[1]).toEqual([
       { groupLabel: 'Compte', screenLabel: 'Projets' },
+    ]);
+  });
+
+  // Scenario « l'écran des agents externes » (ConfigShell.sdd, 0.2.0) : un écran
+  // « Agents externes » suit « Projets » dans le groupe `account`, visible de tous ;
+  // slot `external-agents`, fourni par le frontend (`AcpAgentsScreen`).
+  it('l\'écran des agents externes : suit « Projets » dans le groupe account, slot external-agents rendu, visible pour tous', async () => {
+    for (const isAdmin of [false, true]) {
+      const wrapper = monter(fakeRepo(), { isAdmin });
+      await flushPromises();
+
+      // Le groupe account liste le compte, « Mémoire », « Projets », puis « Agents
+      // externes » — juste après « Projets ».
+      const accountGroup = wrapper.get('[data-group="account"]');
+      const items = accountGroup.findAll('.nav-item');
+      expect(items[0].attributes('data-screen')).toBe('account');
+      expect(items[1].attributes('data-screen')).toBe('memory');
+      expect(items[2].attributes('data-screen')).toBe('agent-choices');
+      expect(items[3].attributes('data-screen')).toBe('external-agents');
+      expect(items[3].text()).toBe('Agents externes');
+
+      // Clic : le slot `external-agents` est rendu, un écran à la fois.
+      await wrapper.get('[data-screen="external-agents"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('[data-testid="external-agents-slot"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="agent-choices-slot"]').exists()).toBe(false);
+    }
+  });
+
+  // `Exposes` (ConfigShell.sdd) : `nav-change` est émis à chaque changement d'écran,
+  // avec les libellés — l'embarqueur en fait son fil d'Ariane.
+  it('fil d\'Ariane : le choix de « Agents externes » annonce Compte › Agents externes', async () => {
+    const wrapper = monter(fakeRepo(), { isAdmin: false });
+    await flushPromises();
+    // Au montage : l'écran du compte (groupe « Compte », libellé « Compte »).
+    expect(wrapper.emitted('nav-change')).toEqual([[{ groupLabel: 'Compte', screenLabel: 'Compte' }]]);
+
+    await wrapper.get('[data-screen="external-agents"]').trigger('click');
+    expect(wrapper.emitted('nav-change')).toHaveLength(2);
+    expect(wrapper.emitted('nav-change')?.[1]).toEqual([
+      { groupLabel: 'Compte', screenLabel: 'Agents externes' },
     ]);
   });
 
