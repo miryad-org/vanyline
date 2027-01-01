@@ -205,7 +205,7 @@ obligatoire dans le base : sans lui aucune compilation native ne lie (rust, node
 L'image embarque un second binaire : **`vanyline-maint`** (`sandbox/src/bin/maint.rs`),
 l'utilitaire de maintenance des workspaces invoqué par les Jobs du controller
 (`init`/`fetch`/`purge`/`checkout`/`remove`/`detect`) — cf. la règle de maintenance
-dans la section controller et `docs/architecture.md` (section `vanyline-maint`).
+dans la section controller, `sandbox/src/bin/maint.sdd` et `dsd/sandbox/maintenance.md`.
 
 Toolchains : images OCI standard (ex: `rust:slim-trixie`, `node:trixie-slim`) montées via
 `volumes[].image` (feature K8s native, GA depuis v1.36, prérequis : v1.31+). Une toolchain
@@ -246,7 +246,7 @@ script shell assemblé par le controller. Les arguments passent en **argv**
 commande shell. Conséquences : une seule image à maintenir, et l'outillage git/langages
 disponible au même endroit pour la maintenance ET pour les sessions LLM.
 
-Détails : `docs/architecture.md`, section "Opérateur Kubernetes — `vanyline-controller`".
+Détails : `dsd/workspaces/controller.md` et les specs de `controller/src/` ; vue d'ensemble : `docs/architecture.md`.
 
 ### health/ — santé du code
 Crate feuille `vanyline-health` : presets de vérifications par langage (rust, js-ts/vue, python,
@@ -311,6 +311,7 @@ vanyline/
 ├── Cargo.toml          # workspace Cargo UNIQUE (membres lib/app/cli/sandbox/tools/controller/crds/health) + [workspace.lints] (harnais)
 ├── package.json        # workspace npm racine (workspaces: frontend, packages/*)
 ├── vanyline.sdd        # spec racine — contraintes transverses + feuille de route de migration
+├── LICENSE             # BSD-3-Clause
 ├── tooling.sdd         # spec du harnais clippy/fmt + dette tracée
 ├── .specdd/            # bootstrap SpecDD (bootstrap.md immutable, bootstrap.project.md = règles du projet)
 ├── .github/workflows/  # CI + sa spec workflows.sdd

@@ -79,4 +79,4 @@ décisions de conception vivent dans [dsd/](dsd/). Les règles de travail sont d
 
 ## Licence
 
-BSD-3-Clause.
+BSD-3-Clause, voir [LICENSE](LICENSE).
