@@ -20,8 +20,8 @@ import ChatNotice from './ChatNotice.vue';
  *  `carte de sous-agent`, tâche 0.2.0) : une partie `data-subagent` du flux
  *  lymaille, rendue HORS du bloc d'activité. Elle montre le nom de l'agent,
  *  son état (« en cours », « terminé », « annulé », « échec »,
- *  « interrompu », « lancé en arrière-plan » — un état inconnu passe tel
- *  quel, jamais inventé) et, le run
+ *  « interrompu », « lancé en arrière-plan » — un état inconnu non vide passe
+ *  tel quel, jamais inventé ; un état vide n'affiche aucun libellé) et, le run
  *  terminé, sa durée. Avec un chargeur de sous-conversation fourni par l'hôte
  *  (`subSessionLoaderKey` — l'UI ne connaît aucune URL), « Voir la
  *  conversation » l'ouvre en LECTURE seule : les messages sont rendus PAR
@@ -30,8 +30,8 @@ import ChatNotice from './ChatNotice.vue';
  *  hauteur bornée qui défile. La conversation d'un run `running` ou
  *  `detached` est rechargée à chaque réouverture, celle d'un run fini une
  *  seule fois — seul un chargement fait run fini est gardé : ouverte pendant
- *  le run puis rouverte après sa fin, elle est relue ; après un échec de
- *  chargement, rouvrir réessaie — une notice
+ *  le run puis rouverte après sa fin, elle est relue ; un état vide est aussi
+ *  relu à chaque réouverture ; après un échec de chargement, rouvrir réessaie — une notice
  *  au texte fixe s'affiche alors, jamais l'erreur brute, qui peut fuir une
  *  URL. Sans chargeur, pas de bouton. Couleurs exclusivement par les jetons
  *  de `frontend/src/theme.css` (Must `chatRender.sdd`). Rien n'est journalisé :
@@ -46,7 +46,8 @@ const props = defineProps<{
   agent: string;
   /** État du run : `running`, puis `valid`, `failed`, `cancelled`,
    *  `interrupted` ou `detached` (le tour a fini sans que le run n'ait
-   *  terminé). Un état inconnu est affiché tel quel. */
+   *  terminé). Un état inconnu non vide est affiché tel quel ; un état vide
+   *  n'affiche aucun libellé et force le rechargement. */
   state: string;
   /** Durée du run en millisecondes ; `null` tant qu'il est en cours ou que la
    *  durée est inconnue — rien n'est affiché dans ce cas. */
@@ -54,7 +55,8 @@ const props = defineProps<{
 }>();
 
 /** Libellés des états connus (Scenario `carte de sous-agent`) : un état
- *  inconnu est rendu tel quel — la carte ne l'invente pas. */
+ *  inconnu non vide est rendu tel quel — la carte ne l'invente pas. Un état
+ *  vide ne produit aucun libellé (Scenario `carte de sous-agent sans état connu`). */
 const STATE_LABELS: Record<string, string> = {
   running: 'en cours',
   valid: 'terminé',
@@ -98,13 +100,16 @@ const loadError = ref(false);
 let loadedWhileFinished = false;
 
 /** États où le run peut encore évoluer : sa conversation est RECHARGÉE à
- *  chaque réouverture (Scenario `carte de sous-agent`, dernier `And`). */
+ *  chaque réouverture (Scenario `carte de sous-agent`, dernier `And`). L'état
+ *  vide suit la même règle, car il ne permet pas de conclure que le run est fini. */
 const RELOADING_STATES: readonly string[] = ['running', 'detached'];
 
 async function toggle(): Promise<void> {
   open.value = !open.value;
   if (!open.value || loader === null) return;
-  const finished = !RELOADING_STATES.includes(props.state);
+  // Un état vide ne dit pas que le run est fini : il est rechargé à chaque
+  // réouverture (Scenario `carte de sous-agent sans état connu`).
+  const finished = props.state !== '' && !RELOADING_STATES.includes(props.state);
   // Un run FINI est chargé une seule fois — mais SEUL un chargement fait run
   // fini est gardé : ouverte pendant le run puis rouverte après sa fin, la
   // conversation est relue. Après un échec de chargement, rouvrir réessaie
@@ -128,7 +133,7 @@ async function toggle(): Promise<void> {
   <div class="chat-subagent-card">
     <div class="chat-subagent-card__head">
       <span class="chat-subagent-card__agent">{{ agent }}</span>
-      <span class="chat-subagent-card__state">{{ stateLabel }}</span>
+      <span v-if="stateLabel !== ''" class="chat-subagent-card__state">{{ stateLabel }}</span>
       <span v-if="duration !== null" class="chat-subagent-card__duration">{{ duration }}</span>
     </div>
     <!-- Bouton OFFERT seulement quand l'hôte a fourni un chargeur

@@ -337,3 +337,26 @@ describe('ChatSubagentCard — rechargement à la réouverture (Scenario `carte 
     expect(wrapper.text()).toContain('première question');
   });
 });
+
+describe('ChatSubagentCard — carte de sous-agent sans état connu', () => {
+  it('aucun libellé d\'état', () => {
+    const loader = vi.fn(async () => SUB_MESSAGES);
+    const wrapper = mountCard({ state: '' }, loader);
+
+    expect(wrapper.find('.chat-subagent-card__state').exists()).toBe(false);
+  });
+
+  it('la conversation est rechargée à chaque réouverture', async () => {
+    const loader = vi.fn(async () => SUB_MESSAGES);
+    const wrapper = mountCard({ state: '' }, loader);
+    const button = wrapper.get('button');
+
+    await button.trigger('click');
+    await settle();
+    await button.trigger('click');
+    await button.trigger('click');
+    await settle();
+
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+});
