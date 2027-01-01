@@ -128,8 +128,8 @@ Handles:
   Les lectures et opérations git de pure lecture n'en sont pas.
   Délai de calme (debounce) : chaque notification (re)lance un minuteur de `health_cooldown_secs` ;
   le calcul démarre quand il s'écoule sans nouvelle notification (`0` = immédiat). Avant de
-  calculer, l'EMPREINTE du worktree (`HEAD` + contenu du `git diff HEAD` + liste des fichiers
-  non suivis) est comparée à celle du dernier calcul terminé : identique ⇒ aucun recalcul, la phase
+  calculer, l'EMPREINTE du worktree (`HEAD` + contenu du `git diff HEAD` + fichiers non suivis,
+  noms et contenu) est comparée à celle du dernier calcul terminé : identique ⇒ aucun recalcul, la phase
   repasse à `fresh` (un `execute_command` ou un terminal qui n'a rien changé ne coûte rien).
   Modification pendant un calcul : le calcul en cours N'EST PAS annulé (pas de famine sous
   édition continue) ; la phase passe à `stale`, un nouveau cycle (délai de calme puis calcul)
@@ -176,6 +176,12 @@ Must:
     leur liste (`ls-files --others` avec `core.quotepath=off`). Fichier régulier d'au plus 1 Mio : condensé de ses octets ; plus
     gros, lien symbolique ou illisible : taille et date de modification, sans suivre le lien. Réécrire un fichier à l'identique
     (au plus 1 Mio) ne change pas l'empreinte, donc ne relance aucun calcul.
+  **Fichiers écrits par le calcul (0.2.0)** : un fichier non suivi dont la signature diffère entre le début et la fin d'un calcul,
+    sans qu'aucune modification ait été notifiée pendant ce calcul, est une sortie des vérifications : jusqu'au calcul suivant,
+    seul son nom compte dans l'empreinte (son contenu ne relance rien). L'ensemble est refait à chaque calcul.
+  **Empreinte, robustesse (0.2.0)** : les noms non suivis sont lus avec `ls-files -z`, sans rognage ni citation (`"`, `\`, espace
+    en tête) ; la lecture d'un contenu s'arrête à 1 Mio + 1 octet même si le fichier grossit ; les lectures se font hors des
+    threads de l'exécuteur (`spawn_blocking`).
 
 Must not:
   Dupliquer la connaissance des presets, du parsing ou du calcul du code neuf.
@@ -213,8 +219,22 @@ Scenario: une réécriture identique d'un fichier non suivi ne change rien
   When il est réécrit avec les mêmes octets et une date plus récente
   Then l'empreinte est la même
 
+Scenario: un fichier réécrit par les vérifications ne boucle pas
+  Given un calcul dont une commande écrit un contenu différent à chaque fois dans un fichier non suivi
+  When le calcul finit puis un sondage a lieu
+  Then l'empreinte est tenue pour inchangée et aucun calcul n'est relancé ; un fichier non suivi modifié ensuite par l'utilisateur
+    le relance
+
+Scenario: noms difficiles et borne de lecture
+  Given des fichiers non suivis nommés avec un guillemet, une barre oblique inverse et une espace en tête, un de plus de 1 Mio et
+    un lien symbolique
+  When leur contenu change (ou la cible du lien)
+  Then l'empreinte voit les trois noms difficiles et le gros fichier, et ne suit pas le lien
+
 Tasks:
-  [ ] 0.2.0 correction : contenu des fichiers non suivis dans l'empreinte ; tests d'abord.
+  [ ] 0.2.0 correction : sorties du calcul sans boucle, noms non suivis, borne et lectures hors exécuteur ; tests d'abord.
+  [x] 0.2.0 correction : contenu des fichiers non suivis dans l'empreinte ; tests d'abord.
+    Validé 2027-01-01 (validator Sonnet PASS).
   [?] @out_dir `<tmp>/vanyline-health/<n>` est machine-global (dette notée validation
     2026-10-09) : deux @cargo test du crate en parallèle sur une même machine se croisent (le
     nettoyage du test `calcul_echoue_ne_ment_jamais` peut retirer le poison d'une autre
