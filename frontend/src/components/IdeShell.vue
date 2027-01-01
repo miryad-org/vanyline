@@ -1706,4 +1706,13 @@ defineExpose({ closeFile: closeByPath, openDiff });
   padding: 10px 14px;
   overflow: auto;
 }
+
+/* Spécifications en onglet (ide.sdd, « marge des spécifications ») : la même
+   marge que celle de la santé du code, défilement dans l'onglet. */
+.ide-specdd-doc {
+  height: 100%;
+  box-sizing: border-box;
+  padding: 10px 14px;
+  overflow: auto;
+}
 </style>
