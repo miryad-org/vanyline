@@ -50,7 +50,7 @@ Must:
     casser l'écran.
   Passer exclusivement par `./api/` (aucun `fetch` direct dans le composant).
   **Agent externe (0.2.0, `kind = 'sandbox'` seulement, `dsd/app/acp.md#FR-1`)** : si l'utilisateur a au moins une déclaration, une liste « Agent » (nom accessible) au-dessus du chat propose « Vanyline » (défaut) puis chaque déclaration. Changer de valeur ouvre une nouvelle session avec cet agent et la montre ; la valeur suit la session montrée et vaut pour les sessions suivantes de ce contexte. C'est la seule dérogation à « ne jamais choisir un agent » ; les autres écrans n'ont rien. Liste des déclarations illisible : pas de liste, le chat fonctionne comme avant.
-  **Todo de la session (0.2.0, ./ChatTodo.vue)** : quand la session montrée a une liste non vide, un bandeau au-dessus du chat l'affiche : titre « Tâches 2/5 » (faites/total) repliable, une ligne par tâche avec son état par un signe et un nom accessible (à faire, en cours, faite), la tâche en cours mise en évidence ; hauteur bornée avec défilement interne, utilisable à 360 px. Elle vient de `todo` de l'historique à l'ouverture, puis des `todo_changed` du flux (`payload`). Changer de session change la liste.
+  **Todo de la session (0.2.0, ./ChatTodo.vue)** : quand la session montrée a une liste non vide, un bandeau au-dessus du chat l'affiche. Replié (défaut) : « Tâches 2/5 » (faites/total), un chevron et la tâche en cours s'il y en a une, sur une ligne. Déplié, par un clic sur l'en-tête : TOUTES les tâches dans l'ordre de la liste, les faites BARRÉES, la tâche en cours mise en évidence, les tâches à venir normales ; chaque état a aussi un signe et un nom accessible. L'état replié ou déplié est gardé pendant que la liste avance. Hauteur bornée avec défilement interne, utilisable à 360 px. Elle vient de `todo` de l'historique à l'ouverture, puis des `todo_changed` du flux (`payload`). Changer de session change la liste.
 
 Must not:
   Contenir de logique de domaine (outils, droits : tout est côté serveur).
@@ -127,6 +127,11 @@ Scenario: la todo avance sous les yeux
   Given une session à l'historique sans tâche
   When le flux apporte `todo_changed` à deux tâches, puis la première `done`
   Then le bandeau apparaît « Tâches 0/2 » puis « Tâches 1/2 »
+
+Scenario: déplier la todo
+  Given une faite, une en cours, une à venir
+  When on déplie le bandeau, puis qu'une tâche change
+  Then les trois lignes, la faite barrée, et le bandeau reste déplié
 
 Scenario: pas de todo
   Given une session sans tâche
