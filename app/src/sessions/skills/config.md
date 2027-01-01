@@ -9,9 +9,8 @@ Le toolset `G_resources` lit et écrit la configuration :
 `describe`, `list`, `get`, `create`, `update`, `delete`. Tu agis avec les droits
 de l'utilisateur : un refus est normal quand ses droits ne suffisent pas.
 
-Commence par `find("mots de la demande")` dans `rhai_pad`, lis les skills rendus,
-avant d'écrire ; puis `describe()` : ressources et champs exacts — ne devine
-jamais un nom.
+Commence par `find("mots de la demande")` dans `rhai_pad`, lis les skills,
+puis `describe()` : ressources et champs exacts — ne devine jamais un nom.
 
 ```rhai
 G_resources::describe()
@@ -90,6 +89,8 @@ Champs : `screen`, `kind`, `title`, `body` ; `id`, `owner_id`, `created_at`,
 - `screen` : `"home"`, `"project/<id>"` ou `"sandbox/<id>"` ; `<id>` est
   l'identifiant NUMÉRIQUE du projet
   (aussi pour une sandbox), sans zéro de tête. Ne change plus après création.
+  Pour un tableau de projet ou de sandbox, appelle `G_ui::dashboard_screens` avant
+  d'écrire, au lieu de demander l'identifiant.
 - `kind` : `"custom"` (personnalise un écran) ou `"complementary"` (tableau en
   plus) ; aucune autre valeur.
 - `title` : non vide, 200 octets au plus.
@@ -144,8 +145,6 @@ Exemple — toolset `supervision`, rôle `obs`, serveur `grafana` (skill `branch
 let reponse = obs::search_dashboards(#{ query: "erreur" });
 #{ type: "pie", config: #{ title: "Trouvés", data: [#{ label: "trouvés", value: reponse.nombre }] } }
 ```
-
-Un appel MCP rend le contenu structuré du serveur (son texte sinon).
 
 ## Contextes et sous-agents par projet
 

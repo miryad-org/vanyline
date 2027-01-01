@@ -3,8 +3,10 @@
 //! Le point par lequel `app` fournit à miryad-core ce qu'elle seule connaît : l'URL et le
 //! jeton du serveur MCP d'une sandbox (`resolve_mcp`, contexte `H_sandbox_<owner>_<nom>`,
 //! rôle `"sandbox"`, lien utilisateur↔Owner vérifié À CHAQUE appel) et les contextes
-//! projet/sandbox `H_` (`resolve_context`, jamais d'écriture). Aucun second client K8s ni
-//! second cache de jeton : le gateway passe par `VnlK8sClient` (`DEC-3`).
+//! projet/sandbox `H_` (`resolve_context` — aucun identifiant `H_` n'y est écrit ; depuis
+//! 0.2.0, la ligne d'identité du projet (`vanyline_projects`) y est lue ou insérée, même
+//! motif que l'API). Aucun second client K8s ni second cache de jeton : le gateway passe
+//! par `VnlK8sClient` (`DEC-3`).
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -337,6 +339,68 @@ impl VnlLymailleHost {
             }
         }
         ctx
+    }
+
+    /// « Où suis-je (0.2.0) » (`host.sdd`) : pour une session sur un projet ou une sandbox
+    /// de l'appelant, `session_context()` rend dans ses paramètres partagés `project`
+    /// (nom), `project_id` (numérique), `screens: { project: "project/<id>", sandbox:
+    /// "sandbox/<id>" }` et, pour une sandbox, `sandbox` (son nom). La ligne d'identité du
+    /// projet (`vanyline_projects`) est lue ou insérée sur le même motif que l'API
+    /// (`crate::api::projects::ensure_project_identity`) — son identifiant est celui des
+    /// écrans ; aucun identifiant `H_` n'est écrit (Scenario « H_ jamais écrit »).
+    ///
+    /// L'injection se fait au niveau JSON et « si absent » : un paramètre de même nom posé
+    /// par le contexte (attribué, déjà fusionné) l'emporte (`Must`). Projet introuvable ou
+    /// d'autrui, ou panne : aucun de ces paramètres, sans erreur — trace simple, le contexte
+    /// est rendu tel quel.
+    async fn ajouter_ou_je_suis(
+        &self,
+        ctx: lymaille::ToolsetContext,
+        caller_id: i32,
+        projet: Option<&str>,
+        sandbox: Option<&str>,
+    ) -> lymaille::ToolsetContext {
+        let Some(projet) = projet else {
+            return ctx;
+        };
+        let Ok(identite) =
+            crate::api::projects::ensure_project_identity(&self.db, caller_id, projet).await
+        else {
+            tracing::warn!(
+                "hôte lymaille — ligne d'identité du projet {projet} illisible, paramètres de position omis"
+            );
+            return ctx;
+        };
+        let id = identite.id;
+        let ecrans = serde_json::json!({
+            "project": crate::dashboards::screen::Screen::Project(id).to_string(),
+            "sandbox": crate::dashboards::screen::Screen::Sandbox(id).to_string(),
+        });
+        let Ok(mut cible) = serde_json::to_value(&ctx) else {
+            tracing::warn!(
+                "hôte lymaille — contexte d'écran non sérialisable, paramètres de position omis"
+            );
+            return ctx;
+        };
+        let Some(cible) = cible.as_object_mut() else {
+            return ctx;
+        };
+        inserer_si_absent(cible, "parameters", "project", &serde_json::json!(projet));
+        inserer_si_absent(cible, "parameters", "project_id", &serde_json::json!(id));
+        inserer_si_absent(cible, "parameters", "screens", &ecrans);
+        if let Some(nom) = sandbox {
+            inserer_si_absent(cible, "parameters", "sandbox", &serde_json::json!(nom));
+        }
+        if let Ok(injecte) = serde_json::from_value::<lymaille::ToolsetContext>(
+            serde_json::Value::Object(cible.clone()),
+        ) {
+            injecte
+        } else {
+            tracing::warn!(
+                "hôte lymaille — contexte avec position illisible, rendu sans les paramètres de position"
+            );
+            ctx
+        }
     }
 
     /// Le toolset `nom` a-t-il une version ACTIVE parmi les toolsets privés de l'appelant
@@ -981,6 +1045,12 @@ impl LymailleHost for VnlLymailleHost {
             let ctx = self
                 .ajouter_toolsets_personnels(ctx, caller.user_id, screen_toolsets::SCREEN_PROJECT)
                 .await;
+            // « Où suis-je (0.2.0) » (`host.sdd`) : projet et écrans de la session, injectés
+            // après le contexte attribué et les toolsets personnels — un paramètre de même
+            // nom posé par le contexte l'emporte.
+            let ctx = self
+                .ajouter_ou_je_suis(ctx, caller.user_id, Some(&name), None)
+                .await;
             return Ok(Some(ctx));
         }
         let Some((owner, name)) = parse_sandbox_id(id) else {
@@ -1022,6 +1092,12 @@ impl LymailleHost for VnlLymailleHost {
         // (`FR-15`, `DEC-14`) — l'écran sandbox.
         let ctx = self
             .ajouter_toolsets_personnels(ctx, caller.user_id, screen_toolsets::SCREEN_SANDBOX)
+            .await;
+        // « Où suis-je (0.2.0) » (`host.sdd`) : projet dont dépend la sandbox, ses écrans et
+        // le nom de la sandbox — injectés après le contexte attribué et les toolsets
+        // personnels, « si absent ».
+        let ctx = self
+            .ajouter_ou_je_suis(ctx, caller.user_id, entity.project.as_deref(), Some(&name))
             .await;
         Ok(Some(ctx))
     }
@@ -2068,6 +2144,178 @@ mod tests {
             format!("{hors_portee:?}"),
             format!("{inconnu:?}"),
             "hors portée et inconnu doivent être indiscernables"
+        );
+    }
+
+    // ── Scenario « l'agent sait sur quel projet il est » (`host.sdd`, 0.2.0) ──
+
+    /// Hôte factice d'Ana : le projet `vynil` et sa sandbox `dev`, un vrai serveur MCP
+    /// factice et un jeton non expiré — le connecteur rmcp s'ouvre à la construction du
+    /// module MCP (`mcp_module` liste les outils) et le contexte de sandbox lie le rôle
+    /// `sandbox`. Même motif que
+    /// `un_run_reel_delegue_depuis_la_liste_puis_vers_une_sandbox` (le jeton par défaut de
+    /// la fixture, 2026-11-12, est dans le passé). Le serveur factice est RENDU avec
+    /// l'hôte : il doit rester vivant pendant le run.
+    async fn hote_ana_vynil_dev(
+        db: DatabaseConnection,
+    ) -> (
+        miryad_core::lymaille::SharedHost,
+        crate::sessions::tests::ServeurMcpFactice,
+    ) {
+        let mcp = crate::sessions::tests::ServeurMcpFactice::demarrer().await;
+        let mut etat_gateway = GatewayState {
+            mcp_url: Ok(mcp.adresse().to_string()),
+            token: Ok(OwnerToken {
+                token: "jwt-du-sa-d-ana".to_string(),
+                expires_at: Utc.with_ymd_and_hms(2099, 1, 1, 0, 0, 0).unwrap(),
+            }),
+            ..Default::default()
+        };
+        etat_gateway
+            .projects
+            .insert(("ana".to_string(), "vynil".to_string()));
+        etat_gateway
+            .sandboxes
+            .insert(("ana".to_string(), "dev".to_string()), "vynil".to_string());
+        let hote: miryad_core::lymaille::SharedHost = Arc::new(VnlLymailleHost::new(
+            db,
+            Arc::new(FakeGateway(Arc::new(Mutex::new(etat_gateway)))),
+        ));
+        (hote, mcp)
+    }
+
+    /// Run réel du Scenario « l'agent sait sur quel projet il est » (`host.sdd`, 0.2.0) :
+    /// une session RÉELLE d'Ana sur la sandbox `dev` du projet `vynil` est ouverte par le
+    /// `SessionManager`, assemblée par `assemble_session` avec les dépendances montées
+    /// comme en production, et le script évalue `session_context()` par le `Scratchpad`
+    /// même qu'un tour. Rend la base, l'identifiant d'Ana et le JSON compact de la carte
+    /// rendue.
+    async fn run_session_context_ana_vynil_dev() -> (DatabaseConnection, i32, serde_json::Value) {
+        use lymaille::{CancelHandle, Redactor, RunEnv, RunStatus, Scratchpad, SystemClock};
+        use miryad_core::lymaille::Identity;
+        use miryad_core::lymaille::interactive::assemble::assemble_session;
+
+        miryad_core::lymaille::install_crypto_provider();
+        let db = real_db().await;
+        crate::sessions::catalog::ensure_catalog(&db)
+            .await
+            .expect("catalogue publié");
+        semer_configuration_modele(&db).await;
+        let ana = miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé");
+        owner_links::ActiveModel {
+            id: NotSet,
+            user_id: Set(ana.id),
+            k8s_owner_name: Set(Some("ana".to_string())),
+        }
+        .insert(&db)
+        .await
+        .expect("lien d'owner posé");
+        // Test hors délégation : ligne vide — sans elle, le validateur d'office
+        // (`host.sdd`, 0.2.0) nommerait `G_delegate` au contexte de la sandbox.
+        poser_ligne_subagents(&db, ana.id, "vynil", &[]).await;
+
+        let (hote, _serveur) = hote_ana_vynil_dev(db.clone()).await;
+        let manager = crate::sessions::lymaille_session_manager(
+            Some(Arc::clone(&hote)),
+            db.clone(),
+            Some(crate::sessions::tests::etat_de_test(db.clone())),
+            None,
+        )
+        .expect("le montage construit le SessionManager");
+        let session = manager
+            .open(
+                "sub-ana",
+                &h_sandbox_id("ana", "dev"),
+                Some(crate::sessions::catalog::G_VANYLINE_SANDBOX),
+            )
+            .await
+            .expect("la sandbox ouvre une session");
+
+        let assemble = crate::sessions::deps_assemblage_des_sessions(
+            Some(Arc::clone(&hote)),
+            db.clone(),
+            Some(crate::sessions::tests::etat_de_test(db.clone())),
+            None,
+        )
+        .expect("les dépendances d'assemblage se montent");
+        let caller: miryad_core::lymaille::CallerPrincipal = Identity::new(db.clone())
+            .resolve("sub-ana")
+            .await
+            .expect("principal relu");
+        let assembled = assemble_session(
+            &assemble,
+            &caller,
+            session.kind,
+            &session.agent_id,
+            &session.id,
+            None,
+            None,
+        )
+        .await
+        .expect("la session s'assemble");
+
+        let pad = Scratchpad::new(assembled.engine());
+        let clock = SystemClock::new();
+        let redactor = Redactor::default();
+        let env = RunEnv::new(session.agent_id.as_str(), &redactor, &clock);
+        let sortie = pad
+            .run("session_context()", &CancelHandle::new(), &env)
+            .await;
+        assert!(
+            matches!(sortie.status(), RunStatus::Ok),
+            "`session_context()` répond : {:?}",
+            sortie.status()
+        );
+        // Le rendu d'une carte est le JSON compact de sa valeur (`scratchpad/render.rs`).
+        let contexte: serde_json::Value =
+            serde_json::from_str(sortie.text()).expect("le contexte rendu est un JSON");
+        (db, ana.id, contexte)
+    }
+
+    /// La charge de `session_context()` porte `project` = `vynil`, son identifiant
+    /// numérique (`vanyline_projects.id`), les deux écrans `project/<id>` et
+    /// `sandbox/<id>`, et `sandbox` = `dev`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn l_agent_sait_sur_quel_projet_il_est() {
+        let (db, ana_id, contexte) = run_session_context_ana_vynil_dev().await;
+        // La ligne d'identité du projet existe — lue ou insérée par la résolution (motif
+        // `crate::api::projects::ensure_project_identity`) : son identifiant est celui des
+        // écrans rendus.
+        let ligne = crate::db::entities::projects::Entity::find()
+            .filter(crate::db::entities::projects::Column::OwnerId.eq(ana_id))
+            .filter(crate::db::entities::projects::Column::Name.eq("vynil"))
+            .one(&db)
+            .await
+            .expect("la ligne projet se lit")
+            .expect("la ligne projet est lue ou insérée par la résolution");
+        let id = ligne.id;
+        let params = &contexte["params"];
+        assert_eq!(
+            params["project"],
+            serde_json::json!("vynil"),
+            "le nom du projet"
+        );
+        assert_eq!(
+            params["project_id"],
+            serde_json::json!(id),
+            "son identifiant numérique"
+        );
+        assert_eq!(
+            params["sandbox"],
+            serde_json::json!("dev"),
+            "le nom de la sandbox"
+        );
+        assert_eq!(
+            params["screens"]["project"],
+            serde_json::json!(format!("project/{id}")),
+            "l'écran projet"
+        );
+        assert_eq!(
+            params["screens"]["sandbox"],
+            serde_json::json!(format!("sandbox/{id}")),
+            "l'écran sandbox — même identifiant projet"
         );
     }
 

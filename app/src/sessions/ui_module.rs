@@ -1,7 +1,8 @@
-//! Le module d'hôte `ui` (`./ui_module.sdd`) : les deux actions d'interface qu'un agent peut
-//! déclencher (`dsd/app/ui-actions.md#FR-1`, `FR-2`) — ouvrir un écran et montrer un tableau
-//! éphémère. Accès aux mêmes bornes et contrôles que partout ailleurs, sous l'identité de
-//! l'appelant (`HostCall::subject`) ; il n'écrit rien.
+//! Le module d'hôte `ui` (`./ui_module.sdd`) : les actions d'interface qu'un agent peut
+//! déclencher (`dsd/app/ui-actions.md#FR-1`, `FR-2`) — ouvrir un écran, montrer un tableau
+//! éphémère — et, en lecture seule, les écrans d'un tableau d'un projet de l'appelant
+//! (0.2.0, `Must` « Écrans d'un projet »). Accès aux mêmes bornes et contrôles que partout
+//! ailleurs, sous l'identité de l'appelant (`HostCall::subject`) ; il n'écrit rien.
 
 use std::sync::Arc;
 
@@ -232,6 +233,40 @@ async fn projet_par_nom(
         .filter(crate::db::entities::projects::Column::OwnerId.eq(proprietaire))
         .one(db)
         .await
+}
+
+/// Les deux écrans d'un tableau pour le projet NOMÉ par l'appelant (`Must` « Écrans d'un
+/// projet » de `./ui_module.sdd`, 0.2.0) : `#{ project: "project/<id>", sandbox:
+/// "sandbox/<id>" }`, `<id>` étant l'identifiant de la ligne `vanyline_projects` — les
+/// valeurs du champ `screen` d'un tableau (`../dashboards/screen.rs`, même identifiant
+/// projet pour les deux écrans). Lecture seule : aucun événement, aucun effet à l'écran,
+/// aucune écriture. Projet inconnu ou d'autrui : la même erreur, qui ne révèle rien
+/// (`VNL-APP-UI-003`).
+async fn ecrans_projet(
+    db: DatabaseConnection,
+    sujet: String,
+    nom: String,
+) -> Result<Dynamic, HostCallError> {
+    let compte = miryad_core::users::resolve_user(&db, &sujet, None)
+        .await
+        .map_err(|cause| panne_base(&cause))?;
+    let projet = projet_par_nom(&db, compte.id, &nom)
+        .await
+        .map_err(|cause| panne_base(&cause))?;
+    let Some(projet) = projet else {
+        return Err(introuvable());
+    };
+    let id = projet.id;
+    let mut map = Map::new();
+    map.insert(
+        "project".into(),
+        Dynamic::from(crate::dashboards::screen::Screen::Project(id).to_string()),
+    );
+    map.insert(
+        "sandbox".into(),
+        Dynamic::from(crate::dashboards::screen::Screen::Sandbox(id).to_string()),
+    );
+    Ok(Dynamic::from(map))
 }
 
 /// Le projet de l'appelant par son identifiant — `None` s'il est introuvable ou d'autrui.
@@ -590,8 +625,9 @@ fn afficher(session: &HostSession, def: &DashboardDef) -> Result<Dynamic, HostCa
     Ok(Dynamic::from(map))
 }
 
-/// Le module d'hôte `ui` : `open` et `show_dashboard` sous l'identité de l'appelant, publiés
-/// dans la session appelante seulement (`Must`).
+/// Le module d'hôte `ui` : `open`, `show_dashboard` et `dashboard_screens` (0.2.0, lecture
+/// seule) sous l'identité de l'appelant, publiés dans la session appelante seulement
+/// (`Must`).
 pub(crate) struct UiModule {
     db: DatabaseConnection,
 }
@@ -651,6 +687,34 @@ impl HostModule for UiModule {
                     let map = argument(&args[0], || tableau_refuse("malformed argument"))?;
                     let def = tableau(&map)?;
                     afficher(session, &def)
+                }
+            }),
+            // Lecture seule (`Must` « Écrans d'un projet », 0.2.0) : aucun événement publié,
+            // donc aucune session interactive exigée — seule l'identité de l'appelant
+            // (`HostCall::subject`) désigne le projet.
+            fonction("dashboard_screens", {
+                let (db, sujet) = (db.clone(), sujet.clone());
+                move |args: &mut [Dynamic]| {
+                    let map = argument(&args[0], destination_invalide)?;
+                    // Seule clé : `project` (le nom du projet) — toute clé inconnue est
+                    // refusée, comme pour `open`.
+                    for cle in map.keys() {
+                        if cle != "project" {
+                            return Err(destination_invalide());
+                        }
+                    }
+                    let nom = texte(&map, "project")?;
+                    let db = db.clone();
+                    let sujet = sujet.clone();
+                    // Les lectures en base depuis la fonction synchrone (`Handles` de
+                    // `./ui_module.sdd`) — même pont que le module `artifacts`.
+                    vynil_core::rt::block_on(ecrans_projet(db, sujet, nom)).map_err(|cause| {
+                        tracing::warn!(
+                            error = %cause,
+                            "ui host module: runtime bridge failure"
+                        );
+                        panne("database failure")
+                    })?
                 }
             }),
         ]
@@ -1159,6 +1223,63 @@ mod tests {
             payload,
             json!({ "to": "dashboard", "dashboard": id, "project": "web" }),
             "la charge porte le tableau et le projet de son écran"
+        );
+    }
+
+    /// Scenario « trouver l'écran d'un projet » (`./ui_module.sdd`, 0.2.0) — le projet
+    /// `vynil` d'Ana : Ana reçoit `project/<id>` et `sandbox/<id>` de SA ligne (même
+    /// identifiant projet pour les deux écrans), sans aucun événement (lecture seule, sans
+    /// effet à l'écran) ; Bob, pour qui ce projet est introuvable, reçoit une erreur — la
+    /// même, qui ne révèle rien. Run réel : le module est monté par le montage même que
+    /// miryad-core (`mount_host_modules`) et appelé par un script Rhai.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn trouver_l_ecran_d_un_projet() {
+        let db = real_db().await;
+        let ana = user(&db, "sub-ana").await;
+        let _bob = user(&db, "sub-bob").await;
+        let vynil = projet(&db, ana, "vynil").await;
+
+        let mut session_ana = session_test("sub-ana");
+        let moteur_ana = moteur(
+            db.clone(),
+            "sub-ana",
+            Some((&session_ana.hub, &session_ana.id)),
+        );
+        let rendu = moteur_ana
+            .eval_with_scope::<Dynamic>(
+                &mut Scope::new(),
+                "ui::dashboard_screens(#{ project: \"vynil\" })",
+            )
+            .expect("dashboard_screens d'Ana réussit");
+        assert_eq!(
+            champ_texte(&rendu, "project"),
+            format!("project/{vynil}"),
+            "l'écran projet de sa ligne : {rendu:?}"
+        );
+        assert_eq!(
+            champ_texte(&rendu, "sandbox"),
+            format!("sandbox/{vynil}"),
+            "l'écran sandbox porte le même identifiant projet : {rendu:?}"
+        );
+        assert!(
+            reste_silencieux(&mut session_ana.abonné).await,
+            "lecture seule : aucun événement ne part"
+        );
+
+        // Bob : le projet d'Ana est introuvable pour lui — la même erreur, sans révéler.
+        let mut session_bob = session_test("sub-bob");
+        let moteur_bob = moteur(db, "sub-bob", Some((&session_bob.hub, &session_bob.id)));
+        let texte = erreur(moteur_bob.eval_with_scope::<Dynamic>(
+            &mut Scope::new(),
+            "ui::dashboard_screens(#{ project: \"vynil\" })",
+        ));
+        assert!(
+            texte.contains("VNL-APP-UI-003"),
+            "le projet d'autrui est introuvable sans distinction : {texte}"
+        );
+        assert!(
+            reste_silencieux(&mut session_bob.abonné).await,
+            "aucun événement ne part pour une erreur"
         );
     }
 

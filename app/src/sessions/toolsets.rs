@@ -2346,11 +2346,13 @@ mod tests {
     }
 
     /// Le `Must` de `toolsets.sdd` pour `G_ui` : le source déclare exactement
-    /// `open/1` et `show_dashboard/1` — les deux fonctions du module `ui`, mêmes noms et
+    /// `open/1`, `show_dashboard/1` et `dashboard_screens/1` (0.2.0, `./ui_module.sdd`
+    /// `Must` « Écrans d'un projet ») — les fonctions du module `ui`, mêmes noms et
     /// mêmes arités — et sa documentation décrit les destinations, la forme d'un widget
     /// (`id`, `type`, `config`, `x`, `y`, `w`, `h`, grille de 12 colonnes), les cinq types
-    /// acceptés, et dit qu'`open` change IMMÉDIATEMENT l'écran de l'utilisateur : ne
-    /// l'appeler que s'il l'a demandé.
+    /// acceptés, dit qu'`open` change IMMÉDIATEMENT l'écran de l'utilisateur : ne
+    /// l'appeler que s'il l'a demandé, et que `dashboard_screens` se trouve les écrans
+    /// d'un AVANT d'écrire un tableau de projet ou de sandbox.
     #[test]
     fn le_source_ui_declare_les_fonctions_du_module() {
         let source = include_str!("./ui_toolset.rhai");
@@ -2369,7 +2371,8 @@ mod tests {
             .collect();
         declarees.sort();
         let mut attendues = vec![
-            ("open".to_string(), 1usize),
+            ("dashboard_screens".to_string(), 1usize),
+            ("open".to_string(), 1),
             ("show_dashboard".to_string(), 1),
         ];
         attendues.sort();
@@ -2386,6 +2389,9 @@ mod tests {
             "run",
             "dashboard",
             "settings",
+            // Les écrans d'un tableau, résolus avant d'écrire (0.2.0).
+            "dashboard_screens",
+            "AVANT d'écrire",
             // La forme d'un widget et la grille.
             "id",
             "type",
@@ -3226,6 +3232,12 @@ mod tests {
             "RÉFÉRENCE",
             "VNL_SECRET_",
             "invalid body",
+            // Les écrans d'un tableau de projet ou de sandbox se trouvent avec
+            // `G_ui::dashboard_screens` AVANT d'écrire, au lieu de demander
+            // l'identifiant (`./ui_module.sdd`, Must « Écrans d'un projet »,
+            // 0.2.0).
+            "dashboard_screens",
+            "au lieu de demander l'identifiant",
         ] {
             assert!(
                 skill.body().contains(attestation),

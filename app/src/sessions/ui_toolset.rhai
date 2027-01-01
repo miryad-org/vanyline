@@ -36,3 +36,12 @@ fn open(choix) {
 fn show_dashboard(tableau) {
     u::show_dashboard(tableau)
 }
+
+/// Rend les deux écrans d'un tableau pour un projet de l'appelant, désigné par son NOM :
+/// `#{ project: "project/<id>", sandbox: "sandbox/<id>" }`, les valeurs du champ `screen`
+/// d'un tableau. À appeler AVANT d'écrire un tableau de projet ou de sandbox, au lieu de
+/// demander l'identifiant au projet. Lecture seule : aucun effet à l'écran. Projet
+/// inconnu ou d'autrui : une erreur, sans distinction. Argument `#{ project }`.
+fn dashboard_screens(choix) {
+    u::dashboard_screens(choix)
+}
