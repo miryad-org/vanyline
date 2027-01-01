@@ -11,6 +11,7 @@
     )
 )]
 
+mod acp;
 mod api;
 mod auth;
 mod config;
