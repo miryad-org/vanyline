@@ -42,6 +42,9 @@ interface SandboxCard extends SandboxView {
     phase?: string | null;
     /** Toolchains effectives de la sandbox ; `derived` = déduite des langages du projet. */
     toolchains?: { name: string; image?: string; derived: boolean }[];
+    /** Conditions K8s de la sandbox ; `RestartPending` porte le redémarrage requis
+     *  (SandboxesWidget.sdd, Must « À redémarrer »). */
+    conditions?: { type?: string | null; status?: string | null; message?: string | null }[] | null;
   } | null;
 }
 
@@ -104,6 +107,22 @@ function projectOf(s: SandboxCard): string {
  *  alpha.21.) */
 function toolchainsOf(s: SandboxCard): { name: string; derived?: boolean }[] {
   return s.status?.toolchains ?? s.spec.toolchains ?? [];
+}
+
+/** Condition `RestartPending` à `True` de la sandbox (`status.conditions`) : le
+ *  redémarrage requis est signalé par le controller sans changer la phase
+ *  (SandboxesWidget.sdd, Must « À redémarrer »). */
+function restartCondition(
+  s: SandboxCard,
+): { type?: string | null; status?: string | null; message?: string | null } | undefined {
+  return s.status?.conditions?.find((c) => c.type === 'RestartPending' && c.status === 'True');
+}
+
+/** Infobulle du repère « à redémarrer » : elle reprend le message de la condition
+ *  et dit « suspendre puis reprendre » (SandboxesWidget.sdd, Must « À redémarrer »). */
+function restartTitle(s: SandboxCard): string {
+  const message = restartCondition(s)?.message;
+  return message ? `${message} — suspendre puis reprendre` : 'suspendre puis reprendre';
 }
 
 /** IDE : seulement si la sandbox tourne ET que la fenêtre est assez large. */
@@ -274,7 +293,20 @@ async function createSandbox(): Promise<void> {
             @click="openCard(s)"
           >
             <div class="sw-card__head">
-              <span class="sw-card__name">{{ s.metadata.name }}</span>
+              <span class="sw-card__name">
+                {{ s.metadata.name }}
+                <!-- Repère « à redémarrer » (condition `RestartPending` `True`) :
+                     l'infobulle reprend le message de la condition et dit
+                     « suspendre puis reprendre » (SandboxesWidget.sdd). -->
+                <span
+                  v-if="restartCondition(s)"
+                  data-test="restart-marker"
+                  class="sw-restart"
+                  :title="restartTitle(s)"
+                >
+                  à redémarrer
+                </span>
+              </span>
               <span class="sw-card__head-actions">
                 <RouterLink
                   v-if="project === undefined"
@@ -616,6 +648,22 @@ async function createSandbox(): Promise<void> {
 .sw-card__name {
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+/* Repère « à redémarrer » : pastille discrète ; l'infobulle (title) reprend le
+   message de la condition `RestartPending` et dit « suspendre puis reprendre ». */
+.sw-restart {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border: 1px solid var(--warn, #9a6700);
+  border-radius: 999px;
+  color: var(--warn, #9a6700);
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+  cursor: help;
 }
 
 .sw-card__project {

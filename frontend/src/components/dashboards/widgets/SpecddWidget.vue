@@ -69,6 +69,12 @@ const KIND_LABELS: Record<Kind, string> = {
 /** Au plus 200 entrées rendues, puis « … N autres » (Must). */
 const MAX_ENTRIES = 200;
 
+/** Message dédié quand la lecture répond 404 : la sandbox tourne sur une image
+ *  antérieure à celle de l'installation et n'a pas la route `/specdd`
+ *  (SpecddWidget.sdd, Must « Sandbox antérieure »). */
+const OLD_SANDBOX_MESSAGE =
+  'Spécifications indisponibles : cette sandbox tourne sur une image antérieure, suspendez puis reprenez-la.';
+
 // --- Données -------------------------------------------------------------------
 
 const loading = ref(false);
@@ -88,7 +94,15 @@ async function load(): Promise<void> {
     state.value = { items: value?.items ?? [], unreadable: value?.unreadable ?? [] };
   } catch (err) {
     state.value = null;
-    error.value = err instanceof ApiError ? err.message : String(err);
+    // 404 : la sandbox tourne sur une image antérieure (pas de route `/specdd`) —
+    // message dédié (SpecddWidget.sdd, Must « Sandbox antérieure »), jamais un
+    // cadre vide ni le message brut.
+    error.value =
+      err instanceof ApiError && err.status === 404
+        ? OLD_SANDBOX_MESSAGE
+        : err instanceof ApiError
+          ? err.message
+          : String(err);
   } finally {
     loading.value = false;
   }

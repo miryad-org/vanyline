@@ -645,4 +645,62 @@ describe('SandboxesWidget', () => {
     expect(corps[1]).toEqual({ name: 'sb-sans', project: 'demo', branch: 'main' });
     expect('vscode' in (corps[1] as object)).toBe(false);
   });
+
+  it('Scenario: sandbox à redémarrer — seule celle à RestartPending True porte le repère, son infobulle reprend le message et dit « suspendre puis reprendre »', async () => {
+    setupFetch((method, url) =>
+      method === 'GET' && url === '/api/sandboxes'
+        ? json([
+            {
+              metadata: { name: 'sb-redemarrer' },
+              spec: { project: 'demo', branch: 'main' },
+              status: {
+                phase: 'Running',
+                conditions: [
+                  { type: 'Ready', status: 'True', message: 'phase=Running' },
+                  {
+                    type: 'RestartPending',
+                    status: 'True',
+                    message: 'spec modifiée depuis le dernier démarrage',
+                  },
+                ],
+              },
+            },
+            {
+              metadata: { name: 'sb-a-jour' },
+              spec: { project: 'demo', branch: 'main' },
+              status: {
+                phase: 'Running',
+                conditions: [
+                  { type: 'Ready', status: 'True', message: 'phase=Running' },
+                  {
+                    type: 'RestartPending',
+                    status: 'False',
+                    message: 'pod à jour avec la spec courante',
+                  },
+                ],
+              },
+            },
+          ])
+        : undefined,
+    );
+
+    const { wrapper } = mountWidget({ project: 'demo' });
+    await settle();
+
+    const cartes = wrapper.findAll('[data-test="sandbox-card"]');
+    expect(cartes).toHaveLength(2);
+    const aRedemarrer = cartes.find((c) => c.text().includes('sb-redemarrer'))!;
+    const aJour = cartes.find((c) => c.text().includes('sb-a-jour'))!;
+
+    // Seul le repère « à redémarrer » : la sandbox à `RestartPending` `False` n'en porte pas.
+    const repere = aRedemarrer.get('[data-test="restart-marker"]');
+    expect(repere.text()).toContain('à redémarrer');
+    expect(aJour.find('[data-test="restart-marker"]').exists()).toBe(false);
+
+    // L'infobulle reprend le message de la condition et dit « suspendre puis
+    // reprendre » (SandboxesWidget.sdd, Must « À redémarrer »).
+    const infobulle = repere.attributes('title');
+    expect(infobulle).toContain('spec modifiée depuis le dernier démarrage');
+    expect(infobulle).toContain('suspendre puis reprendre');
+  });
 });

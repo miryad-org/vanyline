@@ -706,3 +706,73 @@ describe('une route qui rend toujours 401 ne boucle pas (client.sdd)', () => {
     expect(window.location.href).toBe('/auth/login');
   });
 });
+
+/** Tâche 0.2.0 « jamais de message vide » (`client.sdd`) : un corps d'erreur JSON
+ *  dont le message est vide ou absent donne `HTTP <statut>` ; le message d'une
+ *  `ApiError` n'est jamais vide. */
+describe('jamais de message vide (client.sdd)', () => {
+  let fetchSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy.mockClear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function jsonError(body: unknown, status: number): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  it('Scenario: erreur au message vide — une réponse 404 {"error": ""} donne le message HTTP 404', async () => {
+    (fetchSpy as any).mockResolvedValue(jsonError({ error: '' }, 404));
+    const client = createApiClient();
+
+    await expect(client.get('/api/resource')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 404,
+      message: 'HTTP 404',
+    });
+  });
+
+  it('un message absent (corps JSON sans error) donne aussi HTTP <statut>', async () => {
+    (fetchSpy as any).mockResolvedValue(jsonError({ detail: 'x' }, 422));
+    const client = createApiClient();
+
+    await expect(client.get('/api/resource')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 422,
+      message: 'HTTP 422',
+    });
+  });
+
+  it('le chemin delete ne rend jamais un message vide', async () => {
+    (fetchSpy as any).mockResolvedValue(jsonError({ error: '' }, 409));
+    const client = createApiClient();
+
+    await expect(client.delete('/api/resource')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 409,
+      message: 'HTTP 409',
+    });
+  });
+
+  it('un message non vide reste le message du corps', async () => {
+    (fetchSpy as any).mockResolvedValue(
+      jsonError({ error: 'VNL-LLM-008: contexte trop long' }, 422),
+    );
+    const client = createApiClient();
+
+    await expect(client.get('/api/resource')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 422,
+      code: 'VNL-LLM-008',
+      message: 'VNL-LLM-008: contexte trop long',
+    });
+  });
+});

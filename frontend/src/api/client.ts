@@ -186,7 +186,7 @@ async function request<T>(
     if (contentType.includes('application/json')) {
       try {
         const json = await response.json();
-        error = typeof json.error === 'string' ? json.error : JSON.stringify(json);
+        error = errorFromJson(json, response.status);
         code = extractCode(error);
       } catch {
         const msg = `HTTP ${response.status}`;
@@ -246,7 +246,7 @@ async function requestVoid(
       if (contentType.includes('application/json')) {
         try {
           const json = await response.json();
-          error = typeof json.error === 'string' ? json.error : JSON.stringify(json);
+          error = errorFromJson(json, response.status);
           code = extractCode(error);
         } catch {
           const msg = `HTTP ${response.status}`;
@@ -406,4 +406,18 @@ export function restoreSavedRoute(navigate: (path: string) => void): void {
 function extractCode(error: string): string | undefined {
   const match = error.match(/VNL-[\w-]+-\d+/);
   return match?.[0];
+}
+
+/** Message d'erreur d'un corps JSON d'erreur : le champ `error` s'il est une
+ *  chaîne non vide, sinon `HTTP <statut>` — le message d'une `ApiError` n'est
+ *  jamais vide (`client.sdd`, Must « Erreur sans texte » : un message vide ou
+ *  absent donne `HTTP <statut>`). */
+function errorFromJson(json: unknown, status: number): string {
+  if (json !== null && typeof json === 'object') {
+    const message = (json as Record<string, unknown>).error;
+    if (typeof message === 'string' && message !== '') {
+      return message;
+    }
+  }
+  return `HTTP ${status}`;
 }

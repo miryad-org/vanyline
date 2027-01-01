@@ -382,6 +382,33 @@ describe('SpecddWidget', () => {
     expect(wrapper.text()).toContain('sandbox');
     wrapper.unmount();
   });
+
+  it('Scenario: sandbox sans la route — un 404 de la lecture affiche le message « image antérieure », jamais un cadre vide', async () => {
+    setupFetch((method, url) =>
+      method === 'GET' && /^\/api\/sandboxes\/[^/]+\/specdd$/.test(url)
+        ? new Response(JSON.stringify({ error: 'VNL-K8S-004: not found' }), {
+            status: 404,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        : undefined,
+    );
+
+    const wrapper = mountWidget({ project: 'demo', sandbox: 'sb-antique' });
+    await settle();
+
+    // Le message dédié à la sandbox antérieure (SpecddWidget.sdd, Must
+    // « Sandbox antérieure »), jamais le message brut du 404.
+    expect(wrapper.text()).toContain(
+      'Spécifications indisponibles : cette sandbox tourne sur une image antérieure, suspendez puis reprenez-la.',
+    );
+    expect(wrapper.text()).not.toContain('VNL-K8S-004');
+
+    // Jamais un cadre vide : ni compteurs, ni filtres, ni « Aucun élément ouvert ».
+    expect(wrapper.find('[data-test="count-task_open"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="specdd-search"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="specdd-none"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
 });
 
 // -----------------------------------------------------------------------------
