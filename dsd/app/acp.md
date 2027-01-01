@@ -142,6 +142,13 @@ projet, depuis un pod propre à l'utilisateur. « ACP ailleurs que sur les écra
       liste, recherche, suppression et purge à refaire).
     - **Source:** user instruction, 2026-12-31
 
+- **DEC-7 - Découpage de l'alpha.9** (2027-01-01)
+    - **Decision:** la sandbox porte le processus sur une route WebSocket `/acp` (jeton de l'Owner) qui multiplexe ACP et MCP, le pont stdio étant
+      une sous-commande de `vanyline-maint`. `app` intercepte, pour une session externe, les routes de conversation de lymaille (ouverture, message,
+      événements, annulation) et émet les mêmes événements de session : le rendu du chat ne change pas. Alpha.9 : `FR-1` à `FR-9` et `FR-11` ;
+      `FR-10` (reprise) et `FR-12` (écrans sans sandbox) plus tard.
+    - **Source:** user instruction, 2027-01-01 (« testable dans la prochaine alpha ») ; ASSUMPTION : découpage proposé par Claude
+
 ## Essai réalisé
 
 2026-12-27, sandbox de l'instance de test, `@agentclientprotocol/claude-agent-acp` 0.120.1, ACP version 1 :

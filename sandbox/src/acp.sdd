@@ -1,0 +1,98 @@
+Spec: acp — porter le processus d'un agent externe et le pont MCP
+
+Platform: Rust/vanyline-sandbox/axum/tokio
+
+Purpose:
+  Lancer dans le pod le processus d'un agent qui parle l'Agent Client Protocol, et relayer ses messages avec `app`, qui est le
+    client ACP (/dsd/app/acp.md, `FR-3` à `FR-5`, `DEC-2`, `DEC-7`). La sandbox n'interprète ni l'ACP ni le MCP : elle transporte
+    des lignes. Fichier neuf.
+
+Owns:
+  ./acp.rs
+
+Can modify:
+  ./lib.rs — déclaration du module et route `GET /acp` dans le routeur protégé
+  ./bin/maint.rs — sous-commande `mcp-bridge`
+
+Can read:
+  ./auth.sdd
+  ./jobs.sdd
+  ./ws/lsp.sdd
+
+Accepts:
+  `GET /acp` en WebSocket, sur le port principal, sous `require_auth` (jeton de l'Owner) comme `/jobs`.
+  Messages texte JSON étiquetés par `type`. Premier message d'`app` :
+    `{"type":"spawn","command":"…","args":["…"],"env":{"NOM":"valeur"}}` ; ensuite `{"type":"acp","line":"…"}` et
+    `{"type":"mcp","line":"…"}`, `line` étant un message JSON-RPC sur une ligne.
+
+Returns:
+  `{"type":"started","mcp":{"command":"<chemin de vanyline-maint>","args":["mcp-bridge","<socket>"]}}` après le lancement ;
+    `{"type":"acp","line":"…"}` (une ligne de la sortie standard du processus) ; `{"type":"mcp","line":"…"}` (une ligne reçue du
+    pont) ; `{"type":"exit","code":<entier ou null>,"stderr":"<fin de l'erreur standard, 4 Kio au plus>"}` à la mort du
+    processus, puis fermeture ; `{"type":"error","code":"VNL-SBX-ACP-00x","message":"…"}` puis fermeture.
+
+Must:
+  Lancer `command` en argv, sans shell, dans `config.sandbox_root`, avec l'environnement hérité du pod, `env` par-dessus, et
+    `PATH` précédé de `$HOME/.local/bin`, `$HOME/.npm-global/bin` et `$HOME/.cargo/bin` ; le programme est cherché dans ce `PATH`.
+  Le processus est chef de son groupe ; la fermeture du WebSocket, dans tous les cas, tue le groupe entier.
+  Pour le pont : une socket Unix dans un répertoire temporaire à mode 0700, propre à la connexion, supprimé à sa fin ; chaque
+    ligne reçue sur une connexion à la socket sort en `mcp`, chaque `mcp` d'`app` est écrit sur la connexion courante.
+  `vanyline-maint mcp-bridge <socket>` relie son entrée et sa sortie standard à la socket, ligne par ligne, et sort quand l'une
+    des deux se ferme.
+  Erreurs : `VNL-SBX-ACP-001` premier message absent ou invalide, `command` vide ; `VNL-SBX-ACP-002` programme introuvable ou non
+    exécutable, le message nommant la commande ; `VNL-SBX-ACP-003` lancement refusé pour une autre raison.
+  Une ligne de plus de 8 Mio, d'un côté ou de l'autre, ferme la connexion en `VNL-SBX-ACP-001`.
+  Au plus 4 processus en même temps par sandbox ; au-delà, `VNL-SBX-ACP-003`.
+
+Must not:
+  Journaliser une ligne relayée, une valeur d'`env` ou l'erreur standard du processus ; interpréter un argument par un shell ;
+    exposer la route sans jeton.
+
+Depends on:
+  tokio (processus, sockets Unix), axum (WebSocket), libc (groupe de processus). Aucune dépendance nouvelle.
+
+Exposes:
+  `acp::handle` (route), et les types des messages pour les tests.
+
+Scenario: relais d'un processus
+  Given une commande qui recopie son entrée standard
+  When `spawn` puis un message `acp`
+  Then `started` puis la même ligne en retour
+
+Scenario: commande introuvable
+  Given `command` = `agent-absent`
+  When `spawn`
+  Then `error` `VNL-SBX-ACP-002` qui nomme `agent-absent`, puis fermeture
+
+Scenario: programme du home
+  Given un exécutable posé dans `$HOME/.local/bin`
+  When il est lancé par son seul nom
+  Then il s'exécute, dans `sandbox_root`
+
+Scenario: aucun shell
+  Given des arguments `$(id)` et `;`
+  When la commande les recopie
+  Then ils reviennent tels quels
+
+Scenario: le pont MCP
+  Given un processus lancé
+  When `vanyline-maint mcp-bridge <socket>` reçoit une ligne sur son entrée standard
+  Then `app` reçoit `mcp` avec cette ligne, et sa réponse `mcp` sort sur la sortie standard du pont
+
+Scenario: la fin du processus
+  Given une commande qui écrit sur l'erreur standard puis sort en 3
+  When elle se termine
+  Then `exit` porte le code 3 et la fin de l'erreur standard
+
+Scenario: fermer la connexion tue le groupe
+  Given un processus qui a lancé un fils
+  When le WebSocket est fermé
+  Then ni le processus ni le fils ne vivent, et le répertoire de la socket n'existe plus
+
+Scenario: sans jeton
+  Given aucun `Authorization`
+  When `GET /acp`
+  Then 401
+
+Tasks:
+  [ ] 0.2.0 relais d'agent et pont MCP ; tests d'abord.
