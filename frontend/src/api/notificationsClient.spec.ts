@@ -190,4 +190,37 @@ describe('notificationsClient', () => {
     await client.resolveRun('a/b c');
     expect(seenUrls[1]).toBe('/api/runs/by-key/a%2Fb%20c');
   });
+
+  // Must 0.2.0 (notifications.sdd) : la seule route ajoutée à celles permises — le détail
+  // d'une entrée de flux (miryad-core 0.14.0, `feeds/rest.rs` `get_entry_handler` →
+  // `EntryDetail` : `EntryItem` aplati plus `content`).
+  it('getFeedEntry — GET /api/v1/feeds/entries/{id} (détail : EntryItem aplati + content)', async () => {
+    const detail = {
+      id: 12,
+      feed_id: 42,
+      title: 'v1.2.0',
+      link: 'https://example.org/releases/v1.2.0',
+      author: null,
+      summary: 'Notes de version',
+      published_at: '2027-01-01T00:00:00Z',
+      updated_at: null,
+      fetched_at: '2027-01-01T00:00:05Z',
+      read_at: null,
+      liked_at: null,
+      content: '<h2>v1.2.0</h2>',
+    };
+    serve(detail);
+    const client = createNotificationsClient(createApiClient());
+
+    expect(await client.getFeedEntry(12)).toEqual(detail);
+    expect(seenUrls).toEqual(['/api/v1/feeds/entries/12']);
+    expect(lastInit().method).toBe('GET');
+  });
+
+  it('getFeedEntry — 404 (entrée disparue) se propage en ApiError', async () => {
+    serve({ error: 'entrée introuvable' }, 404);
+    const client = createNotificationsClient(createApiClient());
+
+    await expect(client.getFeedEntry(12)).rejects.toMatchObject({ status: 404 });
+  });
 });

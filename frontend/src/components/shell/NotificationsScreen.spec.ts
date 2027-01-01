@@ -209,6 +209,154 @@ describe('NotificationsScreen', () => {
     expect(router.currentRoute.value.path).toBe('/notifications'); // aucune navigation
   });
 
+  // Scenario: notes de version (Must 0.2.0, dsd/app/notifications.md#FR-8) — une
+  // notification `feeds.entry.created` (charge `{feed_id, entry_id}`, miryad-core
+  // `feeds/poll.rs`) a pour libellé le titre de l'entrée, lu par `getFeedEntry` sur
+  // `GET /api/v1/feeds/entries/{id}` ; au clic la ligne se déplie sur le résumé ou le
+  // contenu en TEXTE (balises retirées) avec un lien « Voir la page » (http/https,
+  // nouvel onglet, rel=noopener) et passe en lue.
+  describe('Scenario: notes de version', () => {
+    /** Entrée telle que `GET /api/v1/feeds/entries/{id}` la rend (miryad-core 0.14.0,
+     *  `feeds/rest.rs` `get_entry_handler` → `EntryDetail` : `EntryItem` aplati plus
+     *  `content`, champs optionnels à `null`). */
+    function entryFixture(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+      return {
+        id: 12,
+        feed_id: 42,
+        title: 'v1.2.0',
+        link: 'https://example.org/releases/v1.2.0',
+        author: null,
+        summary: '<p>Correctifs de sécurité.</p>',
+        published_at: '2027-01-01T00:00:00Z',
+        updated_at: null,
+        fetched_at: '2027-01-01T00:00:05Z',
+        read_at: null,
+        liked_at: null,
+        content: '<h2>Notes</h2><p>Correctifs de sécurité.</p>',
+        ...overrides,
+      };
+    }
+
+    /** Groupe `feeds.entry.created` — portée `feed/{id}` (forme de la crate). */
+    function feedGroup(): Record<string, unknown> {
+      return groupFixture({
+        kind: 'feeds.entry.created',
+        scope: 'feed/42',
+        latest_id: 7,
+        latest_payload: { feed_id: 42, entry_id: 12 },
+      });
+    }
+
+    /** Élément `feeds.entry.created` — notification id 7, entrée 12. */
+    function feedItem(): Record<string, unknown> {
+      return itemFixture({
+        id: 7,
+        kind: 'feeds.entry.created',
+        scope: 'feed/42',
+        payload: { feed_id: 42, entry_id: 12 },
+      });
+    }
+
+    function serveFeedRoutes(entryResponse: () => Response): void {
+      routes['GET /api/v1/notifications'] = () => json(paged([feedGroup()]));
+      routes['GET /api/v1/notifications/items'] = () => json(paged([feedItem()]));
+      routes['GET /api/v1/feeds/entries/12'] = entryResponse;
+      routes['POST /api/v1/notifications/7/read'] = noContent;
+    }
+
+    it("le libellé est le titre de l'entrée ; au clic, notes et lien en texte brut, marquée lue ; un second clic replie", async () => {
+      serveFeedRoutes(() => json(entryFixture()));
+      const wrapper = await mountScreen();
+
+      // Le titre est lu au chargement de la liste (`getFeedEntry(entry_id)`).
+      expect(calls()).toContain('GET /api/v1/feeds/entries/12');
+      expect(wrapper.get('button.notif-item .notif-item__label').text()).toBe('v1.2.0');
+
+      await wrapper.get('button.notif-item').trigger('click');
+      await flush();
+
+      // Dépliée sur le résumé, en TEXTE : balises retirées, jamais de HTML.
+      const notes = wrapper.get('.notif-entry-detail__text');
+      expect(notes.text()).toBe('Correctifs de sécurité.');
+      expect(notes.element.children.length).toBe(0);
+      expect(notes.html()).not.toContain('<p>');
+
+      // Lien « Voir la page » : http/https, nouvel onglet, rel=noopener.
+      const link = wrapper.get<HTMLAnchorElement>('a.notif-entry-detail__link');
+      expect(link.text()).toBe('Voir la page');
+      expect(link.attributes('href')).toBe('https://example.org/releases/v1.2.0');
+      expect(link.attributes('target')).toBe('_blank');
+      expect(link.attributes('rel')).toBe('noopener');
+
+      // La notification est passée en lue.
+      expect(calls()).toContain('POST /api/v1/notifications/7/read');
+
+      // Un second clic replie la ligne.
+      await wrapper.get('button.notif-item').trigger('click');
+      await flush();
+      expect(wrapper.find('.notif-entry-detail').exists()).toBe(false);
+    });
+
+    it('sans résumé, le dépliage rend le contenu en texte (balises retirées)', async () => {
+      serveFeedRoutes(() => json(entryFixture({ summary: null })));
+      const wrapper = await mountScreen();
+
+      await wrapper.get('button.notif-item').trigger('click');
+      await flush();
+
+      expect(wrapper.get('.notif-entry-detail__text').text()).toBe('Notes Correctifs de sécurité.');
+    });
+
+    it('un lien hors http/https ne rend aucun « Voir la page »', async () => {
+      serveFeedRoutes(() => json(entryFixture({ link: 'javascript:alert(1)' })));
+      const wrapper = await mountScreen();
+
+      await wrapper.get('button.notif-item').trigger('click');
+      await flush();
+
+      expect(wrapper.find('a.notif-entry-detail__link').exists()).toBe(false);
+      expect(wrapper.get('.notif-entry-detail__text').text()).toBe('Correctifs de sécurité.');
+    });
+  });
+
+  // Scenario: entrée disparue — l'entrée répond 404 : « Entrée indisponible », la
+  // notification est lue, aucune navigation.
+  it('Scenario: entrée disparue — 404 de getFeedEntry : « Entrée indisponible », marquée lue', async () => {
+    routes['GET /api/v1/notifications'] = () =>
+      json(
+        paged([
+          groupFixture({
+            kind: 'feeds.entry.created',
+            scope: 'feed/42',
+            latest_id: 7,
+            latest_payload: { feed_id: 42, entry_id: 12 },
+          }),
+        ]),
+      );
+    routes['GET /api/v1/notifications/items'] = () =>
+      json(
+        paged([
+          itemFixture({
+            id: 7,
+            kind: 'feeds.entry.created',
+            scope: 'feed/42',
+            payload: { feed_id: 42, entry_id: 12 },
+          }),
+        ]),
+      );
+    routes['GET /api/v1/feeds/entries/12'] = () => json({ error: 'entrée introuvable' }, 404);
+    routes['POST /api/v1/notifications/7/read'] = noContent;
+
+    const wrapper = await mountScreen();
+
+    await wrapper.get('button.notif-item').trigger('click');
+    await flush();
+
+    expect(wrapper.text()).toContain('Entrée indisponible');
+    expect(calls()).toContain('POST /api/v1/notifications/7/read'); // marquée lue quand même
+    expect(router.currentRoute.value.path).toBe('/notifications'); // aucune navigation
+  });
+
   // Scenario: tout marquer lu
   it('Scenario: tout marquer lu — markAllRead appelé puis le compteur partagé passe à zéro', async () => {
     routes['GET /api/v1/notifications'] = () => json(paged([groupFixture({ count: 3, unread: 3 })]));

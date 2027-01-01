@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { createApiClient } from '../../api/client';
 import {
   createNotificationsClient,
+  type FeedEntryDetail,
   type NotificationItem,
 } from '../../api/notificationsClient';
 import { useNotifications } from '../../composables/notifications';
@@ -13,10 +14,14 @@ import { useNotifications } from '../../composables/notifications';
 // liste groupée (libellé, nombre, date relative). Un clic ouvre le run (`resolveRun`
 // puis `/p/:project/runs/:run_id`) et marque la notification lue ; un run introuvable
 // (supprimé, purgé) dit « Run indisponible » sans erreur et marque quand même lue.
-// État vide : « Aucune notification ». Texte brut partout (`Must not` : jamais de HTML) ;
-// jetons de `theme.css` seulement, l'échec en `--err`, le succès en `--ok` (états) ;
-// la boîte de réception défile en interne, la page ne défile jamais (`layout.sdd`) ;
-// chaque ligne est un bouton natif (`Must` clavier).
+// Les notes de version (Must 0.2.0) : un élément `feeds.entry.created` porte le titre de
+// l'entrée (`getFeedEntry(entry_id)`) ; au clic la ligne se déplie sur le résumé ou le
+// contenu en TEXTE (balises retirées) avec un lien « Voir la page » (http/https, nouvel
+// onglet, rel=noopener) et passe en lue ; entrée illisible : « Entrée indisponible »,
+// marquée lue. État vide : « Aucune notification ». Texte brut partout (`Must not` :
+// jamais de HTML) ; jetons de `theme.css` seulement, l'échec en `--err`, le succès en
+// `--ok` (états) ; la boîte de réception défile en interne, la page ne défile jamais
+// (`layout.sdd`) ; chaque ligne est un bouton natif (`Must` clavier).
 
 /** Ligne d'un groupe affiché : en-tête de groupe (libellé, nombre, date relative) plus
  *  ses éléments. */
@@ -41,6 +46,15 @@ const loaded = ref(false);
 const groups = ref<GroupView[]>([]);
 /** Identifiant de la notification dont le run est introuvable (« Run indisponible »). */
 const unavailableId = ref<number | null>(null);
+/** Détails des entrées de flux chargés pour les notifications `feeds.entry.created`,
+ *  indexés par `entry_id` (notes de version, `Must` 0.2.0). */
+const feedEntries = ref<Record<number, FeedEntryDetail>>({});
+/** `entry_id` dont le détail est illisible (404, réseau) — « Entrée indisponible ». */
+const feedEntryFailed = ref<Record<number, boolean>>({});
+/** Identifiant de la notification dont la ligne est dépliée (notes de version). */
+const expandedItemId = ref<number | null>(null);
+/** Identifiant de la notification dont l'entrée est illisible (« Entrée indisponible »). */
+const entryUnavailableItemId = ref<number | null>(null);
 
 const empty = computed(() => loaded.value && groups.value.length === 0);
 
@@ -96,6 +110,75 @@ function runKeyOf(payload: unknown): string | null {
   return nonEmptyString(record.run_key);
 }
 
+/** Vrai pour une notification de nouvelle entrée de flux (`feeds.entry.created` — notes
+ *  de version, `Must` 0.2.0 ; charge utile `{feed_id, entry_id}` de miryad-core
+ *  `feeds/poll.rs`). */
+function isFeedEntry(item: NotificationItem): boolean {
+  return item.kind === 'feeds.entry.created';
+}
+
+/** `entry_id` d'une notification `feeds.entry.created`, ou `null` si la charge utile n'en
+ *  porte pas un entier lisible. */
+function entryIdOf(payload: unknown): number | null {
+  const record = (payload ?? {}) as Record<string, unknown>;
+  const entryId = record.entry_id;
+  return typeof entryId === 'number' && Number.isSafeInteger(entryId) ? entryId : null;
+}
+
+/** Retire les balises d'un texte de flux : les notes se rendent en TEXTE (`Must not` :
+ *  jamais de HTML interprété). */
+function stripTags(text: string): string {
+  return text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Lien « Voir la page » d'une entrée : `http` ou `https` seulement (`Must` 0.2.0) ;
+ *  toute autre adresse (ou une adresse invalide) rend `null` — aucun lien rendu. */
+function safeLink(link: string | null): string | null {
+  if (link === null) return null;
+  try {
+    const url = new URL(link);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? link : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Libellé d'une ligne : le titre de l'entrée pour une notification `feeds.entry.created`
+ *  (notes de version, `Must` 0.2.0), sinon la composition run (`composeLabel`). Une entrée
+ *  pas encore chargée (ou illisible) retombe sur la composition générique. */
+function labelOf(item: NotificationItem): string {
+  if (isFeedEntry(item)) {
+    const entryId = entryIdOf(item.payload);
+    const entry = entryId !== null ? feedEntries.value[entryId] : undefined;
+    const title = entry !== undefined ? nonEmptyString(entry.title) : null;
+    if (title !== null) return title;
+  }
+  return composeLabel(item.payload, item.kind);
+}
+
+/** Contenu déplié d'une ligne `feeds.entry.created` (notes de version) : le résumé ou le
+ *  contenu en TEXTE (balises retirées) plus le lien « Voir la page » (`http`/`https`
+ *  seulement) ; `null` quand la ligne n'est pas dépliée ou que l'entrée est introuvable. */
+function feedDetailOf(item: NotificationItem): { text: string; link: string | null } | null {
+  if (!isFeedEntry(item) || expandedItemId.value !== item.id) return null;
+  const entryId = entryIdOf(item.payload);
+  const entry = entryId !== null ? feedEntries.value[entryId] : undefined;
+  if (entry === undefined) return null;
+  const raw = nonEmptyString(entry.summary) ?? nonEmptyString(entry.content) ?? '';
+  return { text: stripTags(raw), link: safeLink(entry.link) };
+}
+
+/** Charge le détail d'une entrée de flux (`GET /api/v1/feeds/entries/{id}`) ; un échec
+ *  (404, réseau) marque l'entrée illisible — « Entrée indisponible » au clic, jamais
+ *  d'erreur à l'écran. */
+async function loadFeedEntry(entryId: number): Promise<void> {
+  try {
+    feedEntries.value[entryId] = await client.getFeedEntry(entryId);
+  } catch {
+    feedEntryFailed.value[entryId] = true;
+  }
+}
+
 /** Date relative (`Exposes` : « date relative ») ; une date illisible rend la chaîne
  *  telle quelle — texte brut, jamais d'invention. */
 function relativeDate(iso: string): string {
@@ -136,6 +219,18 @@ async function load(): Promise<void> {
     );
     groups.value = views;
     loaded.value = true;
+    // Notes de version (Must 0.2.0) : le titre de chaque entrée `feeds.entry.created` est
+    // lu au chargement de la liste (`GET /api/v1/feeds/entries/{id}`) ; un échec marque
+    // l'entrée illisible (« Entrée indisponible » au clic), jamais d'erreur à l'écran.
+    for (const view of views) {
+      for (const item of view.items) {
+        if (!isFeedEntry(item)) continue;
+        const entryId = entryIdOf(item.payload);
+        if (entryId === null) continue;
+        if (feedEntries.value[entryId] !== undefined || feedEntryFailed.value[entryId] === true) continue;
+        void loadFeedEntry(entryId);
+      }
+    }
   } catch {
     // Échec silencieux (ton des surfaces de notifications) : rien à l'écran.
   }
@@ -161,9 +256,15 @@ async function markReadQuietly(id: number): Promise<void> {
 /** Ouvre le run d'une notification (`Scenario: ouvrir un run`) : `resolveRun(run_key)`,
  *  navigation `/p/:project/runs/:run_id`, notification marquée lue. Un run introuvable
  *  (`Scenario: run indisponible`) — 404 comme toute résolution impossible — dit
- *  « Run indisponible » sans erreur, marque quand même lue et ne navigue pas. */
+ *  « Run indisponible » sans erreur, marque quand même lue et ne navigue pas. Une
+ *  notification `feeds.entry.created` (notes de version, `Must` 0.2.0) se déplie au
+ *  lieu de naviguer : voir `toggleFeedEntry`. */
 async function open(item: NotificationItem): Promise<void> {
   unavailableId.value = null;
+  if (isFeedEntry(item)) {
+    await toggleFeedEntry(item);
+    return;
+  }
   const runKey = runKeyOf(item.payload);
   if (runKey !== null) {
     try {
@@ -178,6 +279,32 @@ async function open(item: NotificationItem): Promise<void> {
     }
   }
   unavailableId.value = item.id;
+  await markReadQuietly(item.id);
+}
+
+/** Clic sur une notification `feeds.entry.created` (notes de version, `Must` 0.2.0) : la
+ *  ligne se déplie (puis se replie) sur le résumé ou le contenu en TEXTE avec le lien
+ *  « Voir la page », et passe en lue. Entrée illisible (`Scenario: entrée disparue`) :
+ *  « Entrée indisponible », marquée lue, aucune navigation. */
+async function toggleFeedEntry(item: NotificationItem): Promise<void> {
+  entryUnavailableItemId.value = null;
+  const entryId = entryIdOf(item.payload);
+  if (entryId === null) {
+    entryUnavailableItemId.value = item.id;
+    await markReadQuietly(item.id);
+    return;
+  }
+  // Préchargement en vol ou absent : on attend la lecture avant de décider.
+  if (feedEntries.value[entryId] === undefined && feedEntryFailed.value[entryId] !== true) {
+    await loadFeedEntry(entryId);
+  }
+  if (feedEntries.value[entryId] === undefined) {
+    entryUnavailableItemId.value = item.id;
+    expandedItemId.value = null;
+    await markReadQuietly(item.id);
+    return;
+  }
+  expandedItemId.value = expandedItemId.value === item.id ? null : item.id;
   await markReadQuietly(item.id);
 }
 
@@ -244,25 +371,39 @@ onMounted(() => {
           <span class="notif-group__count">{{ group.unread }}</span>
           <span class="notif-group__date">{{ relativeDate(group.at) }}</span>
         </div>
-        <button
-          v-for="item in group.items"
-          :key="item.id"
-          type="button"
-          class="notif-item"
-          @click="open(item)"
-        >
-          <span
-            v-if="outcomeOf(item.payload) !== null"
-            class="notif-dot"
-            :class="outcomeOf(item.payload) === 'failed' ? 'notif-dot--err' : 'notif-dot--ok'"
-            aria-hidden="true"
-          />
-          <span class="notif-item__label">{{ composeLabel(item.payload, item.kind) }}</span>
-          <span class="notif-item__date">{{ relativeDate(item.created_at) }}</span>
-          <span v-if="unavailableId === item.id" class="notif-item__unavailable">
-            Run indisponible
-          </span>
-        </button>
+        <div v-for="item in group.items" :key="item.id" class="notif-entry">
+          <button type="button" class="notif-item" @click="open(item)">
+            <span
+              v-if="outcomeOf(item.payload) !== null"
+              class="notif-dot"
+              :class="outcomeOf(item.payload) === 'failed' ? 'notif-dot--err' : 'notif-dot--ok'"
+              aria-hidden="true"
+            />
+            <span class="notif-item__label">{{ labelOf(item) }}</span>
+            <span class="notif-item__date">{{ relativeDate(item.created_at) }}</span>
+            <span v-if="unavailableId === item.id" class="notif-item__unavailable">
+              Run indisponible
+            </span>
+            <span v-if="entryUnavailableItemId === item.id" class="notif-item__unavailable">
+              Entrée indisponible
+            </span>
+          </button>
+          <!-- Notes de version (Must 0.2.0) : dépliage en TEXTE brut — les balises du
+               flux sont retirées (`stripTags`), jamais de HTML interprété ; le lien
+               « Voir la page » ne rend que http/https, nouvel onglet, rel=noopener. -->
+          <div v-if="feedDetailOf(item) !== null" class="notif-entry-detail">
+            <p class="notif-entry-detail__text">{{ feedDetailOf(item)?.text }}</p>
+            <a
+              v-if="feedDetailOf(item)?.link !== null"
+              class="notif-entry-detail__link"
+              :href="feedDetailOf(item)?.link ?? ''"
+              target="_blank"
+              rel="noopener"
+            >
+              Voir la page
+            </a>
+          </div>
+        </div>
       </div>
     </div>
   </section>
@@ -388,6 +529,28 @@ onMounted(() => {
   flex: none;
   color: var(--muted);
   font-size: 12px;
+}
+/* Notes de version (Must 0.2.0) : dépliage en texte brut ; jetons de theme.css
+   seulement, aucun défilement horizontal à 360 px (les mots cassent). */
+.notif-entry-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 16px 12px 32px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.notif-entry-detail__text {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.notif-entry-detail__link {
+  align-self: flex-start;
+  color: var(--accent);
+  font-size: 13px;
 }
 .notif-dot {
   flex: none;

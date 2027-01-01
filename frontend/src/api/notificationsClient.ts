@@ -1,8 +1,10 @@
 // Contrat : ./notifications.sdd (« notificationsClient »). Client des notifications de
-// fin de run : les formes sont celles de la crate miryad-core 0.6 (routes
+// fin de run : les formes sont celles de la crate miryad-core (routes
 // `/api/v1/notifications` — liste, `items`, `count`, `read-group`, `read-all`, `kinds`,
-// `mutes`, `{id}/read`) et de l'app (`GET /api/runs/by-key/{run_key}`,
-// `app/src/api/workflows.sdd`). Via `client.ts` : cookie de session, erreurs typées.
+// `mutes`, `{id}/read`), de l'app (`GET /api/runs/by-key/{run_key}`,
+// `app/src/api/workflows.sdd`) et des flux (`GET /api/v1/feeds/entries/{id}`, détail des
+// notes de version — `Must` 0.2.0 de `notifications.sdd`). Via `client.ts` : cookie de
+// session, erreurs typées.
 import type { ApiClient } from './client';
 
 /** Compteurs de l'inbox (`count`) : `groups` est le `unread_groups` de la crate, renommé
@@ -69,6 +71,25 @@ export interface Marked {
   marked: number;
 }
 
+/** Détail d'une entrée de flux — forme de `GET /api/v1/feeds/entries/{id}` de la crate
+ *  (miryad-core 0.14.0, `feeds/rest.rs` `get_entry_handler` → `EntryDetail` : `EntryItem`
+ *  aplati à la sérialisation plus `content`). Route ajoutée aux notifications de notes de
+ *  version (`notifications.sdd`, `Must` 0.2.0) — seule route supplémentaire permise. */
+export interface FeedEntryDetail {
+  id: number;
+  feed_id: number;
+  title: string | null;
+  link: string | null;
+  author: string | null;
+  summary: string | null;
+  published_at: string | null;
+  updated_at: string | null;
+  fetched_at: string;
+  read_at: string | null;
+  liked_at: string | null;
+  content: string | null;
+}
+
 /** Facette du client exposée par `createNotificationsClient` (contrat :
  *  `notifications.sdd`, `Exposes`). */
 export interface NotificationsClient {
@@ -87,6 +108,9 @@ export interface NotificationsClient {
   addMute(input: { kind: string; scope?: string }): Promise<NotificationMute>;
   removeMute(id: number): Promise<void>;
   resolveRun(runKey: string): Promise<RunRef>;
+  /** Détail d'une entrée de flux (`GET /api/v1/feeds/entries/{id}` — notes de version,
+   *  `Must` 0.2.0 de `notifications.sdd`) ; 404 entrée introuvable (`ApiError`). */
+  getFeedEntry(entryId: number): Promise<FeedEntryDetail>;
 }
 
 /** Racine des routes de la crate (montées par l'app sous `/api/v1/notifications`). */
@@ -155,6 +179,12 @@ export function createNotificationsClient(client: ApiClient): NotificationsClien
 
     resolveRun(runKey: string): Promise<RunRef> {
       return client.get<RunRef>(`/api/runs/by-key/${encodeURIComponent(runKey)}`);
+    },
+
+    getFeedEntry(entryId: number): Promise<FeedEntryDetail> {
+      // Route des flux de la crate (`/api/v1/feeds`), seule route ajoutée aux
+      // notifications de notes de version (`notifications.sdd`, `Must` 0.2.0).
+      return client.get<FeedEntryDetail>(`/api/v1/feeds/entries/${entryId}`);
     },
   };
 }
