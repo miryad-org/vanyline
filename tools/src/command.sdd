@@ -188,6 +188,7 @@ Must:
     `#[allow(unsafe_code)]` ciblé et commentaire SAFETY d'une ligne ; le module de
     test porte l'exemption locale unwrap/expect (et l'allow `non_snake_case`
     justifié du test `execute_envs_path_tete_de_LISTE`).
+  Une exécution abandonnée (futur de @execute détruit avant la fin : client parti, appel annulé) tue tout le groupe de processus, comme à l'expiration de `timeout_secs` ; une commande terminée normalement ne reçoit aucun signal.
 
 Must not:
   Traiter un code de sortie non nul comme une @ToolsError.
@@ -204,7 +205,13 @@ Must not:
   Retourner la sortie partielle capturée avant un timeout (le comportement actuel
     la jette — cf. `Tasks`).
 
+Scenario: abandon_tue_groupe_et_descendants
+  Given un fichier marqueur absent et `command` = `"(sleep 2 && touch <marqueur>) & sleep 100"`, `timeout_secs` 0
+  When le futur de @execute est lancé, puis détruit au bout d'une seconde, et on attend 3 s
+  Then le marqueur n'existe pas
+
 Tasks:
+  [ ] Abandon de l'appel (2027-01-01, vu sur une sandbox de test : quatre `cargo test` orphelins) : tuer le groupe, pas le seul `sh`.
   [ ] Relecture complète par Sébastien requise avant usage comme contrat (reverse
     du 2026-09-25), en priorité sur les points `[?]` ci-dessous.
   [?] Le message de @ToolsError::CommandTimeout dit « (partial output kept) » alors

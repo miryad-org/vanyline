@@ -100,6 +100,7 @@ Must:
     désigné restent ceux de @resolve_context et @resolve_mcp, sans chemin de jeton nouveau.
   **Validateur d'office (0.2.0)** : pour un contexte `H_` de projet ou de sandbox SANS ligne `project-subagents`, `delegation_subagents` rend `["G_validator"]` (remplace « sans ligne : `None` ») ; une ligne, même vide, l'emporte ; panne de lecture : `None` comme avant. Quand la liste contient `G_validator` et que le contexte d'outils liste `G_sandbox`, il liste aussi `G_review` (contextes personnels compris).
   **Où suis-je (0.2.0)** : pour une session sur un projet ou une sandbox de l'appelant, `session_context()` rend dans ses paramètres partagés `project` (nom), `project_id` (numérique), `screens: { project: "project/<id>", sandbox: "sandbox/<id>" }` et, pour une sandbox, `sandbox` (son nom) ; un contexte personnel attribué au projet les reçoit aussi. Un paramètre de même nom posé par le contexte l'emporte. Projet introuvable ou d'autrui : aucun de ces paramètres, sans erreur.
+  Le @McpGrant du serveur de la sandbox porte `request_timeout` = 3600 s : une commande de build ou de test dure plus que le défaut de 30 s.
 
 Must not:
   Créer un second client Kubernetes ou un second cache de jeton pour les sessions (`DEC-3`).
@@ -215,7 +216,13 @@ Scenario: l'agent sait sur quel projet il est
   When un script évalue `session_context()`
   Then il porte `project` = `vynil`, son identifiant, les deux écrans et `sandbox` = `dev`
 
+Scenario: la sandbox a une heure pour répondre
+  Given un contexte de sandbox accordé
+  When l'hôte rend le grant de son serveur MCP
+  Then `request_timeout` vaut 3600 s
+
 Tasks:
+  [ ] Délai du serveur MCP de la sandbox (2027-01-01).
   [ ] 0.2.0 projet et écrans dans `session_context()` ; test d'abord avec un run réel.
   [ ] 0.2.0 validateur proposé d'office ; tests d'abord, avec un run réel de délégation.
   [x] 0.2.0 le contexte de projet nomme `G_project_sandboxes` (celui d'une sandbox non) ; test d'abord.
