@@ -36,6 +36,47 @@ pub struct ExecuteCommandOptions {
     pub envs: Vec<(String, String)>,
 }
 
+/// Tue le groupe de processus dont `pgid` est le leader (`process_group(0)`
+/// garantit pgid == pid du `sh`) : `sh` ET tous ses descendants, y compris
+/// les `&` en arrière-plan. Best-effort : ESRCH (déjà mort) ou toute autre
+/// erreur de kill(2) ne sont pas remontées.
+fn kill_process_group(pgid: libc::pid_t) {
+    // SAFETY : kill(2) sur -pid cible le groupe de processus créé par
+    // process_group(0) (pgid == pid du leader) — pas seulement `sh`
+    // mais tous ses descendants. pid_t == i32 et tout pid du noyau tient en
+    // i32 : try_from échoue uniquement hors plage POSIX, où le kill serait
+    // sans objet.
+    #[allow(unsafe_code)]
+    // SAFETY: kill(2) sur pgid du process_group(0) — voir commentaire au-dessus
+    unsafe {
+        libc::kill(pgid.wrapping_neg(), libc::SIGKILL);
+    }
+}
+
+/// Garde d'abandon : tant qu'armée, son Drop envoie SIGKILL au groupe de
+/// processus du fils — utilisée quand le futur rendu par [`execute`] est
+/// détruit avant la fin (client parti, appel annulé). Désarmée dès que la
+/// commande est terminée (succès, erreur d'attente ou timeout) : une
+/// commande terminée normalement ne reçoit aucun signal.
+struct GroupKillGuard {
+    pgid: Option<libc::pid_t>,
+}
+
+impl GroupKillGuard {
+    /// Désarme la garde : plus aucun signal ne partira au Drop.
+    fn disarm(&mut self) {
+        self.pgid = None;
+    }
+}
+
+impl Drop for GroupKillGuard {
+    fn drop(&mut self) {
+        if let Some(pgid) = self.pgid {
+            kill_process_group(pgid);
+        }
+    }
+}
+
 /// Retourne un `String` formaté (exit code, duration, stdout, stderr).
 /// Erreurs remontent via `ToolsError`.
 pub fn execute(opts: ExecuteCommandOptions) -> BoxedFuture<Result<String, ToolsError>> {
@@ -99,7 +140,15 @@ pub fn execute(opts: ExecuteCommandOptions) -> BoxedFuture<Result<String, ToolsE
             path: format!("command: {command}"),
             source: e,
         })?;
-        let child_pid = child.id();
+
+        // Garde d'abandon : si ce futur est détruit avant la fin de la
+        // commande (annulation par l'appelant), le groupe ENTIER est tué au
+        // Drop — pas seulement le `sh` direct (kill_on_drop). Désarmée dès
+        // que la commande est terminée. `child.id()` = None est inatteignable
+        // juste après spawn (branche Option couverte par la garde).
+        let mut group_guard = GroupKillGuard {
+            pgid: child.id().and_then(|pid| libc::pid_t::try_from(pid).ok()),
+        };
 
         // 4. Attendre avec timeout optionnel
         let output = if timeout_secs == 0 {
@@ -116,32 +165,27 @@ pub fn execute(opts: ExecuteCommandOptions) -> BoxedFuture<Result<String, ToolsE
             {
                 Ok(Ok(o)) => o,
                 Ok(Err(e)) => {
+                    group_guard.disarm();
                     return Err(ToolsError::Io {
                         path: format!("command: {command}"),
                         source: e,
                     });
                 }
                 Err(_) => {
-                    if let Some(pid) = child_pid {
-                        // SAFETY : kill(2) sur -pid cible le groupe de processus créé par
-                        // process_group(0) (pgid == pid du leader) — pas seulement `sh`
-                        // mais tous ses descendants. Best-effort : ESRCH (déjà mort) ou
-                        // toute autre erreur n'est pas remontée, le timeout reste
-                        // l'erreur pertinente à propager à l'appelant.
-                        // pid_t == i32 et tout pid du noyau tient en i32 : try_from échoue
-                        // uniquement hors plage POSIX, où le kill serait sans objet.
-                        if let Ok(pgid) = libc::pid_t::try_from(pid) {
-                            #[allow(unsafe_code)]
-                            // SAFETY: kill(2) sur pgid du process_group(0) — voir commentaire au-dessus
-                            unsafe {
-                                libc::kill(pgid.wrapping_neg(), libc::SIGKILL);
-                            }
-                        }
+                    // Le futur interne est abandonné (kill_on_drop tue le
+                    // `sh` direct) ; on tue ensuite le GROUPE pour inclure
+                    // les descendants `&` en arrière-plan (régression R8).
+                    if let Some(pgid) = group_guard.pgid {
+                        kill_process_group(pgid);
                     }
+                    group_guard.disarm();
                     return Err(ToolsError::CommandTimeout(timeout_secs));
                 }
             }
         };
+
+        // Commande terminée : plus aucun signal ne doit partir.
+        group_guard.disarm();
 
         let duration = start.elapsed();
 
@@ -641,6 +685,31 @@ mod tests {
         let err = execute(cmd("echo visible; sleep 5", 1)).await.unwrap_err();
         assert!(matches!(err, ToolsError::CommandTimeout(1)), "{err:?}");
         assert!(!err.to_string().contains("visible"));
+    }
+
+    /// Scenario `abandon_tue_groupe_et_descendants`.
+    #[tokio::test]
+    async fn abandon_tue_groupe_et_descendants() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("marqueur");
+        let command = format!("(sleep 2 && touch {}) & sleep 100", marker.display());
+
+        // Lancement du futur, destruction au bout d'une seconde (annulation à
+        // la source par l'appelant) : le groupe ENTIER doit être tué, pas
+        // seulement le `sh` direct — l'arrière-plan `&` ne doit pas pouvoir
+        // créer le marqueur à t=2 s.
+        let handle = tokio::spawn(execute(cmd(&command, 0)));
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        handle.abort();
+        let _ = handle.await; // JoinError (annulé) : le futur a bien été dropé
+
+        // Marge large pour éviter la flakiness (le marqueur aurait été créé
+        // ~1 s après l'abandon si l'arrière-plan survivait).
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(
+            !marker.exists(),
+            "l'arrière-plan a survécu à l'abandon — le groupe n'a pas été tué"
+        );
     }
 
     /// Scenario `attente_sortie_jusqu_a_fermeture_pipes`.
