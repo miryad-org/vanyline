@@ -9,6 +9,8 @@ description de la release GitHub.
 
 ### À faire à la mise à jour
 
+- **Sous-agents** : un sous-agent délégué depuis une conversation peut désormais faire 200 appels au modèle et durer 1 h
+  (8 et 480 s auparavant). La consommation de modèle peut augmenter.
 - **URL des dépôts** : l'URL d'un projet se change désormais depuis vanyline, et elle fait foi. À la mise à jour, chaque
   projet déjà cloné reçoit un Job `seturl`, puis chaque rafraîchissement remet `origin` sur cette URL : un
   `git remote set-url` fait à la main dans un projet est annulé. Reporter d'abord l'URL voulue dans le projet.

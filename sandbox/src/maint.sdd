@@ -446,9 +446,12 @@ Scenario: un jeton seul et un mot de passe à arobase sont masqués
   Given un texte portant `https://host/a`, `https://ghp_FAKETOKEN@host/x.git`, `https://u:FAKE@PASS@host/y` et `ssh://git@host/z`
   When il est masqué
   Then ni `FAKETOKEN`, ni `FAKE`, ni `PASS` n'y sont, `ssh://git@host/z` et `https://host/a` sont inchangés
+  And dans `https://host.invalid https://ghp_SECOND@b.invalid/x`, `SECOND` est masqué (l'autorité s'arrête aussi à un blanc ou à
+    un guillemet)
 
 Tasks:
-  [ ] 0.2.0 correction : jeton seul et `@` dans le mot de passe ; test d'abord.
+  [x] 0.2.0 correction : jeton seul et `@` dans le mot de passe ; test d'abord.
+    Validé 2027-01-01 (validator Sonnet PASS).
   [x] 0.2.0 correction : identifiants d'URL masqués dans les erreurs ; test d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).
   [x] 0.2.0 `run_fetch` avec URL facultative ; `vanyline-maint fetch --repo <url>` (./bin/maint.sdd) ; test d'abord.

@@ -161,7 +161,7 @@ pub fn validate_branch(name: &str) -> Result<(), MaintError> {
 /// un secret), jusqu'au DERNIER `@` de l'autorité (un mot de passe peut
 /// contenir `@`) ; les autres schémas gardent leur utilisateur
 /// (`ssh://git@hôte`) et ne masquent que `utilisateur:secret@`. L'autorité
-/// s'arrête au premier `/` ; chaque URL d'un texte est traitée séparément.
+/// s'arrête au premier `/`, blanc ou guillemet ; chaque URL d'un texte est traitée séparément.
 #[must_use]
 pub(crate) fn masquer_identifiants(texte: &str) -> String {
     const SCHEME: &str = "://";
@@ -182,7 +182,11 @@ pub(crate) fn masquer_identifiants(texte: &str) -> String {
         let scheme = &avant[debut_scheme..];
         // Autorité : de la fin de `://` au premier `/` (les identifiants
         // s'arrêtent avant le chemin).
-        let fin_autorite = apres_scheme.find('/').unwrap_or(apres_scheme.len());
+        // L'autorité ne contient ni blanc ni guillemet : elle n'avale pas l'URL
+        // suivante d'un texte.
+        let fin_autorite = apres_scheme
+            .find(|c: char| c == '/' || c == '"' || c == '\'' || c.is_whitespace())
+            .unwrap_or(apres_scheme.len());
         let autorite = &apres_scheme[..fin_autorite];
         resultat.push_str(avant);
         resultat.push_str(SCHEME);
@@ -1399,6 +1403,8 @@ mod tests {
     // gardent leur utilisateur et ne masquent que `utilisateur:secret@`.
     #[test]
     fn un_jeton_seul_et_un_mot_de_passe_a_arobase_sont_masques() {
+        let colle = masquer_identifiants("https://host.invalid https://ghp_SECOND@b.invalid/x");
+        assert_eq!(colle, "https://host.invalid https://***@b.invalid/x");
         let texte = "https://host/a https://ghp_FAKETOKEN@host/x.git \
                       https://u:FAKE@PASS@host/y ssh://git@host/z";
         let masque = masquer_identifiants(texte);

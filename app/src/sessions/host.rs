@@ -1517,7 +1517,11 @@ mod tests {
     }
 
     fn request<'a>(context: &'a str, role: &'a str) -> McpRequest<'a> {
-        McpRequest { context, role }
+        McpRequest {
+            context,
+            role,
+            session: "s",
+        }
     }
 
     fn params(
@@ -4236,7 +4240,7 @@ mod tests {
             mcp_url: Ok(mcp.adresse().to_string()),
             token: Ok(OwnerToken {
                 token: "jwt-du-sa-d-ana".to_string(),
-                expires_at: Utc.with_ymd_and_hms(2027, 1, 1, 0, 0, 0).unwrap(),
+                expires_at: Utc.with_ymd_and_hms(2099, 1, 1, 0, 0, 0).unwrap(),
             }),
             ..Default::default()
         };
@@ -4529,7 +4533,7 @@ mod tests {
             mcp_url: Ok(mcp.adresse().to_string()),
             token: Ok(OwnerToken {
                 token: "jwt-du-sa-d-ana".to_string(),
-                expires_at: Utc.with_ymd_and_hms(2027, 1, 1, 0, 0, 0).unwrap(),
+                expires_at: Utc.with_ymd_and_hms(2099, 1, 1, 0, 0, 0).unwrap(),
             }),
             ..Default::default()
         };
