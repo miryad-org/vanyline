@@ -548,6 +548,57 @@ describe('ProjectsWidget', () => {
     expect(message.text()).toContain('VNL-APP-PGR-003');
   });
 
+  it('Scenario: chevron de groupe — groupe déplié : clic sur le titre → cartes masquées, chevron de « bas » à « droite »', async () => {
+    // jsdom ne calcule aucune mise en page : `v-show` pose `display: none` en style
+    // inline (cf. DashboardScreen.spec.ts : on lit l'attribut `style`, déterministe).
+    localStorage.removeItem('vanyline:projects-widget:collapsed-groups');
+    setupFetch((method, url) => {
+      if (method === 'GET' && url === '/api/projects') {
+        return json([project('a', true), project('b', true)]);
+      }
+      if (method === 'GET' && url === '/api/sandboxes') return json([]);
+      if (method === 'GET' && url === '/api/v1/project-groups') {
+        return json({
+          items: [{ id: 1, name: 'maison', projects: ['a', 'b'], owner_id: 1 }],
+          total_items: 1,
+          page: 1,
+          per_page: 50,
+          total_pages: 1,
+        });
+      }
+      return undefined;
+    });
+
+    const { wrapper } = mountWidget();
+    await settle();
+
+    const section = wrapper.get('[data-test="project-group"]');
+    const toggle = section.get('.pw-group__toggle');
+    const chevron = () => toggle.get('[data-test="group-chevron"]');
+    const grille = () => section.get('ul.pw-grid');
+    const masque = () => (grille().attributes('style') ?? '').includes('display: none');
+
+    // Déplié : les cartes sont visibles, le chevron pointe vers le BAS.
+    expect(section.findAll('[data-test="project-card"]')).toHaveLength(2);
+    expect(masque()).toBe(false);
+    expect(chevron().text()).toBe('▾');
+    // Masqué aux lecteurs d'écran : l'état est porté par `aria-expanded` du titre.
+    expect(chevron().attributes('aria-hidden')).toBe('true');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+
+    // Clic sur le titre : les cartes sont masquées et le chevron passe à « droite ».
+    await toggle.trigger('click');
+    expect(masque()).toBe(true);
+    expect(chevron().text()).toBe('▸');
+    expect(toggle.attributes('aria-expanded')).toBe('false');
+
+    // Second clic : déplié de nouveau, chevron « bas ».
+    await toggle.trigger('click');
+    expect(masque()).toBe(false);
+    expect(chevron().text()).toBe('▾');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+  });
+
   it("Scenario: rangement fait par l'agent — fin de tour : les groupes sont relus, le titre du nouveau groupe apparaît", async () => {
     // État serveur tenu par le responder : d'abord aucun groupe, puis un groupe créé
     // « côté serveur » (par l'agent de chat) pendant que le widget est affiché.
@@ -602,5 +653,18 @@ describe('menu d’une carte dans la carte', () => {
     expect(regle('.pw-card .pw-menu')).toContain('position: static');
     expect(regle('.pw-card .pw-menu__panel')).toContain('max-width: calc(100% - 32px)');
     expect(regle('.pw-card .pw-menu[open]')).toContain('z-index: 3');
+  });
+});
+
+// Garde CSS (jsdom ne calcule aucune mise en page) : le Must « Pliage visible (0.2.0) »
+// exige que le titre d'un groupe réagisse au survol — on voit qu'il se clique.
+describe('chevron de groupe : survol', () => {
+  const css = readFileSync(resolve(__dirname, 'ProjectsWidget.vue'), 'utf8');
+
+  it("le titre d'un groupe réagit au survol", () => {
+    const survol = css.split('\n.pw-group__toggle:hover')[1]?.split('}')[0] ?? '';
+    expect(survol, 'règle .pw-group__toggle:hover présente').not.toBe('');
+    // Un changement visible au survol (couleur ou soulignement).
+    expect(survol).toMatch(/color|text-decoration|background/);
   });
 });

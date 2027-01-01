@@ -419,6 +419,14 @@ function openProject(name: string): void {
               :aria-label="`Groupe ${section.name}`"
               @click="toggleCollapsed(section.name)"
             >
+              <!-- Chevron de pliage (tâche 0.2.0, ProjectsWidget.sdd « Pliage visible ») :
+                   bas déplié, droite plié, masqué aux lecteurs d'écran (l'état est porté
+                   par `aria-expanded`). Convention du widget santé (`hw-check__chevron`). -->
+              <span
+                data-test="group-chevron"
+                class="pw-group__chevron"
+                aria-hidden="true"
+              >{{ isCollapsed(section.name) ? '▸' : '▾' }}</span>
               {{ section.name }}
               <span class="pw-group__count">({{ section.projects.length }})</span>
             </button>
@@ -728,6 +736,20 @@ function openProject(name: string): void {
   text-align: left;
   overflow-wrap: anywhere;
   cursor: pointer;
+}
+
+/* Le titre d'un groupe réagit au survol : on voit qu'il se clique
+   (Must « Pliage visible (0.2.0) », ProjectsWidget.sdd). */
+.pw-group__toggle:hover {
+  color: var(--accent, #4c6ef5);
+  text-decoration: underline;
+}
+
+/* Chevron de pliage (tâche 0.2.0) : masqué aux lecteurs d'écran (`aria-hidden`),
+   la couleur muted ne porte pas l'état — `aria-expanded` du titre le porte. */
+.pw-group__chevron {
+  color: var(--muted, #59636e);
+  font-size: 11px;
 }
 
 .pw-group__count {
