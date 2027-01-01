@@ -185,8 +185,8 @@ Must:
   **Référence après un calcul (0.2.0)** : la référence comparée aux sondages est faite de `HEAD` et du diff suivi pris au DÉBUT du
     calcul (une édition ou un commit fait pendant le calcul relance donc), et des fichiers non suivis pris à sa FIN, les sorties
     réduites à leur nom. La comparaison porte sur cette seule référence masquée (aucune égalité sur l'empreinte brute). Une
-    vérification qui réécrit un fichier SUIVI relance un calcul, comme auparavant. Sans empreinte possible (pas de dépôt, aucun
-    commit), un calcul réussi reste `fresh`.
+    vérification qui réécrit un fichier SUIVI relance un calcul, comme auparavant. Sans empreinte possible (pas de
+    dépôt), un calcul réussi reste `fresh`.
 
 Must not:
   Dupliquer la connaissance des presets, du parsing ou du calcul du code neuf.
