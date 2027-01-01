@@ -13,13 +13,18 @@ import { diagramRenderer } from './diagramRenderer';
 import { createApiClient } from '../api/client';
 import { createLymailleClient } from '../api/lymailleClient';
 import {
+  clearAgentPreference,
   contextChatBackend,
+  contextId,
   findOrOpenSession,
   isNoProfileError,
+  readAgentPreference,
   sendMessageWithResume,
+  writeAgentPreference,
   type ContextData,
   type ContextKind,
 } from '../api/contextChatBackend';
+import { listAcpAgents, type AcpAgent } from '../api/acpAgentsClient';
 import { handleHostEvent } from '../uiActions';
 
 const props = withDefaults(
@@ -175,6 +180,79 @@ function observeTurn(
  *  doubles émissions quand la prop change puis reclie la même session. */
 let lastEmittedSession: string | null = null;
 
+/** Liste « Agent » de l'écran (0.2.0, écran de sandbox seulement) : les
+ *  déclarations lisibles de l'utilisateur. Liste illisible ou vide : pas de
+ *  liste, le chat fonctionne comme avant. */
+const agentOptions = ref<AcpAgent[]>([]);
+/** Valeur de la liste « Agent » : `acp:<id de déclaration>` ou `''`
+ *  (« Vanyline », défaut). La valeur suit la session montrée. */
+const selectedAgent = ref('');
+
+/** Identifiant du contexte de l'écran courant, ou `null` si les données sont
+ *  invalides (`contextId` refuse) — la liste « Agent » n'existe alors pas. */
+function currentContextId(): string | null {
+  try {
+    return contextId(props.kind, props.data);
+  } catch {
+    return null;
+  }
+}
+
+/** Charge les déclarations de la liste « Agent » (écran de sandbox seulement,
+ *  0.2.0). Fonction totale : aucune erreur ne se propage — une liste illisible
+ *  vaut « pas de liste » et le chat fonctionne comme avant. Une préférence
+ *  visant une déclaration disparue est retirée AVANT l'ouverture de session
+ *  (`contextChatBackend.sdd`) : l'agent de vanyline s'ouvre alors. */
+async function loadAgentOptions(): Promise<void> {
+  agentOptions.value = [];
+  selectedAgent.value = '';
+  if (props.kind !== 'sandbox') return;
+  const context = currentContextId();
+  if (context === null) return;
+  let agents: AcpAgent[];
+  try {
+    agents = await listAcpAgents();
+  } catch {
+    return; // Liste illisible : pas de liste, le chat fonctionne comme avant.
+  }
+  agentOptions.value = agents;
+  const preferred = readAgentPreference(context);
+  if (
+    preferred !== undefined &&
+    !agents.some((agent) => `acp:${agent.id}` === preferred)
+  ) {
+    // Préférence visant une déclaration disparue (liste vide comprise) :
+    // retirée, l'agent de vanyline s'ouvre.
+    clearAgentPreference(context);
+    return;
+  }
+  selectedAgent.value = preferred ?? '';
+}
+
+/** L'utilisateur change la valeur de la liste « Agent » (0.2.0) : la
+ *  préférence est écrite (ou retirée — « Vanyline »), puis une nouvelle
+ *  session avec cet agent est ouverte et montrée. La préférence vaut pour les
+ *  sessions suivantes de ce contexte (le backend la relit à la création). Un
+ *  échec de création : la session montrée ne change pas, la valeur la suit et
+ *  la préférence est annulée avec elle. */
+async function onAgentChange(event: Event): Promise<void> {
+  const value = (event.target as HTMLSelectElement).value;
+  const previous = selectedAgent.value;
+  const context = currentContextId();
+  if (context === null) return;
+  selectedAgent.value = value;
+  if (value === '') clearAgentPreference(context);
+  else writeAgentPreference(context, value);
+  try {
+    const id = await backend.value.createConversation();
+    activeConversationId.value = id;
+  } catch {
+    selectedAgent.value = previous;
+    if (previous === '') clearAgentPreference(context);
+    else writeAgentPreference(context, previous);
+  }
+}
+
 async function init(): Promise<void> {
   phase.value = 'loading';
   errorMessage.value = null;
@@ -182,6 +260,10 @@ async function init(): Promise<void> {
   transport.value = null;
   transportSessionId.value = null;
   backend.value = contextChatBackend(props.kind, props.data);
+  // Liste « Agent » (écran de sandbox seulement, 0.2.0) : chargée avant
+  // l'ouverture — une préférence visant une déclaration disparue doit être
+  // retirée avant que le backend ne la lise. Fonction totale : pas d'erreur.
+  await loadAgentOptions();
   try {
     // Session imposée par l'appelant (`v-model:session`) : montrée telle
     // quelle, jamais recréée. Absente ou nulle : la session du contexte est
@@ -267,8 +349,26 @@ watch(
       {{ errorMessage }}
     </div>
 
+    <label
+      v-if="phase === 'ready' && agentOptions.length > 0"
+      class="context-chat__agent"
+    >
+      <span class="context-chat__agent-label">Agent</span>
+      <select
+        class="context-chat__agent-select"
+        aria-label="Agent"
+        :value="selectedAgent"
+        @change="void onAgentChange($event)"
+      >
+        <option value="">Vanyline</option>
+        <option v-for="agent in agentOptions" :key="agent.id" :value="`acp:${agent.id}`">
+          {{ agent.name }}
+        </option>
+      </select>
+    </label>
+
     <ChatWindow
-      v-else
+      v-if="phase === 'ready'"
       :key="transportSessionId ?? 'aucune-session'"
       v-model:activeConversationId="activeConversationId"
       :attachments="attachments"
@@ -298,6 +398,36 @@ watch(
 
 .context-chat__no-profile-title {
   font-weight: 600;
+}
+
+/* Liste « Agent » au-dessus du chat (écran de sandbox seulement, 0.2.0) :
+   contrat layout.sdd — contrôles à var(--ctl-h), jetons de thème. */
+.context-chat__agent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px 0;
+  min-width: 0;
+}
+
+.context-chat__agent-label {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.context-chat__agent-select {
+  flex: 1;
+  min-width: 0;
+  max-width: 320px;
+  min-height: var(--ctl-h);
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
 }
 
 .context-chat__chat {

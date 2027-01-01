@@ -79,6 +79,9 @@ export function isNoProfileError(err: unknown): boolean {
 }
 
 const MEMORY_PREFIX = 'vanyline.chat.';
+/** Préférence d'agent d'un contexte (0.2.0) : `acp:<id de déclaration>` ou
+ *  absente. Clé par contexte, distincte de la mémoire des sessions. */
+const AGENT_PREFIX = 'vanyline.chat.agent.';
 /** Au plus 20 entrées mémorisées par contexte ; la plus ancienne sort. */
 const MEMORY_LIMIT = 20;
 /** La liste des sessions est demandée avec cette limite : une réponse pleine
@@ -89,6 +92,8 @@ const LIST_LIMIT = 200;
 interface MemoryEntry {
   id: string;
   createdAt: string;
+  /** L'agent rendu par la création quand il est externe (`acp:…`) — 0.2.0. */
+  agent?: string;
 }
 
 /** Mémoire des sessions d'un contexte (plus récentes d'abord). La liste de
@@ -121,29 +126,78 @@ function writeMemory(context: string, entries: MemoryEntry[]): void {
   }
 }
 
-/** Mémorise une session ouverte (en tête ; la plus ancienne sort au-delà de 20). */
-function remember(context: string, id: string): void {
-  writeMemory(context, [{ id, createdAt: new Date().toISOString() }, ...readMemory(context)]);
+/** Mémorise une session ouverte (en tête ; la plus ancienne sort au-delà de 20).
+ *  `agent` : l'agent rendu par la création quand il est externe (`acp:…`) —
+ *  chaque session mémorisée le retient (0.2.0). */
+function remember(context: string, id: string, agent?: string): void {
+  writeMemory(context, [
+    { id, createdAt: new Date().toISOString(), agent },
+    ...readMemory(context),
+  ]);
 }
 
 /** Ouvre une session du contexte et la mémorise aussitôt. Un refus se propage
- *  telle quelle — le chat ne ferme jamais une session de lui-même. */
+ *  telle quelle — le chat ne ferme jamais une session de lui-même. La mémoire
+ *  retient l'agent rendu par la création quand il est externe (0.2.0). */
 async function openSession(
   context: string,
   agent: string | undefined,
   client: LymailleClient,
 ): Promise<string> {
   const session = await client.createConversation(context, agent);
-  remember(context, session.id);
+  remember(
+    context,
+    session.id,
+    session.agent_id.startsWith('acp:') ? session.agent_id : undefined,
+  );
   return session.id;
 }
 
+/** La préférence d'agent d'un contexte (0.2.0) : `acp:<id de déclaration>` ou
+ *  `undefined` (aucune préférence). Un stockage absent, refusé ou illisible vaut
+ *  « aucune préférence ». */
+export function readAgentPreference(context: string): string | undefined {
+  try {
+    const raw = localStorage.getItem(AGENT_PREFIX + context);
+    return raw === null || raw === '' ? undefined : raw;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Écrit la préférence d'agent d'un contexte (0.2.0). Un stockage refusé est
+ *  silencieux : la préférence sera relue absente. */
+export function writeAgentPreference(context: string, agent: string): void {
+  try {
+    localStorage.setItem(AGENT_PREFIX + context, agent);
+  } catch {
+    // Stockage refusé : la préférence sera relue absente.
+  }
+}
+
+/** Retire la préférence d'agent d'un contexte (0.2.0) — préférence visant une
+ *  déclaration disparue, ou retour à l'agent de vanyline. */
+export function clearAgentPreference(context: string): void {
+  try {
+    localStorage.removeItem(AGENT_PREFIX + context);
+  } catch {
+    // Stockage refusé : rien à retirer.
+  }
+}
+
 /** L'agent à l'ouverture d'une session (`contextChatBackend.sdd`, 0.2.0) :
- *  l'agent effectif de `GET /api/agent-choices/effective?context=…`, qui remplace
- *  la table figée pour les contextes `H_` ; pour `G_home` et `G_config`, il n'est
- *  passé que s'il diffère de celui du catalogue (sinon l'agent vient du type du
- *  contexte). Route en échec : le comportement antérieur, la table figée. */
+ *  la préférence d'agent externe d'un contexte de sandbox (`acp:<id>`), si elle
+ *  existe, est utilisée telle quelle — l'agent effectif n'est pas consulté.
+ *  Sinon : l'agent effectif de `GET /api/agent-choices/effective?context=…`,
+ *  qui remplace la table figée pour les contextes `H_` ; pour `G_home` et
+ *  `G_config`, il n'est passé que s'il diffère de celui du catalogue (sinon
+ *  l'agent vient du type du contexte). Route en échec : le comportement
+ *  antérieur, la table figée. */
 async function openingAgent(kind: ContextKind, context: string): Promise<string | undefined> {
+  if (kind === 'sandbox') {
+    const preferred = readAgentPreference(context);
+    if (preferred !== undefined) return preferred;
+  }
   let agent: string;
   try {
     agent = (await getEffectiveAgent(context)).agent;

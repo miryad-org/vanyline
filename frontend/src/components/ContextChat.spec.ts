@@ -230,6 +230,116 @@ describe('ContextChat', () => {
     expect(wrapper.find('select[aria-label^="Modèle"]').exists()).toBe(false);
   });
 
+  // Scenario: choisir un agent externe
+  it('choisir un agent externe', async () => {
+    on('GET', '/api/acp-agents', () =>
+      json([
+        { id: 7, name: 'claude', command: 'claude', args: [], env: {}, nativeTools: false },
+      ]),
+    );
+
+    const wrapper = mount(ContextChat, {
+      props: { kind: 'sandbox', data: { owner: 'ana', sandbox: 'dev' } },
+    });
+    await settle();
+
+    // Garde anti-vacuité : le chat est bien rendu sur l'écran de sandbox.
+    expect(wrapper.findComponent(ChatWindow).exists()).toBe(true);
+
+    // La liste « Agent » propose « Vanyline » (défaut) puis chaque déclaration.
+    const select = wrapper.get('select[aria-label="Agent"]');
+    const options = select.findAll('option');
+    expect(options).toHaveLength(2);
+    expect(options[0]!.text()).toBe('Vanyline');
+    expect(options[0]!.attributes('value')).toBe('');
+    expect(options[1]!.text()).toBe('claude');
+    expect(options[1]!.attributes('value')).toBe('acp:7');
+
+    // L'utilisateur la choisit : une conversation est créée avec
+    // `agent: "acp:7"` et montrée ; la valeur suit la session montrée.
+    await select.setValue('acp:7');
+    await settle();
+
+    const posts = calledWith('POST', '/api/v1/lymaille/conversations');
+    expect(posts).toHaveLength(2);
+    expect(posts[1]!.body).toEqual({ context: 'H_sandbox_ana_dev', agent: 'acp:7' });
+    expect(wrapper.emitted('update:session')?.at(-1)).toEqual(['sess-2']);
+    expect((wrapper.get('select[aria-label="Agent"]').element as HTMLSelectElement).value).toBe(
+      'acp:7',
+    );
+
+    // « + » en crée une autre avec le même agent (la préférence vaut pour les
+    // sessions suivantes de ce contexte).
+    await wrapper.get('button[title="Nouvelle session"]').trigger('click');
+    await settle();
+
+    const allPosts = calledWith('POST', '/api/v1/lymaille/conversations');
+    expect(allPosts).toHaveLength(3);
+    expect(allPosts[2]!.body).toEqual({ context: 'H_sandbox_ana_dev', agent: 'acp:7' });
+    expect(wrapper.emitted('update:session')?.at(-1)).toEqual(['sess-3']);
+  });
+
+  // Scenario: pas de choix ailleurs
+  it('pas de choix ailleurs', async () => {
+    // Même avec des déclarations lisibles, l'écran de projet n'a rien : la
+    // route des déclarations n'est même pas consultée.
+    on('GET', '/api/acp-agents', () =>
+      json([
+        { id: 7, name: 'claude', command: 'claude', args: [], env: {}, nativeTools: false },
+      ]),
+    );
+
+    const project = mount(ContextChat, {
+      props: { kind: 'project', data: { project_name: 'demo' } },
+    });
+    await settle();
+
+    expect(project.findComponent(ChatWindow).exists()).toBe(true);
+    expect(project.find('select[aria-label="Agent"]').exists()).toBe(false);
+    expect(calls.filter((c) => c.url.split('?')[0] === '/api/acp-agents')).toHaveLength(0);
+    project.unmount();
+
+    // Écran de sandbox sans déclaration : aucune liste « Agent », le chat
+    // fonctionne comme avant.
+    on('GET', '/api/acp-agents', () => json([]));
+
+    const sandbox = mount(ContextChat, {
+      props: { kind: 'sandbox', data: { owner: 'ana', sandbox: 'dev' } },
+    });
+    await settle();
+
+    expect(sandbox.findComponent(ChatWindow).exists()).toBe(true);
+    expect(sandbox.find('select[aria-label="Agent"]').exists()).toBe(false);
+  });
+
+  // Must (contextChatBackend.sdd, 0.2.0) : « Une préférence visant une
+  // déclaration disparue est retirée et l'agent de vanyline s'ouvre. » Seule la
+  // liste des déclarations, lue par le composant, permet de juger.
+  it('une préférence visant une déclaration disparue est retirée', async () => {
+    localStorage.setItem('vanyline.chat.agent.H_sandbox_ana_dev', 'acp:99');
+    on('GET', '/api/acp-agents', () =>
+      json([
+        { id: 7, name: 'claude', command: 'claude', args: [], env: {}, nativeTools: false },
+      ]),
+    );
+
+    const wrapper = mount(ContextChat, {
+      props: { kind: 'sandbox', data: { owner: 'ana', sandbox: 'dev' } },
+    });
+    await settle();
+
+    // La préférence visant la déclaration 99 (disparue) est retirée…
+    expect(localStorage.getItem('vanyline.chat.agent.H_sandbox_ana_dev')).toBeNull();
+    // …et l'agent de vanyline s'ouvre (table figée `G_sandbox` : la route de
+    // l'agent effectif rend la page HTML, hors test).
+    const posts = calledWith('POST', '/api/v1/lymaille/conversations');
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body).toEqual({ context: 'H_sandbox_ana_dev', agent: 'G_sandbox' });
+    // Le sélecteur propose la déclaration restante, sur « Vanyline ».
+    const select = wrapper.get('select[aria-label="Agent"]');
+    expect((select.element as HTMLSelectElement).value).toBe('');
+  });
+
   // Scenario: aucun_profil_de_modele
   it('aucun_profil_de_modele', async () => {
     // La ressource des profils rend une page vide : le refus porte avant toute

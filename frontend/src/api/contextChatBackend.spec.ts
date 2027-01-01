@@ -227,6 +227,59 @@ describe('contextChatBackend (lymaille)', () => {
     expect(client.createConversation).toHaveBeenCalledWith('H_project_p', 'a');
   });
 
+  // Scenario: préférence d'agent externe (0.2.0) — la préférence `acp:7` pour
+  // une sandbox : le POST porte `agent: "acp:7"` et l'agent effectif n'est PAS
+  // consulté (la préférence remplace l'agent effectif à la création).
+  it("préférence d'agent externe", async () => {
+    localStorage.setItem('vanyline.chat.agent.H_sandbox_ana_dev', 'acp:7');
+    const client = fakeClient();
+
+    const opened = await findOrOpenSession('sandbox', { owner: 'ana', sandbox: 'dev' }, client);
+
+    expect(opened).toBe('new-1');
+    expect(client.createConversation).toHaveBeenCalledWith('H_sandbox_ana_dev', 'acp:7');
+    // L'agent effectif n'est pas consulté : aucune route effective.
+    const effective = fetchSpy.mock.calls.filter((call: unknown[]) =>
+      String(call[0]).startsWith('/api/agent-choices/effective'),
+    );
+    expect(effective).toHaveLength(0);
+
+    // Idem pour la création de `contextChatBackend` (« + » de ChatWindow).
+    const backend = contextChatBackend('sandbox', { owner: 'ana', sandbox: 'dev' }, client);
+    await backend.createConversation();
+    expect(client.createConversation).toHaveBeenNthCalledWith(2, 'H_sandbox_ana_dev', 'acp:7');
+  });
+
+  // Couverture (Must 0.2.0) : chaque session mémorisée retient l'agent rendu
+  // par la création quand il est externe ; une session de vanyline n'en retient
+  // aucun.
+  it("Handles : la mémoire retient l'agent externe rendu par la création", async () => {
+    localStorage.setItem('vanyline.chat.agent.H_sandbox_ana_dev', 'acp:7');
+    const external = fakeClient({
+      createConversation: vi.fn(async () => ({
+        id: 'new-1',
+        kind: 'work' as const,
+        agent_id: 'acp:7',
+        context: 'H_sandbox_ana_dev',
+      })),
+    });
+
+    await findOrOpenSession('sandbox', { owner: 'ana', sandbox: 'dev' }, external);
+
+    const memory = JSON.parse(
+      localStorage.getItem('vanyline.chat.H_sandbox_ana_dev') ?? '[]',
+    ) as Array<{ id: string; createdAt: string; agent?: string }>;
+    expect(memory[0]).toMatchObject({ id: 'new-1', agent: 'acp:7' });
+
+    // Une session de vanyline (agent rendu non externe) ne retient aucun agent.
+    const ordinary = fakeClient();
+    await findOrOpenSession('home', {}, ordinary);
+    const homeMemory = JSON.parse(
+      localStorage.getItem('vanyline.chat.G_home') ?? '[]',
+    ) as Array<{ id: string; agent?: string }>;
+    expect(homeMemory[0]).not.toHaveProperty('agent');
+  });
+
   // Scenario: deux projets ne partagent pas de session
   it('deux projets ne partagent pas de session', async () => {
     seedMemory('H_project_web', ['w1']);
