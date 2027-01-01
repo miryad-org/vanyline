@@ -786,20 +786,46 @@ impl CodeHealth {
             .unwrap_or(false)
     }
 
-    /// Instantané brut du worktree : `HEAD`, `git diff HEAD` et les fichiers
-    /// non suivis avec leurs signatures. Les noms viennent de `ls-files -z` ;
-    /// toutes les lectures du système de fichiers sont confiées à
-    /// `spawn_blocking` (spec : `Must` « Empreinte, robustesse »).
+    /// Instantané brut du worktree : `HEAD` et `git diff HEAD` quand un commit
+    /// existe, sinon le diff de l'index et celui du travail (dépôt sans commit),
+    /// puis les fichiers non suivis avec leurs signatures. Les noms viennent de
+    /// `ls-files -z` ; toutes les lectures du système de fichiers sont confiées
+    /// à `spawn_blocking` (spec : `Must` « Empreinte, robustesse »).
     async fn fingerprint_snapshot(&self) -> Option<Fingerprint> {
-        let head = String::from_utf8_lossy(&self.git_bytes(&["rev-parse", "HEAD"]).await.ok()?)
-            .into_owned();
-        let diff = String::from_utf8_lossy(
-            &self
-                .git_bytes(&["-c", "core.quotepath=off", "diff", "HEAD"])
+        let (head, has_head) = match self.git_bytes(&["rev-parse", "HEAD"]).await {
+            Ok(bytes) => (String::from_utf8_lossy(&bytes).into_owned(), true),
+            Err(GitRun::Failed(_)) => {
+                // Un échec de HEAD peut signifier un dépôt sans commit. Ne
+                // construire une empreinte que si git confirme un dépôt ;
+                // hors dépôt, l'absence d'empreinte reste le comportement prévu.
+                self.git_bytes(&["rev-parse", "--git-dir"]).await.ok()?;
+                (String::new(), false)
+            }
+            Err(GitRun::Spawn(_)) => return None,
+        };
+        let diff = if has_head {
+            String::from_utf8_lossy(
+                &self
+                    .git_bytes(&["-c", "core.quotepath=off", "diff", "HEAD"])
+                    .await
+                    .ok()?,
+            )
+            .into_owned()
+        } else {
+            let cached = self
+                .git_bytes(&["-c", "core.quotepath=off", "diff", "--cached"])
                 .await
-                .ok()?,
-        )
-        .into_owned();
+                .ok()?;
+            let unstaged = self
+                .git_bytes(&["-c", "core.quotepath=off", "diff"])
+                .await
+                .ok()?;
+            format!(
+                "cached\x1f{}\x1funstaged\x1f{}",
+                String::from_utf8_lossy(&cached),
+                String::from_utf8_lossy(&unstaged)
+            )
+        };
         let untracked_bytes = self
             .git_bytes(&[
                 "-c",
@@ -852,7 +878,7 @@ impl CodeHealth {
     }
 
     /// Empreinte canonicalisée du worktree, utilisée par les tests. `None` si
-    /// l'un des git échoue.
+    /// le dépôt ne peut pas être lu.
     #[cfg(test)]
     async fn fingerprint(&self) -> Option<String> {
         let snapshot = self.fingerprint_snapshot().await?;
@@ -1041,8 +1067,8 @@ struct FingerprintPublication {
 /// non-suivis de la FIN. Sans notification pendant le calcul, les signatures
 /// qui ont changé sont des sorties et ne portent que leur nom ; avec une
 /// notification, aucune sortie n'est masquée. Sans empreinte possible au
-/// départ (pas de dépôt ou aucun commit), un calcul réussi reste frais ; une
-/// empreinte de fin absente après un début valide reste stale, comme tout
+/// départ (pas de dépôt), un calcul réussi reste frais ; une empreinte de fin
+/// absente après un début valide reste stale, comme tout
 /// changement de `HEAD` ou de diff suivi pendant le calcul.
 fn fingerprint_publication(
     snapshot: Option<&Fingerprint>,
@@ -1826,14 +1852,19 @@ mod tests {
         std::os::unix::fs::symlink(&target, root.join("lien.txt")).unwrap();
 
         let avant = health.fingerprint().await.expect("empreinte initiale");
+        let mut apres_noms = avant;
         for (index, name) in difficults.iter().enumerate() {
             std::fs::write(root.join(name), format!("apres-{index}")).unwrap();
+            let apres_nom = health
+                .fingerprint()
+                .await
+                .expect("empreinte après chaque nom difficile");
+            assert_ne!(
+                apres_noms, apres_nom,
+                "le nom difficile {name:?} doit être vu après sa seule modification"
+            );
+            apres_noms = apres_nom;
         }
-        let apres_noms = health.fingerprint().await.expect("empreinte après noms");
-        assert_ne!(
-            avant, apres_noms,
-            "les noms avec guillemet, barre oblique inverse et espace en tête doivent être vus"
-        );
 
         std::fs::write(&big, vec![b'y'; big_len]).unwrap();
         let apres_gros = health
@@ -2076,13 +2107,16 @@ mod tests {
         assert_eq!(publication.fingerprint.as_deref(), Some(expected.as_str()));
     }
 
-    /// Must `Référence après un calcul` : sans HEAD, un calcul réussi ne doit
-    /// pas être présenté comme stale faute d'empreinte.
+    /// Scenario `un dépôt sans commit voit les éditions au terminal` : l'empreinte
+    /// existe sans HEAD, les éditions suivies et les ajouts non suivis relancent
+    /// chacun un calcul, et l'absence de changement ne relance rien.
     #[tokio::test]
-    async fn calcul_reussi_sans_commit_reste_fresh() {
+    async fn un_depot_sans_commit_voit_les_editions_au_terminal() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         git_pour_empreinte(root, &["init", "-q", "-b", "main"]);
+        std::fs::write(root.join("tracked.txt"), "avant\n").unwrap();
+        git_pour_empreinte(root, &["add", "tracked.txt"]);
         let config = Arc::new(crate::auth::test_support::test_config(root));
         let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let source_counter = Arc::clone(&counter);
@@ -2098,22 +2132,55 @@ mod tests {
             empty_preliminary(),
         );
         let initial = health.fingerprint_snapshot().await;
-        assert!(initial.is_none(), "aucun commit ne permet HEAD");
+        assert!(
+            initial.is_some(),
+            "un dépôt sans commit doit avoir une empreinte"
+        );
         health.spawn_background();
         tokio::time::timeout(Duration::from_secs(5), async {
             while counter.load(std::sync::atomic::Ordering::SeqCst) == 0
                 || health.snapshot().report.is_none()
+                || health.snapshot().phase != Phase::Fresh
             {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
-        .expect("calcul sans empreinte publié");
+        .expect("premier calcul sans commit publié");
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(
             counter.load(std::sync::atomic::Ordering::SeqCst),
             1,
-            "un dépôt sans commit ne doit pas recalculer à chaque sondage"
+            "sans changement, le sondage ne relance pas de calcul"
+        );
+        assert_eq!(health.snapshot().phase, Phase::Fresh);
+
+        std::fs::write(root.join("tracked.txt"), "apres\n").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while counter.load(std::sync::atomic::Ordering::SeqCst) < 2
+                || health.snapshot().phase != Phase::Fresh
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("l'édition suivie sans commit doit relancer un calcul");
+
+        std::fs::write(root.join("nouveau.txt"), "nouveau\n").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while counter.load(std::sync::atomic::Ordering::SeqCst) < 3
+                || health.snapshot().phase != Phase::Fresh
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("l'ajout non suivi sans commit doit relancer un calcul");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            counter.load(std::sync::atomic::Ordering::SeqCst),
+            3,
+            "après les deux éditions, sans nouveau changement aucun calcul"
         );
         assert_eq!(health.snapshot().phase, Phase::Fresh);
     }
