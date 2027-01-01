@@ -795,7 +795,8 @@ pub(crate) fn parse_sandbox_id(id: &str) -> Option<(String, String)> {
 /// (`./workflows_module.sdd`), `G_feeds` (`./feeds_module.sdd` : les flux
 /// sont portés par le projet, pas par la sandbox) et `G_project_sandboxes`
 /// (`./project_module.sdd` : les sandboxes du projet se pilotent depuis le
-/// projet, `dsd/app/sessions.md#FR-21`).
+/// projet, `dsd/app/sessions.md#FR-21`) et `G_todo` (`./toolsets.sdd`,
+/// `G_todo` 0.2.0 : la liste de tâches des agents).
 fn project_context(
     id: &str,
     owner: &str,
@@ -814,6 +815,7 @@ fn project_context(
         .and_then(|c| {
             c.with_toolset(crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES.to_string())
         })
+        .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_TODO.to_string()))
         .and_then(|c| with_namespace(c, entity));
     built.map_err(|e| {
         tracing::warn!("VNL-APP-SES-105: hôte lymaille — contexte projet {id} refusé par la crate toolsets: {e}");
@@ -827,8 +829,9 @@ fn project_context(
 /// `./toolsets.sdd`), puis `G_ui` (`dsd/app/ui-actions.md#P-2`),
 /// `G_artifacts` (`dsd/app/artifacts.md#FR-3`), `G_specdd`
 /// (`dsd/app/planning.md#P-2`) et `G_workflows` (`./workflows_module.sdd`),
-/// dans cet ordre (`host.sdd`) — le rôle `"sandbox"` du contexte reste inchangé : il
-/// remplit la capacité dont le toolset dépend.
+/// puis `G_todo` (`./toolsets.sdd`, `G_todo` 0.2.0 : la liste de tâches des
+/// agents), dans cet ordre (`host.sdd`) — le rôle `"sandbox"` du contexte
+/// reste inchangé : il remplit la capacité dont le toolset dépend.
 fn sandbox_context(
     id: &str,
     owner: &str,
@@ -844,6 +847,7 @@ fn sandbox_context(
         .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_ARTIFACTS.to_string()))
         .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_SPECDD.to_string()))
         .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_WORKFLOWS.to_string()))
+        .and_then(|c| c.with_toolset(crate::sessions::toolsets::G_VANYLINE_TODO.to_string()))
         .and_then(|c| with_namespace(c, entity))
         .and_then(|c| c.with_role(SANDBOX_ROLE.to_string(), id.to_string()));
     built.map_err(|e| {
@@ -1994,13 +1998,14 @@ mod tests {
 
     /// Scenario « les contextes d'écran nomment leurs toolsets » (`host.sdd`) — le contexte
     /// du Project nomme exactement `G_resources`, `G_ui`,
-    /// `G_artifacts`, `G_specdd`, `G_workflows`, `G_feeds` et
-    /// `G_project_sandboxes` ; celui de la Sandbox nomme ces cinq et `G_sandbox`,
-    /// JAMAIS `G_feeds` ni `G_project_sandboxes` (`FR-13`, `DEC-12`,
+    /// `G_artifacts`, `G_specdd`, `G_workflows`, `G_feeds`,
+    /// `G_project_sandboxes` et `G_todo` ; celui de la Sandbox nomme ces six et
+    /// `G_sandbox`, JAMAIS `G_feeds` ni `G_project_sandboxes` (`FR-13`, `DEC-12`,
     /// `dsd/app/ui-actions.md#P-2`, `dsd/app/artifacts.md#FR-3`, `dsd/app/planning.md#P-2`,
     /// `./workflows_module.sdd`, `./feeds_module.sdd` : les flux sont portés par le projet,
     /// pas par la sandbox ; `./project_module.sdd` : les sandboxes du projet ne se pilotent
-    /// que depuis le projet, `dsd/app/sessions.md#FR-21`).
+    /// que depuis le projet, `dsd/app/sessions.md#FR-21` ; `./toolsets.sdd`, `G_todo`
+    /// 0.2.0, Scenario « la todo est offerte aux agents »).
     #[tokio::test]
     async fn les_contextes_d_ecran_nomment_leurs_toolsets() {
         let (host, _state, ids, db) = host_with(&[("sub-ana", "ana")], |g| {
@@ -2031,8 +2036,9 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
                 crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
             ],
-            "le contexte du projet nomme exactement les sept toolsets de la spec"
+            "le contexte du projet nomme exactement les huit toolsets de la spec"
         );
         let sandbox = host
             .resolve_context(&h_sandbox_id("ana", "web"), &caller_for(&ids, "sub-ana"))
@@ -2048,8 +2054,9 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
             ],
-            "le contexte de la sandbox nomme ces cinq et G_sandbox — jamais G_feeds ni \
+            "le contexte de la sandbox nomme ces six et G_sandbox — jamais G_feeds ni \
              G_project_sandboxes"
         );
     }
@@ -2345,6 +2352,276 @@ mod tests {
             params["screens"]["sandbox"],
             serde_json::json!(format!("sandbox/{id}")),
             "l'écran sandbox — même identifiant projet"
+        );
+    }
+
+    /// Scenario « la todo est offerte aux agents » (`toolsets.sdd`, `G_todo` 0.2.0) :
+    /// une session RÉELLE de sandbox d'Ana (même montage que
+    /// `run_session_context_ana_vynil_dev`) est assemblée — `G_todo` y figure (version
+    /// publiée retenue, toolset et skill `todo` présentés, aucun avis « toolset
+    /// omitted » ne le cite), et un run réel AJOUTE une tâche par le toolset : `add`
+    /// rend l'identifiant numérique, `set_status` passe la tâche `in_progress`,
+    /// `list` et `get` la relisent — les quatre fonctions atteignent le module natif
+    /// `todo` monté sous le pilote de délégation. La session de CONFIGURATION assemblée
+    /// sur le même hôte ne le liste pas (Scenario : « `G_config` ne le liste pas ») :
+    /// le module natif ne monte qu'en nature `Work` sous pilote (miryad-core), et
+    /// l'appel échoue.
+    #[tokio::test(flavor = "multi_thread")]
+    #[allow(clippy::too_many_lines)]
+    async fn la_todo_est_offerte_aux_agents() {
+        use lymaille::{CancelHandle, Redactor, RunEnv, RunStatus, Scratchpad, SystemClock};
+        use miryad_core::lymaille::Identity;
+        use miryad_core::lymaille::interactive::assemble::assemble_session;
+
+        miryad_core::lymaille::install_crypto_provider();
+        let db = real_db().await;
+        crate::sessions::catalog::ensure_catalog(&db)
+            .await
+            .expect("catalogue et toolsets publiés");
+        semer_configuration_modele(&db).await;
+        let ana = miryad_core::users::resolve_user(&db, "sub-ana", None)
+            .await
+            .expect("compte d'Ana créé");
+        owner_links::ActiveModel {
+            id: NotSet,
+            user_id: Set(ana.id),
+            k8s_owner_name: Set(Some("ana".to_string())),
+        }
+        .insert(&db)
+        .await
+        .expect("lien d'owner posé");
+        // Ligne vide — sans elle, le validateur d'office nommerait `G_delegate` au
+        // contexte de la sandbox (même motif que `run_session_context_ana_vynil_dev`).
+        poser_ligne_subagents(&db, ana.id, "vynil", &[]).await;
+
+        let (hote, _serveur) = hote_ana_vynil_dev(db.clone()).await;
+        let manager = crate::sessions::lymaille_session_manager(
+            Some(Arc::clone(&hote)),
+            db.clone(),
+            Some(crate::sessions::tests::etat_de_test(db.clone())),
+            None,
+        )
+        .expect("le montage construit le SessionManager");
+        let session = manager
+            .open(
+                "sub-ana",
+                &h_sandbox_id("ana", "dev"),
+                Some(crate::sessions::catalog::G_VANYLINE_SANDBOX),
+            )
+            .await
+            .expect("la sandbox ouvre une session");
+
+        let assemble = crate::sessions::deps_assemblage_des_sessions(
+            Some(Arc::clone(&hote)),
+            db.clone(),
+            Some(crate::sessions::tests::etat_de_test(db.clone())),
+            None,
+        )
+        .expect("les dépendances d'assemblage se montent");
+        let caller: miryad_core::lymaille::CallerPrincipal = Identity::new(db.clone())
+            .resolve("sub-ana")
+            .await
+            .expect("principal relu");
+        let assembled = assemble_session(
+            &assemble,
+            &caller,
+            session.kind,
+            &session.agent_id,
+            &session.id,
+            None,
+            None,
+        )
+        .await
+        .expect("la session s'assemble");
+
+        // `G_todo` figure au contexte de la sandbox : la version publiée est retenue à
+        // l'assemblage, aucun avis « toolset omitted » ne le cite, et le toolset est
+        // présenté au pad avec son skill.
+        assert!(
+            assembled
+                .toolset_versions()
+                .contains_key(crate::sessions::toolsets::G_VANYLINE_TODO),
+            "`G_todo` figure au contexte de la sandbox — versions : {:?}",
+            assembled.toolset_versions()
+        );
+        assert!(
+            !assembled
+                .notices()
+                .iter()
+                .any(|avis| avis.contains("toolset omitted")
+                    && avis.contains(crate::sessions::toolsets::G_VANYLINE_TODO)),
+            "aucun avis « toolset omitted » ne cite `G_todo` — avis : {:?}",
+            assembled.notices()
+        );
+        let engine = assembled.engine();
+        let presentation = engine.presentation();
+        assert!(
+            presentation
+                .toolsets()
+                .iter()
+                .any(|toolset| toolset.name() == crate::sessions::toolsets::G_VANYLINE_TODO),
+            "`G_todo` est présenté au pad — toolsets : {:?}",
+            presentation
+                .toolsets()
+                .iter()
+                .map(lymaille::PresentedToolset::name)
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            presentation
+                .skills()
+                .iter()
+                .any(|skill| skill.name() == "todo"
+                    && skill.toolset() == Some(crate::sessions::toolsets::G_VANYLINE_TODO)),
+            "le skill `todo` est présenté, rattaché à `G_todo` — skills : {:?}",
+            presentation
+                .skills()
+                .iter()
+                .map(lymaille::PresentedSkill::name)
+                .collect::<Vec<_>>()
+        );
+
+        // Run réel qui ajoute une tâche : les quatre fonctions du toolset atteignent le
+        // module natif monté sous le pilote de délégation (une fonction rhai qui
+        // appellerait un nom inexistant du module échouerait ici, pas seulement à
+        // l'assemblage — motif `un_run_reel_delegue_depuis_la_liste_puis_vers_une_sandbox`).
+        let pad = Scratchpad::new(assembled.engine());
+        let clock = SystemClock::new();
+        let redactor = Redactor::default();
+        let env = RunEnv::new(session.agent_id.as_str(), &redactor, &clock);
+
+        let ajout = pad
+            .run(
+                "G_todo::add(\"écrire le test d'abord\")",
+                &CancelHandle::new(),
+                &env,
+            )
+            .await;
+        assert!(
+            matches!(ajout.status(), RunStatus::Ok),
+            "`G_todo::add` ajoute la tâche : {:?}",
+            ajout.status()
+        );
+        // Le rendu d'un entier est son texte numérique (`scratchpad/render.rs`).
+        let identifiant: i64 = serde_json::from_str(ajout.text().trim())
+            .expect("`add` rend l'identifiant numérique de la tâche");
+        assert!(
+            identifiant >= 1,
+            "l'identifiant de la tâche : {identifiant}"
+        );
+
+        let passage = pad
+            .run(
+                &format!("G_todo::set_status({identifiant}, \"in_progress\")"),
+                &CancelHandle::new(),
+                &env,
+            )
+            .await;
+        assert!(
+            matches!(passage.status(), RunStatus::Ok),
+            "`G_todo::set_status` passe la tâche `in_progress` : {:?}",
+            passage.status()
+        );
+
+        let liste = pad.run("G_todo::list()", &CancelHandle::new(), &env).await;
+        assert!(
+            matches!(liste.status(), RunStatus::Ok),
+            "`G_todo::list` répond : {:?}",
+            liste.status()
+        );
+        let entrees: Vec<serde_json::Value> =
+            serde_json::from_str(liste.text().trim()).expect("`list` rend la table des tâches");
+        let entree = entrees
+            .iter()
+            .find(|entree| entree.get("id") == Some(&serde_json::json!(identifiant)))
+            .unwrap_or_else(|| panic!("la tâche ajoutée se relit dans la liste : {entrees:?}"));
+        assert_eq!(
+            entree["text"],
+            serde_json::json!("écrire le test d'abord"),
+            "son texte"
+        );
+        assert_eq!(
+            entree["status"],
+            serde_json::json!("in_progress"),
+            "son état passé par `set_status`"
+        );
+
+        let lecture = pad
+            .run(
+                &format!("G_todo::get({identifiant})"),
+                &CancelHandle::new(),
+                &env,
+            )
+            .await;
+        assert!(
+            matches!(lecture.status(), RunStatus::Ok),
+            "`G_todo::get` répond : {:?}",
+            lecture.status()
+        );
+        let tache: serde_json::Value =
+            serde_json::from_str(lecture.text().trim()).expect("`get` rend la map de la tâche");
+        assert_eq!(
+            tache["status"],
+            serde_json::json!("in_progress"),
+            "`get` relit l'état de la tâche"
+        );
+
+        // `G_config` ne le liste pas (Scenario) : la session de CONFIGURATION assemblée
+        // sur le même hôte ne nomme pas `G_todo` — le contexte `G_config` du catalogue
+        // ne le nomme pas (verrou par les listes exactes de `./catalog.rs`), et le
+        // module natif `todo` ne monte qu'en nature `Work` sous pilote de délégation
+        // (miryad-core `session_delegation` : nature `Config` ⇒ aucun pilote).
+        let config = manager
+            .open("sub-ana", crate::sessions::catalog::G_CONFIG, None)
+            .await
+            .expect("la configuration ouvre une session");
+        assert_eq!(
+            config.kind,
+            lymaille::SessionKind::Config,
+            "la nature `Config` vient du type"
+        );
+        let assembled_config = assemble_session(
+            &assemble,
+            &caller,
+            config.kind,
+            &config.agent_id,
+            &config.id,
+            None,
+            None,
+        )
+        .await
+        .expect("la session de configuration s'assemble");
+        assert!(
+            !assembled_config
+                .toolset_versions()
+                .contains_key(crate::sessions::toolsets::G_VANYLINE_TODO),
+            "`G_config` ne liste pas `G_todo` — versions : {:?}",
+            assembled_config.toolset_versions()
+        );
+        assert!(
+            !assembled_config
+                .engine()
+                .presentation()
+                .skills()
+                .iter()
+                .any(|skill| skill.name() == "todo"),
+            "le skill `todo` n'est pas présenté en configuration — skills : {:?}",
+            assembled_config
+                .engine()
+                .presentation()
+                .skills()
+                .iter()
+                .map(lymaille::PresentedSkill::name)
+                .collect::<Vec<_>>()
+        );
+        let pad_config = Scratchpad::new(assembled_config.engine());
+        let env_config = RunEnv::new(config.agent_id.as_str(), &redactor, &clock);
+        let refus = pad_config
+            .run("G_todo::list()", &CancelHandle::new(), &env_config)
+            .await;
+        assert!(
+            !matches!(refus.status(), RunStatus::Ok),
+            "`G_todo::list()` échoue en configuration — le toolset n'y monte pas"
         );
     }
 
@@ -2739,6 +3016,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
                 "mes_outils",
             ],
             "le contexte d'Ana nomme son toolset personnel après ceux de l'application"
@@ -2758,6 +3036,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
             ],
             "le contexte de Bob ne nomme le toolset personnel d'Ana ni d'autrui"
         );
@@ -2807,6 +3086,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
             ],
             "aucun des trois noms introuvables n'est nommé"
         );
@@ -2834,8 +3114,8 @@ mod tests {
             .expect("le contexte du projet se résout");
         assert_eq!(
             sans.toolset_names().len(),
-            7,
-            "aucune préférence posée : les sept toolsets de l'application"
+            8,
+            "aucune préférence posée : les huit toolsets de l'application"
         );
 
         poser_preference(
@@ -2860,6 +3140,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
                 crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
                 "mes_outils",
             ],
             "la ligne posée entre deux résolutions est lue"
@@ -2872,10 +3153,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn une_session_assemblee_voit_le_toolset_personnel() {
         use lymaille::{CancelHandle, Redactor, RunEnv, RunStatus, Scratchpad, SystemClock};
-        use miryad_core::lymaille::EventHub;
         use miryad_core::lymaille::Identity;
-        use miryad_core::lymaille::interactive::assemble::{AssembleDeps, assemble_session};
-        use miryad_core::lymaille::resource_module::ResourceRegistry;
+        use miryad_core::lymaille::interactive::assemble::assemble_session;
 
         let db = real_db().await;
         crate::sessions::catalog::ensure_catalog(&db)
@@ -2894,8 +3173,9 @@ mod tests {
         .await
         .expect("lien d'owner posé");
         // Test hors délégation : ligne vide — sans elle, le validateur d'office
-        // (`host.sdd`, 0.2.0) nommerait `G_delegate` au contexte du projet, et le
-        // module `delegate` n'est pas monté ici (avis « toolset omitted »).
+        // (`host.sdd`, 0.2.0) nommerait `G_delegate` au contexte du projet ; avec une
+        // liste vide, le module `delegate` ne monte pas non plus (miryad-core : une
+        // liste de candidats vide ne monte pas `delegate` — `todo` et `watch` si).
         poser_ligne_subagents(&db, ana.id, "mon-projet", &[]).await;
         poser_toolset_prive(&db, ana.id, "mes_outils", true).await;
         poser_preference(
@@ -2932,24 +3212,19 @@ mod tests {
             .await
             .expect("le projet ouvre une session");
 
-        let mut assemble = AssembleDeps::new(
+        // Dépendances montées comme en production (`deps_assemblage_des_sessions`,
+        // `mod.sdd`) : les modules d'hôte des écrans (`mod.sdd`) — sans eux `G_ui`,
+        // `G_artifacts` et `G_workflows`, nommés par le contexte `H_` (`host.sdd`),
+        // seraient omis à l'assemblage — et la table de délégation : sans elle aucun
+        // module `todo`/`watch` ne monte et `G_todo`, nommé par le contexte du projet,
+        // serait omis avec un avis.
+        let assemble = crate::sessions::deps_assemblage_des_sessions(
+            Some(Arc::clone(&hote)),
             db.clone(),
-            Arc::new(ResourceRegistry::new()),
-            Arc::new(crate::secrets::AppSecretResolver),
-            Arc::new(EventHub::new(None, 256)),
-        );
-        assemble.host = Some(hote);
-        // Dépendances montées comme au montage (`mod.rs`) : les modules d'hôte des écrans
-        // (`mod.sdd`) — sans eux `G_ui`, `G_artifacts` et
-        // `G_workflows`, nommés par le contexte `H_` (`host.sdd`), seraient omis
-        // à l'assemblage. L'`AppState` est fourni comme en production : les modules
-        // `domain` et `workflows` se montent avec l'état.
-        assemble.host_modules = crate::sessions::modules_hote_des_ecrans(
-            &db,
             Some(crate::sessions::tests::etat_de_test(db.clone())),
             None,
         )
-        .expect("les modules d'hôte des écrans s'enregistrent");
+        .expect("les dépendances d'assemblage se montent");
         let caller: miryad_core::lymaille::CallerPrincipal = Identity::new(db.clone())
             .resolve("sub-ana")
             .await
@@ -3345,6 +3620,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
                 crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
                 "forge",
             ],
             "le contexte attribué nomme forge après les toolsets de l'application"
@@ -3485,6 +3761,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
                 crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
             ],
             "rendu sans le contexte attribué disparu"
         );
@@ -3525,6 +3802,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
                 crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
             ],
             "rendu sans le contexte attribué illisible"
         );
@@ -3631,7 +3909,7 @@ mod tests {
 
         let id = h_project_id("p");
         let caller = caller_for(&ids, "sub-ana");
-        // Sans ligne : les sept toolsets de l'application.
+        // Sans ligne : les huit toolsets de l'application.
         let sans = host
             .resolve_context(&id, &caller)
             .await
@@ -3639,8 +3917,8 @@ mod tests {
             .expect("le contexte se rend");
         assert_eq!(
             sans.toolset_names().len(),
-            7,
-            "aucune attribution : les sept toolsets de l'application"
+            8,
+            "aucune attribution : les huit toolsets de l'application"
         );
 
         // La ligne posée entre deux résolutions est lue.
@@ -3996,6 +4274,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
                 crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
                 "forge",
             ],
             "le toolset du contexte du catalogue est nommé après ceux de l'application"
@@ -4055,6 +4334,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
                 crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
                 "forge",
             ],
             "G_resources nommé une seule fois, forge ajouté après les toolsets de l'application"
@@ -4115,6 +4395,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
                 crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
                 "forge",
                 "mes_outils",
             ],
@@ -4525,6 +4806,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
                 crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
                 crate::sessions::toolsets::G_VANYLINE_DELEGATE,
             ],
             "le projet dont la liste nomme un sous-agent nomme `G_delegate` en plus des autres toolsets"
@@ -4547,6 +4829,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                 crate::sessions::toolsets::G_VANYLINE_FEEDS,
                 crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
                 crate::sessions::toolsets::G_VANYLINE_DELEGATE,
             ],
             "le projet sans ligne nomme `G_delegate` (défaut) mais pas `G_review`"
@@ -4568,6 +4851,7 @@ mod tests {
                     crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
                     crate::sessions::toolsets::G_VANYLINE_FEEDS,
                     crate::sessions::toolsets::G_VANYLINE_PROJECT_SANDBOXES,
+                    crate::sessions::toolsets::G_VANYLINE_TODO,
                 ],
                 "le projet {projet} (liste vide ou illisible) ne nomme pas `G_delegate`"
             );
@@ -4587,6 +4871,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
                 crate::sessions::toolsets::G_VANYLINE_DELEGATE,
             ],
             "la sandbox du projet avec liste nomme `G_delegate` en plus des autres toolsets"
@@ -4608,6 +4893,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
                 crate::sessions::toolsets::G_VANYLINE_DELEGATE,
                 crate::sessions::toolsets::G_VANYLINE_REVIEW,
             ],
@@ -4627,6 +4913,7 @@ mod tests {
                 crate::sessions::toolsets::G_VANYLINE_ARTIFACTS,
                 crate::sessions::toolsets::G_VANYLINE_SPECDD,
                 crate::sessions::toolsets::G_VANYLINE_WORKFLOWS,
+                crate::sessions::toolsets::G_VANYLINE_TODO,
             ],
             "la sandbox du projet sans liste ne nomme pas `G_delegate`"
         );

@@ -1,5 +1,5 @@
 //! Les toolsets de catalogue par lesquels les agents de `app` agissent — contrat :
-//! `./toolsets.sdd`. Treize toolsets : `G_resources` (dépendance
+//! `./toolsets.sdd`. Quatorze toolsets : `G_resources` (dépendance
 //! `resources`, tous les écrans, skills `config` et les cinq skills
 //! d'action — Scenario « un skill par action »), `G_sandbox` (dépendance `sandbox`,
 //! écran sandbox seulement — source et skill `sandbox` portés par `vanyline-lib`),
@@ -22,11 +22,14 @@
 //! par le contexte `H_project_…` — `host.sdd`, `dsd/app/sessions.md#FR-21`),
 //! `G_agent_choices` (dépendance du module d'hôte `agent_choices` —
 //! `./choices_module.sdd`, skill `choix-agents` ; nommé par les contextes
-//! `G_config` et `G_home` — `catalog.sdd`) et `G_review` (dépendance `sandbox`,
+//! `G_config` et `G_home` — `catalog.sdd`), `G_review` (dépendance `sandbox`,
 //! rôle MCP optionnel, lecture seule — sept fonctions de relecture, skill
 //! `review` ; `toolsets.sdd`, `G_review` 0.2.0 — nommé par les contextes dont la
 //! liste de sous-agents porte `G_validator` et qui listent `G_sandbox` —
-//! `host.sdd`).
+//! `host.sdd`) et `G_todo` (dépendance du module natif `todo` de miryad-core,
+//! quatre fonctions — `add`, `set_status`, `list`, `get` — skill `todo` ;
+//! `toolsets.sdd`, `G_todo` 0.2.0 — nommé par les contextes `G_home`,
+//! `G_project` et `G_sandbox`, jamais par `G_config`).
 
 use lymaille::{RoleDecl, Toolset};
 use miryad_core::lymaille::store::publish::{Provenance, ensure_toolset};
@@ -193,6 +196,23 @@ const VERSION_REVIEW: &str = "1.0.0";
 /// seule : santé du code, éléments `SpecDD` ouverts, lecture de fichiers, liste de
 /// répertoires, recherche et diagnostics LSP — aucune écriture, aucune commande.
 const DESCRIPTION_REVIEW: &str = "Relecture de la sandbox : santé du code, éléments SpecDD ouverts, lecture de fichiers, liste de répertoires, recherche de fichiers et de contenu, diagnostics LSP — lecture seule, aucune écriture, aucune commande.";
+/// Identifiant du toolset des tâches — le seul accès des agents au module natif `todo`
+/// (`toolsets.sdd`, `G_todo` 0.2.0) ; nommé par les contextes `G_home`, `G_project` et
+/// `G_sandbox` (`catalog.sdd`, `host.sdd`), jamais par `G_config`.
+pub(crate) const G_VANYLINE_TODO: &str = "G_todo";
+/// Nom du module natif `todo` de miryad-core — la dépendance déclarée par `G_todo`
+/// (`toolsets.sdd`, `G_todo` 0.2.0). miryad-core ne le monte que pour une session sous
+/// pilote de délégation (les écrans productifs) ; jamais présenté brut au modèle.
+const TODO_MODULE: &str = "todo";
+/// Version du contrat des fonctions du toolset des tâches (`toolsets.sdd` `Must`, 0.2.0) :
+/// les quatre fonctions du module `todo` — `add`, `set_status`, `list`, `get` — mêmes
+/// noms et mêmes arités.
+const VERSION_TODO: &str = "1.0.0";
+/// Description du toolset des tâches — non blanche (une description blanche est refusée à
+/// la construction d'un `Toolset` lymaille) ; elle énonce la règle de la liste : pour un
+/// travail de plus de deux étapes, écrire la liste d'abord, passer une tâche `in_progress`
+/// avant de la faire et `done` après.
+const DESCRIPTION_TODO: &str = "Liste de tâches de la session : ajouter une tâche, passer son état (`pending`, `in_progress`, `done`), relire la liste et une tâche — pour un travail de plus de deux étapes, écrire la liste d'abord, passer une tâche `in_progress` avant de la faire et `done` après.";
 
 /// Publie les toolsets du catalogue, de façon idempotente, avec la provenance du
 /// catalogue : mêmes règles que les agents (une ligne modifiée ou créée par un
@@ -251,6 +271,11 @@ pub(crate) async fn publier_toolsets(
     // optionnel — le module ne se monte que pour un contexte sandbox), plus le
     // skill `review`. Aucune écriture, aucune commande.
     let review = toolset_review()?;
+    // Le toolset des tâches (`toolsets.sdd`, `G_todo` 0.2.0) : une fonction par
+    // fonction du module natif `todo` de miryad-core, plus le skill `todo` —
+    // dépendance sans rôle (miryad-core ne le monte que sous pilote de
+    // délégation — les écrans productifs, jamais la configuration).
+    let todo = toolset_todo()?;
     ensure_toolset(db, provenance, &ressources)
         .await
         .map(|_| ())
@@ -300,6 +325,10 @@ pub(crate) async fn publier_toolsets(
         .map(|_| ())
         .map_err(panne_crate)?;
     ensure_toolset(db, provenance, &review)
+        .await
+        .map(|_| ())
+        .map_err(panne_crate)?;
+    ensure_toolset(db, provenance, &todo)
         .await
         .map(|_| ())
         .map_err(panne_crate)?;
@@ -1584,6 +1613,32 @@ fn toolset_review() -> Result<Toolset, crate::error::AppError> {
     .map_err(panne_crate)
 }
 
+/// Construit le toolset `G_todo` : source `./todo_toolset.rhai`, dépendance du module
+/// natif `todo` de miryad-core (`toolsets.sdd`, `G_todo` 0.2.0) — une fonction par
+/// fonction du module, mêmes noms et mêmes arités, arguments transmis sans
+/// transformation — plus le skill `todo` qui énonce la règle de la liste. Dépendance
+/// sans rôle : miryad-core monte le module sous pilote de délégation, ce n'est pas un
+/// serveur MCP à déclarer. Consommé par [`publier_toolsets`] et par les tests
+/// d'assemblage du source.
+///
+/// # Errors
+///
+/// [`crate::error::AppError::InternalError`] citant `VNL-APP-SES-108` quand la
+/// construction est refusée — même fatalité que la publication.
+fn toolset_todo() -> Result<Toolset, crate::error::AppError> {
+    Toolset::new(
+        G_VANYLINE_TODO.to_string(),
+        DESCRIPTION_TODO.to_string(),
+        vynil_core::Semver::parse(VERSION_TODO).map_err(panne_crate)?,
+        include_str!("./todo_toolset.rhai").to_string(),
+    )
+    .map_err(panne_crate)?
+    .with_dependency(TODO_MODULE.to_string())
+    .map_err(panne_crate)?
+    .with_skill(lymaille::Skill::parse(include_str!("./skills/todo.md")).map_err(panne_crate)?)
+    .map_err(panne_crate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1921,11 +1976,12 @@ mod tests {
     }
 
     /// Scenario « les toolsets sont publiés » (`toolsets.sdd`) : une base vide, deux
-    /// exécutions, exactement les treize toolsets du catalogue (la tâche 0.2.0 de
-    /// `toolsets.sdd` adapte le comptage de douze à treize — `G_review` ; la tâche
-    /// précédente l'avait adapté de onze à douze — `G_agent_choices` ; celle d'avant,
-    /// de dix à onze — `G_project_sandboxes` ; celle d'avant, de neuf à dix —
-    /// `G_delegate`), gérés par `vanyline`, et la seconde exécution ne change rien.
+    /// exécutions, exactement les quatorze toolsets du catalogue (la tâche 0.2.0 de
+    /// `toolsets.sdd` adapte le comptage de treize à quatorze — `G_todo` ; la tâche
+    /// précédente l'avait adapté de douze à treize — `G_review` ; celle d'avant, de
+    /// onze à douze — `G_agent_choices` ; celle d'avant, de dix à onze —
+    /// `G_project_sandboxes` ; celle d'avant, de neuf à dix — `G_delegate`), gérés par
+    /// `vanyline`, et la seconde exécution ne change rien.
     #[tokio::test]
     async fn les_toolsets_sont_publies() {
         let db = real_db().await;
@@ -1967,13 +2023,16 @@ mod tests {
             // `G_review` (`toolsets.sdd`, 0.2.0) : le treizième toolset,
             // lecture seule — dépendance `sandbox`, rôle optionnel.
             G_VANYLINE_REVIEW.to_string(),
+            // `G_todo` (`toolsets.sdd`, 0.2.0) : le quatorzième toolset,
+            // dépendance du module natif `todo` de miryad-core.
+            G_VANYLINE_TODO.to_string(),
         ];
         expectes.sort();
         let mut observes = noms;
         observes.sort();
         assert_eq!(
             observes, expectes,
-            "exactement les treize toolsets du catalogue, sans doublon"
+            "exactement les quatorze toolsets du catalogue, sans doublon"
         );
         for id in [
             &G_VANYLINE_RESOURCES,
@@ -1989,6 +2048,7 @@ mod tests {
             &G_VANYLINE_PROJECT_SANDBOXES,
             &G_VANYLINE_AGENT_CHOICES,
             &G_VANYLINE_REVIEW,
+            &G_VANYLINE_TODO,
         ] {
             assert_eq!(
                 managed_by(&db, id).await.as_deref(),
@@ -2010,6 +2070,7 @@ mod tests {
         verifier_toolset_project_sandboxes(&db).await;
         verifier_toolset_agent_choices(&db).await;
         verifier_toolset_review(&db).await;
+        verifier_toolset_todo(&db).await;
     }
 
     /// Le toolset des sandboxes du projet (`toolsets.sdd`, `G_project_sandboxes` 0.2.0,
@@ -2157,6 +2218,49 @@ mod tests {
             noms,
             vec!["review"],
             "exactement le skill de relecture, rattaché à son toolset"
+        );
+    }
+
+    /// Le toolset des tâches (`toolsets.sdd`, `G_todo` 0.2.0) : dépendance du module
+    /// natif `todo` de miryad-core (miryad-core le monte sous pilote de délégation —
+    /// ce n'est pas un rôle MCP), sans rôle MCP, source = `./todo_toolset.rhai`,
+    /// version et description du contrat, et le skill `todo` rattaché.
+    async fn verifier_toolset_todo(db: &DatabaseConnection) {
+        let (_, brut) = ligne(db, G_VANYLINE_TODO)
+            .await
+            .expect("le toolset des tâches est publié");
+        let todo: Toolset =
+            serde_json::from_value(brut).expect("la colonne active relit un Toolset");
+        assert_eq!(
+            todo.dependencies().iter().collect::<Vec<_>>(),
+            vec![&TODO_MODULE.to_string()],
+            "dépendance du module natif `todo`"
+        );
+        assert!(
+            todo.roles().is_empty(),
+            "`todo` n'est pas un rôle MCP — miryad-core le monte sous pilote de délégation"
+        );
+        assert_eq!(
+            todo.version().to_string(),
+            VERSION_TODO,
+            "la version porte celle du contrat des quatre fonctions"
+        );
+        assert_eq!(
+            todo.description(),
+            DESCRIPTION_TODO,
+            "la description énonce la règle de la liste"
+        );
+        assert_eq!(
+            todo.source(),
+            include_str!("./todo_toolset.rhai"),
+            "le source publié est celui de `./todo_toolset.rhai`"
+        );
+        let mut noms: Vec<&str> = todo.skills().keys().map(String::as_str).collect();
+        noms.sort_unstable();
+        assert_eq!(
+            noms,
+            vec!["todo"],
+            "exactement le skill des tâches, rattaché à son toolset"
         );
     }
 
@@ -3455,10 +3559,10 @@ mod tests {
     }
 
     /// Le registre de capacités des tests d'assemblage du catalogue : `resources` et
-    /// les neuf dépendances des toolsets enveloppants (`sandbox`, `ui`,
+    /// les dix dépendances des toolsets enveloppants (`sandbox`, `ui`,
     /// `artifacts`, `domain`, `workflows`, `project_feeds`, `delegate`,
-    /// `project_sandboxes`, `agent_choices`), chacune sous un module factice vide —
-    /// l'assemblage n'a besoin que des NOMS de dépendances.
+    /// `project_sandboxes`, `agent_choices`, `todo`), chacune sous un module factice
+    /// vide — l'assemblage n'a besoin que des NOMS de dépendances.
     fn capacites_du_catalogue() -> Capabilities {
         Capabilities::compiled()
             .with_module("resources", module_factice_vide())
@@ -3481,6 +3585,8 @@ mod tests {
             .expect("un nom frais au registre")
             .with_module(AGENT_CHOICES_MODULE, module_factice_vide())
             .expect("un nom frais au registre")
+            .with_module(TODO_MODULE, module_factice_vide())
+            .expect("un nom frais au registre")
     }
 
     /// La feature `http` de lymaille (déclarée dans `app/Cargo.toml`) compile le module
@@ -3494,10 +3600,10 @@ mod tests {
         );
     }
 
-    /// Les treize toolsets du catalogue, construits par les MÊMES helpers que
+    /// Les quatorze toolsets du catalogue, construits par les MÊMES helpers que
     /// `publier_toolsets` (mêmes sources, mêmes dépendances, mêmes skills) — pour
     /// l'assemblage pur.
-    fn les_toolsets_du_catalogue() -> [Toolset; 13] {
+    fn les_toolsets_du_catalogue() -> [Toolset; 14] {
         [
             toolset_ressources().expect("le toolset ressources se construit"),
             toolset_sandbox().expect("le toolset sandbox se construit"),
@@ -3512,15 +3618,16 @@ mod tests {
             toolset_project_sandboxes().expect("le toolset des sandboxes du projet se construit"),
             toolset_agent_choices().expect("le toolset des choix d'agents se construit"),
             toolset_review().expect("le toolset de relecture se construit"),
+            toolset_todo().expect("le toolset des tâches se construit"),
         ]
     }
 
     /// Scenario « les sources s'assemblent » (`toolsets.sdd`) : un registre de
     /// capacités portant `resources` et des modules factices `sandbox`, `ui`,
     /// `artifacts`, `domain`, `workflows`, `project_feeds`, `delegate`,
-    /// `project_sandboxes` et `agent_choices` ; les treize toolsets assemblés —
-    /// aucun n'est omis (failures vides), la présentation porte les modules et les
-    /// skills `specdd`, `dsd`, `domain`, `workflows`,
+    /// `project_sandboxes`, `agent_choices` et `todo` ; les quatorze toolsets
+    /// assemblés — aucun n'est omis (failures vides), la présentation porte les
+    /// modules et les skills `specdd`, `dsd`, `domain`, `workflows`,
     /// `feeds`, `config` (rattaché à `G_resources`,
     /// `toolsets.sdd` `Must`), les cinq skills d'action
     /// `brancher-mcp`, `sous-agent`, `contexte-projet`,
@@ -3530,20 +3637,21 @@ mod tests {
     /// `G_artifacts`), `ui` (rattaché à `G_ui`), `delegate`
     /// (rattaché à `G_delegate`, 0.2.0), `project-sandboxes`
     /// (rattaché à `G_project_sandboxes`, 0.2.0), `choix-agents`
-    /// (rattaché à `G_agent_choices`, 0.2.0) et `review` (rattaché à
-    /// `G_review`, 0.2.0) — « chaque toolset livré a un
-    /// skill » —, et `config-sessions`, `toolset-authoring` (rattachés à
-    /// `G_authoring`, 0.1.1) et `inspecter` (rattaché à `G_authoring`,
-    /// Scenario « un skill par action »).
+    /// (rattaché à `G_agent_choices`, 0.2.0), `review` (rattaché à
+    /// `G_review`, 0.2.0) et `todo` (rattaché à `G_todo`, 0.2.0) — « chaque
+    /// toolset livré a un skill » —, et `config-sessions`, `toolset-authoring`
+    /// (rattachés à `G_authoring`, 0.1.1) et `inspecter` (rattaché à
+    /// `G_authoring`, Scenario « un skill par action »).
     ///
     /// Clause « la présentation porte les modules hôtes » : la présentation de
     /// lymaille nomme chaque module d'après son toolset (`Presentation::modules`)
-    /// — donc treize modules nommés `G_*`, portant les onze modules hôtes
+    /// — donc quatorze modules nommés `G_*`, portant les douze modules hôtes
     /// (`resources`, `sandbox`, `ui`, `artifacts`, `domain`, `workflows`,
-    /// `project_feeds`, `delegate`, `project_sandboxes`, `agent_choices` — `sandbox`
-    /// consommé deux fois, par `G_sandbox` et par `G_review`) consommés par les
-    /// onze toolsets enveloppants. Les deux autres (`G_specdd`, `G_authoring`) ne
-    /// consomment aucun module : ils portent les skills.
+    /// `project_feeds`, `delegate`, `project_sandboxes`, `agent_choices`, `todo`
+    /// — `sandbox` consommé deux fois, par `G_sandbox` et par `G_review`)
+    /// consommés par les douze toolsets enveloppants. Les deux autres
+    /// (`G_specdd`, `G_authoring`) ne consomment aucun module : ils portent les
+    /// skills.
     #[test]
     fn les_sources_s_assemblent() {
         let capacites = capacites_du_catalogue();
@@ -3559,7 +3667,7 @@ mod tests {
         );
         assert!(
             assemblage.failures().is_empty(),
-            "aucun des treize toolsets n'est omis : {:?}",
+            "aucun des quatorze toolsets n'est omis : {:?}",
             assemblage.failures()
         );
         let presentation = assemblage.presentation();
@@ -3583,16 +3691,17 @@ mod tests {
             G_VANYLINE_PROJECT_SANDBOXES,
             G_VANYLINE_AGENT_CHOICES,
             G_VANYLINE_REVIEW,
+            G_VANYLINE_TODO,
         ];
         attendus.sort_unstable();
         assert_eq!(
             modules, attendus,
-            "la présentation nomme chaque module d'après son toolset — les treize"
+            "la présentation nomme chaque module d'après son toolset — les quatorze"
         );
         assert_eq!(
             presentation.toolsets().len(),
-            13,
-            "les treize toolsets sont présentés"
+            14,
+            "les quatorze toolsets sont présentés"
         );
         let mut skills: Vec<(&str, Option<&str>)> = presentation
             .skills()
@@ -3621,17 +3730,19 @@ mod tests {
                 ("sandbox", Some(G_VANYLINE_SANDBOX)),
                 ("sous-agent", Some(G_VANYLINE_RESOURCES)),
                 ("specdd", Some(G_VANYLINE_SPECDD)),
+                ("todo", Some(G_VANYLINE_TODO)),
                 ("toolset-authoring", Some("G_authoring")),
                 ("ui", Some(G_VANYLINE_UI)),
                 ("workflows", Some(G_VANYLINE_WORKFLOWS)),
             ],
-            "les vingt et un skills suivent leur toolset — `config` et les cinq \
+            "les vingt-deux skills suivent leur toolset — `config` et les cinq \
              skills d'action au toolset des ressources, `sandbox` au toolset de \
              la sandbox, `artifacts` et `ui` à leurs toolsets, \
              `delegate` au toolset de délégation, \
              `project-sandboxes` au toolset des sandboxes du projet, \
              `choix-agents` au toolset des choix d'agents, \
              `review` au toolset de relecture, \
+             `todo` au toolset des tâches, \
              `config-sessions`, `toolset-authoring` et `inspecter` à \
              `G_authoring`"
         );
@@ -4413,6 +4524,124 @@ mod tests {
         }
     }
 
+    // ── Toolset des tâches `G_todo` (`toolsets.sdd`, `G_todo` 0.2.0) ──
+
+    /// Contrat du source `./todo_toolset.rhai` (`toolsets.sdd`, `G_todo` 0.2.0) : il
+    /// importe la dépendance `todo` — le module natif de miryad-core — et déclare
+    /// EXACTEMENT quatre fonctions, mêmes noms et mêmes arités que le module : `add`
+    /// (1 argument), `set_status` (2 arguments), `list` (0 argument), `get` (1
+    /// argument). Chacune est documentée par un commentaire `///` dont la PREMIÈRE
+    /// ligne est l'usage (`Usage: ` — lymaille ne reconnaît le préfixe que sur la
+    /// première ligne rendue) et son corps transmet les arguments sans transformation
+    /// à la fonction de même nom de la dépendance.
+    #[test]
+    fn le_source_todo_declare_les_fonctions_du_module() {
+        let source = include_str!("./todo_toolset.rhai");
+        assert!(
+            source.contains("import \"todo\" as t;"),
+            "le source importe la dépendance `todo` : {source}"
+        );
+        let mut declarees: Vec<(String, usize)> = source
+            .lines()
+            .filter_map(|ligne| {
+                let declaration = ligne.trim().strip_prefix("fn ")?;
+                let (nom, apres) = declaration.split_once('(')?;
+                let params = apres.split(')').next().unwrap_or("");
+                let arity = params
+                    .split(',')
+                    .filter(|param| !param.trim().is_empty())
+                    .count();
+                Some((nom.trim().to_string(), arity))
+            })
+            .collect();
+        declarees.sort();
+        let mut attendues = vec![
+            ("add".to_string(), 1usize),
+            ("get".to_string(), 1),
+            ("list".to_string(), 0),
+            ("set_status".to_string(), 2),
+        ];
+        attendues.sort();
+        assert_eq!(
+            declarees, attendues,
+            "une fonction par fonction du module `todo`, mêmes noms et arités"
+        );
+        let lignes: Vec<&str> = source.lines().collect();
+        for (nom, _) in &attendues {
+            let position = lignes
+                .iter()
+                .position(|ligne| ligne.trim().starts_with(&format!("fn {nom}(")))
+                .unwrap_or_else(|| panic!("la fonction `{nom}` est déclarée : {source}"));
+            // Le bloc `///` juste au-dessus de la déclaration, remonté du bas vers le
+            // haut : sa PREMIÈRE ligne (la dernière collectée) est l'usage.
+            let mut haut = position;
+            let mut bloc = Vec::new();
+            while haut > 0 {
+                let Some(ligne) = lignes.get(haut - 1).copied() else {
+                    break;
+                };
+                let Some(suite) = ligne.strip_prefix("///") else {
+                    break;
+                };
+                bloc.push(suite.trim());
+                haut -= 1;
+            }
+            let premiere = bloc.last().unwrap_or_else(|| {
+                panic!("`{nom}` est documentée par un commentaire `///` : {source}")
+            });
+            assert!(
+                premiere.starts_with("Usage: "),
+                "la première ligne de la documentation de `{nom}` est son usage \
+                 (`Usage: `) : {premiere}"
+            );
+            // Le corps transmet les arguments sans transformation à la dépendance.
+            let corps = lignes.get(position + 1).map_or_else(
+                || panic!("le corps de `{nom}` existe : {source}"),
+                |ligne| ligne.trim(),
+            );
+            let params = lignes[position]
+                .trim()
+                .split_once('(')
+                .map_or("", |(_, apres)| apres.split(')').next().unwrap_or(""));
+            assert_eq!(
+                corps,
+                format!("t::{nom}({params})"),
+                "`{nom}` transmet les arguments sans transformation à la dépendance"
+            );
+        }
+    }
+
+    /// Le skill `todo` (`toolsets.sdd`, `G_todo` 0.2.0) : un `SKILL.md` lisible
+    /// (`Skill::parse` — frontmatter `name`/`description`) qui énonce la règle de la
+    /// liste — pour un travail de plus de deux étapes, écrire la liste d'abord, passer
+    /// une tâche `in_progress` avant de la faire et `done` après — et montre les quatre
+    /// fonctions du toolset par des exemples complets et copiables.
+    #[test]
+    fn le_skill_todo_porte_la_regle_des_etapes() {
+        let skill = lymaille::Skill::parse(include_str!("./skills/todo.md"))
+            .expect("un SKILL.md valide se lit");
+        assert_eq!(skill.name(), "todo", "le nom du frontmatter");
+        for attestation in [
+            // La règle de la liste, telle que le `Must` de `toolsets.sdd`.
+            "plus de deux étapes",
+            "in_progress",
+            "done",
+            // Les quatre fonctions du toolset, appelées par leur module.
+            "G_todo::add(",
+            "G_todo::set_status(",
+            "G_todo::list(",
+            "G_todo::get(",
+            // Ce que le modèle doit savoir : les trois états et les identifiants.
+            "pending",
+            "identifiant",
+        ] {
+            assert!(
+                skill.body().contains(attestation),
+                "le corps du skill doit mentionner `{attestation}`"
+            );
+        }
+    }
+
     // ── Scenario « un toolset dépendant du module brut `host` est réservé aux
     //    administrateurs » (`toolsets.sdd`) : reproduction de la faille
     //    sebt3/miryad-core#118 — toolset privé dont le source rhai dépend du module brut
@@ -4840,11 +5069,12 @@ mod tests {
     // suivent le renommage » (`toolsets.sdd`) ─────────────────────────────────
 
     /// Scenario « noms courts (0.1.1) » : le catalogue publié s'appelle en noms courts —
-    /// toolsets `G_*`, agents `G_*`, et aucun nom ne porte plus `vanyline_`. Les treize
+    /// toolsets `G_*`, agents `G_*`, et aucun nom ne porte plus `vanyline_`. Les quatorze
     /// toolsets livrés, `G_authoring`, `G_delegate`, `G_project_sandboxes`,
-    /// `G_agent_choices` et `G_review` compris (`toolsets.sdd`, Scénarios « toolset
-    /// d'écriture pour la configuration » 0.1.1, `G_delegate` 0.2.0,
-    /// `G_project_sandboxes` 0.2.0, `G_agent_choices` 0.2.0 et `G_review` 0.2.0).
+    /// `G_agent_choices`, `G_review` et `G_todo` compris (`toolsets.sdd`, Scénarios
+    /// « toolset d'écriture pour la configuration » 0.1.1, `G_delegate` 0.2.0,
+    /// `G_project_sandboxes` 0.2.0, `G_agent_choices` 0.2.0, `G_review` 0.2.0 et
+    /// `G_todo` 0.2.0).
     #[tokio::test]
     async fn noms_cours_du_catalogue_publie() {
         use miryad_core::lymaille::definitions::{agent, catalog_context, context_type, toolset};
@@ -4877,10 +5107,11 @@ mod tests {
                 "G_review",
                 "G_sandbox",
                 "G_specdd",
+                "G_todo",
                 "G_ui",
                 "G_workflows",
             ],
-            "exactement les treize toolsets du catalogue, en noms courts"
+            "exactement les quatorze toolsets du catalogue, en noms courts"
         );
 
         let mut agents: Vec<String> = agent::Entity::find()

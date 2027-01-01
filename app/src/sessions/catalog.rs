@@ -58,11 +58,14 @@ pub(crate) async fn ensure_catalog_version(
     toolsets::publier_toolsets(db, &provenance).await?;
     publier_type(db, &provenance, G_HOME, G_VANYLINE_HOME, SessionKind::Work).await?;
     // `G_home` nomme `G_ui` et `G_domain` en plus (`catalog.sdd` `Must`,
-    // `dsd/app/sessions.md#DEC-15`) et `G_agent_choices` (Scenario « les choix
-    // d'agent à l'accueil et à la configuration » 0.2.0, `./choices_module.sdd`) ;
-    // `G_config` nomme `G_ui` et `G_authoring` en plus (`catalog.sdd`, Scenario
-    // « aide de l'agent de configuration (0.1.1) ») et `G_agent_choices` (même
-    // Scenario 0.2.0).
+    // `dsd/app/sessions.md#DEC-15`), `G_agent_choices` (Scenario « les choix
+    // d'agent à l'accueil et à la configuration » 0.2.0, `./choices_module.sdd`)
+    // et `G_todo` (`toolsets.sdd`, `G_todo` 0.2.0, Scenario « la todo est offerte
+    // aux agents » : la liste de tâches est offerte à l'accueil comme aux écrans
+    // productifs) ; `G_config` nomme `G_ui` et `G_authoring` en plus (`catalog.sdd`,
+    // Scenario « aide de l'agent de configuration (0.1.1) ») et `G_agent_choices`
+    // (même Scenario 0.2.0) — JAMAIS `G_todo` (Scenario « la todo est offerte aux
+    // agents », `toolsets.sdd`).
     publier_contexte(
         db,
         &provenance,
@@ -71,6 +74,7 @@ pub(crate) async fn ensure_catalog_version(
             toolsets::G_VANYLINE_UI,
             toolsets::G_VANYLINE_DOMAIN,
             toolsets::G_VANYLINE_AGENT_CHOICES,
+            toolsets::G_VANYLINE_TODO,
         ],
     )
     .await?;
@@ -396,7 +400,8 @@ mod tests {
     use crate::sessions::toolsets::{
         G_VANYLINE_AGENT_CHOICES, G_VANYLINE_ARTIFACTS, G_VANYLINE_DELEGATE, G_VANYLINE_DOMAIN,
         G_VANYLINE_FEEDS, G_VANYLINE_PROJECT_SANDBOXES, G_VANYLINE_RESOURCES, G_VANYLINE_REVIEW,
-        G_VANYLINE_SANDBOX, G_VANYLINE_SPECDD, G_VANYLINE_UI, G_VANYLINE_WORKFLOWS,
+        G_VANYLINE_SANDBOX, G_VANYLINE_SPECDD, G_VANYLINE_TODO, G_VANYLINE_UI,
+        G_VANYLINE_WORKFLOWS,
     };
     use chrono::{DateTime, Utc};
     use lymaille::{AgentDefinition, AgentKind, ContextType, SessionKind, ToolsetContext};
@@ -538,17 +543,21 @@ mod tests {
                 // `G_review` (`toolsets.sdd`, 0.2.0) : le treizième toolset,
                 // lecture seule — dépendance `sandbox`, rôle optionnel.
                 G_VANYLINE_REVIEW,
+                // `G_todo` (`toolsets.sdd`, 0.2.0) : le quatorzième toolset,
+                // dépendance du module natif `todo` de miryad-core.
+                G_VANYLINE_TODO,
             ]),
-            "exactement les treize toolsets du catalogue"
+            "exactement les quatorze toolsets du catalogue"
         );
     }
 
     /// Scenario « les contextes d'écran nomment leur toolset » (`catalog.sdd`) — après
     /// `ensure_catalog`, `G_config` nomme exactement `G_resources`, `G_ui`,
     /// `G_authoring` et `G_agent_choices`, et `G_home` nomme exactement `G_resources`,
-    /// `G_ui`, `G_domain` et `G_agent_choices` (`dsd/app/sessions.md#DEC-15`,
-    /// Scenario « les choix d'agent à l'accueil et à la configuration » 0.2.0). Aucun
-    /// des deux contextes ne nomme `G_sandbox`.
+    /// `G_ui`, `G_domain`, `G_agent_choices` et `G_todo` (`toolsets.sdd`, `G_todo`
+    /// 0.2.0, Scenario « la todo est offerte aux agents » : `G_config` ne le liste
+    /// PAS — `dsd/app/sessions.md#DEC-15`, Scenario « les choix d'agent à l'accueil et
+    /// à la configuration » 0.2.0). Aucun des deux contextes ne nomme `G_sandbox`.
     #[tokio::test]
     async fn les_contextes_d_ecran_nomment_leur_toolset() {
         let db = real_db().await;
@@ -570,6 +579,9 @@ mod tests {
                     G_VANYLINE_UI.to_string(),
                     G_VANYLINE_DOMAIN.to_string(),
                     G_VANYLINE_AGENT_CHOICES.to_string(),
+                    // `G_todo` (`toolsets.sdd`, 0.2.0, Scenario « la todo est offerte
+                    // aux agents ») : nommé par l'accueil, jamais par la configuration.
+                    G_VANYLINE_TODO.to_string(),
                 ],
             ),
         ] {
@@ -657,6 +669,9 @@ mod tests {
                     G_VANYLINE_UI.to_string(),
                     G_VANYLINE_DOMAIN.to_string(),
                     G_VANYLINE_AGENT_CHOICES.to_string(),
+                    // `G_todo` (`toolsets.sdd`, 0.2.0, Scenario « la todo est offerte
+                    // aux agents ») : nommé par l'accueil, jamais par la configuration.
+                    G_VANYLINE_TODO.to_string(),
                 ],
             ),
         ] {
