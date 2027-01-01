@@ -294,7 +294,8 @@ Scenario: carte de sous-agent sans état connu
   Then aucun libellé d'état, et le chargeur est appelé deux fois
 
 Tasks:
-  [ ] 0.2.0 carte d'état vide ; test d'abord.
+  [x] 0.2.0 carte d'état vide ; test d'abord.
+      Validé 2027-01-01 : validator Sonnet (lot 0.2.0-alpha.8).
   [x] 0.2.0 : pastille « inspection » et carte de sous-agent (`data-subagent`) ; après lymailleTransport ; tests d'abord.
       Validé 2026-12-30 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] Retours UI 2026-12-24, lot A : tests des Scenario ci-dessus d'abord, puis le code.

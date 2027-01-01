@@ -144,7 +144,8 @@ Scenario: les sous-agents restent après rechargement
     vide, deux messages ; et une session déjà portée par une carte n'est pas répétée
 
 Tasks:
-  [ ] 0.2.0 sous-agents après rechargement ; test d'abord.
+  [x] 0.2.0 sous-agents après rechargement ; test d'abord.
+      Validé 2027-01-01 : validator Sonnet (lot 0.2.0-alpha.8).
   [x] 0.2.0 : « sous-agent clos après son tour » ; après `closeSubagentCards` ; test d'abord.
       Validé 2026-12-30 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] 0.2.0 agent effectif à l'ouverture ; test d'abord.
