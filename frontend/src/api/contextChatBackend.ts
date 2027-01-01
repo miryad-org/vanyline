@@ -313,6 +313,47 @@ export function contextChatBackend(
         ),
         history.events,
       );
+
+      // Scenario « les sous-agents restent après rechargement » : les cartes
+      // persistées par le serveur sont rejouées si aucune carte du flux ne
+      // porte déjà leur session. Elles forment un dernier message assistant,
+      // sans partie texte, dans l'ordre de `history.subagents`.
+      const knownSubagentSessions = new Set<string>();
+      for (const message of messages) {
+        for (const part of message.parts ?? []) {
+          const loose = part as unknown as
+            | { type?: string; data?: { session?: unknown } }
+            | null
+            | undefined;
+          if (loose?.type !== 'data-subagent') continue;
+          const session = loose.data?.session;
+          if (typeof session === 'string') knownSubagentSessions.add(session);
+        }
+      }
+      const historyParts: UIMessage['parts'] = [];
+      for (const subagent of history.subagents ?? []) {
+        if (knownSubagentSessions.has(subagent.session)) continue;
+        knownSubagentSessions.add(subagent.session);
+        historyParts.push({
+          type: 'data-subagent',
+          id: crypto.randomUUID(),
+          data: {
+            run: subagent.session,
+            session: subagent.session,
+            agent: subagent.agent,
+            state: '',
+            durationMs: null,
+          },
+        });
+      }
+      if (historyParts.length > 0) {
+        messages.push({
+          id: 'subagents-history',
+          role: 'assistant',
+          content: '',
+          parts: historyParts,
+        });
+      }
       return messages;
     },
 

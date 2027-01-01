@@ -45,7 +45,7 @@ function fakeClient(overrides: Partial<LymailleClient> = {}): LymailleClient {
     createConversation: vi.fn(async () => ({ id: 'new-1', kind: 'work' as const, agent_id: '', context: '' })),
     listConversations: vi.fn(async () => [] as lymaille.SessionItem[]),
     sendMessage: vi.fn(async () => {}),
-    history: vi.fn(async () => ({ events: [] as lymaille.SessionEvent[] })),
+    history: vi.fn(async () => ({ events: [] as lymaille.SessionEvent[], subagents: [] })),
     cancel: vi.fn(async () => ({ cancelled: true })),
     resume: vi.fn(async () => ({ id: '', kind: 'work' as const, agent_id: '', context: '', notices: [] })),
     close: vi.fn(async () => {}),
@@ -266,7 +266,7 @@ describe('contextChatBackend (lymaille)', () => {
         kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'réponse' },
       },
     ];
-    const client = fakeClient({ history: vi.fn(async () => ({ events })) });
+    const client = fakeClient({ history: vi.fn(async () => ({ events, subagents: [] })) });
 
     const backend = contextChatBackend('home', {}, client);
     const messages = await backend.loadMessages('s1');
@@ -301,7 +301,7 @@ describe('contextChatBackend (lymaille)', () => {
       { session: 's1', at: T5, kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'premier tour' } },
       { session: 's1', at: T12, kind: { type: 'run_ended', run: 'run-1', outcome: 'valid' } },
     ];
-    const client = fakeClient({ history: vi.fn(async () => ({ events })) });
+    const client = fakeClient({ history: vi.fn(async () => ({ events, subagents: [] })) });
 
     const backend = contextChatBackend('home', {}, client);
     const messages = await backend.loadMessages('s1');
@@ -359,7 +359,7 @@ describe('contextChatBackend (lymaille)', () => {
         kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'voilà' },
       },
     ];
-    const client = fakeClient({ history: vi.fn(async () => ({ events })) });
+    const client = fakeClient({ history: vi.fn(async () => ({ events, subagents: [] })) });
 
     const backend = contextChatBackend('home', {}, client);
     const messages = await backend.loadMessages('s1');
@@ -436,7 +436,7 @@ describe('contextChatBackend (lymaille)', () => {
         kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'voilà' },
       },
     ];
-    const history = vi.fn(async () => ({ events }));
+    const history = vi.fn(async () => ({ events, subagents: [] }));
     const client = fakeClient({ history });
 
     const backend = contextChatBackend('home', {}, client);
@@ -467,6 +467,60 @@ describe('contextChatBackend (lymaille)', () => {
     expect(parts[parts.length - 1]).toEqual({ type: 'text', text: 'voilà' });
   });
 
+  // Scenario: les sous-agents restent après rechargement
+  it('les sous-agents restent après rechargement', async () => {
+    const events: lymaille.SessionEvent[] = [
+      { session: 's1', at: '2026-12-01T00:00:00Z', kind: { type: 'user_message', turn: 1, text: 'question' } },
+      {
+        session: 's1',
+        at: '2026-12-01T00:00:01Z',
+        kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'réponse' },
+      },
+    ];
+    const load = async (
+      subagents: lymaille.HistoryBody['subagents'],
+      historyEvents: lymaille.SessionEvent[] = events,
+    ) => {
+      const client = fakeClient({
+        history: vi.fn(async () => ({ events: historyEvents, subagents })),
+      });
+      return contextChatBackend('home', {}, client).loadMessages('s1');
+    };
+
+    // Une entrée absente des cartes existantes devient la carte finale demandée.
+    const withSubagent = await load([{ session: 'c-1', agent: 'dev' }]);
+    expect(withSubagent).toHaveLength(3);
+    expect(withSubagent[2]).toMatchObject({
+      id: 'subagents-history',
+      role: 'assistant',
+      content: '',
+    });
+    const historyParts = withSubagent[2]?.parts ?? [];
+    expect(historyParts).toHaveLength(1);
+    expect(historyParts[0]).toMatchObject({
+      type: 'data-subagent',
+      data: { run: 'c-1', session: 'c-1', agent: 'dev', state: '', durationMs: null },
+    });
+    expect(historyParts[0]).not.toHaveProperty('text');
+
+    // Sans entrée à ajouter, l'historique reste à deux messages.
+    expect(await load([])).toHaveLength(2);
+
+    // Une session déjà portée par une carte n'est pas répétée.
+    const existingCardEvents: lymaille.SessionEvent[] = [
+      events[0]!,
+      {
+        session: 's1',
+        at: '2026-12-01T00:00:00Z',
+        kind: { type: 'subagent_started', run: 'run-1', session: 'c-1', agent: 'dev' },
+      },
+      events[1]!,
+    ];
+    const withExistingCard = await load([{ session: 'c-1', agent: 'dev' }], existingCardEvents);
+    expect(withExistingCard).toHaveLength(2);
+    expect(withExistingCard.some((message) => message.id === 'subagents-history')).toBe(false);
+  });
+
   // Scenario: deux réponses dans un même tour
   it('deux réponses dans un même tour', async () => {
     // Le serveur rend un `turn_ended` par message d'assistant : plusieurs par
@@ -485,7 +539,7 @@ describe('contextChatBackend (lymaille)', () => {
         kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'seconde réponse' },
       },
     ];
-    const client = fakeClient({ history: vi.fn(async () => ({ events })) });
+    const client = fakeClient({ history: vi.fn(async () => ({ events, subagents: [] })) });
 
     const backend = contextChatBackend('home', {}, client);
     const messages = await backend.loadMessages('s1');
@@ -527,7 +581,7 @@ describe('contextChatBackend (lymaille)', () => {
       },
       { session: 's1', at: '2026-12-01T00:00:02Z', kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: '' } },
     ];
-    const client = fakeClient({ history: vi.fn(async () => ({ events })) });
+    const client = fakeClient({ history: vi.fn(async () => ({ events, subagents: [] })) });
 
     const backend = contextChatBackend('home', {}, client);
     const messages = await backend.loadMessages('s1');
@@ -689,6 +743,7 @@ describe('contextChatBackend (lymaille)', () => {
             kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: '' },
           } as lymaille.SessionEvent,
         ],
+        subagents: [],
       })),
     });
 
