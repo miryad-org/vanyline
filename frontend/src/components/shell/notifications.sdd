@@ -44,6 +44,7 @@ Must:
   Utilisable à 360 px ; la boîte de réception défile en interne (`../../layout.sdd`), la page ne défile jamais.
   La cloche ne déclenche aucune interrogation avant la connexion (pas de 401 en boucle sur l'écran de connexion) ; `stop()` à la déconnexion.
   Clavier : la cloche et chaque ligne sont des boutons natifs (Entrée/Espace).
+  **Notes de version (0.2.0, `dsd/app/notifications.md#FR-8`)** : un élément de type `feeds.entry.created` (charge `{feed_id, entry_id}`) a pour libellé le titre de l'entrée, lu par `getFeedEntry(entry_id)` sur `GET /api/v1/feeds/entries/{id}` — seule route ajoutée à celles permises. Au clic la ligne se déplie (puis se replie) sur le résumé ou le contenu, en TEXTE (balises retirées), avec un lien « Voir la page » (`link`, http ou https seulement, nouvel onglet, `rel=noopener`), et passe en lue. Entrée illisible : « Entrée indisponible », marquée lue.
 
 Must not:
   Interpréter le contenu d'une notification comme du HTML ; appeler une route autre que celles listées ; journaliser le contenu des notifications.
@@ -98,7 +99,18 @@ Scenario: mobile
   When l'écran `/notifications` s'affiche
   Then aucun défilement horizontal, aucun défilement de la page, la liste défile en interne
 
+Scenario: notes de version
+  Given une notification `feeds.entry.created` d'entrée 12 titrée « v1.2.0 »
+  When la liste s'affiche puis qu'on clique la ligne
+  Then le libellé est « v1.2.0 », les notes et le lien apparaissent sans balise interprétée, `markRead` est appelé
+
+Scenario: entrée disparue
+  Given l'entrée répond 404
+  When on clique la ligne
+  Then « Entrée indisponible » et la notification est lue
+
 Tasks:
+  [ ] 0.2.0 notes de version dans les notifications ; tests d'abord.
   [x] Libellé avec le projet (`payload.context.project`) : tests d'abord (Scenario « libellé avec projet »), puis `NotificationsScreen.vue` (miryad-core#148, 2026-12-22).
   [x] `markAllRead(upTo)` : client + écran passent le plus grand id affiché ; test d'abord (Scenario « tout marquer lu ne touche que le vu ») — décision 2026-12-20
   [x] Specs d'abord relues ; tests d'abord (un par Scenario), puis `notificationsClient.ts`, `notifications.ts`, `NotificationsBell.vue` (montée dans `AppNav.vue`, `shell.sdd` amendée), `NotificationsScreen.vue`, `NotificationMutes.vue` (montée dans `AccountScreen.vue`) et la route (`../../router.sdd`).
