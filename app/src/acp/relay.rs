@@ -370,6 +370,7 @@ impl AcpFailure {
 }
 
 /// Retire les lignes susceptibles de porter un secret d'une fin d'erreur standard.
+/// relay.sdd : ce qui est gardé est la DERNIÈRE partie (1024 caractères au plus).
 fn safe_stderr(stderr: &str) -> String {
     let mut kept = Vec::new();
     for line in stderr.lines() {
@@ -382,7 +383,9 @@ fn safe_stderr(stderr: &str) -> String {
         }
         kept.push(line);
     }
-    kept.join("\n").chars().take(1_024).collect()
+    let joined = kept.join("\n");
+    let skip = joined.chars().count().saturating_sub(1_024);
+    joined.chars().skip(skip).collect()
 }
 
 /// File d'événements d'une session externe.
@@ -1143,6 +1146,8 @@ fn driver_context(state: &RelayState, external: &ExternalContext) -> DriverConte
 
 struct Turn {
     prompt: Prompt,
+    /// Identifiant de la requête `session/prompt` envoyée, une fois partielle.
+    request_id: Option<String>,
     response: String,
     seen_calls: HashSet<String>,
     pad_summaries: Vec<PadSummary>,
@@ -1152,6 +1157,7 @@ impl Turn {
     fn new(prompt: Prompt) -> Self {
         Self {
             prompt,
+            request_id: None,
             response: String::new(),
             seen_calls: HashSet::new(),
             pad_summaries: Vec::new(),
@@ -1363,6 +1369,10 @@ struct DriverState {
     current: Option<Turn>,
     pending: Option<Prompt>,
     stage: Stage,
+    /// Répertoire de travail annoncé par le message `started` de la sandbox.
+    cwd: String,
+    /// Identifiants de `session/prompt` annulés, dont la réponse tardive est ignorée.
+    stale_prompt_ids: HashSet<String>,
     mcp_command: Option<McpCommand>,
     initialize_id: Option<String>,
     pad_definition: Option<serde_json::Value>,
@@ -1382,6 +1392,8 @@ impl DriverState {
             current: None,
             pending: None,
             stage: Stage::Spawn,
+            cwd: String::new(),
+            stale_prompt_ids: HashSet::new(),
             mcp_command: None,
             initialize_id: None,
             pad_definition: None,
@@ -1427,7 +1439,12 @@ impl DriverState {
             return;
         };
         let line = self.client.prompt(&session_id, &prompt.text);
-        self.current = Some(Turn::new(prompt));
+        let request_id = serde_json::from_str::<serde_json::Value>(&line)
+            .ok()
+            .and_then(|value| value.get("id").map(ToString::to_string));
+        let mut turn = Turn::new(prompt);
+        turn.request_id = request_id;
+        self.current = Some(turn);
         self.send_acp(&line);
     }
 
@@ -1474,6 +1491,11 @@ impl DriverState {
             call.task.abort();
         }
         if let Some(turn) = self.current.take() {
+            // relay.sdd : la réponse tardive à un `session/prompt` annulé est
+            // reconnue par son identifiant et ignorée.
+            if let Some(request_id) = turn.request_id.clone() {
+                self.stale_prompt_ids.insert(request_id);
+            }
             finalize_turn(&self.context, turn, SessionOutcome::Cancelled, None).await;
         } else if let Some(prompt) = self.pending.take() {
             finalize_turn(
@@ -1642,6 +1664,16 @@ impl DriverState {
             self.fail(AcpFailure::process_dead("")).await;
             return false;
         };
+        // relay.sdd : la réponse tardive à un `session/prompt` annulé est reconnue
+        // par son identifiant et ignorée ; elle ne clôt jamais le tour suivant.
+        let stale_id = (value.get("result").is_some() || value.get("error").is_some())
+            .then(|| value.get("id").map(ToString::to_string))
+            .flatten()
+            .filter(|id| self.stale_prompt_ids.contains(id));
+        if let Some(stale_id) = stale_id {
+            self.stale_prompt_ids.remove(&stale_id);
+            return true;
+        }
         let initialize_response = self.stage == Stage::Initialize
             && value.get("id").map(ToString::to_string) == self.initialize_id;
         let effects = self.client.handle_line(&line);
@@ -1653,9 +1685,8 @@ impl DriverState {
                 self.fail(AcpFailure::process_dead("")).await;
                 return false;
             };
-            let request = self
-                .client
-                .session_new("/workspace", &mcp.command, &mcp.args);
+            // relay.sdd : `session/new` reçoit pour répertoire le `cwd` de `started`.
+            let request = self.client.session_new(&self.cwd, &mcp.command, &mcp.args);
             self.initialize_id = None;
             self.stage = Stage::SessionNew;
             self.send_acp(&request);
@@ -1781,6 +1812,12 @@ impl DriverState {
     async fn handle_server(&mut self, value: serde_json::Value) -> bool {
         match value.get("type").and_then(serde_json::Value::as_str) {
             Some("started") => {
+                // relay.sdd : le répertoire de `session/new` vient de `started.cwd`.
+                self.cwd = value
+                    .pointer("/cwd")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
                 let command = value
                     .pointer("/mcp/command")
                     .and_then(serde_json::Value::as_str)
@@ -2021,6 +2058,7 @@ mod tests {
 
     const CONTEXT: &str = "H_sandbox_ana_web";
     const APP_NS: &str = "vnl-app";
+    const FAKE_CWD: &str = "/home/x/workspace";
 
     struct FakeHost;
 
@@ -2094,12 +2132,15 @@ mod tests {
         Silent,
         Auth,
         PromptAuth,
+        LateCancel,
+        DeadStderr,
     }
 
     struct FakeSandbox {
         url: String,
         first_fragment: Arc<AtomicBool>,
         prompt_seen: Arc<AtomicBool>,
+        session_new_cwd: Arc<Mutex<Option<String>>>,
         _task: tokio::task::JoinHandle<()>,
     }
 
@@ -2111,8 +2152,10 @@ mod tests {
             let address = listener.local_addr().expect("adresse locale");
             let first_fragment = Arc::new(AtomicBool::new(false));
             let prompt_seen = Arc::new(AtomicBool::new(false));
+            let session_new_cwd = Arc::new(Mutex::new(None));
             let first = Arc::clone(&first_fragment);
             let prompt = Arc::clone(&prompt_seen);
+            let cwd = Arc::clone(&session_new_cwd);
             let task = tokio::spawn(async move {
                 loop {
                     let Ok((stream, _)) = listener.accept().await else {
@@ -2120,8 +2163,9 @@ mod tests {
                     };
                     let first = Arc::clone(&first);
                     let prompt = Arc::clone(&prompt);
+                    let cwd = Arc::clone(&cwd);
                     tokio::spawn(async move {
-                        serve(mode, stream, first, prompt).await;
+                        serve(mode, stream, first, prompt, cwd).await;
                     });
                 }
             });
@@ -2129,16 +2173,19 @@ mod tests {
                 url: format!("ws://{address}/acp"),
                 first_fragment,
                 prompt_seen,
+                session_new_cwd,
                 _task: task,
             }
         }
     }
 
+    #[allow(clippy::too_many_lines)] // relay.sdd : la fausse sandbox unique sert tous les Scenarios.
     async fn serve(
         mode: Mode,
         stream: tokio::net::TcpStream,
         first_fragment: Arc<AtomicBool>,
         prompt_seen: Arc<AtomicBool>,
+        session_new_cwd: Arc<Mutex<Option<String>>>,
     ) {
         let mut socket = tokio_tungstenite::accept_async(stream)
             .await
@@ -2156,10 +2203,12 @@ mod tests {
         }
         send(
             &mut socket,
-            serde_json::json!({"type":"started","mcp":{"command":"vanyline-maint","args":["mcp-bridge","/tmp/fake-acp.sock"]}}),
+            serde_json::json!({"type":"started","cwd":FAKE_CWD,"mcp":{"command":"vanyline-maint","args":["mcp-bridge","/tmp/fake-acp.sock"]}}),
         )
         .await;
         let mut pad_waiting = false;
+        let mut prompt_count = 0_u32;
+        let mut first_prompt: Option<serde_json::Value> = None;
         loop {
             let message = receive(&mut socket).await;
             match message["type"].as_str() {
@@ -2176,6 +2225,8 @@ mod tests {
                             .await;
                         }
                         Some("session/new") => {
+                            *session_new_cwd.lock().expect("capture lisible") =
+                                line["params"]["cwd"].as_str().map(str::to_string);
                             send_acp(
                                 &mut socket,
                                 serde_json::json!({"jsonrpc":"2.0","id":line["id"],"result":{"sessionId":"acp-session"}}),
@@ -2211,6 +2262,33 @@ mod tests {
                                         serde_json::json!({"jsonrpc":"2.0","id":line["id"],"error":{"code":-32000,"message":"authentication required"}}),
                                     )
                                     .await;
+                                }
+                                Mode::LateCancel => {
+                                    prompt_count = prompt_count.saturating_add(1);
+                                    if prompt_count == 1 {
+                                        first_prompt = Some(line.clone());
+                                        prompt_seen.store(true, Ordering::SeqCst);
+                                    } else if let Some(first) = first_prompt.take() {
+                                        // annulation tardive : l'agent répond `cancelled`
+                                        // au premier prompt, après l'envoi du message suivant.
+                                        send_acp(
+                                            &mut socket,
+                                            serde_json::json!({"jsonrpc":"2.0","id":first["id"],"result":{"stopReason":"cancelled"}}),
+                                        )
+                                        .await;
+                                        send_fragment(&mut socket, "deuxième").await;
+                                        send_end(&mut socket, &line).await;
+                                    }
+                                }
+                                Mode::DeadStderr => {
+                                    let stderr = format!("{}TAIL-MARKER", "a".repeat(2_000));
+                                    send(
+                                        &mut socket,
+                                        serde_json::json!({"type":"exit","code":3,"stderr":stderr}),
+                                    )
+                                    .await;
+                                    let _ = socket.close(None).await;
+                                    return;
                                 }
                                 Mode::Silent | Mode::NotFound | Mode::Auth => {}
                             }
@@ -2308,7 +2386,7 @@ mod tests {
         sandbox: FakeSandbox,
     }
 
-    #[allow(clippy::too_many_lines)] // relay.sdd : la fixture unique construit les six Scenarios.
+    #[allow(clippy::too_many_lines)] // relay.sdd : la fixture unique construit les Scenarios.
     async fn fixture(mode: Mode) -> Fixture {
         let db = crate::db::test_support::real_db().await;
         ensure_catalog(&db).await.expect("catalogue publié");
@@ -2783,6 +2861,118 @@ mod tests {
             "erreur -32000 rendue en processus mort: {stream}"
         );
         assert!(stream.contains("terminal"));
+    }
+
+    /// Scenario: le répertoire vient de la sandbox
+    #[tokio::test]
+    async fn le_repertoire_vient_de_la_sandbox() {
+        let fixture = fixture(Mode::Normal).await;
+        let id = open_external(&fixture).await;
+        assert_eq!(
+            message(&fixture, &id, &fixture.cookie_ana).await.status(),
+            StatusCode::ACCEPTED
+        );
+        let mut captured = None;
+        for _ in 0..100 {
+            captured = fixture
+                .sandbox
+                .session_new_cwd
+                .lock()
+                .expect("capture lisible")
+                .clone();
+            if captured.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            captured.as_deref(),
+            Some(FAKE_CWD),
+            "`session/new` ne porte pas le `cwd` de `started`"
+        );
+    }
+
+    /// Scenario: annulation tardive
+    #[tokio::test]
+    async fn annulation_tardive() {
+        let fixture = fixture(Mode::LateCancel).await;
+        let id = open_external(&fixture).await;
+        assert_eq!(
+            message(&fixture, &id, &fixture.cookie_ana).await.status(),
+            StatusCode::ACCEPTED
+        );
+        for _ in 0..100 {
+            if fixture.sandbox.prompt_seen.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(fixture.sandbox.prompt_seen.load(Ordering::SeqCst));
+        let cancel = || async {
+            json(
+                call(
+                    &fixture.app,
+                    "POST",
+                    &format!("/api/v1/lymaille/conversations/{id}/cancel"),
+                    &fixture.cookie_ana,
+                    None,
+                )
+                .await,
+            )
+            .await
+        };
+        assert_eq!(cancel().await["cancelled"], true);
+        // Le pilote clot le tour annulé ; on attend qu'il ait libéré le tour.
+        for _ in 0..100 {
+            if cancel().await["cancelled"] == false {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let flux = events(&fixture, &id, &fixture.cookie_ana).await;
+        assert_eq!(
+            message(&fixture, &id, &fixture.cookie_ana).await.status(),
+            StatusCode::ACCEPTED
+        );
+        let stream = sse_until_end(flux).await;
+        assert!(
+            stream.contains("\"turn\":2"),
+            "second tour absent: {stream}"
+        );
+        assert!(
+            stream.contains("\"outcome\":\"valid\""),
+            "second tour non clos validement: {stream}"
+        );
+        assert!(
+            !stream.contains("\"outcome\":\"cancelled\""),
+            "la réponse annulée tardive clot le second tour: {stream}"
+        );
+    }
+
+    /// Scenario: la fin de l'erreur
+    #[tokio::test]
+    async fn la_fin_de_erreur() {
+        let fixture = fixture(Mode::DeadStderr).await;
+        let id = open_external(&fixture).await;
+        // L'abonné s'inscrit avant l'envoi : le processus meurt pendant le tour.
+        let flux = events(&fixture, &id, &fixture.cookie_ana).await;
+        assert_eq!(
+            message(&fixture, &id, &fixture.cookie_ana).await.status(),
+            StatusCode::ACCEPTED
+        );
+        let stream = sse_until_end(flux).await;
+        assert!(
+            stream.contains("VNL-APP-ACP-003"),
+            "échec de processus mort absent: {stream}"
+        );
+        assert!(
+            stream.contains("TAIL-MARKER"),
+            "la fin de l'erreur standard est absente: {stream}"
+        );
+        assert!(
+            !stream.contains(&"a".repeat(1_500)),
+            "c'est le début, et non la fin, de l'erreur standard qui est gardé: {stream}"
+        );
     }
 
     #[tokio::test(start_paused = true)]
