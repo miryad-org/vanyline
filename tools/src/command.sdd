@@ -133,9 +133,8 @@ Handles:
     best-effort : valeur de retour ignorée, ESRCH (déjà mort) et toute autre erreur
     non remontés ; @CommandTimeout est la seule erreur propagée. Le kill est gardé
     par l'@Option de `child.id()` (`None` impossible juste après spawn, cf. `Tasks`).
-  Annulation par l'appelant — si le futur rendu par @execute est abandonné (drop)
-    par son appelant, kill_on_drop tue le `sh` direct mais AUCUN kill de groupe
-    n'existe sur ce chemin : les descendants en arrière-plan survivent (cf. `Tasks`).
+  Annulation par l'appelant — un futur de @execute abandonné (drop) tue tout le groupe de
+    processus (voir `Must`).
   Unsafe — l'appel kill(2) est le seul bloc `unsafe` du fichier, exempté par
     `#[allow(unsafe_code)]` + commentaire SAFETY d'une ligne : l'un des trois sites
     `libc` légitimes pour lesquels `tooling.sdd` maintient `unsafe_code = deny` (et
@@ -223,11 +222,6 @@ Tasks:
     `timeout_secs` dans le sandbox lance une exécution SANS AUCUNE limite (seul le
     cli force 30, hors de ce fichier). Imposer 30 côté sandbox, défaut 30 ici, ou
     corriger le texte du schéma ?
-  [?] Annulation par l'appelant (futur rendu par @execute dropé) : kill_on_drop tue
-    le `sh` direct mais il n'y a pas de kill de groupe sur ce chemin — les
-    descendants `&` en arrière-plan survivent à l'annulation. Corriger (kill de
-    groupe au Drop) ou considérer que l'annulation n'arrive jamais (MCP
-    n'interrompt pas) ?
   [?] Erreur de permission sur `cwd` (metadata en EACCES) : remonte @ToolsError::Io
     (VNL-TLS-009), jamais @PermissionDenied (VNL-TLS-004, variante jamais utilisée
     par ce fichier). Volonté (« le lint n'est pas le lieu du refus ») ou erreur
@@ -487,5 +481,4 @@ Scenario: future_annulee_tue_le_fils_direct
     (`timeout_secs` 0, marqueur unique) est starté une fois puis abandonné (drop —
     annulation à la source par l'appelant)
   When on attend un court instant puis on cherche le processus (par nom)
-  Then le `sh`/fils direct n'est plus là (kill_on_drop) — les descendants en
-    arrière-plan survivent faute de kill de groupe sur ce chemin (cf. `Tasks`)
+  Then le `sh`/fils direct n'est plus là, ni ses descendants (kill du groupe)

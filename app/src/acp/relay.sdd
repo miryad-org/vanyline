@@ -53,6 +53,11 @@ Must:
   Au plus 4 processus vivants par utilisateur (`VNL-APP-ACP-005`).
   `DELETE` ferme le processus puis laisse la crate supprimer.
   Toute fonction refuse (404) la session d'un autre utilisateur, sans rien révéler.
+  `session/new` reçoit pour répertoire le `cwd` de `started` ; jamais un chemin codé en dur.
+  Un abonné qui arrive hors d'un tour ne reçoit rien du tour terminé : il attend le suivant. Le rejeu ne vaut que pendant un tour actif.
+  Erreur `-32000` (authentification) à `session/prompt` : le tour échoue en `VNL-APP-ACP-004`, pas en `-003`.
+  La réponse tardive à un `session/prompt` annulé est reconnue par son identifiant et ignorée : elle ne clôt jamais le tour suivant.
+  La fin de l'erreur standard gardée dans un échec est sa DERNIÈRE partie (1024 caractères au plus).
 
 Must not:
   Donner à la sandbox ou au processus un jeton de l'utilisateur ; journaliser un message, un script, un résultat ou une ligne
@@ -91,5 +96,31 @@ Scenario: autrui et sessions ordinaires
   When Bob appelle la première, Ana la seconde
   Then 404 pour Bob ; la seconde se comporte comme avant
 
+Scenario: deux tours de suite
+  Given une session dont le premier tour est terminé
+  When un abonné arrive puis un second message est envoyé
+  Then il ne reçoit que les événements du second tour
+
+Scenario: le répertoire vient de la sandbox
+  Given une sandbox dont `started.cwd` vaut `/home/x/workspace`
+  When la session est ouverte dans le processus
+  Then `session/new` porte ce répertoire
+
+Scenario: authentification refusée au message
+  Given un agent qui répond `-32000` à `session/prompt`
+  When le message est envoyé
+  Then le tour échoue en `VNL-APP-ACP-004`
+
+Scenario: annulation tardive
+  Given un tour annulé dont l'agent répond `cancelled` après l'envoi du message suivant
+  When cette réponse arrive
+  Then le second tour continue
+
+Scenario: la fin de l'erreur
+  Given un processus mort après une longue erreur standard
+  When le tour échoue
+  Then le texte porte ses derniers caractères
+
 Tasks:
+  [ ] Corrections de la validation alpha.9 (2027-01-02) : rejeu, cwd, authentification, annulation tardive, fin d'erreur.
   [ ] 0.2.0 relais des sessions externes ; tests d'abord.

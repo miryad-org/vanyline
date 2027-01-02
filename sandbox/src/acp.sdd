@@ -43,6 +43,8 @@ Must:
     exécutable, le message nommant la commande ; `VNL-SBX-ACP-003` lancement refusé pour une autre raison.
   Une ligne de plus de 8 Mio, d'un côté ou de l'autre, ferme la connexion en `VNL-SBX-ACP-001`.
   Au plus 4 processus en même temps par sandbox ; au-delà, `VNL-SBX-ACP-003`.
+  Découpage en lignes (agent, MCP, les deux sens de `mcp-bridge`) : aucun octet n'est perdu. Ce qui suit un `\n` dans un bloc lu est gardé pour la ligne suivante, et une lecture interrompue (`select!`) garde la ligne partielle : le lecteur porte son tampon d'un appel à l'autre.
+  `started` porte aussi `"cwd"` : le répertoire de travail du processus (`sandbox_root`).
 
 Must not:
   Journaliser une ligne relayée, une valeur d'`env` ou l'erreur standard du processus ; interpréter un argument par un shell ;
@@ -94,5 +96,21 @@ Scenario: sans jeton
   When `GET /acp`
   Then 401
 
+Scenario: plusieurs lignes en une écriture
+  Given un agent factice qui écrit trois lignes d'un coup, dont une de 20 000 octets
+  When le relais les lit, et de même `mcp-bridge` dans ses deux sens
+  Then les trois lignes arrivent entières et dans l'ordre
+
+Scenario: ligne partielle interrompue
+  Given une ligne de l'agent arrivée à moitié
+  When un message `acp` d'`app` arrive avant la fin de la ligne
+  Then la ligne arrive ensuite entière
+
+Scenario: started dit le répertoire
+  Given une sandbox
+  When le processus est lancé
+  Then `started.cwd` vaut `sandbox_root`
+
 Tasks:
+  [ ] Lignes perdues par le découpage et `cwd` dans `started` (validation alpha.9, 2027-01-02) : tests d'abord, par la route.
   [ ] 0.2.0 relais d'agent et pont MCP ; tests d'abord.

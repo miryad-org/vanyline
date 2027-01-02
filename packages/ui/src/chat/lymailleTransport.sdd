@@ -80,6 +80,7 @@ Must:
   Ne rien journaliser du contenu des messages ni des scripts.
   **Todo (0.2.0)** : l'événement `todo_changed` est transmis à l'hôte avec `payload` = la liste `items` de l'événement.
   **Durée du raisonnement (0.2.0)** : une partie `reasoning` terminée porte sa durée : en direct, mesurée entre le premier `reasoning_delta` et le premier autre morceau du tour ; à la relecture, `duration_ms` de l'événement (somme des fragments regroupés). L'affichage dit « Raisonnement · 3,2 s » (« · 12 s » au-delà de 10 s, « · 2 min 05 » au-delà d'une minute) ; sans durée connue, « Raisonnement » seul.
+  Tour en échec dont `code` commence par `VNL-APP-ACP-` : le message affiché est ce `code` (texte écrit par `app` pour l'utilisateur), et non « Le tour a échoué. ».
 
 Must not:
   Appeler `fetch` directement (le port est injecté) ; inventer un champ absent des événements.
@@ -218,7 +219,13 @@ Scenario: la durée du raisonnement s'affiche
   When les messages sont rendus
   Then « Raisonnement · 2,0 s », « Raisonnement · 3,2 s », « Raisonnement »
 
+Scenario: l'échec d'un agent externe est lisible
+  Given un `turn_ended` en échec, `response` vide, `code` = `VNL-APP-ACP-002: commande introuvable`
+  When le flux est traduit
+  Then l'erreur affichée porte ce texte
+
 Tasks:
+  [ ] Afficher l'erreur d'un agent externe (validation alpha.9, 2027-01-02).
   [ ] 0.2.0 durée du raisonnement ; après miryad-core 0.15.0 ; tests d'abord.
   [ ] 0.2.0 `todo_changed` porte la liste ; après miryad-core 0.15.0 ; test d'abord.
   [x] 0.2.0 : `inspection` sur `data-script`, partie `data-subagent` ; après l'intégration de miryad-core 0.13.0 ; tests d'abord.
