@@ -16,7 +16,7 @@ use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{State, WebSocketUpgrade};
 use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 
@@ -71,6 +71,8 @@ pub enum ServerMessage {
     Started {
         /// Commande et socket du pont MCP.
         mcp: McpCommand,
+        /// Répertoire de travail du processus (`sandbox_root`, acp.sdd `Must`).
+        cwd: String,
     },
     /// Ligne lue sur la sortie standard du processus agent.
     Acp {
@@ -269,6 +271,8 @@ struct Agent {
     listener: UnixListener,
     socket_dir: SocketDir,
     guard: ProcessGuard,
+    /// Répertoire de travail du processus : `config.sandbox_root`.
+    cwd: PathBuf,
 }
 
 impl Agent {
@@ -281,6 +285,7 @@ impl Agent {
                     self.socket_dir.socket().to_string_lossy().into_owned(),
                 ],
             },
+            cwd: self.cwd.to_string_lossy().into_owned(),
         }
     }
 }
@@ -425,40 +430,88 @@ fn spawn_agent(config: &Config, message: &ClientMessage) -> Result<Agent, AcpErr
         listener,
         socket_dir,
         guard,
+        cwd: config.sandbox_root.clone(),
     })
 }
 
-async fn read_line_bounded<R>(reader: &mut R, line: &mut Vec<u8>) -> io::Result<Option<Vec<u8>>>
-where
-    R: AsyncRead + Unpin,
-{
-    line.clear();
-    let mut chunk = [0u8; 8_192];
-    loop {
-        let read = reader.read(&mut chunk).await?;
-        if read == 0 {
-            return if line.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(std::mem::take(line)))
-            };
+/// Lecteur de lignes borné qui **possède son tampon** (acp.sdd `Must` :
+/// découpage en lignes, aucun octet perdu). Ce qui suit un `\n` dans un bloc
+/// lu reste dans le tampon pour la ligne suivante ; une lecture interrompue
+/// (`select!` qui gagne sur une autre branche) ne perd pas la ligne partielle :
+/// le tampon vit dans le lecteur, d'un appel à l'autre. La limite est de
+/// 8 Mio par ligne, d'un côté ou de l'autre.
+struct LineReader<R> {
+    reader: R,
+    /// Ligne partielle en cours + reste brut d'un bloc lu (peut contenir des
+    /// `\n` : la ligne suivante est alors déjà complète dans le tampon).
+    buffer: Vec<u8>,
+}
+
+impl<R> LineReader<R> {
+    fn new(reader: R) -> Self {
+        Self {
+            reader,
+            buffer: Vec::new(),
         }
-        for &byte in &chunk[..read] {
-            if byte == b'\n' {
+    }
+}
+
+impl<R: AsyncRead + Unpin> LineReader<R> {
+    /// Rend la ligne suivante sans son `\n` terminal (`\r\n` aminci), ou `None`
+    /// à la fin du flux (une dernière ligne sans `\n` est rendue telle quelle).
+    ///
+    /// # Errors
+    ///
+    /// Rend l'erreur du lecteur sous-jacent, ou `InvalidData` si une ligne
+    /// dépasse 8 Mio.
+    async fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
+        let mut chunk = [0u8; 8_192];
+        loop {
+            // Une ligne déjà complète dans le tampon : reste d'un bloc lu
+            // précédent, plusieurs `\n` dans un même bloc.
+            if let Some(position) = self.buffer.iter().position(|&byte| byte == b'\n') {
+                let mut line: Vec<u8> = self.buffer.drain(..position.saturating_add(1)).collect();
+                line.pop();
                 if line.last() == Some(&b'\r') {
                     line.pop();
                 }
-                return Ok(Some(std::mem::take(line)));
+                return Ok(Some(line));
             }
-            if line.len() >= MAX_LINE_BYTES {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "ACP line exceeds 8 MiB",
-                ));
+            let read = self.reader.read(&mut chunk).await?;
+            if read == 0 {
+                return if self.buffer.is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(std::mem::take(&mut self.buffer)))
+                };
             }
-            line.push(byte);
+            if let Some(position) = chunk[..read].iter().position(|&byte| byte == b'\n') {
+                // La ligne se complète dans le bloc lu : jusqu'au `\n` rejoint
+                // la partielle ; ce qui suit le `\n` (lignes suivantes
+                // possibles) reste dans le tampon, aucun octet perdu.
+                if self.buffer.len().saturating_add(position) > MAX_LINE_BYTES {
+                    return Err(too_long_line());
+                }
+                self.buffer.extend_from_slice(&chunk[..position]);
+                let mut line = std::mem::take(&mut self.buffer);
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+                self.buffer
+                    .extend_from_slice(&chunk[position.saturating_add(1)..read]);
+                return Ok(Some(line));
+            }
+            // Pas de `\n` dans le bloc : il prolonge la ligne partielle.
+            if self.buffer.len().saturating_add(read) > MAX_LINE_BYTES {
+                return Err(too_long_line());
+            }
+            self.buffer.extend_from_slice(&chunk[..read]);
         }
     }
+}
+
+fn too_long_line() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "ACP line exceeds 8 MiB")
 }
 
 async fn write_line<W>(writer: &mut W, line: &[u8]) -> io::Result<()>
@@ -476,28 +529,28 @@ fn append_stderr_tail(tail: &mut Vec<u8>, bytes: &[u8]) {
     tail.drain(..excess);
 }
 
-async fn bridge_input<R, W>(mut input: R, mut socket: W) -> io::Result<()>
+async fn bridge_input<R, W>(input: R, mut socket: W) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let mut line = Vec::new();
+    let mut reader = LineReader::new(input);
     loop {
-        match read_line_bounded(&mut input, &mut line).await? {
+        match reader.read_line().await? {
             Some(line) => write_line(&mut socket, &line).await?,
             None => return Ok(()),
         }
     }
 }
 
-async fn bridge_output<R, W>(mut socket: R, mut output: W) -> io::Result<()>
+async fn bridge_output<R, W>(socket: R, mut output: W) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let mut line = Vec::new();
+    let mut reader = LineReader::new(socket);
     loop {
-        match read_line_bounded(&mut socket, &mut line).await? {
+        match reader.read_line().await? {
             Some(line) => write_line(&mut output, &line).await?,
             None => return Ok(()),
         }
@@ -605,12 +658,13 @@ async fn session(state: AppState, mut ws: WebSocket) {
     let mut exit_status = None;
     let mut stdout_eof = false;
     let mut stderr_eof = false;
-    let mut stdout_line = Vec::new();
+    // Le lecteur possède son tampon : une lecture stdout interrompue par le
+    // `select!` garde la ligne partielle (acp.sdd `Must`).
+    let mut stdout_reader = LineReader::new(agent.stdout);
     let mut stderr_chunk = [0u8; 8_192];
     let mut stderr_tail = Vec::new();
-    let mut mcp_reader: Option<BufReader<tokio::net::unix::OwnedReadHalf>> = None;
+    let mut mcp_reader: Option<LineReader<tokio::net::unix::OwnedReadHalf>> = None;
     let mut mcp_writer: Option<tokio::net::unix::OwnedWriteHalf> = None;
-    let mut mcp_line = Vec::new();
 
     loop {
         if wait_received && stdout_eof && stderr_eof {
@@ -675,7 +729,7 @@ async fn session(state: AppState, mut ws: WebSocket) {
                     Some(Ok(Message::Close(_)) | Err(_)) | None => return,
                 }
             }
-            line = read_line_bounded(&mut agent.stdout, &mut stdout_line), if !stdout_eof => {
+            line = stdout_reader.read_line(), if !stdout_eof => {
                 match line {
                     Ok(Some(bytes)) => {
                         let Ok(line) = String::from_utf8(bytes) else {
@@ -707,8 +761,7 @@ async fn session(state: AppState, mut ws: WebSocket) {
                 if let Ok((stream, _)) = accepted {
                     let (reader, writer) = stream.into_split();
                     mcp_writer = Some(writer);
-                    mcp_reader = Some(BufReader::new(reader));
-                    mcp_line.clear();
+                    mcp_reader = Some(LineReader::new(reader));
                 } else {
                     send_error(&mut ws, AcpError::launch("cannot accept MCP connection")).await;
                     return;
@@ -716,7 +769,7 @@ async fn session(state: AppState, mut ws: WebSocket) {
             }
             line = async {
                 match mcp_reader.as_mut() {
-                    Some(reader) => read_line_bounded(reader, &mut mcp_line).await,
+                    Some(reader) => reader.read_line().await,
                     None => std::future::pending().await,
                 }
             } => {
@@ -763,6 +816,7 @@ mod tests {
     use std::time::Duration;
     use tokio::io::AsyncReadExt;
     use tokio::io::AsyncWriteExt;
+    use tokio::net::{TcpListener, TcpStream};
     use tower::ServiceExt;
 
     fn config(root: &Path) -> Config {
@@ -781,8 +835,8 @@ mod tests {
     where
         R: AsyncRead + Unpin,
     {
-        let mut line = Vec::new();
-        tokio::time::timeout(Duration::from_secs(5), read_line_bounded(reader, &mut line))
+        let mut line_reader = LineReader::new(reader);
+        tokio::time::timeout(Duration::from_secs(5), line_reader.read_line())
             .await
             .expect("line timeout")
             .expect("line read")
@@ -987,5 +1041,359 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    // ── Harnais WebSocket de la route `/acp` ────────────────────────────────────
+    //
+    // Même approche que `ws/terminal.rs` : client RFC 6455 minimal sur
+    // `TcpStream` (acp.sdd `Depends on` : aucune dépendance nouvelle — aucun
+    // client WebSocket dans le crate), branché sur l'app réelle (`build_app` +
+    // `axum::serve`, comme `main.rs`) sur un port éphémère, authentifié par
+    // `Authorization: Bearer` sur le chemin normal de `require_auth`
+    // (aucun contournement). Les frames entrantes du serveur portent des
+    // payloads > 126 octets (lignes de 20 000 octets) : longueurs étendues
+    // gérées à la lecture ET à l'écriture.
+
+    /// `Sec-WebSocket-Key` de l'exemple RFC 6455 §1.3, réutilisable (handshake
+    /// seulement).
+    const WS_KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
+
+    /// Frame reçue du serveur.
+    #[derive(Debug)]
+    enum Frame {
+        /// Opcode `0x1`.
+        Text(String),
+        /// Opcode `0x8` : `(code, raison)` quand la payload les porte.
+        Close(Option<(u16, String)>),
+        /// Tout autre opcode : ignoré par le harnais.
+        Other,
+    }
+
+    /// Monte l'app réelle sur un port éphémère et rend son adresse.
+    async fn spawn_server(state: AppState) -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, build_app(state)).await.unwrap();
+        });
+        addr
+    }
+
+    /// Jeton d'Owner de test signé par la clé de fixture (auth.sdd `Exposes`).
+    fn owner_token() -> String {
+        test_support::mint_owner_token(
+            test_support::TEST_OWNER,
+            test_support::TEST_AUDIENCE,
+            test_support::TEST_ISSUER,
+            300,
+        )
+    }
+
+    /// Ouvre une session WS réelle sur `GET /acp` avec le jeton d'Owner.
+    async fn ws_connect_acp(addr: std::net::SocketAddr, token: &str) -> TcpStream {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "GET /acp HTTP/1.1\r\n\
+             Host: {addr}\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: {WS_KEY}\r\n\
+             Sec-WebSocket-Version: 13\r\n\
+             Authorization: Bearer {token}\r\n\
+             \r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+
+        // Lecture des en-têtes jusqu'à la ligne vide de fin.
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !head.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).await.unwrap();
+                head.push(byte[0]);
+            }
+        })
+        .await
+        .expect("handshake timed out");
+        let head = String::from_utf8_lossy(&head).into_owned();
+        assert!(
+            head.starts_with("HTTP/1.1 101"),
+            "expected a 101 upgrade, got: {head}"
+        );
+        stream
+    }
+
+    /// Lit une frame du serveur (non masquées, RFC 6455 §5.1), longueurs
+    /// étendues 16 et 64 bits comprises. `None` sur EOF net.
+    async fn read_frame(stream: &mut TcpStream) -> Option<Frame> {
+        let mut hdr = [0u8; 2];
+        match stream.read_exact(&mut hdr).await {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return None,
+            Err(error) => panic!("WS read error: {error}"),
+        }
+        let opcode = hdr[0] & 0x0f;
+        let mut len = u64::from(hdr[1] & 0x7f);
+        match hdr[1] & 0x7f {
+            126 => {
+                let mut ext = [0u8; 2];
+                stream.read_exact(&mut ext).await.unwrap();
+                len = u64::from(u16::from_be_bytes(ext));
+            }
+            127 => {
+                let mut ext = [0u8; 8];
+                stream.read_exact(&mut ext).await.unwrap();
+                len = u64::from_be_bytes(ext);
+            }
+            _ => {}
+        }
+        // Frames serveur non masquées ; si un masque apparaissait quand même,
+        // le retirer plutôt qu'échouer opaquement.
+        let mask = if hdr[1] & 0x80 != 0 {
+            let mut m = [0u8; 4];
+            stream.read_exact(&mut m).await.unwrap();
+            Some(m)
+        } else {
+            None
+        };
+        let mut payload = vec![0u8; usize::try_from(len).expect("frame length fits in usize")];
+        stream.read_exact(&mut payload).await.unwrap();
+        if let Some(m) = mask {
+            for (i, b) in payload.iter_mut().enumerate() {
+                *b ^= m[i & 3];
+            }
+        }
+        Some(match opcode {
+            0x1 => Frame::Text(String::from_utf8_lossy(&payload).into_owned()),
+            0x8 => {
+                if payload.len() >= 2 {
+                    let code = u16::from_be_bytes([payload[0], payload[1]]);
+                    let reason = String::from_utf8_lossy(&payload[2..]).into_owned();
+                    Frame::Close(Some((code, reason)))
+                } else {
+                    Frame::Close(None)
+                }
+            }
+            _ => Frame::Other,
+        })
+    }
+
+    /// Lit la frame suivante avec un délai — une session qui accroche fait
+    /// échouer le test au lieu de bloquer `cargo test` indéfiniment.
+    async fn next_frame(stream: &mut TcpStream, after: Duration) -> Option<Frame> {
+        tokio::time::timeout(after, read_frame(stream))
+            .await
+            .expect("timed out waiting for a WS frame")
+    }
+
+    /// Envoie une frame client masquée (obligatoire, RFC 6455 §5.1), longueur
+    /// étendue 16 bits au-delà de 125 octets.
+    async fn send_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) {
+        let mask = [0x37u8, 0xfa, 0x21, 0x3d];
+        let mut frame = Vec::with_capacity(payload.len().saturating_add(14));
+        frame.push(0x80 | opcode);
+        if payload.len() < 126 {
+            frame.push(0x80 | u8::try_from(payload.len()).expect("length < 126"));
+        } else {
+            frame.push(0x80 | 0x7e);
+            frame.extend_from_slice(
+                &u16::try_from(payload.len())
+                    .expect("length < 65536")
+                    .to_be_bytes(),
+            );
+        }
+        frame.extend_from_slice(&mask);
+        for (i, b) in payload.iter().enumerate() {
+            frame.push(b ^ mask[i & 3]);
+        }
+        stream.write_all(&frame).await.unwrap();
+        stream.flush().await.unwrap();
+    }
+
+    /// Envoie un message texte client.
+    async fn send_text(stream: &mut TcpStream, text: &str) {
+        send_frame(stream, 0x1, text.as_bytes()).await;
+    }
+
+    /// Attend la prochaine frame texte et la parse en JSON brut — le test
+    /// d'échec (avant implémentation) ne dépend pas de la forme des types.
+    async fn recv_json(stream: &mut TcpStream) -> serde_json::Value {
+        match next_frame(stream, Duration::from_secs(10)).await {
+            Some(Frame::Text(text)) => serde_json::from_str(&text).expect("JSON message"),
+            Some(Frame::Close(close)) => panic!("closed before the expected message: {close:?}"),
+            other => panic!("unexpected frame: {other:?}"),
+        }
+    }
+
+    /// Lit une ligne octet par octet : correct quelle que soit la découpe des
+    /// écritures du côté produisant (harnais de test, indépendant du lecteur
+    /// de production).
+    async fn read_line_byte<R>(reader: &mut R) -> Vec<u8>
+    where
+        R: AsyncRead + Unpin,
+    {
+        let mut line = Vec::new();
+        let mut byte = [0u8; 1];
+        loop {
+            let read = tokio::time::timeout(Duration::from_secs(10), reader.read(&mut byte))
+                .await
+                .expect("line timeout")
+                .expect("line read");
+            assert!(read > 0, "EOF before the end of a line");
+            if byte[0] == b'\n' {
+                return line;
+            }
+            line.push(byte[0]);
+        }
+    }
+
+    /// Payload du Scenario « plusieurs lignes en une écriture » : trois lignes
+    /// d'un coup, dont une de 20 000 octets (20 022 octets au total).
+    fn multi_line_payload() -> (String, String) {
+        let long_line = "x".repeat(20_000);
+        let payload = format!("ligne-un\n{long_line}\nligne-trois\n");
+        (payload, long_line)
+    }
+
+    // Scenario: plusieurs lignes en une écriture — volet route : l'agent
+    // factice (`cat`) recopie d'un coup trois lignes, dont une de 20 000
+    // octets ; le relais lit par blocs de 8 192 octets, donc une ligne est
+    // coupée entre deux blocs et d'autres lignes suivent un `\n` dans un même
+    // bloc lu. Aucun octet perdu, ordre respecté (acp.sdd Must).
+    // Scenario: plusieurs lignes en une écriture — volet binaire : `vanyline-
+    // maint mcp-bridge` dans ses deux sens, même payload en une écriture.
+    #[tokio::test]
+    async fn plusieurs_lignes_en_une_ecriture() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("workspace");
+        std::fs::create_dir_all(&root).unwrap();
+        let (payload, long_line) = multi_line_payload();
+        let payload_path = tmp.path().join("payload");
+        std::fs::write(&payload_path, &payload).unwrap();
+
+        // Volet 1 — route `/acp` : agent → app.
+        let addr = spawn_server(state(&root)).await;
+        let mut ws = ws_connect_acp(addr, &owner_token()).await;
+        let spawn = serde_json::json!({
+            "type": "spawn",
+            "command": "cat",
+            "args": [payload_path.to_string_lossy()],
+            "env": {},
+        });
+        send_text(&mut ws, &spawn.to_string()).await;
+        assert_eq!(recv_json(&mut ws).await["type"], "started");
+        for expected in ["ligne-un", long_line.as_str(), "ligne-trois"] {
+            let message = recv_json(&mut ws).await;
+            assert_eq!(message["type"], "acp", "expected a relayed agent line");
+            assert_eq!(message["line"], expected, "line lost by the splitting");
+        }
+        drop(ws);
+
+        // Volet 2 — binaire `vanyline-maint mcp-bridge`, les deux sens.
+        let maint = maint_path();
+        assert!(
+            maint.is_file(),
+            "vanyline-maint must be built for this test: {}",
+            maint.display()
+        );
+        let socket = tmp.path().join("mcp.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let mut child = tokio::process::Command::new(maint)
+            .args(["mcp-bridge", &socket.to_string_lossy()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut child_stdin = child.stdin.take().unwrap();
+        let mut child_stdout = child.stdout.take().unwrap();
+        let (mut connection, _) = listener.accept().await.unwrap();
+
+        // sens agent → socket : les trois lignes en une écriture sur l'entrée
+        // standard du pont.
+        child_stdin.write_all(payload.as_bytes()).await.unwrap();
+        child_stdin.flush().await.unwrap();
+        assert_eq!(read_line_byte(&mut connection).await, b"ligne-un");
+        assert_eq!(read_line_byte(&mut connection).await, long_line.as_bytes());
+        assert_eq!(read_line_byte(&mut connection).await, b"ligne-trois");
+
+        // sens socket → sortie standard : les trois lignes en une écriture sur
+        // la connexion du pont.
+        connection.write_all(payload.as_bytes()).await.unwrap();
+        connection.flush().await.unwrap();
+        assert_eq!(read_line_byte(&mut child_stdout).await, b"ligne-un");
+        assert_eq!(
+            read_line_byte(&mut child_stdout).await,
+            long_line.as_bytes()
+        );
+        assert_eq!(read_line_byte(&mut child_stdout).await, b"ligne-trois");
+
+        drop(child_stdin);
+        drop(connection);
+        tokio::time::timeout(Duration::from_secs(5), child.wait())
+            .await
+            .expect("the bridge exits when a side closes")
+            .unwrap();
+    }
+
+    // Scenario: ligne partielle interrompue — via la route : l'agent écrit une
+    // ligne à moitié (`PAR`, sans `\n`) ; un message `acp` d'`app` arrive avant
+    // sa fin et gagne sur la lecture stdout dans le `select!` ; la ligne doit
+    // arriver ensuite entière (`PARTIEL`).
+    #[tokio::test]
+    async fn ligne_partielle_interrompue() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("workspace");
+        std::fs::create_dir_all(&root).unwrap();
+        // `READY` synchronise le test sur le relais ; `PAR` part à 0,3 s (le
+        // relais, bloqué en lecture, la consomme immédiatement), le message
+        // d'`app` arrive à 0,5 s, `TIEL` complète la ligne à 0,9 s.
+        let script = "printf 'READY\\n'; sleep 0.3; printf 'PAR'; sleep 0.6; printf 'TIEL\\n'";
+        let addr = spawn_server(state(&root)).await;
+        let mut ws = ws_connect_acp(addr, &owner_token()).await;
+        let spawn = serde_json::json!({
+            "type": "spawn",
+            "command": "sh",
+            "args": ["-c", script],
+            "env": {},
+        });
+        send_text(&mut ws, &spawn.to_string()).await;
+        assert_eq!(recv_json(&mut ws).await["type"], "started");
+        let ready = recv_json(&mut ws).await;
+        assert_eq!(ready["type"], "acp");
+        assert_eq!(ready["line"], "READY");
+
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        send_text(&mut ws, r#"{"type":"acp","line":"ping"}"#).await;
+
+        let line = recv_json(&mut ws).await;
+        assert_eq!(line["type"], "acp");
+        assert_eq!(
+            line["line"], "PARTIEL",
+            "the partial line was lost by the interrupted read"
+        );
+    }
+
+    // Scenario: started dit le répertoire — via la route : `started.cwd` vaut
+    // `sandbox_root`, le répertoire de travail du processus.
+    #[tokio::test]
+    async fn started_dit_le_repertoire() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("workspace");
+        std::fs::create_dir_all(&root).unwrap();
+        let addr = spawn_server(state(&root)).await;
+        let mut ws = ws_connect_acp(addr, &owner_token()).await;
+        send_text(
+            &mut ws,
+            r#"{"type":"spawn","command":"cat","args":[],"env":{}}"#,
+        )
+        .await;
+        let started = recv_json(&mut ws).await;
+        assert_eq!(started["type"], "started");
+        assert_eq!(
+            started["cwd"],
+            serde_json::Value::String(root.to_string_lossy().into_owned()),
+            "started must carry the process working directory"
+        );
     }
 }
