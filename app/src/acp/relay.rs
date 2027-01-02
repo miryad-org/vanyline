@@ -563,12 +563,20 @@ impl RelayRuntime {
         id: &SessionId,
     ) -> (VecDeque<SessionEvent>, broadcast::Receiver<SessionEvent>) {
         let mut inner = self.lock();
+        // relay.sdd : le rejeu ne vaut que pendant un tour actif ; hors d'un tour,
+        // l'abonné attend le suivant.
+        let turn_active = inner.active.contains_key(id.as_str());
         let slot = inner
             .events
             .entry(id.as_str().to_string())
             .or_insert_with(EventSlot::new);
         let receiver = slot.sender.subscribe();
-        (slot.current.iter().cloned().collect(), receiver)
+        let replay = if turn_active {
+            slot.current.iter().cloned().collect()
+        } else {
+            VecDeque::new()
+        };
+        (replay, receiver)
     }
 
     fn sender(&self, id: &SessionId) -> Option<mpsc::UnboundedSender<DriverCommand>> {
@@ -1603,7 +1611,15 @@ impl DriverState {
                         SessionOutcome::Valid
                     };
                     let code = if outcome == SessionOutcome::Failed {
-                        Some(AcpFailure::process_dead(&error.unwrap_or_default()).message())
+                        let error = error.unwrap_or_default();
+                        // relay.sdd : une erreur -32000 à `session/prompt` est une erreur
+                        // d'authentification (VNL-APP-ACP-004), pas un processus mort.
+                        let failure = if error == "-32000" || error == "VNL-APP-ACP-004" {
+                            AcpFailure::authentication()
+                        } else {
+                            AcpFailure::process_dead(&error)
+                        };
+                        Some(failure.message())
                     } else {
                         None
                     };
@@ -2077,6 +2093,7 @@ mod tests {
         NotFound,
         Silent,
         Auth,
+        PromptAuth,
     }
 
     struct FakeSandbox {
@@ -2187,6 +2204,13 @@ mod tests {
                                     tokio::time::sleep(Duration::from_millis(400)).await;
                                     send_fragment(&mut socket, " second").await;
                                     send_end(&mut socket, &line).await;
+                                }
+                                Mode::PromptAuth => {
+                                    send_acp(
+                                        &mut socket,
+                                        serde_json::json!({"jsonrpc":"2.0","id":line["id"],"error":{"code":-32000,"message":"authentication required"}}),
+                                    )
+                                    .await;
                                 }
                                 Mode::Silent | Mode::NotFound | Mode::Auth => {}
                             }
@@ -2693,6 +2717,58 @@ mod tests {
     async fn authentification_refusee() {
         let fixture = fixture(Mode::Auth).await;
         let id = open_external(&fixture).await;
+        // L'abonné s'inscrit avant l'envoi : le refus de lancement clot le tour
+        // pendant la requête de message, hors de tout rejeu (relay.sdd).
+        let flux = events(&fixture, &id, &fixture.cookie_ana).await;
+        assert_eq!(
+            message(&fixture, &id, &fixture.cookie_ana).await.status(),
+            StatusCode::ACCEPTED
+        );
+        let stream = sse_until_end(flux).await;
+        assert!(
+            stream.contains("VNL-APP-ACP-004"),
+            "code d'authentification absent: {stream}"
+        );
+        assert!(stream.contains("terminal"));
+    }
+
+    /// Scenario: deux tours de suite
+    #[tokio::test]
+    async fn deux_tours_de_suite() {
+        let fixture = fixture(Mode::Normal).await;
+        let id = open_external(&fixture).await;
+        assert_eq!(
+            message(&fixture, &id, &fixture.cookie_ana).await.status(),
+            StatusCode::ACCEPTED
+        );
+        let premier = sse_until_end(events(&fixture, &id, &fixture.cookie_ana).await).await;
+        assert!(
+            premier.contains("event: turn_ended"),
+            "premier tour incomplet"
+        );
+        // L'abonné s'inscrit hors d'un tour, puis le second message part :
+        // il ne doit recevoir que les événements du second tour.
+        let flux = events(&fixture, &id, &fixture.cookie_ana).await;
+        assert_eq!(
+            message(&fixture, &id, &fixture.cookie_ana).await.status(),
+            StatusCode::ACCEPTED
+        );
+        let stream = sse_until_end(flux).await;
+        assert!(
+            stream.contains("\"turn\":2"),
+            "second tour absent: {stream}"
+        );
+        assert!(
+            !stream.contains("\"turn\":1"),
+            "rejeu du tour terminé hors d'un tour actif: {stream}"
+        );
+    }
+
+    /// Scenario: authentification refusée au message
+    #[tokio::test]
+    async fn authentification_refusee_au_message() {
+        let fixture = fixture(Mode::PromptAuth).await;
+        let id = open_external(&fixture).await;
         assert_eq!(
             message(&fixture, &id, &fixture.cookie_ana).await.status(),
             StatusCode::ACCEPTED
@@ -2701,6 +2777,10 @@ mod tests {
         assert!(
             stream.contains("VNL-APP-ACP-004"),
             "code d'authentification absent: {stream}"
+        );
+        assert!(
+            !stream.contains("VNL-APP-ACP-003"),
+            "erreur -32000 rendue en processus mort: {stream}"
         );
         assert!(stream.contains("terminal"));
     }
