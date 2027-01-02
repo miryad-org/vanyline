@@ -90,6 +90,20 @@ function hostSse(sessionId: string, kind: string, payload: unknown): string {
   ].join('\n');
 }
 
+/** Trames SSE d'un `todo_changed` (la liste COMPLÈTE, 0.2.0) suivi de la fin
+ *  du tour. */
+function todoSse(sessionId: string, items: lymaille.TodoEntry[]): string {
+  return [
+    'event: todo_changed',
+    `data: {"session":"${sessionId}","at":"2026-12-01T00:00:01Z","kind":{"type":"todo_changed","items":${JSON.stringify(items)}}}`,
+    '',
+    'event: turn_ended',
+    `data: {"session":"${sessionId}","at":"2026-12-01T00:00:02Z","kind":{"type":"turn_ended","turn":1,"outcome":"valid","response":""}}`,
+    '',
+    '',
+  ].join('\n');
+}
+
 beforeEach(() => {
   calls.length = 0;
   routes = [];
@@ -638,6 +652,133 @@ describe('ContextChat', () => {
 
     expect(router.currentRoute.value.name).toBe('project');
     expect(router.currentRoute.value.params.projectName).toBe('web');
+  });
+
+  // Scenario: la todo avance sous les yeux
+  it('la todo avance sous les yeux', async () => {
+    // Deux tours : le premier apporte la liste à deux tâches (aucune faite),
+    // le second la première passée à `done`.
+    const premiere: lymaille.TodoEntry[] = [
+      { id: 1, text: 'lire le dépôt', status: 'pending' },
+      { id: 2, text: 'écrire le rapport', status: 'pending' },
+    ];
+    const seconde: lymaille.TodoEntry[] = [
+      { id: 1, text: 'lire le dépôt', status: 'done' },
+      { id: 2, text: 'écrire le rapport', status: 'pending' },
+    ];
+    let tours = 0;
+    on('GET', /\/events$/, () => {
+      tours += 1;
+      return sse(todoSse('sess-1', tours === 1 ? premiere : seconde));
+    });
+
+    const wrapper = mount(ContextChat, {
+      props: { kind: 'project', data: { project_name: 'demo' } },
+    });
+    await settle();
+
+    // Garde anti-vacuité : sans événement, pas de bandeau.
+    expect(wrapper.find('.chat-todo').exists()).toBe(false);
+
+    // Premier tour : le flux apporte la liste — le bandeau apparaît.
+    await wrapper.find('textarea').setValue('avance');
+    await wrapper.find('form').trigger('submit');
+    await settle();
+    expect(wrapper.find('.chat-todo__count').text()).toContain('Tâches 0/2');
+
+    // Second tour : la première tâche est faite — le compteur suit.
+    await wrapper.find('textarea').setValue('encore');
+    await wrapper.find('form').trigger('submit');
+    await settle();
+    expect(wrapper.find('.chat-todo__count').text()).toContain('Tâches 1/2');
+  });
+
+  // Scenario: déplier la todo
+  it('déplier la todo', async () => {
+    const trois: lymaille.TodoEntry[] = [
+      { id: 1, text: 'lire le dépôt', status: 'done' },
+      { id: 2, text: 'écrire le rapport', status: 'in_progress' },
+      { id: 3, text: 'relire les tests', status: 'pending' },
+    ];
+    // La deuxième tâche est faite, la troisième passe en cours.
+    const apres: lymaille.TodoEntry[] = [
+      { id: 1, text: 'lire le dépôt', status: 'done' },
+      { id: 2, text: 'écrire le rapport', status: 'done' },
+      { id: 3, text: 'relire les tests', status: 'in_progress' },
+    ];
+    let tours = 0;
+    on('GET', /\/events$/, () => {
+      tours += 1;
+      return sse(todoSse('sess-1', tours === 1 ? trois : apres));
+    });
+
+    const wrapper = mount(ContextChat, {
+      props: { kind: 'project', data: { project_name: 'demo' } },
+    });
+    await settle();
+
+    await wrapper.find('textarea').setValue('avance');
+    await wrapper.find('form').trigger('submit');
+    await settle();
+
+    // Replié (défaut) : « Tâches 1/3 », la tâche en cours, la liste absente.
+    const enTete = wrapper.get('.chat-todo__header');
+    expect(enTete.attributes('aria-expanded')).toBe('false');
+    expect(enTete.text()).toContain('Tâches 1/3');
+    expect(enTete.text()).toContain('écrire le rapport');
+    expect(wrapper.find('.chat-todo__list').exists()).toBe(false);
+
+    // Déplié au clic sur l'en-tête : les trois lignes dans l'ordre, chaque
+    // état avec un signe et un nom accessible. La faite est barrée par sa
+    // classe d'état (jsdom ne calcule pas le barré — cf.
+    // `feuille_plein_ecran_sous_md`).
+    await enTete.trigger('click');
+    const lignes = wrapper.findAll('.chat-todo__item');
+    expect(lignes).toHaveLength(3);
+    expect(lignes[0]!.classes()).toContain('chat-todo__item--done');
+    expect(lignes[0]!.text()).toContain('lire le dépôt');
+    expect(lignes[1]!.classes()).toContain('chat-todo__item--in_progress');
+    expect(lignes[1]!.text()).toContain('écrire le rapport');
+    expect(lignes[2]!.classes()).toContain('chat-todo__item--pending');
+    expect(lignes[2]!.text()).toContain('relire les tests');
+    expect(lignes[0]!.text()).toContain('faite');
+    expect(lignes[1]!.text()).toContain('en cours');
+    expect(lignes[2]!.text()).toContain('à venir');
+
+    // Une tâche change (second tour) : la liste suit ET le bandeau reste
+    // déplié (l'état est gardé pendant que la liste avance).
+    await wrapper.find('textarea').setValue('suite');
+    await wrapper.find('form').trigger('submit');
+    await settle();
+
+    expect(wrapper.get('.chat-todo__header').attributes('aria-expanded')).toBe('true');
+    const misesAJour = wrapper.findAll('.chat-todo__item');
+    expect(misesAJour).toHaveLength(3);
+    expect(misesAJour[1]!.classes()).toContain('chat-todo__item--done');
+    expect(misesAJour[2]!.classes()).toContain('chat-todo__item--in_progress');
+    expect(wrapper.get('.chat-todo__count').text()).toContain('Tâches 2/3');
+  });
+
+  // Scenario: pas de todo
+  it('pas de todo', async () => {
+    // Historique sans tâche (défaut du harnais) et flux sans `todo_changed`.
+    on('GET', /\/events$/, () => sse(turnSse('sess-1', 'salut')));
+
+    const wrapper = mount(ContextChat, {
+      props: { kind: 'project', data: { project_name: 'demo' } },
+    });
+    await settle();
+
+    // Garde anti-vacuité : le chat est bien rendu.
+    expect(wrapper.findComponent(ChatWindow).exists()).toBe(true);
+    // Aucun bandeau.
+    expect(wrapper.find('.chat-todo').exists()).toBe(false);
+
+    // Un tour complet sans `todo_changed` ne fait rien apparaître.
+    await wrapper.find('textarea').setValue('bonjour');
+    await wrapper.find('form').trigger('submit');
+    await settle();
+    expect(wrapper.find('.chat-todo').exists()).toBe(false);
   });
 
   // Scenario « envoyer la sélection à l'assistant » (ide.sdd) : la prop

@@ -45,7 +45,7 @@ function fakeClient(overrides: Partial<LymailleClient> = {}): LymailleClient {
     createConversation: vi.fn(async () => ({ id: 'new-1', kind: 'work' as const, agent_id: '', context: '' })),
     listConversations: vi.fn(async () => [] as lymaille.SessionItem[]),
     sendMessage: vi.fn(async () => {}),
-    history: vi.fn(async () => ({ events: [] as lymaille.SessionEvent[], subagents: [] })),
+    history: vi.fn(async () => ({ events: [] as lymaille.SessionEvent[], subagents: [], todo: [] })),
     cancel: vi.fn(async () => ({ cancelled: true })),
     resume: vi.fn(async () => ({ id: '', kind: 'work' as const, agent_id: '', context: '', notices: [] })),
     close: vi.fn(async () => {}),
@@ -319,7 +319,7 @@ describe('contextChatBackend (lymaille)', () => {
         kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'réponse' },
       },
     ];
-    const client = fakeClient({ history: vi.fn(async () => ({ events, subagents: [] })) });
+    const client = fakeClient({ history: vi.fn(async () => ({ events, subagents: [], todo: [] })) });
 
     const backend = contextChatBackend('home', {}, client);
     const messages = await backend.loadMessages('s1');
@@ -354,7 +354,7 @@ describe('contextChatBackend (lymaille)', () => {
       { session: 's1', at: T5, kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'premier tour' } },
       { session: 's1', at: T12, kind: { type: 'run_ended', run: 'run-1', outcome: 'valid' } },
     ];
-    const client = fakeClient({ history: vi.fn(async () => ({ events, subagents: [] })) });
+    const client = fakeClient({ history: vi.fn(async () => ({ events, subagents: [], todo: [] })) });
 
     const backend = contextChatBackend('home', {}, client);
     const messages = await backend.loadMessages('s1');
@@ -412,7 +412,7 @@ describe('contextChatBackend (lymaille)', () => {
         kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'voilà' },
       },
     ];
-    const client = fakeClient({ history: vi.fn(async () => ({ events, subagents: [] })) });
+    const client = fakeClient({ history: vi.fn(async () => ({ events, subagents: [], todo: [] })) });
 
     const backend = contextChatBackend('home', {}, client);
     const messages = await backend.loadMessages('s1');
@@ -489,7 +489,7 @@ describe('contextChatBackend (lymaille)', () => {
         kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'voilà' },
       },
     ];
-    const history = vi.fn(async () => ({ events, subagents: [] }));
+    const history = vi.fn(async () => ({ events, subagents: [], todo: [] }));
     const client = fakeClient({ history });
 
     const backend = contextChatBackend('home', {}, client);
@@ -535,7 +535,7 @@ describe('contextChatBackend (lymaille)', () => {
       historyEvents: lymaille.SessionEvent[] = events,
     ) => {
       const client = fakeClient({
-        history: vi.fn(async () => ({ events: historyEvents, subagents })),
+        history: vi.fn(async () => ({ events: historyEvents, subagents, todo: [] })),
       });
       return contextChatBackend('home', {}, client).loadMessages('s1');
     };
@@ -592,7 +592,7 @@ describe('contextChatBackend (lymaille)', () => {
         kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'seconde réponse' },
       },
     ];
-    const client = fakeClient({ history: vi.fn(async () => ({ events, subagents: [] })) });
+    const client = fakeClient({ history: vi.fn(async () => ({ events, subagents: [], todo: [] })) });
 
     const backend = contextChatBackend('home', {}, client);
     const messages = await backend.loadMessages('s1');
@@ -634,7 +634,7 @@ describe('contextChatBackend (lymaille)', () => {
       },
       { session: 's1', at: '2026-12-01T00:00:02Z', kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: '' } },
     ];
-    const client = fakeClient({ history: vi.fn(async () => ({ events, subagents: [] })) });
+    const client = fakeClient({ history: vi.fn(async () => ({ events, subagents: [], todo: [] })) });
 
     const backend = contextChatBackend('home', {}, client);
     const messages = await backend.loadMessages('s1');
@@ -797,6 +797,7 @@ describe('contextChatBackend (lymaille)', () => {
           } as lymaille.SessionEvent,
         ],
         subagents: [],
+        todo: [],
       })),
     });
 

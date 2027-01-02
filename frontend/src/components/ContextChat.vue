@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, provide, ref, watch } from 'vue';
 import type { ChatTransport, UIMessage, UIMessageChunk } from 'ai';
+import type { lymaille } from '@vanyline/protocol';
 import {
   ChatWindow,
   lymailleTransport,
@@ -8,6 +9,7 @@ import {
   type AttachmentsRegistry,
   type LymailleChatPort,
 } from '@vanyline/ui';
+import ChatTodo from './ChatTodo.vue';
 import { codeHighlighter } from './codeHighlighter';
 import { diagramRenderer } from './diagramRenderer';
 import { createApiClient } from '../api/client';
@@ -70,13 +72,31 @@ const backend = ref(contextChatBackend(props.kind, props.data));
 /** Transport courant, lié à `transportSessionId`. */
 const transport = ref<ChatTransport<UIMessage> | null>(null);
 
+/** Liste des tâches de la session montrée (0.2.0, Must « Todo de la session ») :
+ *  portée par les `todo_changed` du flux (`payload` = la liste complète), remise à
+ *  vide à chaque changement de session. Le bandeau (`./ChatTodo.vue`) se cache
+ *  quand elle est vide. */
+const todoItems = ref<lymaille.TodoEntry[]>([]);
+
+/** Les événements d'hôte du flux : la todo est capturée pour le bandeau, puis TOUT
+ *  est passé à `handleHostEvent` (`Handles` — `../uiActions.sdd`, qui ignore
+ *  `todo_changed` sans avertissement). */
+function onSessionHostEvent(host: { kind: string; payload: unknown }): void {
+  if (host.kind === 'todo_changed' && Array.isArray(host.payload)) {
+    todoItems.value = host.payload as lymaille.TodoEntry[];
+  }
+  handleHostEvent(host);
+}
+
 /** Événements d'hôte du flux : passés tels quels à `handleHostEvent` de
  *  `../uiActions.sdd` — navigation immédiate et tableau jetable (`ContextChat.sdd`,
  *  `Handles`). Le module n'agit que sur le flux EN DIRECT : rien n'est rejoué depuis
  *  l'historique (`uiActions.sdd`, `Must`). */
 function bindTransport(id: string): void {
   transportSessionId.value = id;
-  transport.value = lymailleTransport(port, id, { onHostEvent: handleHostEvent });
+  // Changer de session change la liste (0.2.0) : la todo repart de vide.
+  todoItems.value = [];
+  transport.value = lymailleTransport(port, id, { onHostEvent: onSessionHostEvent });
 }
 
 /** Facades stables : `ChatWindow`/`ChatSession` injectent ces objets une fois ;
@@ -366,6 +386,10 @@ watch(
         </option>
       </select>
     </label>
+
+    <!-- Bandeau de la todo de la session (0.2.0, Must « Todo de la session ») :
+         au-dessus du chat, masqué quand la liste est vide. -->
+    <ChatTodo v-if="phase === 'ready'" :items="todoItems" />
 
     <ChatWindow
       v-if="phase === 'ready'"

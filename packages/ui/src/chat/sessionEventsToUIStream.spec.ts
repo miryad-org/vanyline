@@ -150,6 +150,27 @@ describe('sessionEventsToUIStream', () => {
     expect(textDeltas(chunks)).toEqual(['salut']);
   });
 
+  // Scenario: la liste arrive à l'hôte
+  it("la liste arrive à l'hôte", async () => {
+    const hosts: Array<{ kind: string; payload: unknown }> = [];
+    const items: lymaille.TodoEntry[] = [
+      { id: 1, text: 'lire le dépôt', status: 'done' },
+      { id: 2, text: 'écrire le rapport', status: 'in_progress' },
+    ];
+    await drain(
+      sessionEventsToUIStream(
+        iterable([
+          ev({ type: 'turn_started', turn: 1 }),
+          ev({ type: 'todo_changed', items }),
+          ev({ type: 'turn_ended', turn: 1, outcome: 'valid', response: '' }),
+        ]),
+        { onHostEvent: (host) => hosts.push(host) },
+      ),
+    );
+
+    expect(hosts).toEqual([{ kind: 'todo_changed', payload: items }]);
+  });
+
   // Scenario: événements perdus
   it('événements perdus', async () => {
     const chunks = await drain(

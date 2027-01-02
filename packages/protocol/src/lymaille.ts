@@ -39,6 +39,7 @@ export type { SessionKind } from './generated/lymaille/SessionKind';
 export type { SessionOutcome } from './generated/lymaille/SessionOutcome';
 export type { Skill } from './generated/lymaille/Skill';
 export type { TextBody } from './generated/lymaille/TextBody';
+export type { TodoEntry } from './generated/lymaille/TodoEntry';
 export type { Toolset } from './generated/lymaille/Toolset';
 export type { ToolsetContext } from './generated/lymaille/ToolsetContext';
 export type { ToolsetModel } from './generated/lymaille/ToolsetModel';

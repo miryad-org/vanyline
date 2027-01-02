@@ -529,7 +529,9 @@ export function sessionEventsToUIStream(
             });
             break;
           case 'todo_changed':
-            options.onHostEvent?.({ kind: 'todo_changed', payload: undefined });
+            // La liste COMPLÈTE voyage avec l'événement (0.2.0) : elle est
+            // transmise à l'hôte telle quelle (`payload`).
+            options.onHostEvent?.({ kind: 'todo_changed', payload: kind.items });
             break;
           case 'host':
             options.onHostEvent?.({ kind: kind.kind, payload: kind.payload });
