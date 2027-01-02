@@ -221,13 +221,22 @@ function noticeForKind(kind: lymaille.SessionEventKind): DataPart | null {
  *  sebt3/miryad-core#124 — le détail de l'erreur ne sort pas du serveur). */
 const ASSEMBLY_FAILED_TEXT = 'session assembly failed';
 
+/** Préfixe des codes d'échec écrits par `app` pour l'utilisateur (validation
+ *  alpha.9, 2027-01-02) : le `code` d'un tour en échec qui en dépend porte un
+ *  message lisible — il est affiché tel quel (`lymailleTransport.sdd`, Must). */
+const EXTERNAL_AGENT_CODE_PREFIX = 'VNL-APP-ACP-';
+
 /** Message lisible d'un tour en échec : l'échec d'assemblage dit que la session
  *  n'a pas pu être préparée et invite à vérifier le profil de modèle par défaut ;
- *  tout autre échec reste générique. Le `response` du serveur n'est jamais
- *  affiché comme réponse d'un tour en échec. */
-function failedTurnMessage(response: string): string {
+ *  un `code` commençant par `VNL-APP-ACP-` est le texte écrit par `app` pour
+ *  l'utilisateur et est affiché tel quel ; tout autre échec reste générique. Le
+ *  `response` du serveur n'est jamais affiché comme réponse d'un tour en échec. */
+function failedTurnMessage(response: string, code?: string | null): string {
   if (response === ASSEMBLY_FAILED_TEXT) {
     return 'La session n\'a pas pu être préparée. Vérifiez le profil de modèle par défaut dans la configuration.';
+  }
+  if (typeof code === 'string' && code.startsWith(EXTERNAL_AGENT_CODE_PREFIX)) {
+    return code;
   }
   return 'Le tour a échoué.';
 }
@@ -436,7 +445,7 @@ export function sessionEventsToUIStream(
               // Le texte déjà reçu est closé, puis le message lisible : le
               // `response` du serveur n'est jamais affiché comme réponse, et
               // pas de `finish`.
-              enqueue(ctrl, { type: 'error', errorText: failedTurnMessage(kind.response) });
+              enqueue(ctrl, { type: 'error', errorText: failedTurnMessage(kind.response, kind.code) });
               close();
               break;
             }
@@ -862,7 +871,7 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
           // Le même message lisible que le direct ; le `response` du serveur
           // n'est jamais affiché comme réponse d'un tour en échec. Le texte
           // déjà reçu (plage flushée ci-dessus) reste dans le message.
-          parts.push(notice(failedTurnMessage(kind.response)));
+          parts.push(notice(failedTurnMessage(kind.response, kind.code)));
         } else if (kind.response) {
           // L'historique ne rend le texte FINAL que dans le `response` (les
           // `text_delta` ne portent que les textes intermédiaires) : il est

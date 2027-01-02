@@ -449,6 +449,51 @@ describe('sessionEventsToUIStream', () => {
     expect(partial.map((c) => c.type)).toEqual(['start', 'text-start', 'text-delta', 'text-end', 'error']);
   });
 
+  // Scenario: l'échec d'un agent externe est lisible (validation alpha.9,
+  // 2027-01-02) : un tour en échec dont le `code` commence par `VNL-APP-ACP-`
+  // porte le texte écrit par `app` pour l'utilisateur — c'est CE texte qui est
+  // affiché, et non « Le tour a échoué. » (`lymailleTransport.sdd`, Must).
+  it('l\'échec d\'un agent externe est lisible', async () => {
+    const chunks = await drain(
+      sessionEventsToUIStream(
+        iterable([
+          ev({
+            type: 'turn_ended',
+            turn: 1,
+            outcome: 'failed',
+            response: '',
+            code: 'VNL-APP-ACP-002: commande introuvable',
+          }),
+        ]),
+      ),
+    );
+    expect(textDeltas(chunks)).toEqual([]);
+    expect(chunks.some((c) => c.type === 'finish')).toBe(false);
+    const errors = chunks.filter((c): c is Extract<UIMessageChunk, { type: 'error' }> => c.type === 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0].errorText).toBe('VNL-APP-ACP-002: commande introuvable');
+  });
+
+  // Même Must à la relecture d'historique : un tour en échec dont le `code`
+  // commence par `VNL-APP-ACP-` rend la notice portant ce code (mêmes libellés
+  // que le direct — `historyToAssistantParts`).
+  it('l\'échec d\'un agent externe est lisible à la relecture', () => {
+    const parts = historyToAssistantParts([
+      ses({
+        type: 'turn_ended',
+        turn: 1,
+        outcome: 'failed',
+        response: '',
+        code: 'VNL-APP-ACP-002: commande introuvable',
+      }),
+    ]);
+    const notices = parts.filter((p) => (p as { type?: string }).type === 'data-notice');
+    expect(notices).toHaveLength(1);
+    expect((notices[0] as { data: Record<string, unknown> }).data.text).toBe(
+      'VNL-APP-ACP-002: commande introuvable',
+    );
+  });
+
   // Scenario: SSE coupé
   it('SSE coupé', async () => {
     async function* broken(): AsyncGenerator<SessionStreamItem> {
