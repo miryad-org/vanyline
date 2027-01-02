@@ -3,6 +3,7 @@ import {
   describeStep,
   formatBody,
   groupParts,
+  reasoningSummary,
   summarizeActivity,
   type ActivityEntry,
   type ActivityStep,
@@ -331,7 +332,7 @@ describe('chatParts', () => {
       const entries = activityStepsOf(blocks[0] as ChatBlock);
       // Trois entrées : pas, raisonnement, pas — dans l'ordre chronologique.
       expect(entries).toHaveLength(3);
-      expect(entries[1]).toEqual({ kind: 'reasoning', text: 'je réfléchis', streaming: false });
+      expect(entries[1]).toEqual({ kind: 'reasoning', text: 'je réfléchis', streaming: false, durationMs: null });
       // Les entrées de part et d'autre sont de vrais pas (pas de type
       // raisonnement) : elles portent un libellé.
       expect((entries[0] as { kind?: string }).kind).toBeUndefined();
@@ -347,7 +348,7 @@ describe('chatParts', () => {
         scriptPart(scriptData()),
       ]);
       const entries = activityStepsOf(blocks[0] as ChatBlock);
-      expect(entries[1]).toEqual({ kind: 'reasoning', text: 'encore…', streaming: true });
+      expect(entries[1]).toEqual({ kind: 'reasoning', text: 'encore…', streaming: true, durationMs: null });
     });
 
     it('un raisonnement rangé dans le groupe ne compte pas dans « N étapes »', () => {
@@ -363,13 +364,13 @@ describe('chatParts', () => {
     it('un raisonnement qui précède la première étape ou suit la dernière reste HORS du groupe', () => {
       const avant = groupParts([reasoningPart('avant'), scriptPart(scriptData())]);
       expect(kindsOf(avant)).toEqual(['reasoning', 'activity']);
-      expect(avant[0]).toEqual({ kind: 'reasoning', text: 'avant', streaming: false });
+      expect(avant[0]).toEqual({ kind: 'reasoning', text: 'avant', streaming: false, durationMs: null });
       expect(activityStepsOf(avant[1] as ChatBlock)).toHaveLength(1);
 
       const apres = groupParts([scriptPart(scriptData()), reasoningPart('après')]);
       expect(kindsOf(apres)).toEqual(['activity', 'reasoning']);
       expect(activityStepsOf(apres[0] as ChatBlock)).toHaveLength(1);
-      expect(apres[1]).toEqual({ kind: 'reasoning', text: 'après', streaming: false });
+      expect(apres[1]).toEqual({ kind: 'reasoning', text: 'après', streaming: false, durationMs: null });
     });
 
     it('un texte non vide, une notice ou un serveur indisponible coupent le groupe', () => {
@@ -404,7 +405,59 @@ describe('chatParts', () => {
       // Le raisonnement suivait le pas mais précède la coupure : il sort du
       // groupe, en bloc propre, à sa place chronologique.
       expect(kindsOf(blocks)).toEqual(['activity', 'reasoning', 'text']);
-      expect(blocks[1]).toEqual({ kind: 'reasoning', text: 'r', streaming: false });
+      expect(blocks[1]).toEqual({ kind: 'reasoning', text: 'r', streaming: false, durationMs: null });
+    });
+  });
+
+  // Scenario: la durée du raisonnement s'affiche (lymailleTransport.sdd,
+  // 0.2.0) : une partie `reasoning` terminée porte sa durée — au direct dans
+  // le `providerMetadata` du morceau `reasoning-end` (fusionné dans la partie
+  // par l'AI SDK), à la relecture dans la même forme (somme des `duration_ms`
+  // des fragments regroupés). `groupParts` la rend au bloc (ou `null` si elle
+  // est inconnue) ; `reasoningSummary` formate le libellé : « · 3,2 s » (une
+  // décimale, séparateur français), « · 12 s » au-delà de 10 s, « · 2 min 05 »
+  // au-delà d'une minute ; « Raisonnement » seul sans durée connue.
+  describe("la durée du raisonnement s'affiche", () => {
+    it('groupParts rend la durée au bloc reasoning, ou null si inconnue', () => {
+      const avec = groupParts([
+        {
+          type: 'reasoning',
+          id: 'p-reason',
+          text: 'je réfléchis',
+          providerMetadata: { vanyline: { duration_ms: 3200 } },
+        },
+      ]);
+      expect(avec[0]).toEqual({
+        kind: 'reasoning',
+        text: 'je réfléchis',
+        streaming: false,
+        durationMs: 3200,
+      });
+
+      const sans = groupParts([{ type: 'reasoning', id: 'p-reason', text: 'je réfléchis' }]);
+      expect(sans[0]).toEqual({
+        kind: 'reasoning',
+        text: 'je réfléchis',
+        streaming: false,
+        durationMs: null,
+      });
+
+      // Métadonnées malformées (chaîne, durée non numérique) : durée inconnue,
+      // jamais d'exception (défensif comme le reste de `groupParts`).
+      const malfarme = groupParts([
+        { type: 'reasoning', id: 'p-a', text: 'r', providerMetadata: 'non' },
+        { type: 'reasoning', id: 'p-b', text: 'r', providerMetadata: { vanyline: { duration_ms: 'x' } } },
+      ]);
+      expect(malfarme.map((b) => (b as { durationMs?: unknown }).durationMs)).toEqual([null, null]);
+    });
+
+    it('reasoningSummary formate la durée (« · 3,2 s », « · 12 s », « · 2 min 05 »)', () => {
+      expect(reasoningSummary(2000)).toBe('Raisonnement · 2,0 s');
+      expect(reasoningSummary(3200)).toBe('Raisonnement · 3,2 s');
+      expect(reasoningSummary(12_000)).toBe('Raisonnement · 12 s');
+      expect(reasoningSummary(125_000)).toBe('Raisonnement · 2 min 05');
+      // Sans durée connue : « Raisonnement » seul.
+      expect(reasoningSummary(null)).toBe('Raisonnement');
     });
   });
 

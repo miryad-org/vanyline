@@ -18,7 +18,7 @@ import ChatMarkdown from './ChatMarkdown.vue';
 import ChatActivity from './ChatActivity.vue';
 import ChatNotice from './ChatNotice.vue';
 import ChatSubagentCard from './ChatSubagentCard.vue';
-import { groupParts } from './chatParts';
+import { groupParts, reasoningSummary } from './chatParts';
 import { parseMessage, type Attachment } from './attachments';
 
 const props = defineProps<{
@@ -278,7 +278,13 @@ defineExpose({ scrollToBottom });
               v-else-if="block.kind === 'reasoning'"
               class="chat-message-list__reasoning"
             >
-              <summary class="chat-message-list__reasoning-summary">Raisonnement</summary>
+              <!-- Libellé avec la durée du raisonnement quand elle est connue
+                   (`lymailleTransport.sdd`, Must « Durée du raisonnement »,
+                   0.2.0) : « Raisonnement · 3,2 s », « Raisonnement » seul
+                   sans durée. -->
+              <summary class="chat-message-list__reasoning-summary">{{
+                reasoningSummary(block.durationMs)
+              }}</summary>
               <p class="chat-message-list__reasoning-text">{{ block.text }}</p>
             </details>
             <ChatActivity v-else-if="block.kind === 'activity'" :steps="block.steps" />

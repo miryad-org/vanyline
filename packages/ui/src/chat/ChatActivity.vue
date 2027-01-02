@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { formatBody, isActivityReasoning, summarizeActivity } from './chatParts';
+import { formatBody, isActivityReasoning, reasoningSummary, summarizeActivity } from './chatParts';
 import type { ActivityEntry, ActivityStep } from './chatParts';
 import ChatCodeBlock from './ChatCodeBlock.vue';
 
@@ -119,7 +119,13 @@ function bodyOf(step: ActivityStep) {
              pour de bon`) : un pas de type raisonnement, replié sous
              « Raisonnement » — il ne compte pas dans « N étapes ». -->
         <details v-if="isActivityReasoning(entry)" class="chat-activity__reasoning">
-          <summary class="chat-activity__reasoning-summary">Raisonnement</summary>
+          <!-- Même libellé que hors groupe, durée comprise
+               (`lymailleTransport.sdd`, Must « Durée du raisonnement »,
+               0.2.0) : « Raisonnement · 3,2 s », « Raisonnement » seul sans
+               durée connue. -->
+          <summary class="chat-activity__reasoning-summary">{{
+            reasoningSummary(entry.durationMs)
+          }}</summary>
           <p class="chat-activity__reasoning-text">{{ entry.text }}</p>
         </details>
         <div v-else class="chat-activity__step">

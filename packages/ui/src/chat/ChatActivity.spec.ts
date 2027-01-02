@@ -442,7 +442,7 @@ describe('ChatActivity', () => {
     it('replié sous « Raisonnement », absent du compte « N étapes »', async () => {
       const wrapper = mountActivity([
         { label: 'skill', detail: '', durationMs: 120, failed: false, body: 'ok', script: '', scriptTruncated: false, hasDetail: true, inspection: false },
-        { kind: 'reasoning', text: 'je réfléchis', streaming: false },
+        { kind: 'reasoning', text: 'je réfléchis', streaming: false, durationMs: null },
         { label: 'grep', detail: '', durationMs: 30, failed: false, body: '', script: '', scriptTruncated: false, hasDetail: false, inspection: false },
       ]);
       // Le raisonnement ne compte pas : deux étapes au résumé.
@@ -454,6 +454,18 @@ describe('ChatActivity', () => {
       expect(reasoning.text()).toContain('je réfléchis');
       // Les pas réels sont bien rendus aussi (libellés nommant des outils).
       expect(wrapper.findAll('.chat-activity__label')).toHaveLength(2);
+    });
+
+    // Scenario: la durée du raisonnement s'affiche (lymailleTransport.sdd,
+    // 0.2.0) : le raisonnement rangé dans le groupe porte le MÊME libellé que
+    // celui hors groupe — sa durée y compris.
+    it('un raisonnement rangé dans le groupe porte sa durée', () => {
+      const wrapper = mountActivity([
+        { label: 'skill', detail: '', durationMs: 120, failed: false, body: 'ok', script: '', scriptTruncated: false, hasDetail: true, inspection: false },
+        { kind: 'reasoning', text: 'je réfléchis', streaming: false, durationMs: 3200 },
+      ]);
+      // Un seul pas réel : le groupe est déplié d'emblée.
+      expect(wrapper.get('.chat-activity__reasoning summary').text()).toBe('Raisonnement · 3,2 s');
     });
   });
 

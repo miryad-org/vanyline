@@ -79,6 +79,66 @@ describe('ChatSession — flux', () => {
     controller.close();
     await settle();
   });
+
+  // Scenario: la durée du raisonnement s'affiche (lymailleTransport.sdd,
+  // 0.2.0) — bout en bout : le vrai `useChat` assemble les morceaux du
+  // transport lymaille ; la durée mesurée entre le premier `reasoning_delta`
+  // et le premier autre morceau du tour (2 s d'écart du premier `text_delta`)
+  // voyage dans le `providerMetadata` du morceau `reasoning-end`, fusionnée
+  // par l'AI SDK dans la partie `reasoning`, et le bloc dit « Raisonnement ·
+  // 2,0 s ».
+  it("la durée du raisonnement s'affiche (direct, bout en bout)", async () => {
+    const T0 = '2026-12-11T00:00:00Z';
+    const T2 = '2026-12-11T00:00:02Z';
+    const events: lymaille.SessionEvent[] = [
+      { session: 's1', at: T0, kind: { type: 'turn_started', turn: 1 } },
+      { session: 's1', at: T0, kind: { type: 'reasoning_delta', turn: 1, text: 'je ' } },
+      { session: 's1', at: T0, kind: { type: 'reasoning_delta', turn: 1, text: 'pense' } },
+      { session: 's1', at: T2, kind: { type: 'text_delta', turn: 1, text: 'salut' } },
+      { session: 's1', at: T2, kind: { type: 'turn_ended', turn: 1, outcome: 'valid', response: 'salut' } },
+    ];
+    /** Port factice : le flux d'événements est déjà complet (le tour se clôt
+     *  sur son `turn_ended`) ; l'envoi est accepté sans serveur. */
+    const port: LymailleChatPort = {
+      sendMessage: async () => {},
+      cancel: async () => {},
+      openEvents: async () => ({
+        [Symbol.asyncIterator]() {
+          let index = 0;
+          return {
+            async next(): Promise<IteratorResult<SessionStreamItem>> {
+              if (index < events.length) {
+                return { done: false, value: { event: events[index++] } };
+              }
+              return { done: true, value: undefined };
+            },
+          };
+        },
+      }),
+    };
+    const wrapper = mount(ChatSession, {
+      props: { conversationId: 'conv-duree' },
+      global: {
+        provide: {
+          'vanyline.chatBackend': { loadMessages: async () => [] },
+          'vanyline.chatTransport': lymailleTransport(port, 'conv-duree'),
+        },
+        stubs: { ChatMarkdown: { props: ['text'], template: '<div class="md">{{ text }}</div>' } },
+      },
+    });
+    mounted.push(wrapper);
+    await settle();
+
+    const textarea = wrapper.get('textarea');
+    await textarea.setValue('salut');
+    await textarea.trigger('keydown', { key: 'Enter' });
+    await settle();
+    await settle();
+
+    expect(wrapper.get('details.chat-message-list__reasoning summary').text()).toBe(
+      'Raisonnement · 2,0 s',
+    );
+  });
 });
 
 // Statistiques de session (`chat.sdd`, Scenarios `statistiques de session`,

@@ -260,6 +260,10 @@ export function sessionEventsToUIStream(
    *  par tour et par plage consécutive, close avant le premier `text_delta`,
    *  avant tout autre morceau visible et à la fin du tour. */
   let reasoningId: string | null = null;
+  /** Instant (`at`) du premier `reasoning_delta` de la plage en cours : la
+   *  durée du raisonnement se mesure entre lui et le premier autre morceau du
+   *  tour (`lymailleTransport.sdd`, Must « Durée du raisonnement », 0.2.0). */
+  let reasoningStartedAt: string | null = null;
   /** Appels MCP reçus depuis le dernier `script` : les `mcp_call` précèdent le
    *  script qui les a provoqués, ils sont joints à la prochaine partie
    *  `data-script` (ou vidés en fin de tour, sans résultat). */
@@ -291,12 +295,30 @@ export function sessionEventsToUIStream(
 
       /** Close la plage de raisonnement en cours, s'il y en a une : avant le
        *  premier `text_delta`, avant tout autre morceau visible et à la fin du
-       *  tour (`lymailleTransport.sdd`). Idempotent. */
-      const closeReasoning = () => {
-        if (reasoningId) {
-          enqueue(ctrl, { type: 'reasoning-end', id: reasoningId });
-          reasoningId = null;
+       *  tour (`lymailleTransport.sdd`). Idempotent. La durée mesurée entre le
+       *  premier `reasoning_delta` et le premier autre morceau du tour
+       *  (`endedAt` : l'instant de l'événement qui referme la plage) est
+       *  portée par le morceau `reasoning-end` dans son `providerMetadata` —
+       *  l'AI SDK la fusionne dans la partie `reasoning` assemblée par
+       *  `useChat`. Sans deux instants lisibles (fermeture sans événement,
+       *  instant illisible), la durée est inconnue et omise : jamais inventée
+       *  (Must « Durée du raisonnement », 0.2.0). */
+      const closeReasoning = (endedAt?: string) => {
+        if (!reasoningId) return;
+        const durationMs =
+          endedAt === undefined || reasoningStartedAt === null
+            ? null
+            : runDurationMs(reasoningStartedAt, endedAt);
+        const end: Extract<UIMessageChunk, { type: 'reasoning-end' }> = {
+          type: 'reasoning-end',
+          id: reasoningId,
+        };
+        if (durationMs !== null) {
+          end.providerMetadata = { vanyline: { duration_ms: durationMs } };
         }
+        enqueue(ctrl, end);
+        reasoningId = null;
+        reasoningStartedAt = null;
       };
 
       /** Les appels MCP restants (jamais joints à un script) forment une partie
@@ -368,8 +390,10 @@ export function sessionEventsToUIStream(
         // La plage de raisonnement est close avant tout autre événement :
         // avant le premier `text_delta`, avant tout autre morceau visible et à
         // la fin du tour — donc une nouvelle plage (ou la fin) referme la
-        // plage consécutive en cours.
-        if (kind.type !== 'reasoning_delta') closeReasoning();
+        // plage consécutive en cours. L'instant de l'événement qui referme la
+        // plage termine la mesure de sa durée (Must « Durée du raisonnement »,
+        // 0.2.0).
+        if (kind.type !== 'reasoning_delta') closeReasoning(at);
         switch (kind.type) {
           case 'turn_started':
             if (!started) {
@@ -383,6 +407,8 @@ export function sessionEventsToUIStream(
             closeText();
             if (!reasoningId) {
               reasoningId = crypto.randomUUID();
+              // Début de la mesure : jusqu'au premier autre morceau du tour.
+              reasoningStartedAt = at;
               enqueue(ctrl, { type: 'reasoning-start', id: reasoningId });
             }
             enqueue(ctrl, { type: 'reasoning-delta', id: reasoningId, delta: kind.text });
@@ -674,6 +700,13 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
    *  forment UNE seule partie `reasoning` (terminée), dans l'ordre des
    *  événements (`lymailleTransport.sdd`). */
   let reasoningText: string | null = null;
+  /** Durée regroupée de la plage de raisonnement en cours : somme des
+   *  `duration_ms` des fragments (miryad-core 0.15.0 les porte dans
+   *  l'historique). `null` quand la durée est inconnue — un fragment sans
+   *  `duration_ms` lisible (journal ancien) la rend inconnue : jamais de
+   *  somme partielle ni de durée inventée (`lymailleTransport.sdd`, Must
+   *  « Durée du raisonnement », 0.2.0). */
+  let reasoningDurationMs: number | null = null;
   /** Texte des `text_delta` consécutifs en cours : une plage consécutive
    *  forme UNE partie texte ; tout autre événement la ferme — les textes
    *  intermédiaires d'un tour restent à leur place. */
@@ -681,11 +714,23 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
   let ended = false;
 
   /** Vide le raisonnement en cours en une partie `reasoning` terminée — avant
-   *  la partie qui suit, dans l'ordre des événements. */
+   *  la partie qui suit, dans l'ordre des événements. La durée regroupée,
+   *  quand elle est connue, est portée dans le même `providerMetadata` que le
+   *  direct (lu par `groupParts` — `lymailleTransport.sdd`, Must « Durée du
+   *  raisonnement »). */
   const flushReasoning = () => {
     if (reasoningText === null) return;
-    parts.push({ type: 'reasoning', id: crypto.randomUUID(), text: reasoningText, state: 'done' });
+    parts.push({
+      type: 'reasoning',
+      id: crypto.randomUUID(),
+      text: reasoningText,
+      state: 'done',
+      ...(reasoningDurationMs !== null
+        ? { providerMetadata: { vanyline: { duration_ms: reasoningDurationMs } } }
+        : {}),
+    });
     reasoningText = null;
+    reasoningDurationMs = null;
   };
 
   /** Vide la plage de texte en cours en une partie texte — à sa place, dans
@@ -707,9 +752,23 @@ export function historyToAssistantParts(events: lymaille.SessionEvent[]): UIMess
     // intermédiaires restent à leur place (`lymailleTransport.sdd`).
     if (kind.type !== 'text_delta') flushText();
     switch (kind.type) {
-      case 'reasoning_delta':
+      case 'reasoning_delta': {
+        const opening = reasoningText === null;
         reasoningText = (reasoningText ?? '') + kind.text;
+        // Somme des `duration_ms` des fragments regroupés ; un fragment sans
+        // durée lisible rend la durée regroupée inconnue (jamais de somme
+        // partielle — Must « Durée du raisonnement », 0.2.0).
+        const fragmentMs =
+          typeof kind.duration_ms === 'number' && Number.isFinite(kind.duration_ms)
+            ? kind.duration_ms
+            : null;
+        if (opening) {
+          reasoningDurationMs = fragmentMs;
+        } else if (reasoningDurationMs !== null) {
+          reasoningDurationMs = fragmentMs === null ? null : reasoningDurationMs + fragmentMs;
+        }
         break;
+      }
       case 'text_delta':
         textChunk = (textChunk ?? '') + kind.text;
         break;

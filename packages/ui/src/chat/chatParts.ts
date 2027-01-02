@@ -52,6 +52,12 @@ export interface ActivityReasoning {
   text: string;
   /** Vrai tant que le raisonnement est en cours de flux. */
   streaming: boolean;
+  /** Durée du raisonnement en ms, ou `null` quand elle est inconnue
+   *  (`lymailleTransport.sdd`, Must « Durée du raisonnement », 0.2.0) : au
+   *  direct, mesurée entre le premier `reasoning_delta` et le premier autre
+   *  morceau du tour ; à la relecture, somme des `duration_ms` des fragments
+   *  regroupés. Portée par la partie dans son `providerMetadata`. */
+  durationMs: number | null;
 }
 
 /** Une entrée d'un groupe d'activité : un pas réel (`ActivityStep`) ou un
@@ -69,7 +75,15 @@ export function isActivityReasoning(entry: ActivityEntry): entry is ActivityReas
  *  dans l'ordre des parties. */
 export type ChatBlock =
   | { kind: 'text'; text: string }
-  | { kind: 'reasoning'; text: string; streaming: boolean }
+  | {
+      kind: 'reasoning';
+      text: string;
+      streaming: boolean;
+      /** Durée du raisonnement en ms, ou `null` quand elle est inconnue
+       *  (`lymailleTransport.sdd`, Must « Durée du raisonnement », 0.2.0) —
+       *  lue du `providerMetadata` de la partie. */
+      durationMs: number | null;
+    }
   | { kind: 'activity'; steps: ActivityEntry[] }
   | { kind: 'notice'; text: string }
   | { kind: 'unavailable'; server: string; reason: string }
@@ -127,6 +141,22 @@ function partData(part: unknown): Record<string, unknown> {
   return asRecord(asRecord(part).data);
 }
 
+/** Durée du raisonnement d'une partie `reasoning`, en ms, ou `null` si elle
+ *  est inconnue (`lymailleTransport.sdd`, Must « Durée du raisonnement »,
+ *  0.2.0) : la durée voyage dans le `providerMetadata` de la partie — au
+ *  direct, fusionné depuis le morceau `reasoning-end` par l'AI SDK ; à la
+ *  relecture, posé par `historyToAssistantParts` (somme des `duration_ms`
+ *  des fragments regroupés). Défensif : toute forme malformée (métadonnées
+ *  absentes, durée non numérique ou négative) donne `null`, jamais une
+ *  exception ni une durée inventée. */
+function reasoningDurationOf(part: Record<string, unknown>): number | null {
+  const vanyline = asRecord(asRecord(part.providerMetadata).vanyline);
+  const duration = vanyline.duration_ms;
+  return typeof duration === 'number' && Number.isFinite(duration) && duration >= 0
+    ? duration
+    : null;
+}
+
 /** Regroupe les parties d'un message en blocs (`chatRender.sdd`) : les
  *  parties `data-script` et `data-tool_call_summary` forment un bloc
  *  `activity` (un tour qui appelle huit fois un outil montre une activité,
@@ -161,7 +191,12 @@ export function groupParts(parts: readonly unknown[]): ChatBlock[] {
    *  a interrompu (ou après la dernière étape). */
   function releasePending(): void {
     for (const entry of pending) {
-      blocks.push({ kind: 'reasoning', text: entry.text, streaming: entry.streaming });
+      blocks.push({
+        kind: 'reasoning',
+        text: entry.text,
+        streaming: entry.streaming,
+        durationMs: entry.durationMs,
+      });
     }
     pending = [];
   }
@@ -225,14 +260,25 @@ export function groupParts(parts: readonly unknown[]): ChatBlock[] {
     }
     if (type === 'reasoning') {
       const p = asRecord(part);
+      const durationMs = reasoningDurationOf(p);
       if (group !== null) {
         // Un raisonnement entre deux étapes : rangé DANS le groupe, à sa
         // place chronologique — pas de type raisonnement, pas un pas.
-        pending.push({ kind: 'reasoning', text: str(p.text), streaming: p.state === 'streaming' });
+        pending.push({
+          kind: 'reasoning',
+          text: str(p.text),
+          streaming: p.state === 'streaming',
+          durationMs,
+        });
         continue;
       }
       // Hors groupe (avant la première étape, après la dernière) : bloc propre.
-      blocks.push({ kind: 'reasoning', text: str(p.text), streaming: p.state === 'streaming' });
+      blocks.push({
+        kind: 'reasoning',
+        text: str(p.text),
+        streaming: p.state === 'streaming',
+        durationMs,
+      });
       continue;
     }
     if (type === 'text') {
@@ -390,4 +436,23 @@ export function summarizeActivity(steps: readonly ActivityEntry[]): string {
   // Total nul : durée inconnue (relecture d'historique), rien à afficher.
   const summary = totalMs === 0 ? label : `${label} · ${formatDuration(totalMs)}`;
   return failed ? `${summary} ⚠ échec` : summary;
+}
+
+/** Libellé du bloc « Raisonnement » (`lymailleTransport.sdd`, Must « Durée du
+ *  raisonnement », 0.2.0) : « Raisonnement · 3,2 s » — une décimale,
+ *  séparateur décimal français — en deçà de 10 s ; « Raisonnement · 12 s »
+ *  au-delà de 10 s ; « Raisonnement · 2 min 05 » au-delà d'une minute ;
+ *  « Raisonnement » seul sans durée connue (`null` — durée inconnue, jamais
+ *  inventée). */
+export function reasoningSummary(durationMs: number | null): string {
+  if (durationMs === null) return 'Raisonnement';
+  if (durationMs > 60_000) {
+    const minutes = Math.floor(durationMs / 60_000);
+    const seconds = Math.floor((durationMs % 60_000) / 1_000);
+    return `Raisonnement · ${minutes} min ${String(seconds).padStart(2, '0')}`;
+  }
+  if (durationMs > 10_000) {
+    return `Raisonnement · ${Math.floor(durationMs / 1_000)} s`;
+  }
+  return `Raisonnement · ${(durationMs / 1_000).toFixed(1).replace('.', ',')} s`;
 }

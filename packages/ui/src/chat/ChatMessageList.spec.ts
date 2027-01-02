@@ -347,6 +347,40 @@ describe('ChatMessageList — rendu des messages', () => {
     expect(details.text()).toContain('Je réfléchis…');
   });
 
+  // Scenario: la durée du raisonnement s'affiche (lymailleTransport.sdd,
+  // 0.2.0) : le bloc « Raisonnement » dit sa durée — « Raisonnement · 2,0 s »
+  // (direct mesuré), « Raisonnement · 3,2 s » (relecture, somme des
+  // `duration_ms` des fragments), « Raisonnement » seul sans durée connue.
+  it("la durée du raisonnement s'affiche", () => {
+    const wrapper = mountList({
+      messages: [
+        message('assistant', [
+          {
+            type: 'reasoning',
+            id: 'r-direct',
+            text: 'je réfléchis',
+            providerMetadata: { vanyline: { duration_ms: 2000 } },
+          },
+        ]),
+        message('assistant', [
+          {
+            type: 'reasoning',
+            id: 'r-relecture',
+            text: 'je réfléchis',
+            providerMetadata: { vanyline: { duration_ms: 3200 } },
+          },
+        ]),
+        message('assistant', [{ type: 'reasoning', id: 'r-sans', text: 'je réfléchis' }]),
+      ],
+    });
+    const summaries = wrapper.findAll('details.chat-message-list__reasoning summary');
+    expect(summaries.map((summary) => summary.text())).toEqual([
+      'Raisonnement · 2,0 s',
+      'Raisonnement · 3,2 s',
+      'Raisonnement',
+    ]);
+  });
+
   it('un bloc activity est rendu par ChatActivity avec les pas de groupParts', () => {
     const wrapper = mountList({
       messages: [

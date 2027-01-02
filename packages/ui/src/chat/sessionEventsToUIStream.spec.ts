@@ -521,6 +521,34 @@ describe('sessionEventsToUIStream', () => {
     expect(textDeltas(chunks)).toEqual([]);
   });
 
+  // Scenario: la durée du raisonnement s'affiche (lymailleTransport.sdd,
+  // 0.2.0) — direct : la durée se mesure entre le premier `reasoning_delta`
+  // et le premier autre morceau du tour (ici le premier `text_delta`, 2 s
+  // après) et est portée par le morceau `reasoning-end`
+  // (`providerMetadata`) — l'AI SDK la fusionne dans la partie `reasoning`
+  // assemblée par `useChat` ; sans durée mesurable, le morceau n'en porte pas.
+  it("la durée du raisonnement s'affiche — direct", async () => {
+    const T0 = '2026-12-11T00:00:00Z';
+    const T2 = '2026-12-11T00:00:02Z';
+    const chunks = await drain(
+      sessionEventsToUIStream(
+        iterable([
+          evAt({ type: 'turn_started', turn: 1 }, T0),
+          evAt({ type: 'reasoning_delta', turn: 1, text: 'je ' }, T0),
+          evAt({ type: 'reasoning_delta', turn: 1, text: 'réfléchis' }, T0),
+          evAt({ type: 'text_delta', turn: 1, text: 'a' }, T2),
+          evAt({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'a' }, T2),
+        ]),
+      ),
+    );
+
+    const end = chunks.find(
+      (c): c is Extract<UIMessageChunk, { type: 'reasoning-end' }> => c.type === 'reasoning-end',
+    );
+    expect(end).toBeDefined();
+    expect(end?.providerMetadata).toEqual({ vanyline: { duration_ms: 2000 } });
+  });
+
   // Scenario: statistiques transmises (lymailleTransport.sdd) : `turn_stats`
   // et `context_usage` donnent chacun leur morceau `data-…` transitoire,
   // aucun morceau visible, et le tour se termine normalement.
@@ -979,6 +1007,7 @@ interface LoosePart {
   data?: Record<string, unknown>;
   text?: string;
   state?: string;
+  providerMetadata?: Record<string, unknown>;
 }
 
 function loose(part: UIMessage['parts'][number]): LoosePart {
@@ -1006,6 +1035,35 @@ describe('historyToAssistantParts', () => {
     // Partie terminée, jamais « en cours » à la relecture.
     expect(reasoning.state).not.toBe('streaming');
     expect(loose(parts[1]).text).toBe('fini');
+  });
+
+  // Scenario: la durée du raisonnement s'affiche (lymailleTransport.sdd,
+  // 0.2.0) — relecture : la partie `reasoning` terminée porte la somme des
+  // `duration_ms` des fragments regroupés (miryad-core 0.15.0 les porte dans
+  // l'historique), dans la même forme que le direct (`providerMetadata`) ;
+  // sans `duration_ms` (journal ancien), la durée est inconnue — rien n'est
+  // inventé, la partie n'en porte pas.
+  it("la durée du raisonnement s'affiche — relecture", () => {
+    const avec = historyToAssistantParts([
+      ses({ type: 'reasoning_delta', turn: 1, text: 'je ', duration_ms: 1200 }),
+      ses({ type: 'reasoning_delta', turn: 1, text: 'réfléchis', duration_ms: 2000 }),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'valid', response: 'fini' }),
+    ]);
+
+    expect(avec.map((p) => p.type)).toEqual(['reasoning', 'text']);
+    const reasoning = loose(avec[0]);
+    expect(reasoning.text).toBe('je réfléchis');
+    expect(reasoning.state).not.toBe('streaming');
+    // Somme des fragments regroupés : 1200 + 2000 = 3200 ms.
+    expect(reasoning.providerMetadata).toEqual({ vanyline: { duration_ms: 3200 } });
+
+    // Sans `duration_ms` : durée inconnue — la partie n'en porte pas.
+    const sans = historyToAssistantParts([
+      ses({ type: 'reasoning_delta', turn: 1, text: 'hmm' }),
+      ses({ type: 'turn_ended', turn: 1, outcome: 'valid', response: '' }),
+    ]);
+    expect(sans.map((p) => p.type)).toEqual(['reasoning']);
+    expect(loose(sans[0]).providerMetadata).toBeUndefined();
   });
 
   // Scenario: textes intermédiaires à la relecture (lymailleTransport.sdd,
