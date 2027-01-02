@@ -224,7 +224,7 @@ lymaille s'écrivent toujours en entier.
     - **Source:** user instruction, 2026-11-03
     - **Verified by:** `AC-9`
 
-- **FR-14 - MUST:** Depuis une sandbox, l'utilisateur peut converser avec un agent externe parlant ACP (`app/acp`).
+- **FR-14 - MUST:** L'utilisateur peut converser avec un agent externe parlant ACP, choisi par un profil de modèle (`app/acp`).
     - **Source:** user instruction, 2026-12-25
 
 ## Qualité, sécurité et contraintes
@@ -339,7 +339,7 @@ l'identité à tous.
 
 - **DEC-9 - Les agents externes sont l'exception au harnais lymaille**
     - **Context:** l'utilisateur veut se servir de ses propres agents de code depuis le chat de vanyline.
-    - **Decision:** sur les seuls écrans de sandbox, une session peut être conduite par un agent ACP lancé dans la sandbox ;
+    - **Decision:** une session dont le profil désigne un agent externe est conduite par cet agent ACP, dans la sandbox de l'écran ou dans le pod d'agent de l'Owner (`app/acp#DEC-9`) ;
       `app` la relaie et l'enregistre. Amende `CON-1` et `DEC-1` pour ces sessions, et `DEC-2` : l'agent est choisi.
     - **Consequences:** deux sortes de sessions à lister, chercher et purger ensemble.
     - **Source:** user instruction, 2026-12-25

@@ -26,6 +26,9 @@ Source: user instruction, 2026-12-25
 **Étendu le 2026-12-27 (`DEC-4`)** : en second temps, un agent dont les outils natifs sont coupés sert aussi les écrans de configuration, d'accueil et de
 projet, depuis un pod propre à l'utilisateur. « ACP ailleurs que sur les écrans de sandbox » ne vaut plus que pour le premier temps.
 
+**Revu le 2027-01-02 (`DEC-8` à `DEC-10`)** : l'agent externe se choisit par un profil de modèle, sur tous les écrans ; la liste
+« Agent » du chat est retirée.
+
 ## Contexte applicable du domaine
 
 - `app#DEC-9` : les agents externes sont l'exception au harnais lymaille.
@@ -45,9 +48,9 @@ projet, depuis un pod propre à l'utilisateur. « ACP ailleurs que sur les écra
 
 ## Exigences fonctionnelles
 
-- **FR-1 - MUST:** L'utilisateur choisit, à l'ouverture d'une session de sandbox, l'agent de vanyline ou un agent externe
-  déclaré.
-    - **Source:** user instruction, 2026-12-25
+- **FR-1 - MUST:** Un agent externe déclaré est un fournisseur de modèles : ses modèles sont ceux que l'agent annonce, et un
+  profil de modèle créé dessus s'assigne comme tout autre profil. Aucun écran de chat n'a de sélecteur d'agent.
+    - **Source:** user instruction, 2027-01-02 ; remplace le choix à l'ouverture de session (user instruction, 2026-12-25)
     - **Verified by:** `AC-1`
 - **FR-2 - MUST:** Une déclaration porte un nom, une commande, ses arguments et des variables d'environnement non
   secrètes ; elle appartient à l'utilisateur. Des modèles préremplis sont proposés pour claude, vibe, opencode et codex, en
@@ -90,11 +93,16 @@ projet, depuis un pod propre à l'utilisateur. « ACP ailleurs que sur les écra
   un écran de sandbox.
     - **Source:** user instruction, 2026-12-27 ; ASSUMPTION : défaut proposé par Claude
     - **Verified by:** `AC-9`
-- **FR-12 - SHOULD:** Un agent sans outils natifs, dont la coupure a été vérifiée, est proposé sur les écrans de configuration, d'accueil et de projet ;
+- **FR-12 - MUST:** Un agent externe sert les écrans de configuration, d'accueil et de projet, outils natifs coupés quand il le permet ;
   il tourne dans un pod de l'utilisateur qui porte son home et aucun workspace, et reçoit le `rhai_pad` du contexte de l'écran. L'agent de vanyline
-  reste le défaut partout.
-    - **Source:** user instruction, 2026-12-27
+  reste le défaut partout. Le pod s'active par Owner (spec de l'Owner ou annotation).
+    - **Source:** user instruction, 2026-12-27 et 2027-01-02
     - **Verified by:** `AC-10`
+
+- **FR-13 - MUST:** Un agent externe voit les skills du contexte comme l'agent de vanyline : leur liste (nom et description) et
+  la lecture de leur contenu, avec les mêmes droits et le même masquage.
+    - **Source:** user instruction, 2027-01-02
+    - **Verified by:** `AC-11`
 
 ## Sécurité
 
@@ -149,6 +157,42 @@ projet, depuis un pod propre à l'utilisateur. « ACP ailleurs que sur les écra
       `FR-10` (reprise) et `FR-12` (écrans sans sandbox) plus tard.
     - **Source:** user instruction, 2027-01-01 (« testable dans la prochaine alpha ») ; ASSUMPTION : découpage proposé par Claude
 
+- **DEC-8 - L'agent externe est un fournisseur** (2027-01-02)
+    - **Decision:** une déclaration d'agent apparaît comme fournisseur ; la liste de ses modèles vient des options de configuration
+      que l'agent annonce (catégorie `model`), et le modèle du profil est posé à l'ouverture de la session. Les instructions et les
+      toolsets viennent de l'agent de vanyline qui utilise le profil.
+    - **Alternatives:** profil désignant l'agent avec un nom de modèle saisi à la main (écarté).
+    - **Consequences:** la liste « Agent » de `FR-1` d'origine est retirée.
+    - **Source:** user instruction, 2027-01-02 ; ASSUMPTION : instructions et toolsets de l'agent de vanyline
+
+- **DEC-9 - Les écrans sans sandbox sont servis dès ce lot** (2027-01-02)
+    - **Decision:** sur un écran de sandbox, l'agent externe tourne dans cette sandbox (`FR-11`) ; ailleurs, dans le pod d'agent de
+      l'Owner, qui ne présente que la partie ACP, porte le home et aucun workspace, outils natifs coupés (`FR-12`).
+    - **Alternatives:** sandbox seule d'abord (écartée).
+    - **Consequences:** la coupure se fait par agent (`DEC-12`) ; un agent sans moyen de coupure garde ses outils (`OI-6`).
+    - **Source:** user instruction, 2027-01-02
+
+- **DEC-10 - Les skills passent par le même pont que `rhai_pad`** (2027-01-02)
+    - **Decision:** miryad-core rend à l'hôte, hors tour, les outils et les instructions d'un contexte (`rhai_pad` et skills),
+      assemblés comme pour un tour ; `app` les relaie par le MCP de `DEC-2`.
+    - **Alternatives:** outil de skills reconstruit dans `app` (écarté comme en `DEC-6` : droits et masquage dupliqués).
+    - **Consequences:** release de `miryad-core`, et de `lymaille` si l'outil de skills doit y être exposé.
+    - **Source:** user instruction, 2027-01-02 ; ASSUMPTION : forme proposée par Claude
+
+- **DEC-11 - Un agent externe sert aussi de sous-agent** (2027-01-02)
+    - **Decision:** quand le profil d'un sous-agent désigne un agent externe, miryad-core confie la délégation à l'hôte au lieu d'appeler un
+      modèle : l'agent reçoit la tâche, les instructions, `rhai_pad` et les skills du sous-agent, outils natifs coupés, et sa réponse finale est le
+      résultat de la délégation. Ses droits sont ceux des toolsets du sous-agent (lecture seule pour le validateur), tant que la
+      coupure est effective (`OI-6`).
+    - **Consequences:** release de `miryad-core` ; l'activité du sous-agent se suit comme celle d'un autre.
+    - **Source:** user instruction, 2027-01-02 (validation par Claude en sous-agent) ; ASSUMPTION : outils natifs coupés
+
+- **DEC-12 - opencode est pris en charge, et la coupure est propre à chaque agent** (2027-01-02)
+    - **Decision:** Claude et opencode sont pris en charge. La coupure des outils natifs se règle par agent : options `_meta` pour Claude, règles
+      `permissions` pour opencode (moyen d'injection à vérifier par un essai). Remplace la limite « Claude seul » de `DEC-5`.
+    - **Alternatives:** refuser un agent dont la coupure n'est pas vérifiée (écarté : aucune limite posée à vibe).
+    - **Source:** user instruction, 2027-01-02
+
 ## Essai réalisé
 
 2026-12-27, sandbox de l'instance de test, `@agentclientprotocol/claude-agent-acp` 0.120.1, ACP version 1 :
@@ -160,6 +204,19 @@ projet, depuis un pod propre à l'utilisateur. « ACP ailleurs que sur les écra
 - Avec `tools: []`, le modèle ne déclare que l'outil MCP. Le prompt système reste celui de Claude Code et mentionne encore des outils absents ; son
   remplacement n'est pas essayé. `strictMcpConfig`, `settingSources: []` et `skills: []` écartent les réglages personnels et ceux du projet.
 - Vibe, opencode et codex ne sont pas essayés.
+
+2027-01-02, vibe 3.2.10 :
+
+- Le serveur MCP de `session/new` est découvert (`rhai_pad`), mais ses outils ne sont appelables que depuis l'outil de code de vibe, pas
+  directement par le modèle ; aucun réglage par ACP (`mistralai/mistral-vibe#2037`, ouvert).
+- `_meta.claudeCode` est ignoré : les outils natifs restent.
+- Aucune limite n'est posée à vibe : ces deux comportements sont des problèmes connus, documentés (`OI-6`).
+
+2027-01-02, opencode 2.7.0 (essai de l'utilisateur) :
+
+- ACP fonctionne et le modèle voit `rhai_pad` ; les outils internes restent actifs, faute de réglage envoyé par vanyline.
+- D'après la documentation d'opencode 2.x, non essayé : des règles `permissions` « tout refuser » puis « autoriser `vanyline_*` » ne
+  laissent que les outils du serveur MCP.
 
 ## Réalisation SpecDD
 
@@ -181,7 +238,7 @@ Source: user instruction, 2026-12-25 (dernier lot) ; ASSUMPTION : spike anticip�
 
 ## Acceptation et vérification
 
-- **AC-1:** Une déclaration issue d'un modèle apparaît au choix sur l'écran d'une sandbox, pas sur les autres écrans.
+- **AC-1:** Un profil créé sur un agent déclaré répond dans le chat sans qu'aucun écran ne propose de choisir un agent.
 - **AC-2:** Un client installé dans le home se lance ; aucun argument n'est interprété par un shell.
 - **AC-3:** Une commande absente donne une erreur qui la nomme.
 - **AC-4:** Un message du chat atteint l'agent et sa réponse s'affiche au fil de l'eau.
@@ -192,6 +249,9 @@ Source: user instruction, 2026-12-25 (dernier lot) ; ASSUMPTION : spike anticip�
 - **AC-8:** Après rechargement de la page pendant un tour, la suite de la réponse arrive.
 - **AC-9:** Un agent réglé sans outils natifs ne déclare que les outils de vanyline.
 - **AC-10:** Sur l'écran d'un projet, un tel agent appelle une fonction du contexte du projet et n'a ni fichier ni commande.
+- **AC-11:** L'agent externe liste les skills du contexte et lit le contenu de l'une d'elles.
+- **AC-12:** Un agent de vanyline délègue à un sous-agent dont le profil désigne un agent externe et reçoit sa réponse.
+- **AC-13:** Un tour d'agent externe qui se termine sans texte ni appel d'outil affiche un message qui le dit et renvoie aux journaux du client.
 
 ## Open Issues
 
@@ -202,6 +262,8 @@ Source: user instruction, 2026-12-25 (dernier lot) ; ASSUMPTION : spike anticip�
 - **OI-5:** Exposer les skills par le pont et remplacer le prompt système par celui de l'agent de vanyline : à essayer avant `FR-12`. **TBD.**
 - **OI-4:** Une sandbox sans toolchain node ou python ne peut pas exécuter la plupart des clients : avertir, ou tirer la
   toolchain ? **TBD.**
+- **OI-6:** vibe, problème connu à documenter pour l'utilisateur : outils MCP appelables seulement depuis son outil de code
+  (`mistralai/mistral-vibe#2037`) et outils natifs non coupés, y compris sous `DEC-9` et `DEC-11`.
 
 ## Références
 
