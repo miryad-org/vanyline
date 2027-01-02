@@ -67,6 +67,13 @@ Structure:
     spec de ./main.rs, pas d'ici.
 
 Must:
+  0.2.0, pod d'agent : quand l'Owner le demande (@agent_pod_requested), le reconciler garantit dans son namespace un Pod
+    `owner-<name>-agent` et un Service de même nom (port principal de la sandbox) : image sandbox du controller, image volumes
+    des toolchains node et python, compte de service de l'Owner sans montage de jeton d'API, PVC home sur @HOME_MOUNT_PATH,
+    **aucun** volume de workspace, `VANYLINE_SANDBOX_MODE=agent`, mêmes sondes, `securityContext` et limites par défaut
+    qu'une Sandbox, authentification identique (jeton de l'Owner, audience `vanyline-sandbox`). Réseau : entrée réservée à
+    `app`, sortie égale à celle des Sandboxes de l'Owner sans les pairs propres à un Project. Demande retirée : Pod, Service
+    et politique sont supprimés. Un changement d'image recrée le Pod.
   Exposer @FIELD_MANAGER = `"vanyline-controller"` : field manager unique de TOUS les
     server-side apply du crate (ici, `./project.rs`, `./sandbox.rs`, `./application.rs`) —
     le changer change l'identité de possession des champs côté apiserver.
@@ -301,7 +308,13 @@ Handles:
     `serviceAccount` étant toujours `Some` sous ce producteur, aucun `null` d'effacement ne
     part d'ici.
 
+Scenario: pod d'agent à la demande
+  Given un Owner avec `agentPod: true`
+  When il est réconcilié, puis la demande retirée
+  Then Pod, Service et politique existent sans volume de workspace, puis disparaissent ; le PVC home reste
+
 Tasks:
+  [ ] 0.2.0 pod d'agent de l'Owner ; tests d'abord sur les manifestes construits.
   [x] 0.2.0 initialisation du home : tant que `status.sshPublicKey` est absent, le reconciler garantit le Job `owner-<name>-home-init` dans le namespace de l'Owner (image sandbox, argv `vanyline-maint home-init --home /home/vanyline --comment <owner>@vanyline`, même gabarit de pod et contexte de sécurité que les Jobs git, PVC home monté) ; Job réussi → le message de terminaison de son Pod devient `status.sshPublicKey`. Les Owner existants sont initialisés à la mise à jour ; un échec du Job ne bloque ni `Ready` ni les Sandboxes. Le Job porte `activeDeadlineSeconds: 600`, `automountServiceAccountToken: false`, une affinité de pod PRÉFÉRÉE (`kubernetes.io/hostname`) envers les pods portant `vanyline.solidite.fr/sandbox` (home RWO), et `ttlSecondsAfterFinished: 3600` : un échec passager est donc retenté une fois le Job disparu. Tant que la clé manque, le reconciler repasse de lui-même (10 s ; 5 min si le Job a échoué). Tests d'abord sur les constructeurs purs et la lecture du message.
   [ ] ALIGNEMENT « UN OWNER = UN NAMESPACE » (2026-10-04, ./namespace.sdd) : PVC home et SA
     créés dans `<app-ns>-<owner>` sans ownerReference ; finalizer et namespace via

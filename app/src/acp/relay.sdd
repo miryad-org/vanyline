@@ -34,6 +34,17 @@ Returns:
     événements en SSE de `SessionEvent` de miryad-core ; annulation `{cancelled}`.
 
 Must:
+  0.2.0, **remplace** l'entrée `agent = acp:<id>` (`app/acp#DEC-8`) : `POST /conversations` est intercepté quand
+    `SessionManager::engine(subject, context, agent effectif)` rend un `kind` `acp` ; la réponse garde la forme de la crate avec
+    l'`agent_id` demandé. La déclaration est celle de l'appelant portant le nom `address` du fournisseur ; absente :
+    `VNL-APP-ACP-008` qui la nomme. Une demande `acp:<id>` n'est plus traitée à part.
+  Lieu d'exécution : contexte de sandbox → cette sandbox, coupure selon la déclaration ; tout autre contexte → pod d'agent de
+    l'Owner (`owner-<nom>-agent`), coupure toujours ; pas de pod : `VNL-APP-ACP-009` qui dit d'activer `agentPod` sur l'Owner.
+  Outils et instructions : `external_tools` et `external_run_tool` de miryad-core (0.16.0) remplacent `external_pad` et
+    `external_run_pad`. Le modèle du profil et les modèles annoncés suivent ./protocol.sdd ; les modèles annoncés sont
+    enregistrés sur la déclaration.
+  Un tour qui se termine sans aucun texte ni appel d'outil finit en échec `VNL-APP-ACP-006` : « l'agent a terminé sans répondre ;
+    consulter les journaux du client dans le terminal de la sandbox ».
   Ouverture : la déclaration est celle de l'appelant ; la sandbox du contexte est la sienne (`scope_owned_sandbox`, jeton de
     l'Owner, jamais celui de l'utilisateur vers la sandbox) ; `open_external` avec l'agent de vanyline effectif du contexte ; la
     session est retenue (`remember_session`). Le processus est lancé au premier message.
@@ -121,6 +132,20 @@ Scenario: la fin de l'erreur
   When le tour échoue
   Then le texte porte ses derniers caractères
 
+Scenario: un profil conduit à l'agent externe
+  Given un agent dont le profil désigne le fournisseur `acp-claude`, sur une sandbox
+  When une conversation est ouverte sans `acp:` et un message envoyé
+  Then le processus de la déclaration `claude` est lancé dans cette sandbox et la réponse s'affiche
+
+Scenario: un écran de projet passe par le pod d'agent
+  Given le même agent sur un contexte de projet, sans puis avec pod d'agent
+  Then `VNL-APP-ACP-009`, puis le processus est lancé dans le pod, outils natifs coupés
+
+Scenario: une réponse vide se voit
+  Given un agent qui répond `end_turn` sans texte ni appel
+  Then le tour échoue en `VNL-APP-ACP-006`
+
 Tasks:
+  [ ] 0.2.0 relais par profil, lieu d'exécution, outils de miryad-core et réponse vide ; tests d'abord.
   [x] Corrections de la validation alpha.9 (2027-01-02) : rejeu, cwd, authentification, annulation tardive, fin d'erreur.
   [x] 0.2.0 relais des sessions externes ; tests d'abord.

@@ -40,6 +40,11 @@ Handles:
   Texte brut partout (jamais de HTML).
 
 Must:
+  0.2.0, **remplace** « texte brut » pour les entrées de flux : un groupe de nouvelles entrées porte le titre de son flux
+    (à défaut « Nouveautés ») et non le type d'événement. Le contenu d'une entrée (`content`, sinon `summary`) est rendu en HTML
+    **filtré** par DOMPurify avec liste d'autorisation : titres, paragraphes, listes, `code`, `pre`, `blockquote`, emphases,
+    tables, liens `http`/`https` (nouvel onglet, `rel="noopener noreferrer"`). Ni script, ni image, ni style, ni attribut
+    `on*`, `class`, `id` ; le rendu ne déclenche aucune requête. Le reste de l'écran reste en texte brut.
   Tokens de `theme.css` seulement ; aucune couleur en dur ; l'échec (`failed`) en `--err`, le succès en `--ok` (états, pas décoration).
   Utilisable à 360 px ; la boîte de réception défile en interne (`../../layout.sdd`), la page ne défile jamais.
   La cloche ne déclenche aucune interrogation avant la connexion (pas de 401 en boucle sur l'écran de connexion) ; `stop()` à la déconnexion.
@@ -109,7 +114,16 @@ Scenario: entrée disparue
   When on clique la ligne
   Then « Entrée indisponible » et la notification est lue
 
+Scenario: le contenu d'un flux est formaté et filtré
+  Given une entrée avec titre `h2`, liste, lien, `<img src=x onerror=a()>`, `<script>` et lien `javascript:`
+  Then le titre, la liste et le lien sont rendus ; ni image, ni script, ni gestionnaire, ni lien `javascript:`
+
+Scenario: le groupe porte le nom du flux
+  Given des notifications d'un flux titré « Release notes from lymaille »
+  Then le groupe affiche ce titre
+
 Tasks:
+  [ ] 0.2.0 titre du flux et HTML filtré ; tests d'abord.
   [x] 0.2.0 notes de version dans les notifications ; tests d'abord.
   [x] Libellé avec le projet (`payload.context.project`) : tests d'abord (Scenario « libellé avec projet »), puis `NotificationsScreen.vue` (miryad-core#148, 2026-12-22).
   [x] `markAllRead(upTo)` : client + écran passent le plus grand id affiché ; test d'abord (Scenario « tout marquer lu ne touche que le vu ») — décision 2026-12-20

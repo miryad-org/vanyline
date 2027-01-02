@@ -52,6 +52,9 @@ Structure:
     maintenance `maint.rs` — aucun usage de @service_name/@MCP_PORT/@crd_manifests trouvé).
 
 Must:
+  0.2.0, pod d'agent (`app/acp#DEC-9`) : `OwnerSpec.agent_pod: Option<bool>` (`agentPod`), absent = faux ; les CR déjà posées
+    restent acceptées. L'annotation `vanyline.solidite.fr/agent-pod: "true"` vaut la même demande (`OwnerSpec`/CR : l'un ou
+    l'autre suffit), lue par une fonction `agent_pod_requested` partagée.
   Porter `OwnerStatus.namespace: Option<String>` (le namespace de l'Owner, camelCase `namespace`)
     et la fonction pure `owner_namespace_name(app_namespace: &str, owner: &str) -> Result<String,
     String>` = `"{app_namespace}-{owner}"`, valide seulement si c'est un label DNS-1123 (minuscules,
@@ -316,7 +319,12 @@ Scenario: application_spec_provisioning_token_secret_ref
   When elles sont désérialisées, et le CRD généré
   Then le champ vaut `None` puis `Some(..)` (nom d'un Secret du namespace de l'Application, clé `token`), facultatif dans le schéma : les CR existantes restent acceptées
 
+Scenario: la demande de pod d'agent
+  Given un Owner sans champ ni annotation, un avec `agentPod: true`, un avec l'annotation
+  Then seuls les deux derniers le demandent, et le premier se relit sans erreur
+
 Tasks:
+  [ ] 0.2.0 `agentPod` sur l'Owner et manifeste CRD régénéré ; tests d'abord.
   [x] 0.2.0 `OwnerStatus.ssh_public_key: Option<String>` (`sshPublicKey`), additif : les CR existantes restent acceptées ; CRD régénérée.
   [x] 0.1.1 champ `provisioningTokenSecretRef` de l'Application (#72) et CRD régénéré ; test d'abord.
   [x] alpha.21 : ajouter @EffectiveToolchain et `SandboxStatus.toolchains` (rétrocompatible : un status sans le champ se désérialise) ; le CRD généré porte le champ ; tests d'abord (aller-retour serde, absence).

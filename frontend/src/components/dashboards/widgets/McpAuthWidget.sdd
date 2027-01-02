@@ -1,0 +1,42 @@
+Spec: McpAuthWidget — état de connexion des serveurs MCP authentifiés
+
+Purpose:
+  Montrer à l'utilisateur, sur l'accueil, l'état de sa connexion à chaque serveur MCP `oauth` et la relancer en un clic
+    (`app/mcp-oauth#FR-8`). Fichier neuf.
+
+Owns:
+  ./McpAuthWidget.vue
+  ./McpAuthWidget.spec.ts
+  ../../../api/mcpAuthClient.ts
+
+References:
+  /dsd/app/mcp-oauth.md
+
+Must:
+  `mcpAuthClient` : `GET /api/v1/lymaille/mcp/authorizations`, `POST …/{server}` → `{ authorize_url }`, `DELETE …/{server}`.
+  Une ligne par serveur : nom, état en texte (« Connecté », « À reconnecter », « Jamais connecté ») et un point de couleur des
+    jetons de `theme.css`, boutons « Connecter » / « Reconnecter » et « Déconnecter » (ce dernier si connecté).
+  Connexion : la fenêtre est ouverte au clic (avant la requête, pour ne pas être bloquée), puis dirigée vers `authorize_url`
+    si elle est `http`/`https` ; un `message` `{type:"mcp-oauth"}` **de même origine** ou la fermeture de la fenêtre recharge
+    l'état. Fenêtre bloquée : un lien à suivre est affiché.
+  Aucun serveur `oauth` : « Aucun serveur MCP à authentifier ». Échec de lecture : message discret et bouton « Réessayer ».
+  Lisible à 360 px, utilisable au clavier.
+
+Must not:
+  Afficher ou conserver un jeton ; accepter un message d'une autre origine.
+
+Scenario: connecter un serveur
+  Given un serveur `never`
+  When « Connecter » est cliqué puis le message de retour reçu
+  Then la fenêtre va à `authorize_url` et la ligne dit « Connecté »
+
+Scenario: message étranger ignoré
+  Given un message `mcp-oauth` d'une autre origine
+  Then rien n'est rechargé
+
+Scenario: déconnecter
+  When « Déconnecter » est cliqué sur un serveur connecté
+  Then `DELETE` est envoyé et la ligne dit « Jamais connecté »
+
+Tasks:
+  [ ] 0.2.0 widget et client ; tests d'abord.

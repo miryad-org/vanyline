@@ -29,6 +29,18 @@ Returns:
     réponse à envoyer, erreur.
 
 Must:
+  0.2.0, modèles : les `configOptions` de catégorie `model` rendues par `session/new` sont lues (identifiant et valeurs) ; le
+    modèle demandé est posé par `session/set_config_option` avant le premier `session/prompt`. Modèle vide : rien n'est posé.
+    Modèle absent de la liste, ou aucune option de modèle alors qu'un modèle est demandé : erreur `VNL-APP-ACP-007` qui nomme
+    les modèles annoncés.
+  0.2.0, outils offerts : `tools/list` rend toutes les définitions fournies par l'hôte (dont `rhai_pad` et `skill`) ;
+    `tools/call` porte le nom et les arguments à l'hôte ; `ping` répond un résultat vide.
+  0.2.0, instructions : le premier `session/prompt` d'un processus porte en premier bloc texte les instructions de l'hôte, puis
+    le message.
+  0.2.0, coupure des outils natifs, selon le genre : `claude`, options `_meta` actuelles ; `opencode`, variable de lancement
+    `OPENCODE_CONFIG_CONTENT` = `{"permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"vanyline_*","resource":"*","effect":"allow"}]}`
+    (posée par-dessus `env` de la déclaration) ; `vibe` et `other`, rien (problème connu, jamais un refus). La coupure est
+    demandée par la déclaration (`nativeTools` faux), et toujours dans le pod d'agent et pour un sous-agent.
   `session/update` : `agent_message_chunk` donne un fragment ; `tool_call` ouvre un appel (titre, entrée brute) ;
     `tool_call_update` de statut `completed` ou `failed` le termine avec son contenu texte (`is_error` si `failed`). Un appel
     resté ouvert à la fin du tour est terminé en erreur « interrompu ». Les autres mises à jour sont ignorées.
@@ -81,5 +93,15 @@ Scenario: le pad par MCP
   When ils sont traités
   Then un seul outil, au schéma du pad, et un effet d'exécution du script
 
+Scenario: le modèle du profil est posé
+  Given un agent qui annonce les modèles `opus` et `sonnet`
+  When un premier message part avec le modèle `sonnet`, puis un autre avec `haiku`
+  Then `set_config_option` précède le prompt ; le second cas échoue en `VNL-APP-ACP-007` en citant `opus` et `sonnet`
+
+Scenario: la coupure par genre
+  Given les genres `claude`, `opencode` et `vibe` avec coupure demandée
+  Then le premier porte `_meta`, le deuxième la variable, le troisième ni l'un ni l'autre
+
 Tasks:
+  [ ] 0.2.0 modèles, outils multiples, instructions et coupure par genre ; tests d'abord.
   [x] 0.2.0 client ACP et serveur MCP purs ; tests d'abord.

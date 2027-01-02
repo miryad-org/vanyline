@@ -37,6 +37,8 @@ Handles:
   Les événements d'hôte du flux (`onHostEvent` du transport) sont passés à `handleHostEvent` (`../uiActions.sdd`).
 
 Must:
+  0.2.0, **remplace** la liste « Agent » (`app/acp#FR-1`) : le chat n'a aucun sélecteur d'agent et ne lit ni n'écrit de
+    préférence d'agent externe ; l'agent externe vient du profil de modèle.
   Mise en page (2026-10-19) : ce fichier suit les règles de défilement et de densité de
     `../layout.sdd` (la page ne défile jamais, le chat défile en interne et sa saisie reste ancrée,
     contrôles à `var(--ctl-h)` et non à 44px en dur).
@@ -139,6 +141,7 @@ Scenario: pas de todo
   Then aucun bandeau
 
 Tasks:
+  [ ] 0.2.0 retirer la liste « Agent », la préférence et ce qui n'en dépend plus ; adapter les tests.
   [x] 0.2.0 bandeau de la todo ; après lymailleTransport ; tests d'abord.
   [x] 0.2.0 choix d'un agent externe sur l'écran d'une sandbox ; tests d'abord.
   [x] 0.2.0 : fournir `subSessionLoaderKey` ; après chatRender ; test d'abord.

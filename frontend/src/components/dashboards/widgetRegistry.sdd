@@ -22,6 +22,8 @@ Exposes:
   `lookup(type)` -> entrée ou `undefined` ; `canMount(type, ctx)` : faux quand le contexte exigé (projet, sandbox) manque.
 
 Must:
+  0.2.0 : type `mcp-auth` (`./widgets/McpAuthWidget.sdd`), sans besoin de projet ni de sandbox, source `shared` ; écran
+    d'accueil seulement.
   Être le **seul** point du frontend où les widgets de domaine rencontrent le moteur (`dsd/app/dashboards.md#CON-5`) : la table distingue les
     types génériques (`bar`, `markdown`, `mermaid`, `pie`, `scripted`, `timeseries`) des types de domaine, comme le registre de l'app.
   Charger les composants lourds (`bar`/`pie`/`mermaid`) à la demande (import dynamique), jamais au démarrage.
@@ -44,6 +46,7 @@ Scenario: contexte manquant
   Then faux
 
 Tasks:
+  [ ] 0.2.0 type `mcp-auth` ; tests d'abord.
   [x] 0.2.0 type `specdd` (besoin d'une sandbox, composant `SpecddWidget`) ; test d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).
   [x] `widgetRegistry.ts` et ses tests (G6).

@@ -35,6 +35,9 @@ Handles:
   La référence de secret nomme une variable `VNL_SECRET_…` de l'application (`app/src/secrets.sdd`) : le champ le dit et refuse un autre nom avant l'envoi.
 
 Must:
+  0.2.0 : le mode d'authentification propose `oauth`. Il montre trois champs facultatifs : identifiant de client, référence du
+    secret (`VNL_SECRET_…`, exigeant l'identifiant) et portées ; un texte dit que sans eux le client s'enregistre
+    automatiquement et que chaque utilisateur connecte son compte depuis l'accueil. Les autres modes n'envoient pas ces champs.
   Ne jamais saisir ni afficher de valeur de secret : seules des références de secret (noms) sont éditables.
   Présenter un refus du serveur (403, 409, 422 avec son code) sans le deviner.
 
@@ -71,7 +74,12 @@ Scenario: référence sans le préfixe
   When l'administrateur enregistre
   Then rien n'est envoyé et un message demande un nom `VNL_SECRET_…`
 
+Scenario: déclarer un serveur oauth
+  Given le mode `oauth` sans autre champ, puis avec identifiant et référence
+  Then le corps envoyé porte `auth_mode: "oauth"`, `client_id`, `auth_ref` et `scopes` à `null` ou renseignés
+
 Tasks:
+  [ ] 0.2.0 mode `oauth` et ses champs ; tests d'abord.
   [x] 0.2.0 `all` et `admin` cliqués remplacent la liste ; test d'abord.
   [x] 0.2.0 choisir les groupes existants (Scenario « choisir un groupe ») ; test d'abord.
   [x] Référence de secret au préfixe `VNL_SECRET_` (2026-12-11, test d'abord).

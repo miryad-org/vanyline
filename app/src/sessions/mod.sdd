@@ -21,6 +21,10 @@ References:
   ../config.sdd — configuration lue au montage.
 
 Must:
+  0.2.0, OAuth des serveurs MCP (`app/mcp-oauth#DEC-1`) : `app` construit `McpOauth` avec l'origine de `oidc_redirect_url`
+    pour URL publique et une clé dérivée de la clé de cookie par HKDF-SHA256 (information `vanyline/mcp_oauth/aes-256-gcm/v1`),
+    le donne à toute exécution de lymaille (sessions, sous-agents, widgets, steps, planification) et monte
+    `mcp_oauth_router`. Le frontend n'est jamais destinataire d'un jeton.
   Fournir UNE seule implémentation de @miryad_core::lymaille::host::LymailleHost
     (`SharedHost` = `Arc<dyn …>`) au montage de l'état miryad-core ; sans elle l'app refuse de
     démarrer quand le module lymaille est compilé (échec fermé, `FR-1`).
@@ -107,7 +111,13 @@ Scenario: chaque écran agit par ses toolsets (`AC-9`)
   Then `describe` répond sur les trois ; `read_file` n'atteint le serveur MCP factice que sur la session de la
     sandbox, et n'existe pas sur les deux autres ; aucune des trois n'a d'avis « toolset omitted »
 
+Scenario: les routes OAuth sont montées
+  Given l'application assemblée
+  When `GET /api/v1/lymaille/mcp/authorizations` est appelé sans puis avec session
+  Then 401, puis 200 avec une liste
+
 Tasks:
+  [ ] 0.2.0 câblage OAuth MCP ; tests d'abord.
   [x] 0.2.0 monter `agent_choices` (./choices_module.sdd) partout où `ui` l'est ; test d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).
   [x] 0.2.0 monter `project_sandboxes` (./project_module.sdd) partout où `domain` l'est ; test d'abord.

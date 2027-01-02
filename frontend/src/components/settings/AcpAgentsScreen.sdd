@@ -24,6 +24,11 @@ Exposes:
     `claude` / `claude-agent-acp`.
 
 Must:
+  0.2.0 : la déclaration affiche son genre (`agentKind`, déduit, modifiable) et les modèles connus ; un bouton « Lire les
+    modèles » appelle la sonde (choix facultatif d'une sandbox) et montre son échec en texte. Une phrase dit que l'agent
+    apparaît comme fournisseur `acp-<nom>` dans les profils. Pour `vibe` et `other`, une note dit que les outils natifs ne
+    peuvent pas être coupés ; pour `vibe`, qu'il n'appelle les outils de vanyline que depuis son outil de code
+    (`mistralai/mistral-vibe#2037`). Aucune case n'est désactivée.
   Dire, sur l'écran, que le client s'installe et s'authentifie dans le home depuis le terminal d'une sandbox avec une toolchain
     node (`npm install -g --prefix ~/.npm-global @agentclientprotocol/claude-agent-acp`), et que les secrets ne se déclarent pas ici.
   Montrer tel quel un refus du serveur, sans perdre la saisie.
@@ -44,5 +49,10 @@ Scenario: refus
   When enregistrer
   Then le message est affiché, la saisie reste
 
+Scenario: vibe est averti, jamais bloqué
+  Given une déclaration de genre `vibe`
+  Then les deux notes sont affichées et l'enregistrement reste possible
+
 Tasks:
+  [ ] 0.2.0 genre, modèles, sonde et notes ; tests d'abord.
   [x] 0.2.0 écran des agents externes ; tests d'abord.

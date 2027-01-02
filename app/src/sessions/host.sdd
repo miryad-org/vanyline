@@ -19,6 +19,11 @@ References:
   ../db/entities/owner_links.sdd — le lien utilisateur↔Owner (`vanyline_owner_links`).
 
 Must:
+  0.2.0, sous-agent externe (`app/acp#DEC-11`) : `run_external_agent` conduit la délégation par le même relais que
+    ../acp/relay.sdd (déclaration de l'appelant nommée par le fournisseur, modèle, boîte à outils fournie pour le pont MCP,
+    coupure toujours), dans la sandbox du contexte s'il en désigne une, sinon dans le pod d'agent. Le processus vit le temps de
+    la délégation ; l'annulation le ferme. Les demandes comptent dans la limite de processus par utilisateur. Le texte final est
+    rendu ; une réponse vide est un échec.
   IMPLÉMENTER @miryad_core::lymaille::host::LymailleHost (@VnlLymailleHost), construit à partir
     du client K8s, du handle de base de données et du lien d'owner existants.
   Pour @resolve_mcp (`McpRequest{context, role}`) : n'hériter d'un rôle que pour le contexte
@@ -221,7 +226,13 @@ Scenario: la sandbox a une heure pour répondre
   When l'hôte rend le grant de son serveur MCP
   Then `request_timeout` vaut 3600 s
 
+Scenario: délégation à un sous-agent externe
+  Given un sous-agent au profil `acp-claude`
+  When un agent lui délègue depuis une sandbox
+  Then l'agent externe reçoit la tâche et les instructions, ses appels d'outils passent par la boîte, son texte est le résultat
+
 Tasks:
+  [ ] 0.2.0 `run_external_agent` ; tests d'abord avec le faux agent.
   [x] Délai du serveur MCP de la sandbox (2027-01-01).
   [x] 0.2.0 projet et écrans dans `session_context()` ; test d'abord avec un run réel.
   [ ] 0.2.0 validateur proposé d'office ; tests d'abord, avec un run réel de délégation.

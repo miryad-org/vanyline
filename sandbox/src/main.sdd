@@ -61,6 +61,9 @@ Structure:
     `telemetry::shutdown_otel()` → `Ok(())`.
 
 Must:
+  0.2.0, mode `agent` (pod d'agent par Owner) : le routeur principal ne sert que `/acp`, avec la même authentification ; ni
+    `/mcp`, ni `/git`, ni `/code-health`, ni `/jobs`, ni `/ws/*` (404). Le port d'exploitation est inchangé ; aucune surveillance
+    de fichiers, aucun serveur de langage, aucun code-server n'est démarré.
   PID 1 (décidé le 2026-12-19, au constat de 46 processus zombies — `git`, `sleep`, `bash` — accumulés dans un pod au bout de 23 h : le serveur n'est pas un init et
     ne récolte pas les orphelins reparentés à lui par les shells, les terminaux et les vérifications de santé ; `kill -0` réussit même sur un zombie, ce qui faussait
     le test `timeout_tue_le_groupe` de `vanyline-health` dans le pod) : l'image lance le serveur SOUS UN INIT MINIMAL, `tini` (paquet Debian), en PID 1 :
@@ -281,7 +284,12 @@ Handles:
   Erreur d'un `?` après spawn des tâches tokio (exploitation, etc.) : destruction du
     runtime tue les tâches sans nettoyage explicite.
 
+Scenario: le mode agent n'expose que l'ACP
+  Given un serveur en mode `agent`
+  Then `/acp` demande le jeton de l'Owner, `/mcp` et `/git/status` rendent 404, `/health` répond
+
 Tasks:
+  [ ] 0.2.0 routeur du mode `agent` ; tests d'abord.
   [ ] Init minimal : installer `tini` dans l'image et poser l'`ENTRYPOINT` ci-dessus ; test de garde `sandbox/tests/image_init.rs` (lecture du Dockerfile) ; vérifier en pod que `ps` ne montre plus de zombies après plusieurs terminaux.
   [ ] Trancher chaque entrée `[?]` ci-dessous avec Sébastien avant toute tâche `[x]`.
     Relecture de reverse-engineering du 2026-09-26 (comportement actuel du code, rien

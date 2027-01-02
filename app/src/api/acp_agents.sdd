@@ -29,6 +29,15 @@ Returns:
   Liste et objets `{ id, name, command, args, env, nativeTools }` ; 201 à la création, 204 à la suppression.
 
 Must:
+  0.2.0, l'agent est un fournisseur (`app/acp#DEC-8`, `DEC-12`). La déclaration porte `agentKind`
+    (`claude`|`opencode`|`vibe`|`other`), facultatif au corps et déduit du nom du programme (`claude-agent-acp`, `opencode`,
+    `vibe-acp`, sinon `other`), et `models` (liste en lecture seule des derniers modèles annoncés, vide au départ). Colonnes
+    ajoutées par une migration additive.
+  Créer une déclaration garantit un fournisseur lymaille `kind = "acp"`, nom `acp-<nom réduit à [A-Za-z0-9_-]>`, adresse = nom
+    de la déclaration ; renommer le suit ; supprimer la dernière déclaration de ce nom retire le fournisseur sauf si un profil
+    l'emploie. Les déclarations existantes reçoivent leur fournisseur au démarrage.
+  `POST /api/acp-agents/{id}/probe` avec `{ sandbox? }` lance l'agent (sandbox nommée, sinon pod d'agent), ouvre une session,
+    enregistre et rend les modèles annoncés, puis ferme le processus ; les échecs sont ceux du relais.
   Tables `vanyline_acp_agents` (`id`, `subject`, `name`, `command`, `args` JSON, `env` JSON, `native_tools`) avec unicité
     (`subject`, `name`), et `vanyline_acp_sessions` (`session_id` clé, `subject`, `agent_id` de la déclaration, `sandbox`, `context`).
     La migration ajoute, ne réécrit rien, et son retour retire les deux tables.
@@ -60,5 +69,15 @@ Scenario: nom en double
   When Ana en crée une autre du même nom
   Then 409 ; Bob peut en avoir une du même nom
 
+Scenario: une déclaration devient un fournisseur
+  Given Ana sans fournisseur `acp-claude`
+  When elle déclare `claude`, puis supprime la déclaration sans profil qui l'emploie
+  Then le fournisseur `kind = "acp"` apparaît puis disparaît ; avec un profil, il reste
+
+Scenario: le genre est déduit
+  Given les commandes `/home/vanyline/.npm-global/bin/claude-agent-acp`, `opencode`, `vibe-acp`, `autre`
+  Then `agentKind` vaut `claude`, `opencode`, `vibe`, `other`
+
 Tasks:
+  [ ] 0.2.0 genre, modèles, fournisseur synchronisé et sonde ; tests d'abord.
   [x] 0.2.0 déclarations d'agents externes et tables ACP ; tests d'abord.

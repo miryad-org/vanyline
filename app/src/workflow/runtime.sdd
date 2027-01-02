@@ -100,6 +100,9 @@ Handles:
   erreur de step).
 
 Must:
+  0.2.0 : les armements qui dépendent de l'enregistrement (dispatcher d'événements, purge des notifications, déclencheurs) sont
+    faits après un enregistrement réussi, y compris obtenu par réessai ; un armement refusé est réessayé avec le même recul.
+    Ils ne sont jamais laissés « au redémarrage suivant ».
   Ne servir l'endpoint que sur le port interne configuré, jamais sur le port de l'API.
   Ne démarrer qu'avec une config valide ; sinon n'ouvrir aucun port.
   Poser la politique `OwnerOnly` AVANT d'accepter le moindre trafic.
@@ -117,7 +120,12 @@ Raises:
   `VNL-WF-001` (moteur incapable de démarrer, cause 002..006 imbriquée) est émis par
   ./../../main.rs (exit(1)) — cf. ./main.sdd `Raises`.
 
+Scenario: enregistrement tardif
+  Given un Restate qui refuse l'enregistrement deux fois puis l'accepte
+  Then les trois armements ont lieu après le succès, une fois chacun
+
 Tasks:
+  [ ] 0.2.0 réarmement après enregistrement tardif ; tests d'abord.
   [x] `runtime.rs` (miryad-core 0.7.0, #145, 2026-12-22) : @trigger_keyed(dag, subject, workflow, project, vars, run_key) -> `KeyedRun` appelle `trigger_run_keyed_with_context` avec la `run_key` DONNÉE (jamais régénérée), le `subject`, le nom nu du workflow, les `vars` de la liaison et le `context` `{"project": …}` ; sert @VanylineLauncher (`./launcher.sdd`). @trigger conserve sa clé aléatoire. Tests d'abord (faux ingress) : le chemin de la requête porte la clé donnée, `trigger` et `context` sont dans le corps, la réponse `PreviouslyAccepted` rend `already_accepted` vrai.
   [x] `runtime.rs` (#145, corrigé 2026-12-22 après validation du lot 45, écarts E1/E2) : `brancher_planification` (qui dispose de l'état complet `etat_avec_moteur`, moteur posé) construit ET pose la `TriggersConfig` UNE fois par processus (`miryad_core::triggers::configure`), QUEL QUE SOIT l'état des flux : `TriggersConfig::new(workflow, http).with_launcher(Arc::new(VanylineLauncher::new(etat_avec_moteur.clone())))`, plus `.with_internal(feeds::liaison_interrogation()?)` seulement quand `etat.feeds` est posé ; une seconde pose est refusée (`MRD-TRIGGERS-005`, erreur d'assemblage). `enregistrer_taches_horloge` enregistre `TriggersJob` (préfixe `triggers`) dès que le moteur est configuré (plus de condition sur `etat.feeds` : les liaisons de données existent sans flux) et `armer_declencheurs` (ex-`armer_interrogation`) arme `start_triggers` après le démarrage de l'endpoint, toujours (best-effort journalisé). `ScheduleJob`/`vnl-wf` n'est plus enregistré (préfixe libéré). Tests d'abord : (a) `PeriodicJobs` contient `events`, `notifications` et `triggers`, jamais `vnl-wf`, y compris `feeds: None` ; (b) la pose de la config réussit avec et sans flux, une seconde pose est refusée ; (c) `main.rs` n'appelle plus `triggers::configure` hors de ce chemin (`rg "triggers::configure" app/src` ne trouve que ce site, hors tests) ; (d) le lanceur posé tient l'état AVEC moteur (un tir lance bien un run sur un faux ingress).
   [x] `runtime.rs` (miryad-core 0.7.0, #148, 2026-12-22) : @WorkflowRuntime::trigger prend en plus `project: &str` et appelle `trigger_run_named_with_context(…, Some(json!({"project": project})))` ; la charge utile de `workflow.run.finished` porte alors `context.project` (jamais tracé). Les appelants (`api/workflows.rs` @launch_inner, `workflow/schedule.rs`) passent le projet de la définition ; tests d'abord : le corps de requête vers le faux ingress porte `context` = `{"project": …}`.

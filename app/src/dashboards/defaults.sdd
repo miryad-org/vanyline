@@ -43,6 +43,8 @@ Structure:
   d'écriture n'est jamais appelé sur un défaut.
 
 Must:
+  0.2.0 : le tableau d'accueil par défaut porte un widget `mcp-auth` ; le type est accepté à l'enregistrement d'un tableau
+    d'accueil. Un tableau d'accueil déjà personnalisé n'est pas modifié : le widget s'y ajoute par l'éditeur.
   Implémenter `miryad_core::dashboards::DashboardDefaults` (2026-12-10) : `default_for(screen)` lit l'écran par
     `./screen.sdd` et rend le défaut de sa forme (`home`, `project/<id>`, `sandbox/<id>`), un `DashboardDef` de la
     crate (titre, grille, widgets) ; `None` pour une chaîne illisible.
@@ -98,6 +100,7 @@ Scenario: défaut sandbox, santé du code en pleine largeur
     placements décrits plus haut. Un dashboard personnalisé par un utilisateur n'est pas touché
 
 Tasks:
+  [ ] 0.2.0 widget `mcp-auth` sur l'accueil par défaut ; tests d'abord.
   [x] Défaut sandbox : santé du code en pleine largeur (2026-12-24) : test d'abord.
   [x] Retours UI 2026-12-24, lot H : tests des Scenario ci-dessus d'abord, puis le code.
   [x] alpha.21 : ajouter à l'écran projet le widget `memory` (`id` `"w-memory"`, `dsd/app/memory.md#P-2`), `w=12`, `h=5`, sous `feed` ; tests d'abord.
