@@ -150,7 +150,7 @@ Scenario: préférence d'agent externe
   Then `POST` porte `agent: "acp:7"`, sans consulter l'agent effectif
 
 Tasks:
-  [ ] 0.2.0 préférence d'agent externe ; test d'abord.
+  [x] 0.2.0 préférence d'agent externe ; test d'abord.
   [x] 0.2.0 sous-agents après rechargement ; test d'abord.
       Validé 2027-01-01 : validator Sonnet (lot 0.2.0-alpha.8).
   [x] 0.2.0 : « sous-agent clos après son tour » ; après `closeSubagentCards` ; test d'abord.

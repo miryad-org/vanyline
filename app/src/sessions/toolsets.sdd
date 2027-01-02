@@ -259,10 +259,10 @@ Scenario: le format des widgets scriptés est trouvable
   Then le premier porte la forme, l'exemple et `script_grants` ; la seconde renvoie vers l'agent de configuration ; l'exemple du skill s'exécute et rend une sortie acceptée
 
 Tasks:
-  [ ] 0.2.0 documenter les widgets scriptés ; test d'abord (l'exemple du skill exécuté par un script réel).
-  [ ] 0.2.0 message de `list` et ressources nommées ; test d'abord avec un run réel.
-  [ ] 0.2.0 toolset `G_todo` ; après miryad-core 0.15.0 ; test d'abord avec un run réel qui ajoute une tâche.
-  [ ] 0.2.0 toolset `G_review` ; tests d'abord.
+  [x] 0.2.0 documenter les widgets scriptés ; test d'abord (l'exemple du skill exécuté par un script réel).
+  [x] 0.2.0 message de `list` et ressources nommées ; test d'abord avec un run réel.
+  [x] 0.2.0 toolset `G_todo` ; après miryad-core 0.15.0 ; test d'abord avec un run réel qui ajoute une tâche.
+  [x] 0.2.0 toolset `G_review` ; tests d'abord.
   [x] 0.2.0 `G_project_sandboxes` et son skill, adapter les comptes de toolsets publiés ; après ./project_module.sdd ; test d'abord.
       Validé 2026-12-31 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] 0.2.0 `G_resources` : identifiant non numérique expliqué ; skill sous-agent : `output_schema` obligatoire ; tests d'abord.

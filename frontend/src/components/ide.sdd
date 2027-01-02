@@ -488,7 +488,7 @@ Scenario: marge des spécifications
   Then son contenu garde une marge sur les quatre côtés et défile dans l'onglet
 
 Tasks:
-  [ ] 0.2.0 marge de l'onglet « Spécifications » ; test d'abord.
+  [x] 0.2.0 marge de l'onglet « Spécifications » ; test d'abord.
   [x] 0.2.0 l'onglet Spécifications reçoit le chemin du dernier éditeur actif (./dashboards/widgets/SpecddWidget.sdd) ; test d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).
   [x] 0.2.0 aperçu seul depuis l'arborescence et visualisation des images (Scenario « aperçu depuis l'arborescence », « visualiser une image ») ; tests d'abord.

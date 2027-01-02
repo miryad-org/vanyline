@@ -39,7 +39,7 @@ Scenario: sandbox sans la route
   Then ce message, jamais un cadre vide
 
 Tasks:
-  [ ] 0.2.0 message pour une sandbox antérieure ; test d'abord.
+  [x] 0.2.0 message pour une sandbox antérieure ; test d'abord.
   [x] 0.2.0 correction : registre des widgets, dernier éditeur actif, actualisation ; tests d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).
   [x] widget, onglet et registre, tests d'abord

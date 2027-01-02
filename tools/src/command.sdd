@@ -210,7 +210,7 @@ Scenario: abandon_tue_groupe_et_descendants
   Then le marqueur n'existe pas
 
 Tasks:
-  [ ] Abandon de l'appel (2027-01-01, vu sur une sandbox de test : quatre `cargo test` orphelins) : tuer le groupe, pas le seul `sh`.
+  [x] Abandon de l'appel (2027-01-01, vu sur une sandbox de test : quatre `cargo test` orphelins) : tuer le groupe, pas le seul `sh`.
   [ ] Relecture complète par Sébastien requise avant usage comme contrat (reverse
     du 2026-09-25), en priorité sur les points `[?]` ci-dessous.
   [?] Le message de @ToolsError::CommandTimeout dit « (partial output kept) » alors

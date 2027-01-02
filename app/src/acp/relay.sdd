@@ -122,5 +122,5 @@ Scenario: la fin de l'erreur
   Then le texte porte ses derniers caractères
 
 Tasks:
-  [ ] Corrections de la validation alpha.9 (2027-01-02) : rejeu, cwd, authentification, annulation tardive, fin d'erreur.
-  [ ] 0.2.0 relais des sessions externes ; tests d'abord.
+  [x] Corrections de la validation alpha.9 (2027-01-02) : rejeu, cwd, authentification, annulation tardive, fin d'erreur.
+  [x] 0.2.0 relais des sessions externes ; tests d'abord.

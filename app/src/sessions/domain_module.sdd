@@ -152,7 +152,7 @@ Scenario: lister sans argument
   Then le même résultat qu'avec `#{}`
 
 Tasks:
-  [ ] 0.2.0 appels sans argument et `repo_url_error` ; tests d'abord.
+  [x] 0.2.0 appels sans argument et `repo_url_error` ; tests d'abord.
   [x] 0.2.0 `update_project` (module, toolset, skill) ; les comptes d'outils des tests suivent ; test d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).
   [x] 0.2.0 phase et dernier fetch des projets ; test d'abord.

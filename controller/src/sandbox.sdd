@@ -526,7 +526,7 @@ Scenario: sandbox restée sur l'ancienne image
   Then `RestartPending` `True`/`ImageOutdated`, puis `False`
 
 Tasks:
-  [ ] 0.2.0 signaler l'image antérieure ; test d'abord.
+  [x] 0.2.0 signaler l'image antérieure ; test d'abord.
   [x] 0.2.0 (retour d'alpha.7 : sandboxes annoncées actives pendant leur redémarrage) : @build_controller surveille les Pods que la Sandbox possède
     (`owns`), et la phase `Running` exige un conteneur prêt et un Pod sans suppression en cours ; test d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).

@@ -61,4 +61,4 @@ Scenario: nom en double
   Then 409 ; Bob peut en avoir une du même nom
 
 Tasks:
-  [ ] 0.2.0 déclarations d'agents externes et tables ACP ; tests d'abord.
+  [x] 0.2.0 déclarations d'agents externes et tables ACP ; tests d'abord.

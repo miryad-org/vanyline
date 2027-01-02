@@ -300,7 +300,7 @@ Scenario: suivre un sous-agent en cours
   Then le second message apparaît, une dernière lecture a lieu, puis plus aucune
 
 Tasks:
-  [ ] 0.2.0 conversation d'un sous-agent suivie en direct ; test d'abord.
+  [x] 0.2.0 conversation d'un sous-agent suivie en direct ; test d'abord.
   [x] 0.2.0 carte d'état vide ; test d'abord.
       Validé 2027-01-01 : validator Sonnet (lot 0.2.0-alpha.8).
   [x] 0.2.0 : pastille « inspection » et carte de sous-agent (`data-subagent`) ; après lymailleTransport ; tests d'abord.

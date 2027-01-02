@@ -113,7 +113,7 @@ Scenario: sandbox à redémarrer
   Then seule la première porte le repère
 
 Tasks:
-  [ ] 0.2.0 repère « à redémarrer » ; test d'abord.
+  [x] 0.2.0 repère « à redémarrer » ; test d'abord.
   [x] Retours UI 2026-12-24, lot F : tests des Scenario ci-dessus d'abord, puis le code.
   [x] alpha.21 (`dsd/workspaces/sandboxes.md#FR-15`) : la carte d'une sandbox affiche `status.toolchains` (pastilles) quand il est présent, avec la mention « auto » (`title` « déduite des langages du projet ») sur chaque pastille `derived` ; repli sur `spec.toolchains` si le statut est absent ; « aucune toolchain » si les deux sont vides. Test d'abord (Scenario `toolchains_effectives`).
   [x] `SandboxesWidget.vue` et ses tests (un test par Scenario) — G6.

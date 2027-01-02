@@ -369,7 +369,7 @@ Scenario: l'URL n'a pas pu être appliquée
   Then `RepoUrlApplied` `False`/`SetUrlFailed`
 
 Tasks:
-  [ ] 0.2.0 rapporter l'échec du changement d'URL ; test d'abord.
+  [x] 0.2.0 rapporter l'échec du changement d'URL ; test d'abord.
   [x] 0.2.0 URL modifiable (le Scenario `build_fetch_cronjob_shape` gagne `--repo`) ; tests d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).
   [x] 0.2.0 co-localisation des pods sur le volume du workspace ; test d'abord.

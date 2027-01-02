@@ -112,5 +112,5 @@ Scenario: started dit le répertoire
   Then `started.cwd` vaut `sandbox_root`
 
 Tasks:
-  [ ] Lignes perdues par le découpage et `cwd` dans `started` (validation alpha.9, 2027-01-02) : tests d'abord, par la route.
-  [ ] 0.2.0 relais d'agent et pont MCP ; tests d'abord.
+  [x] Lignes perdues par le découpage et `cwd` dans `started` (validation alpha.9, 2027-01-02) : tests d'abord, par la route.
+  [x] 0.2.0 relais d'agent et pont MCP ; tests d'abord.

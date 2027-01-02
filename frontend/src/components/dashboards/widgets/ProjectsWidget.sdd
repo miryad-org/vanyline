@@ -95,7 +95,7 @@ Scenario: chevron de groupe
   Then ses cartes sont masquées et le chevron passe de « bas » à « droite »
 
 Tasks:
-  [ ] 0.2.0 chevron sur le titre de groupe ; test d'abord.
+  [x] 0.2.0 chevron sur le titre de groupe ; test d'abord.
   [x] 0.2.0 changer l'URL du dépôt depuis la carte ; test d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).
   [x] 0.2.0 groupes de projets (Scenario « ranger un projet », « groupes indisponibles ») ; tests d'abord.

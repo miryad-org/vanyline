@@ -150,7 +150,7 @@ Scenario: localStorage sous Node 26
   Then le test passe
 
 Tasks:
-  [ ] localStorage indéfini sous Node 26 (2027-01-01) : la santé ts-coverage de la sandbox échouait.
+  [x] localStorage indéfini sous Node 26 (2027-01-01) : la santé ts-coverage de la sandbox échouait.
   [x] Dockerfiles : créer `./.hadolint.yaml` (ignorances justifiées), corriger les défauts réels (DL4006 ×4 : `toolchains/{docker,python,rust,vscode}/Dockerfile` ; DL3016 ×3 : `toolchains/{docker,node,python}/Dockerfile`),
     ajouter le job CI `hadolint` ; `hadolint` sans avertissement sur les 8 Dockerfiles.
   [ ] Purger la dette crate par crate, en commençant par les feuilles de l'ordre de build.

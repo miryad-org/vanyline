@@ -110,7 +110,7 @@ Scenario: entrée disparue
   Then « Entrée indisponible » et la notification est lue
 
 Tasks:
-  [ ] 0.2.0 notes de version dans les notifications ; tests d'abord.
+  [x] 0.2.0 notes de version dans les notifications ; tests d'abord.
   [x] Libellé avec le projet (`payload.context.project`) : tests d'abord (Scenario « libellé avec projet »), puis `NotificationsScreen.vue` (miryad-core#148, 2026-12-22).
   [x] `markAllRead(upTo)` : client + écran passent le plus grand id affiché ; test d'abord (Scenario « tout marquer lu ne touche que le vu ») — décision 2026-12-20
   [x] Specs d'abord relues ; tests d'abord (un par Scenario), puis `notificationsClient.ts`, `notifications.ts`, `NotificationsBell.vue` (montée dans `AppNav.vue`, `shell.sdd` amendée), `NotificationsScreen.vue`, `NotificationMutes.vue` (montée dans `AccountScreen.vue`) et la route (`../../router.sdd`).

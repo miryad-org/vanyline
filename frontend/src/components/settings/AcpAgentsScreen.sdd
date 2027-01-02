@@ -45,4 +45,4 @@ Scenario: refus
   Then le message est affiché, la saisie reste
 
 Tasks:
-  [ ] 0.2.0 écran des agents externes ; tests d'abord.
+  [x] 0.2.0 écran des agents externes ; tests d'abord.

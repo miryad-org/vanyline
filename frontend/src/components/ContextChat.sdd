@@ -139,8 +139,8 @@ Scenario: pas de todo
   Then aucun bandeau
 
 Tasks:
-  [ ] 0.2.0 bandeau de la todo ; après lymailleTransport ; tests d'abord.
-  [ ] 0.2.0 choix d'un agent externe sur l'écran d'une sandbox ; tests d'abord.
+  [x] 0.2.0 bandeau de la todo ; après lymailleTransport ; tests d'abord.
+  [x] 0.2.0 choix d'un agent externe sur l'écran d'une sandbox ; tests d'abord.
   [x] 0.2.0 : fournir `subSessionLoaderKey` ; après chatRender ; test d'abord.
       Validé 2026-12-30 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] `update:session` avec `null` à la fermeture ; état « aucun profil » sur liste de profils vide (validation du

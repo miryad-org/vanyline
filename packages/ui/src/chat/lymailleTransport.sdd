@@ -225,9 +225,9 @@ Scenario: l'échec d'un agent externe est lisible
   Then l'erreur affichée porte ce texte
 
 Tasks:
-  [ ] Afficher l'erreur d'un agent externe (validation alpha.9, 2027-01-02).
-  [ ] 0.2.0 durée du raisonnement ; après miryad-core 0.15.0 ; tests d'abord.
-  [ ] 0.2.0 `todo_changed` porte la liste ; après miryad-core 0.15.0 ; test d'abord.
+  [x] Afficher l'erreur d'un agent externe (validation alpha.9, 2027-01-02).
+  [x] 0.2.0 durée du raisonnement ; après miryad-core 0.15.0 ; tests d'abord.
+  [x] 0.2.0 `todo_changed` porte la liste ; après miryad-core 0.15.0 ; test d'abord.
   [x] 0.2.0 : `inspection` sur `data-script`, partie `data-subagent` ; après l'intégration de miryad-core 0.13.0 ; tests d'abord.
       Validé 2026-12-30 : validator Sonnet (lot 0.2.0-alpha.7).
   [x] 0.2.0 images : `LymailleChatPort.sendMessage(id, text, images?)` (./images.sdd) ; test d'abord. Validé 2026-12-28 : validator Sonnet.

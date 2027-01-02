@@ -82,4 +82,4 @@ Scenario: le pad par MCP
   Then un seul outil, au schéma du pad, et un effet d'exécution du script
 
 Tasks:
-  [ ] 0.2.0 client ACP et serveur MCP purs ; tests d'abord.
+  [x] 0.2.0 client ACP et serveur MCP purs ; tests d'abord.

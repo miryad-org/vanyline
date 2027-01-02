@@ -350,7 +350,7 @@ Scenario: forme scp sans deux-points
   Then 422, aucune écriture ; `git@github.com:miryad-org/vanyline.git` et `ssh://git@github.com/o/r.git` passent
 
 Tasks:
-  [ ] 0.2.0 refuser la forme scp sans deux-points ; test d'abord.
+  [x] 0.2.0 refuser la forme scp sans deux-points ; test d'abord.
   [x] 0.2.0 `PATCH /projects/{name}` (route dans ./mod.sdd) ; test d'abord.
     Validé 2026-12-31 (validator Sonnet PASS).
   [x] @delete_project appelle `../feeds/sources.sdd` @retirer_sources_du_projet après la suppression de la CR et de la ligne d'identité ; tests d'abord (Scenario `suppression_retire_les_sources_de_flux`, décision 2026-12-20).

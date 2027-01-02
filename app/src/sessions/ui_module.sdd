@@ -110,5 +110,5 @@ Scenario: trouver l'écran d'un projet
   Then `project/<id>` et `sandbox/<id>` de sa ligne, puis une erreur
 
 Tasks:
-  [ ] 0.2.0 `dashboard_screens` ; test d'abord avec un run réel.
+  [x] 0.2.0 `dashboard_screens` ; test d'abord avec un run réel.
   [x] Tests d'abord, puis `ui_module.rs` et l'export `ui-actions.ts` — FAIT 2026-12-17 (montée 0.6.0 faite, validateur Sonnet PASS). Consommation frontend de l'événement : passe UI.

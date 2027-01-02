@@ -539,7 +539,7 @@ Scenario: la fermeture d'une session tue ses processus
   Then les deux processus n'existent plus (ou sont zombies) au bout d'un court délai
 
 Tasks:
-  [ ] Fuite de processus (2027-01-01, une quarantaine de faux serveurs orphelins sur une sandbox) : `drop(child.kill())` ne tue rien.
+  [x] Fuite de processus (2027-01-01, une quarantaine de faux serveurs orphelins sur une sandbox) : `drop(child.kill())` ne tue rien.
   [ ] Convertir chaque `Scenario` sans « test existant » en test dédié taggé par son
     titre ; re-tagger les tests existants (~90, tous dans `mod tests` du fichier) vers
     les titres de Scenario correspondants cités entre parenthèses.

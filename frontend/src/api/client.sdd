@@ -40,7 +40,7 @@ Scenario: erreur au message vide
   Then le message est `HTTP 404`
 
 Tasks:
-  [ ] 0.2.0 jamais de message vide ; test d'abord.
+  [x] 0.2.0 jamais de message vide ; test d'abord.
   [x] 0.2.0 renouvellement de session sans rechargement (Scenario « un 401 rafraîchit la session ») ; tests d'abord.
   [x] 0.2.0 après une reconnexion, revenir à la page quittée (Scenario « la reconnexion ramène où l'on était ») ; tests d'abord.
   [x] 0.2.0 pas de boucle de reconnexion (Scenario « une route qui rend toujours 401 ne boucle pas ») ; test d'abord.

@@ -222,8 +222,8 @@ Scenario: la sandbox a une heure pour répondre
   Then `request_timeout` vaut 3600 s
 
 Tasks:
-  [ ] Délai du serveur MCP de la sandbox (2027-01-01).
-  [ ] 0.2.0 projet et écrans dans `session_context()` ; test d'abord avec un run réel.
+  [x] Délai du serveur MCP de la sandbox (2027-01-01).
+  [x] 0.2.0 projet et écrans dans `session_context()` ; test d'abord avec un run réel.
   [ ] 0.2.0 validateur proposé d'office ; tests d'abord, avec un run réel de délégation.
   [x] 0.2.0 le contexte de projet nomme `G_project_sandboxes` (celui d'une sandbox non) ; test d'abord.
       Validé 2026-12-31 : validator Sonnet (lot 0.2.0-alpha.7).

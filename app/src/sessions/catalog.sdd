@@ -166,7 +166,7 @@ Scenario: le validateur est publié
   Then `G_validator` est un sous-agent dont la restriction est `G_review`, `G_specdd`, et les contextes projet et sandbox listent `G_review`
 
 Tasks:
-  [ ] 0.2.0 sous-agent `G_validator` ; tests d'abord.
+  [x] 0.2.0 sous-agent `G_validator` ; tests d'abord.
   [x] 0.2.0 consigne « chercher d'abord » dans le prompt de `G_config` ; test d'abord.
   [x] 0.1.1 contexte et prompt de configuration (2026-12-24) ; suppose miryad-core 0.9 pour `rhai_prod_inspect` ; test d'abord.
   [x] Retours UI 2026-12-24, lot H : consigne du point-virgule dans les prompts de `catalog.rs` ; test d'abord.
